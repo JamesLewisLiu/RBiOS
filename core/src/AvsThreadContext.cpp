@@ -6,6 +6,9 @@
 #include <windows.h>
 #elif defined(__APPLE__) || defined(__linux__)
 #include <pthread.h>
+#if defined(__APPLE__)
+#include <pthread/qos.h>
+#endif
 #include <sched.h>
 #endif
 
@@ -14,7 +17,12 @@ thread_local AvsThreadContext *AvsThreadContext::current_ = nullptr;
 int32_t AvsNativeThreadPriority::setCurrentPriority(int32_t priority) {
 #if defined(_WIN32)
     return SetThreadPriority(GetCurrentThread(), priority) ? 0 : int32_t(0x80010016u);
-#elif defined(__APPLE__) || defined(__linux__)
+#elif defined(__APPLE__)
+    // This is the dedicated owner of a user-initiated cabinet launch. The
+    // relative Windows normal priority is not a numeric Darwin priority.
+    if (priority != 0) return int32_t(0x80010016u);
+    return pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0) == 0 ? 0 : int32_t(0x80010016u);
+#elif defined(__linux__)
     // Normal scheduling has a direct native operation. Windows relative
     // priorities have no exact POSIX SCHED_OTHER equivalent, so reject them.
     if (priority != 0) return int32_t(0x80010016u);

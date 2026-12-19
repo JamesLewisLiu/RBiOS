@@ -15,6 +15,9 @@
 #include <process.h>
 #else
 #include <pthread.h>
+#if defined(__APPLE__)
+#include <pthread/qos.h>
+#endif
 #include <sched.h>
 #include <unistd.h>
 #endif
@@ -178,12 +181,20 @@ struct AvsNativeWorkerPool::Impl {
             const size_t allocated = (requested + pageSize - 1) / pageSize * pageSize;
             error = pthread_attr_setstacksize(&attributes, allocated);
         }
+#if defined(__APPLE__)
+        // Use a Darwin scheduling class before creation, not a cross-thread
+        // SCHED_OTHER priority of zero while the new worker waits on the gate.
+        worker.priorityApplied = plan.workerPriority == 2 && !error &&
+            pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INITIATED, 0) == 0;
+#endif
         if (!error) error = pthread_create(&worker.thread, &attributes, entry, &worker);
         pthread_attr_destroy(&attributes);
         if (error) { worker.state = 0; throw std::system_error(error, std::generic_category(), "AVS worker native creation"); }
         worker.started = true;
+#if !defined(__APPLE__)
         sched_param priority{};
         worker.priorityApplied = plan.workerPriority == 2 && pthread_setschedparam(worker.thread, SCHED_OTHER, &priority) == 0;
+#endif
 #if defined(__linux__)
         if (affinity >= 0 && affinity < CPU_SETSIZE) {
             cpu_set_t set; CPU_ZERO(&set); CPU_SET(affinity, &set);
@@ -218,6 +229,14 @@ struct AvsNativeWorkerPool::Impl {
         worker.priority = priority;
 #if defined(_WIN32)
         worker.priorityApplied = SetThreadPriority(worker.thread,2-int(priority)) != 0;
+#elif defined(__APPLE__)
+        // Checkout never approximates a Windows relative priority. A return
+        // to normal can reuse the scheduling class established at creation.
+        qos_class_t qos = QOS_CLASS_UNSPECIFIED;
+        int relative = 0;
+        worker.priorityApplied = priority == 2 &&
+            pthread_get_qos_class_np(worker.thread, &qos, &relative) == 0 &&
+            qos == QOS_CLASS_USER_INITIATED && relative == 0;
 #else
         sched_param value{};
         worker.priorityApplied = priority==2 && pthread_setschedparam(worker.thread,SCHED_OTHER,&value)==0;

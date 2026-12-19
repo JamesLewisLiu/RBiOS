@@ -43,9 +43,10 @@ branch is preserved. Other values update the stored priority before calling
 the platform adapter.
 
 `AvsNativeThreadPriority` actually calls `SetThreadPriority` on Windows.
-On Darwin/POSIX, original priority 2 maps to a real `pthread_setschedparam`
-normal-scheduling request. Other Windows-relative priorities have no exact
-`SCHED_OTHER` equivalent and report unsupported instead of pretending success.
+On Linux, priority 2 uses `pthread_setschedparam` for normal scheduling.
+On Apple the dedicated launch thread requests user-initiated QoS, matching
+its caller. Windows relative priority zero is not passed as an absolute
+Darwin scheduling priority. Other relative priorities remain unsupported.
 Native OS failures are reported. The original Windows wrapper discards the
 `SetThreadPriority` result, so this explicit native failure boundary is stricter
 than that original wrapper. Tests use an injected recorder for all five original

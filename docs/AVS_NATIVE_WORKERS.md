@@ -140,3 +140,16 @@ implemented. `100419A0` enumerates task state; it is not task submission. The ag
 also initializes mutex, condition, event, semaphore and alarm services; this
 worker module does not bypass them. A corrupt idle list that causes original
 `10041D80` to loop forever is reported as an explicit native logic error.
+
+## Apple scheduling and startup measurement
+
+The simulator test separates unstarted TLS peer preparation from cold and warm
+launches. [Run 50529926878](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50529926878)
+recorded 299,949 ms in the first worker construction stage, versus 492 ms
+on restart. Peer preparation was 3 ms. These are simulator observations, not
+physical device latency. The worker entry gate and original selection rules
+remain mandatory. The Darwin adapter now sets user-initiated QoS in the
+pthread attributes before creation rather than setting a numerical zero
+priority while holding the entry gate. A reused worker is checked for that
+class when a normal priority is requested. Other relative priorities remain
+explicitly unsupported. See [Apple's QoS guidance](https://developer.apple.com/library/archive/documentation/Performance/Conceptual/EnergyGuide-iOS/PrioritizeWorkWithQoS.html).
