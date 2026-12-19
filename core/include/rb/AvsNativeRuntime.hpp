@@ -22,7 +22,8 @@ public:
         ea3Boot, ea3Import, ea3Debug, ea3Profile, ea3Time, ea3Services, ea3Xrpc,
         ea3Protocol, ea3Modules, ea3ServiceList, ea3Messages, ea3Routes, ea3Keepalive,
         ea3Session, ea3Options, ea3Metadata, ea3Facility, ea3ClientInput, ea3Client,
-        ea3ClientWorker, ea3CoreMachines, ea3OptionalModules, ea3Pos };
+        ea3ClientWorker, ea3CoreMachines, ea3OptionalModules, ea3Pos,
+        ea3PosConfiguration, ea3PosOptions, ea3PosRules, ea3Bookkeeping };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -42,6 +43,7 @@ public:
         uint32_t loggerTask = 0, loggerAlarm = 0, loggerMutex = 0;
         uint32_t serviceListMutex = 0, serviceListEvent = 0, serviceListTask = 0, serviceListAlarm = 0;
         uint32_t notifierPool = 0, messageMutex = 0;
+        uint32_t posMutex = 0;
         uint32_t keepaliveMutex = 0, keepaliveEvent = 0;
         uint32_t sessionMutex = 0, sessionWake = 0, sessionCompletion = 0, sessionTask = 0;
         uint32_t servicesMutex = 0, facilityMutex = 0;
@@ -74,6 +76,7 @@ public:
         uint32_t ea3Finalizers = 0, ea3FilterCount = 0, ea3Modules = 0, ea3Methods = 0;
         uint32_t serviceListCount = 0, serviceRetryMs = 0, ea3Routes = 0;
         uint32_t clientMachines = 0, clientOperationMask = 0, clientBufferBytes = 0;
+        uint32_t posConfigBytes = 0, posRules = 0, posNames = 0;
         uint32_t keepalivePeers = 0;
         bool keepaliveRestored = false;
         OriginalLauncher::Results launcher;

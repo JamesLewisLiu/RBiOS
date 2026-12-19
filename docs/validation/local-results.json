@@ -1137,5 +1137,24 @@
       "optional_registrations": 16
     },
     "primary_machines": 6
+  },
+  "ea3_pos": {
+    "date": "2026-12-20",
+    "host_test_programs": 68,
+    "python_tests": 9,
+    "packed_stat_cases": 81,
+    "synthetic_pos_cases": 178,
+    "selected_cabinet_cases": 1,
+    "matched_rejections": 88,
+    "unchanged_cabinet_files": 24,
+    "pos_clone_bytes": 13168,
+    "pos_rules": 35,
+    "pos_event_names": 34,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "default_entry": "EA3 bookkeeping entry 100199C0",
+    "limits": [
+      "Original and native read-only configuration checks stop before bookkeeping. No server or physical device test."
+    ]
   }
 }

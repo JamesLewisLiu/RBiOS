@@ -165,6 +165,7 @@ struct Ea3PrimaryClient::Impl {
     std::unique_ptr<AvsServiceMutex> core, eventMutex;
     std::array<Machine, 6> machines;
     AvsBlockHeap::Lease eventSlots, eventQueue;
+    std::vector<AvsBlockHeap::Lease> names;
     Impl(AvsDescriptors &d, AvsResourcePool &events, AvsBlockHeap &h,
          const Ea3ClientSetup::Arguments &args)
         : arguments(args), heap(h), work(high(h, 156)), event(d, events) {
@@ -230,6 +231,8 @@ struct Ea3PrimaryClient::Impl {
                 auto &machine = machines[size_t(kind)];
                 if (kind == Kind::events) {
                     eventMutex.reset();
+                    for (auto &name : names)
+                        name.reset();
                     eventSlots.reset();
                     eventQueue.reset();
                 }
@@ -272,5 +275,55 @@ Ea3StateMachine::Transition Ea3PrimaryClient::dispatch(Kind kind, unsigned colum
     if (!engine)
         throw Error("EA3 operation targets a disabled machine");
     return engine->dispatch(column, handler);
+}
+bool Ea3PrimaryClient::registerEventName(std::string_view name) {
+    auto &client = *impl_;
+    if (!client.eventMutex || name.find('\0') != name.npos || name.size() >= INT32_MAX)
+        return false;
+    std::lock_guard<AvsServiceMutex> guard(*client.eventMutex);
+    for (const auto &existing : client.names)
+        if (std::string_view(reinterpret_cast<const char *>(existing.get())) == name)
+            return true;
+    auto *record = client.machines[size_t(Kind::events)].record.get();
+    const auto capacity = get(record + 304);
+    if (client.names.size() == capacity) {
+        if (capacity > uint32_t(INT32_MAX) / 8)
+            return false;
+        // 10022BD0 doubles the four-byte reference table through export 169.
+        // Its initial high-end extent is followed by another busy allocation.
+        auto *copy = static_cast<uint8_t *>(client.heap.allocatePrivate(int32_t(capacity * 8)));
+        if (!copy)
+            return false;
+        std::memcpy(copy, client.eventSlots.get(), capacity * 4);
+        client.eventSlots.reset(copy);
+        put(record + 304, capacity * 2);
+    }
+    auto *text = static_cast<uint8_t *>(
+        client.heap.allocatePrivate(int32_t(name.size() + 1), AvsBlockHeap::End::high));
+    if (!text)
+        return false;
+    AvsBlockHeap::Lease lease(text, AvsBlockHeap::Free{&client.heap});
+    if (!name.empty())
+        std::memcpy(text, name.data(), name.size());
+    client.names.push_back(std::move(lease));
+    const auto count = uint32_t(client.names.size());
+    put(client.eventSlots.get() + 4 * (count - 1), count);
+    put(record + 308, count);
+    return true;
+}
+size_t Ea3PrimaryClient::eventNameCount() const {
+    if (!impl_->eventMutex)
+        return 0;
+    std::lock_guard<AvsServiceMutex> guard(*impl_->eventMutex);
+    return impl_->names.size();
+}
+std::string_view Ea3PrimaryClient::eventName(size_t index) const {
+    if (!impl_->eventMutex)
+        throw std::out_of_range("PCB event owner is disabled");
+    std::lock_guard<AvsServiceMutex> guard(*impl_->eventMutex);
+    if (index >= impl_->names.size())
+        throw std::out_of_range("Invalid PCB event index");
+    const auto binding = get(impl_->eventSlots.get() + 4 * index);
+    return reinterpret_cast<const char *>(impl_->names.at(binding - 1).get());
 }
 } // namespace rb

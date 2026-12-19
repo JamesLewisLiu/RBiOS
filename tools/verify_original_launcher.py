@@ -53,7 +53,7 @@ def main():
         raise ValueError('Wrong game revision')
     names = ('prop/avs-config.xml', 'prop/ea3-config.xml', 'prop/app-config.xml',
              'prop/ea3-cfg.xml', 'prop/eamuse-config.xml', 'prop/ea3-ident.xml', 'prop/bootstrap.xml',
-             'dev/nvram/ea3-config.xml', 'dev/nvram/eacoin.xml', 'dev/nvram/keepalive.xml')
+             'dev/nvram/ea3-config.xml', 'dev/nvram/eacoin.xml', 'dev/nvram/keepalive.xml', 'dev/nvram/coin.xml')
     def snapshot():
         return {p: hashlib.sha256(p.read_bytes()).digest() for directory in ('dev/nvram', 'prop')
                 for p in (root / directory).rglob('*') if p.is_file() and not p.is_symlink()}

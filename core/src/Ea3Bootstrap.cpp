@@ -247,7 +247,14 @@ Ea3PrimaryClient &Ea3Bootstrap::startPrimary(AvsDescriptors &d, AvsMutexes &m,
     auto owner = std::make_unique<Ea3PrimaryClient>(d, m, events, tasks, heap_, clientInput_,
                                                     setup_.options()[4] != 0, clock, before);
     if (!finalizers_.push(
-            [](void *p) noexcept { static_cast<Ea3Bootstrap *>(p)->primary_.reset(); }, this))
+            [](void *p) noexcept {
+                auto &owner = *static_cast<Ea3Bootstrap *>(p);
+                // Before bookkeeping starts there is no 100252C0 callback.
+                // Cancel partial POS ownership before its primary dependency.
+                owner.pos_.reset();
+                owner.primary_.reset();
+            },
+            this))
         throw Error("EA3 finalizer full at primary client");
     primary_ = std::move(owner);
     phase_ = Phase::primary;
@@ -257,5 +264,15 @@ void Ea3Bootstrap::registerOptionalModules() {
     require(Phase::primary);
     registry_->registerOptionalModules();
     phase_ = Phase::optionalModules;
+}
+Ea3Pos &Ea3Bootstrap::preparePos(AvsDescriptors &d, AvsMutexes &m, const Property &root,
+                                 const Ea3Pos::Loader &load, const Ea3Pos::BeforePart &before) {
+    require(Phase::optionalModules);
+    uint32_t optionBytes;
+    std::memcpy(&optionBytes, image_.data() + 452, 4);
+    pos_ = std::make_unique<Ea3Pos>(d, m, heap_, *primary_, root, clientInput_.words[0],
+                                    optionBytes, load, before);
+    phase_ = Phase::pos;
+    return *pos_;
 }
 } // namespace rb

@@ -28,6 +28,11 @@ class Ea3PrimaryClient {
     Ea3PrimaryClient(const Ea3PrimaryClient &) = delete;
     Ea3PrimaryClient &operator=(const Ea3PrimaryClient &) = delete;
     State state() const;
+    // Registration does not submit an event. Names are retained until the
+    // PCB event machine is retired, independently of the POS option tree.
+    bool registerEventName(std::string_view);
+    size_t eventNameCount() const;
+    std::string_view eventName(size_t) const;
     const Ea3StateMachine *machine(Kind) const;
     Ea3StateMachine::Transition dispatch(Kind, unsigned column, const Ea3StateMachine::Handler &);
     static uint32_t format(std::string_view encoding);

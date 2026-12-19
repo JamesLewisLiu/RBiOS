@@ -223,6 +223,14 @@ Property &OriginalLauncher::prepareOfflineEa3() {
     // Parsing a configured endpoint is separate from contacting it.
     return root;
 }
+std::optional<PropertyDocument> OriginalLauncher::readCoinOptions(AvsArenaSpan work) const {
+    // The POS arena bounds the decoded tree, not the byte count of a
+    // whitespace-padded XML stream. read() retains the launcher input cap.
+    if (!work.data || !work.size || work.size>INT32_MAX) throw Error("Invalid POS option workspace");
+    auto data=read("/dev/nvram/coin.xml");
+    if (!data) return std::nullopt;
+    return parse(*data);
+}
 std::optional<PropertyDocument> OriginalLauncher::readKeepalive(AvsArenaSpan work) const {
     std::unique_ptr<AvsMountedFile> file;
     if (!work.data || work.size!=1456) throw Error("Invalid keepalive property workspace");

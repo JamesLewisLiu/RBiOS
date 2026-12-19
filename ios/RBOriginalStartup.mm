@@ -290,6 +290,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"ea3Modules": @(state.ea3Modules), @"ea3Methods": @(state.ea3Methods),
             @"clientMachines": @(state.clientMachines), @"clientBufferBytes": @(state.clientBufferBytes),
             @"clientWorker": @(state.handles.clientWorker != 0),
+            @"posConfigBytes": @(state.posConfigBytes), @"posRules": @(state.posRules), @"posNames": @(state.posNames),
             @"serviceListCount": @(state.serviceListCount), @"serviceRetryMs": @(state.serviceRetryMs),
             @"ea3Routes": @(state.ea3Routes), @"keepalivePeers": @(state.keepalivePeers),
             @"keepaliveRestored": @(state.keepaliveRestored), @"sessionWorker": @(state.handles.sessionTask != 0),

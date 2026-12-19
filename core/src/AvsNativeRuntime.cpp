@@ -441,7 +441,26 @@ struct AvsNativeRuntime::Impl {
                             report.trace.push_back("Configured XRPC tables: " + std::to_string(report.ea3Modules) +
                                 " modules, " + std::to_string(report.ea3Methods) + " methods; no service invocation");
                             enter(Stage::ea3Pos);
-                            report.message = "EA3 POS startup is incomplete. No server was contacted.";
+                            const auto &pos = ea3->preparePos(descriptors,mutexes,root,
+                                [&launcher](AvsArenaSpan span){ return launcher->readCoinOptions(span); },
+                                [&](Ea3Pos::Part part) {
+                                    switch (part) {
+                                    case Ea3Pos::Part::configuration: enter(Stage::ea3PosConfiguration); break;
+                                    case Ea3Pos::Part::options: enter(Stage::ea3PosOptions); break;
+                                    case Ea3Pos::Part::rules: enter(Stage::ea3PosRules); break;
+                                    }
+                                });
+                            handles.posMutex = pos.mutexToken();
+                            report.posConfigBytes = pos.configStat().arenaBytes;
+                            report.posRules = uint32_t(pos.rules().size());
+                            report.posNames = uint32_t(client.eventNameCount());
+                            report.privateUsedBytes = heap.usage().usedBytes;
+                            report.trace.push_back("EA3 POS configuration: " + std::to_string(report.posConfigBytes) +
+                                " bytes, " + std::to_string(report.posRules) + " rules, " +
+                                std::to_string(report.posNames) + " registered event names");
+                            if (pos.unregisteredNames()) report.trace.push_back("Some POS event names could not be registered");
+                            enter(Stage::ea3Bookkeeping);
+                            report.message = "EA3 bookkeeping startup is incomplete. No server was contacted.";
                         }
                     }
                 }
@@ -478,6 +497,7 @@ struct AvsNativeRuntime::Impl {
         report.ea3Modules = report.ea3Methods = 0;
         report.serviceListCount = report.serviceRetryMs = report.ea3Routes = 0;
         report.clientMachines = report.clientOperationMask = report.clientBufferBytes = 0;
+        report.posConfigBytes = report.posRules = report.posNames = 0;
         report.keepalivePeers = 0;
         report.keepaliveRestored = false;
         report.descriptorGroup = 0;
@@ -588,6 +608,10 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::ea3CoreMachines: return "libavs-win32-ea3.dll:0x10025D40";
     case Stage::ea3OptionalModules: return "libavs-win32-ea3.dll:0x1000AFFF";
     case Stage::ea3Pos: return "libavs-win32-ea3.dll:0x10025330";
+    case Stage::ea3PosConfiguration: return "libavs-win32.dll:0x1000B840";
+    case Stage::ea3PosOptions: return "libavs-win32-ea3.dll:0x100239B0";
+    case Stage::ea3PosRules: return "libavs-win32-ea3.dll:0x10023A6C";
+    case Stage::ea3Bookkeeping: return "libavs-win32-ea3.dll:0x100199C0";
     }
     return "Unknown AVS stage";
 }

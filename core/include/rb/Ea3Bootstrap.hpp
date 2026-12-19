@@ -4,6 +4,7 @@
 #include "rb/Ea3Config.hpp"
 #include "rb/Ea3Keepalive.hpp"
 #include "rb/Ea3MessageBuffer.hpp"
+#include "rb/Ea3Pos.hpp"
 #include "rb/Ea3PrimaryClient.hpp"
 #include "rb/Ea3ServiceList.hpp"
 #include "rb/Ea3Session.hpp"
@@ -67,6 +68,8 @@ class Ea3Bootstrap {
                                    const Ea3PrimaryClient::Clock &,
                                    const Ea3PrimaryClient::BeforePart & = {});
     void registerOptionalModules();
+    Ea3Pos &preparePos(AvsDescriptors &, AvsMutexes &, const Property &, const Ea3Pos::Loader &,
+                       const Ea3Pos::BeforePart & = {});
     const Ea3ClientSetup &clientSetup() const {
         return setup_;
     }
@@ -100,6 +103,7 @@ class Ea3Bootstrap {
         arguments,
         primary,
         optionalModules,
+        pos,
         stopped
     };
     void require(Phase) const;
@@ -121,6 +125,7 @@ class Ea3Bootstrap {
     Ea3ClientSetup setup_;
     Ea3ClientSetup::Arguments clientInput_{};
     std::unique_ptr<Ea3PrimaryClient> primary_;
+    std::unique_ptr<Ea3Pos> pos_;
     Phase phase_ = Phase::created;
     alignas(4) std::array<uint8_t, 272> records_{};
     // Destroyed first: callbacks still have all their records and owners.

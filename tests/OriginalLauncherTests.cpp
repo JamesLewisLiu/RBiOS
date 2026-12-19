@@ -122,6 +122,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     const auto result = runtime.start(image,3,std::move(context),std::move(before));
     runtime.stop();
     CHECK(!runtime.report().tlsRegistered && !runtime.report().threadPrefixReady);
+    CHECK(!runtime.report().handles.posMutex && !runtime.report().posConfigBytes && !runtime.report().posRules);
     CHECK(!runtime.report().handles.clientWorker && !runtime.report().clientMachines && !runtime.report().clientOperationMask);
     CHECK(!runtime.report().handles.keepaliveEvent && !runtime.report().handles.sessionTask && !runtime.report().handles.facilityMutex);
     CHECK(!runtime.report().handles.serviceListTask && !runtime.report().handles.messageMutex && !runtime.report().ea3Routes);
@@ -130,14 +131,17 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     return result;
 }
 void startup(const Fixture &f) {
-    const auto active = encode(node("ea3",{node("network"),soft(),node("id",{text("pcbid","00"),text("accountid","fixture-private")})}));
+    const auto pos = node("pos",{node("coin",{text("freeplay_ref","/coin/free")})});
+    auto setting = node("free");setting.type=3;setting.value={0};
+    const auto options = encode(node("coin",{setting}));
+    const auto active = encode(node("ea3",{node("network"),soft(),pos,node("id",{text("pcbid","00"),text("accountid","fixture-private")})}));
     const auto coin = encode(node("opt",{node("eacoin",{node("game",{node("nstart")})})}));
     const auto machine = config();
     f.write("prop/ea3-config.xml",active);
     f.write("prop/defaults/ea3-config.xml",machine);
     f.write("prop/defaults/eacoin.xml",coin);
     f.write("prop/coin.xml",{7,0,245});
-    f.write("prop/defaults/coin.xml",{2,3,4});
+    f.write("prop/defaults/coin.xml",options);
     f.write("prop/testmode-v.xml",{0,2,0});
     std::vector<Stage> observed;
     auto r = launch(f.root,f.backup,platform(),nullptr,[&](Stage stage) {
@@ -148,9 +152,10 @@ void startup(const Fixture &f) {
           Stage::ea3Services, Stage::ea3Xrpc, Stage::ea3Protocol, Stage::ea3Modules, Stage::ea3ServiceList,
           Stage::ea3Messages, Stage::ea3Routes, Stage::ea3Keepalive, Stage::ea3Session, Stage::ea3Options,
           Stage::ea3Metadata, Stage::ea3Facility, Stage::ea3ClientInput, Stage::ea3Client,
-          Stage::ea3ClientWorker, Stage::ea3CoreMachines, Stage::ea3OptionalModules, Stage::ea3Pos}));
+          Stage::ea3ClientWorker, Stage::ea3CoreMachines, Stage::ea3OptionalModules, Stage::ea3Pos,
+          Stage::ea3PosConfiguration, Stage::ea3PosOptions, Stage::ea3PosRules, Stage::ea3Bookkeeping}));
     if (r.failed) throw Error(r.message);
-    CHECK(r.stage == Stage::ea3Pos && r.gameInitRan && r.tlsRegistered && r.bootComplete());
+    CHECK(r.stage == Stage::ea3Bookkeeping && r.gameInitRan && r.tlsRegistered && r.bootComplete());
     CHECK(r.launcher.appFallback && !r.launcher.identFallback && r.launcher.accountFound);
     CHECK(r.ea3ConfigReady && r.ea3TimeReady && r.ea3Finalizers == 11 && !r.ea3FilterCount);
     CHECK(r.handles.clientWorker && r.handles.clientEvent && r.handles.clientWake && r.handles.clientCompletion);
@@ -166,7 +171,8 @@ void startup(const Fixture &f) {
     CHECK(r.launcher.installedDefaults == 4 && !r.launcher.rebuiltFiles && r.launcher.apsMatched);
     CHECK(readFile((f.root/"dev/nvram/ea3-config.xml").string()) == machine);
     CHECK(readFile((f.root/"dev/nvram/eacoin.xml").string()) == coin);
-    CHECK(readFile((f.root/"dev/nvram/coin.xml").string()) == Bytes({2,3,4}));
+    CHECK(readFile((f.root/"dev/nvram/coin.xml").string()) == options);
+    CHECK(r.handles.posMutex && r.posConfigBytes && !r.posRules);
     CHECK(readFile((f.root/"dev/nvram/testmode-v.xml").string()) == Bytes({0,2,0}));
     for (const auto &line : r.trace) CHECK(line.find("fixture-private") == std::string::npos);
     CHECK(readFile((f.root/"prop/ea3-config.xml").string()) == active);
@@ -181,8 +187,14 @@ void startup(const Fixture &f) {
     f.write("dev/nvram/coin.xml",{9});
     f.write("prop/app-config.xml",encode(node("param")));
     r = launch(f.root,{},platform());
-    CHECK(!r.failed && r.gameInitRan && !r.launcher.installedDefaults && !r.launcher.appFallback);
+    CHECK(r.failed && r.stage==Stage::ea3PosOptions && !r.launcher.installedDefaults);
     CHECK(readFile((f.root/"dev/nvram/coin.xml").string()) == Bytes{9});
+    f.write("dev/nvram/coin.xml",encode(node("coin")));
+    r = launch(f.root,{},platform());
+    CHECK(r.failed && r.stage==Stage::ea3PosRules && !r.handles.clientWorker);
+    f.write("dev/nvram/coin.xml",options);
+    r = launch(f.root,{},platform());
+    CHECK(!r.failed && r.gameInitRan && !r.launcher.installedDefaults && !r.launcher.appFallback);
     // NVRAM damage and repair, isolated from the user's original directory.
     const auto oldEa3 = encode(node("ea3")), oldCoin = encode(node("opt"));
     f.write("dev/nvram/ea3-config.xml",oldEa3); f.write("dev/nvram/eacoin.xml",oldCoin);
@@ -206,7 +218,7 @@ void startup(const Fixture &f) {
     f.write("prop/ea3-ident.xml",encode(node("ea3_conf",{soft()})));
     r = launch(f.root,{},platform());
     CHECK(r.failed && r.stage == Stage::ea3Import && r.launcher.identFallback && r.gameInitRan && !r.launcher.accountFound);
-    f.write("prop/ea3-cfg.xml",encode(node("ea3",{node("id",{text("pcbid","00")}),node("network")})));
+    f.write("prop/ea3-cfg.xml",encode(node("ea3",{node("id",{text("pcbid","00")}),node("network"),pos})));
     r = launch(f.root,{},platform());
     CHECK(!r.failed && r.ea3ConfigReady && r.launcher.identFallback && r.launcher.usedOfflineCabinetDefaults);
     for (Stage stage : {Stage::launcher,Stage::cabinetDefaults,Stage::ea3Configuration,
@@ -215,7 +227,8 @@ void startup(const Fixture &f) {
                         Stage::ea3Protocol,Stage::ea3Modules,Stage::ea3ServiceList,Stage::ea3Messages,Stage::ea3Routes,
                         Stage::ea3Keepalive,Stage::ea3Session,Stage::ea3Options,Stage::ea3Metadata,Stage::ea3Facility,
                         Stage::ea3ClientInput,Stage::ea3Client,Stage::ea3ClientWorker,Stage::ea3CoreMachines,
-                        Stage::ea3OptionalModules,Stage::ea3Pos}) {
+                        Stage::ea3OptionalModules,Stage::ea3Pos,Stage::ea3PosConfiguration,Stage::ea3PosOptions,
+                        Stage::ea3PosRules,Stage::ea3Bookkeeping}) {
         r = launch(f.root,{},platform(),nullptr,[=](Stage current) {
             if (stage == current) throw Error("Cancelled launcher stage");
         });
@@ -283,7 +296,7 @@ void original(const fs::path &root) {
     const auto r = launch(root,{},std::move(host),&avs.root);
     for (const auto &line : r.trace) std::cout << line << '\n';
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
-    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3Pos && r.ea3ConfigReady && r.ea3TimeReady);
+    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3Bookkeeping && r.ea3ConfigReady && r.ea3TimeReady);
     CHECK(!r.launcher.installedDefaults && !r.launcher.rebuiltFiles && !r.clockCreated);
 }
 } // namespace

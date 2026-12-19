@@ -1,6 +1,6 @@
 # Primary EA3 client and machine records
 
-After [facility and client-input setup](EA3_SESSION.md), the native launcher now creates the primary EA3 owner, starts its idle XRPC task and registers the selected optional service tables. The next call is EA3 `10025330` (POS), from `1000B072`. Neither creation nor a populated operation mask means that the EA3 main loop, transactions or game have started.
+After [facility and client-input setup](EA3_SESSION.md), the native launcher now creates the primary EA3 owner, starts its idle XRPC task and registers the selected optional service tables. EA3 then enters [POS setup](EA3_POS.md) at `10025330` from `1000B072`. Neither creation nor a populated operation mask means that the EA3 main loop, transactions or game have started.
 
 ## Ownership and layout
 
