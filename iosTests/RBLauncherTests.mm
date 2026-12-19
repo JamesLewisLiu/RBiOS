@@ -3,13 +3,40 @@
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsNativeRuntime.hpp"
 #include <algorithm>
-#include <filesystem>
+#include <chrono>
+#include <sstream>
 
 @interface RBLauncherTests : XCTestCase
 @end
 
 @implementation RBLauncherTests
+- (void)testAppleTlsPeerPreparation {
+    try {
+        auto provider = rb::appleLauncherPlatform().makeTls();
+        auto peer = provider->prepare("launcher.invalid",443);
+        XCTAssertTrue(bool(peer));
+        peer->cancel(); peer->cancel();
+    } catch (const std::exception &e) {
+        XCTFail(@"Offline TLS peer: %s",e.what());
+    }
+}
+
 - (void)testOfflineLauncherThroughGameEntry {
+    // Match OriginalBootViewController: never block the main run loop on
+    // initialization, XML callbacks, the native worker handshake or teardown.
+    XCTestExpectation *done = [self expectationWithDescription:@"Offline startup and restart"];
+    dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
+                                                                         QOS_CLASS_USER_INITIATED,0);
+    dispatch_async(dispatch_queue_create("rb.tests.original-startup",attr), ^{
+        @autoreleasepool {
+            [self exerciseLauncher];
+            [done fulfill];
+        }
+    });
+    [self waitForExpectationsWithTimeout:420 handler:nil];
+}
+
+- (void)exerciseLauncher {
     NSURL *base = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
                    URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
     NSURL *root = [base URLByAppendingPathComponent:@"root" isDirectory:YES];
@@ -39,10 +66,6 @@
     }
     try {
         auto platform = rb::appleLauncherPlatform();
-        auto provider = platform.makeTls();
-        auto peer = provider->prepare("launcher.invalid",443);
-        XCTAssertTrue(bool(peer));
-        peer->cancel(); peer->cancel();
         auto image = rb::importAvsBootConfig();
         image[88] = 2;
         std::copy_n("posix=0",8,image.begin()+412);
@@ -53,13 +76,25 @@
             rb::AvsNativeRuntime::Context context{rb::AvsArena(0x1000000),rb::AvsArena(0x1000000),0,
                                                   root.fileSystemRepresentation, backup.fileSystemRepresentation};
             context.launcher = platform;
-            const auto result = runtime.start(image,3,std::move(context));
+            using Clock = std::chrono::steady_clock;
+            const auto start = Clock::now();
+            std::ostringstream timing;
+            const auto mark = [&](const char *label) {
+                timing << ' ' << label << '=' << std::chrono::duration_cast<std::chrono::milliseconds>(
+                    Clock::now()-start).count();
+            };
+            const auto result = runtime.start(image,3,std::move(context),[&](auto stage) {
+                mark(rb::AvsNativeRuntime::address(stage));
+            });
+            mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
             XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Policy);
             XCTAssertEqual(result.launcher.installedDefaults,i ? 0u : 2u);
             XCTAssertEqual(result.launcher.rebuiltFiles,0u);
             runtime.stop();
+            mark("joined");
+            NSLog(@"RBiOS launcher run %d milestones (ms):%s",i+1,timing.str().c_str());
             XCTAssertFalse(runtime.report().tlsRegistered);
         }
         NSData *installed = [NSData dataWithContentsOfURL:[root URLByAppendingPathComponent:@"dev/nvram/ea3-config.xml"]];
