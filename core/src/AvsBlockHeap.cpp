@@ -38,31 +38,44 @@ void AvsBlockHeap::linkNext(uint32_t i, uint32_t blocks) {
     const auto next = i + blocks;
     if (next < layout_.blocks) write(next, {read(next).length, blocks});
 }
-void *AvsBlockHeap::allocatePrivate(int32_t bytes) {
+void *AvsBlockHeap::allocatePrivate(int32_t bytes, End end) {
     if (layout_.blockSize != 64) throw std::logic_error("Private allocation requires the AVS private heap");
     if (bytes < 0) return nullptr;
     const uint32_t request = uint32_t(std::max(bytes, 1));
     const uint32_t blocks = (request + 63) / 64;
     std::lock_guard<AvsServiceMutex> lock(mutex_);
+    uint32_t index = layout_.blocks;
     for (uint32_t i = 0; i < layout_.blocks;) {
         const auto run = read(i);
         const auto count = run.length & ~busy;
-        if ((run.length & busy) || count < blocks) { i += count; continue; }
-        if (count > blocks) {
-            write(i + blocks, {count - blocks, blocks});
-            linkNext(i + blocks, count - blocks);
+        if (!(run.length & busy) && count >= blocks) {
+            index = i;
+            if (end == End::low) break;
         }
-        write(i, {blocks | busy, run.previous});
-        ++usage_.allocations;
-        usage_.usedBytes += blocks * 64;
-        usage_.peakBytes = std::max(usage_.peakBytes, usage_.usedBytes);
-        usage_.largestRequest = std::max(usage_.largestRequest, request);
-        return std::memset(payload_ + i * 64, 0, blocks * 64);
+        i += count;
     }
-    return nullptr;
+    if (index == layout_.blocks) return nullptr;
+    const auto run = read(index);
+    const auto remaining = run.length - blocks;
+    auto previous = run.previous;
+    if (remaining && end == End::high) {
+        write(index, {remaining, previous});
+        index += remaining;
+        previous = remaining;
+        linkNext(index, blocks);
+    } else if (remaining) {
+        write(index + blocks, {remaining, blocks});
+        linkNext(index + blocks, remaining);
+    }
+    write(index, {blocks | busy, previous});
+    ++usage_.allocations;
+    usage_.usedBytes += blocks * 64;
+    usage_.peakBytes = std::max(usage_.peakBytes, usage_.usedBytes);
+    usage_.largestRequest = std::max(usage_.largestRequest, request);
+    return std::memset(payload_ + index * 64, 0, blocks * 64);
 }
-AvsBlockHeap::Lease AvsBlockHeap::reservePrivate(int32_t bytes) {
-    auto *data = static_cast<uint8_t *>(allocatePrivate(bytes));
+AvsBlockHeap::Lease AvsBlockHeap::reservePrivate(int32_t bytes, End end) {
+    auto *data = static_cast<uint8_t *>(allocatePrivate(bytes, end));
     if (!data) throw std::runtime_error("AVS private heap allocation failed");
     return Lease(data, Free{this});
 }

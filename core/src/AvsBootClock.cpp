@@ -34,8 +34,8 @@ struct AvsBootClock::State {
 };
 AvsBootClock::Sources AvsBootClock::nativeSources(int32_t offset) {
     using namespace std::chrono;
-    return {[] { return uint64_t(duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count()); },
-            [] { return uint64_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count()); },
+    return {[] { return uint64_t(duration_cast<std::chrono::milliseconds>(system_clock::now().time_since_epoch()).count()); },
+            [] { return uint64_t(duration_cast<std::chrono::milliseconds>(steady_clock::now().time_since_epoch()).count()); },
             offset};
 }
 AvsBootClock::AvsBootClock(AvsDescriptors &d, AvsMutexes &m, AvsAlarms &alarms,
@@ -79,5 +79,24 @@ uint64_t AvsBootClock::rawMilliseconds(unsigned index) const {
     if (index == 4) return state_->sources.wall();
     if (index == 2 || index == 6) return state_->sources.monotonic();
     return state_->corrected();
+}
+void AvsBootClock::installNetworkTime(NetworkTime read) {
+    std::lock_guard<std::mutex> lock(bindingMutex_);
+    if (!read || networkTime_) throw std::logic_error("AVS clock binding is missing or already installed");
+    networkTime_ = std::move(read);
+}
+void AvsBootClock::removeNetworkTime() {
+    std::lock_guard<std::mutex> lock(bindingMutex_);
+    networkTime_ = {};
+}
+uint64_t AvsBootClock::milliseconds(unsigned index) const {
+    // Export 155: source clocks 5 and 6 must not accumulate a debug offset.
+    if (index > 6) return 0;
+    if (index >= 5) return rawMilliseconds(index);
+    if (index == 1 || index == 3) {
+        std::lock_guard<std::mutex> lock(bindingMutex_);
+        if (networkTime_) return networkTime_(index) + uint64_t(settings_.debugMilliseconds);
+    }
+    return rawMilliseconds(index) + uint64_t(settings_.debugMilliseconds);
 }
 } // namespace rb

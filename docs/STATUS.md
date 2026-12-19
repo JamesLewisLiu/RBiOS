@@ -1,10 +1,10 @@
 # Current status
 
-Updated 2026-12-19. Implementation, host validation, Apple builds and device play are separate claims. The complete migration is not finished. The native menu/harness flow does not meet the corrected original-execution requirement and is not the production runtime.
+Updated 2026-12-20. Implementation, host validation, Apple builds and device play are separate claims. The complete migration is not finished. The native menu/harness flow does not meet the corrected original-execution requirement and is not the production runtime.
 
 | Area | Implemented or verified | Remaining work |
 | --- | --- | --- |
-| Default boot | Six filesystem types, three default mounts, cabinet clock, address cache and five protocol registrations | Stopped before AVS time synchronization (`100142D0`); no EA3, TEST or game entry |
+| Default boot | Six filesystem types, three default mounts, cabinet clock, address cache, five protocol registrations and offline SNTP | With the supplied layout, stopped before netsci registration (`10014310`); no EA3, TEST or game entry |
 | Scope | Historical plans preserved; score/profile persistence removed | Future account data will come from a server |
 | Restored core | Chart preparation, destinations, routes, states, pool ordering, touch, CPU, judgment, scoring and stage initialization | Full original page state machines, account eligibility and some presentation side effects |
 | Complete-song audit | 2,309 catalog charts x both sides x auto/no-contact: 9,236 runs passed | No full original-game trace or device replay comparison |
@@ -19,7 +19,7 @@ Updated 2026-12-19. Implementation, host validation, Apple builds and device pla
 | Scores and profiles | Memory only; no database, history or upload queue | Persistence intentionally excluded |
 | Networking | Original fields, selected callbacks, protocol/transport isolation, mocks and configuration | Full EA3 envelope, discovery/card/profile/score flow and URLSession bridge |
 | Embedded server | Lifecycle interface; unavailable without source | Server-source migration |
-| Windows build | Zig C++17 and 60 test programs passed, including native AVS services and configuration backup/replacement | Not ARM64/iOS compilation evidence |
+| Windows build | Zig C++17 and 61 test programs passed, including native AVS services and configuration backup/replacement | Not ARM64/iOS compilation evidence |
 | macos-15 Actions | Worker foundation at 9056cb0 passed 49 portable tests, arm64 archive, minimum-OS validation and 48 simulator tests; see Actions for subsequent revisions | Simulator tests do not establish iPadOS 14.6 hardware behavior |
 | M1 / iPadOS 14.6 | User reports installation and provides stage-completion screenshots with corrected field framing | New frame graphics, performance, synchronization and instrumented touch testing |
 | Live server | No probe, login or upload | Offline tests do not establish live compatibility |
@@ -40,7 +40,7 @@ The user reported the sound/ProMotion build is playable with occasional acceptab
 
 ## Original-execution correction
 
-The previous Apple menu/game flow remains a regression harness only. The default entry runs the recovered prefix through local network registration; Release no longer opens the harness. See [startup entry](ORIGINAL_STARTUP_ENTRY.md). Frozen original art plus newly authored page decisions are excluded from the accepted migration. No replacement bootstrap or successful-service placeholders are introduced. The original startup and TEST behavior must own game creation and mode selection before integration is considered faithful.
+The previous Apple menu/game flow remains a regression harness only. The default entry runs the recovered prefix through offline SNTP; Release no longer opens the harness. See [startup entry](ORIGINAL_STARTUP_ENTRY.md). Frozen original art plus newly authored page decisions are excluded from the accepted migration. No replacement bootstrap or successful-service placeholders are introduced. The original startup and TEST behavior must own game creation and mode selection before integration is considered faithful.
 
 New bounded recovery: original TEST record tables/navigation/exit flags, game-entry identity mutations and AVS2 product-mode configuration normalization. These are tested components, not a working AVS boot. See [FIDELITY_AUDIT](FIDELITY_AUDIT.md), [ORIGINAL_BOOT_CHAIN](ORIGINAL_BOOT_CHAIN.md), [ORIGINAL_TEST_MENU](ORIGINAL_TEST_MENU.md) and [AVS_BOOT_CONFIG](AVS_BOOT_CONFIG.md). No live services or NVRAM writers were executed.
 
@@ -89,3 +89,9 @@ All 59 Windows C++ programs and nine Python tests passed. Original instruction c
 The native owner initialized the address cache and five local protocols using the actual verified configuration image and the original cabinet clock. It stopped at `100142D0` before SNTP. No DNS, remote endpoint, login, game executable or live cabinet write was used. [Actions for 8c6a00c](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50503475751) passed; its package predates network registration.
 
 The [network bootstrap oracle](AVS_NETWORK_BOOT.md) passed 161 cases, including all combinations of the four protocol flags. Native tests also check duplicate owners, partial rollback, slot boundaries, descriptor and condition-state exhaustion. Registration is not verification of any network exchange.
+
+## Offline SNTP, 2026-12-20
+
+The selected configuration now starts a real waiting task and binds clock selectors 1 and 3. The read-only cabinet run considered three candidates (one configured and two fallback names), with no DNS lookup or external adjustment. It reached the optional netsci registration boundary `10014310`. Missing and invalid time backups fall back to local clocks. See [offline SNTP](AVS_SNTP.md).
+
+All 61 Windows C++ test programs and nine Python tests passed. Original-instruction checks passed for 210 SNTP settings cases, 1,028 clock pairs, 281 configuration images, 35 startup cases, 36 mounted clock round trips and 161 network cases. The [previous Apple build](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50506386498) passed but predates SNTP. No full client, device or server result is claimed.

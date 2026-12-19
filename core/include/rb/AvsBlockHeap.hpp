@@ -14,14 +14,15 @@ public:
     AvsBlockHeap(AvsDescriptors &, AvsMutexes &, AvsArenaSpan, Kind);
     // Private, zero-filled, first-fit allocation. This is not the general
     // standard-malloc policy, which uses a different search direction.
-    void *allocatePrivate(int32_t bytes);
+    enum class End { low, high }; // export 168 uses low; export 167 with flag 0 uses high
+    void *allocatePrivate(int32_t bytes, End end = End::low);
     int32_t release(void *);
     struct Free {
         AvsBlockHeap *heap;
         void operator()(uint8_t *p) const { heap->release(p); }
     };
     using Lease = std::unique_ptr<uint8_t, Free>;
-    Lease reservePrivate(int32_t bytes);
+    Lease reservePrivate(int32_t bytes, End end = End::low);
     Usage usage() const;
     const Layout &geometry() const { return layout_; }
     uint32_t mutexToken() const { return mutex_.token(); }

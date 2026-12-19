@@ -1,6 +1,6 @@
 # Local AVS network bootstrap
 
-The default entry now reaches `libavs-win32.dll:100142D0` (SNTP initialization) using the supplied 2019121100 configuration and cabinet clock. It does not enter EA3, resolve a host, bind a socket, contact a time server or make a game request. Protocol registration is local state, not a connected client.
+This registration phase leads to [offline SNTP initialization](AVS_SNTP.md). Registration itself does not enter EA3, resolve a host, bind a socket, contact a time server or make a game request. Protocol registration is local state, not a connected client.
 
 ## Source map and limits
 

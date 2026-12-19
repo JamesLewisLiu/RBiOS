@@ -30,6 +30,7 @@ public:
     AvsPrivateNetwork(AvsDescriptors &, AvsMutexes &, const AvsBootConfigImage &, AvsArena &);
     AvsServiceMutex &tableGuard() { return tableMutex_; }
     uint32_t tableMutex() const { return tableMutex_.token(); }
+    AvsServiceMutex &socketGuard() { return socketMutex_; }
     uint32_t socketMutex() const { return socketMutex_.token(); }
     const std::array<uint8_t, 14> &config() const { return config_; }
     AvsResourcePool *sockets() const { return sockets_.get(); }

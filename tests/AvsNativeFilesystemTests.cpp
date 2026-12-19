@@ -64,9 +64,10 @@ struct Fixture {
     }
 };
 Runtime::Report launch(const fs::path &root, const fs::path &backups, const AvsBootConfigImage &image,
-                       Runtime::BeforeStage before = {}) {
+                       Runtime::BeforeStage before = {}, std::optional<Property> sntp = {}) {
     Runtime runtime;
     Runtime::Context context{AvsArena(0x1000000),AvsArena(0x1000000),28800,root.string(),backups.string()};
+    context.sntp = std::move(sntp);
     auto result = runtime.start(image,3,std::move(context),std::move(before));
     runtime.stop();
     CHECK(!runtime.report().handles.clockAlarm && !runtime.report().threadPrefixReady);
@@ -127,11 +128,14 @@ void runtimeChecks(const Fixture &f) {
     put(image,2260,uint32_t(-18000),4);
     result = launch(f.root,f.backups,image);
     CHECK(!result.failed && !result.bootComplete() && result.status == Runtime::Status::blocked);
-    CHECK(result.stage == Stage::sntp && result.clockCreated && !result.clockRestored);
+    CHECK(result.stage == Stage::netsci && result.clockCreated && !result.clockRestored);
     CHECK(result.registeredFilesystems == 6 && result.mountedFilesystems == 3);
     CHECK(result.registeredProtocols == 5 && result.addressCacheCapacity == 8);
+    CHECK(result.sntpWaiting && !result.sntpBackup && result.sntpServerAttempts == 2);
+    CHECK(((result.handles.sntpSocket >> 17) & 63) == 15 && ((result.handles.sntpTask >> 17) & 63) == 2);
+    CHECK(result.handles.sntpMutex && result.handles.sntpWriteMutex);
     CHECK(((result.handles.cacheCondition >> 17) & 63) == 5);
-    CHECK(result.gmtOffset == -18000 && result.localOffset == 0 && result.privateUsedBytes == 4672);
+    CHECK(result.gmtOffset == -18000 && result.localOffset == 0 && result.cabinetHeapBytes == 4672 && result.privateUsedBytes == 5632);
     const auto bytes = readFile(f.clock.string());
     CHECK(bytes.size() == 60 && bytes[0] == 0xa0 && bytes[1] == 0x42 && bytes[2] == 0);
     const auto decoded = PropertyDocument::decode(bytes);
@@ -140,7 +144,7 @@ void runtimeChecks(const Fixture &f) {
     result = launch(f.root,{},image);
     CHECK(!result.failed && result.clockRestored && !result.clockCreated && result.gmtOffset == -18000);
     CHECK(readFile(f.clock.string()) == bytes && !fs::exists(f.backups / "dev/nvram/clock.xml"));
-    for (auto stage : {Stage::mounts,Stage::clockFile,Stage::network,Stage::sntp}) {
+    for (auto stage : {Stage::mounts,Stage::clockFile,Stage::network,Stage::sntp,Stage::netsci}) {
         result = launch(f.root,{},image,[=](Stage current) {
             if (stage == current) throw std::runtime_error("Interrupted");
         });
@@ -152,6 +156,18 @@ void runtimeChecks(const Fixture &f) {
         result = launch(f.root,{},bad);
         CHECK(result.failed && result.stage == Stage::mounts);
     }
+    auto limited = image;
+    put(limited,1990,0);
+    result = launch(f.root,{},limited);
+    CHECK(result.failed && result.stage == Stage::sntp && !result.sntpWaiting && !result.handles.sntpTask);
+    for (uint16_t n : {8,9}) {
+        limited = image; put(limited,106,n);
+        result = launch(f.root,{},limited);
+        CHECK(result.failed && result.stage == Stage::sntp && !result.handles.sntpSocket);
+    }
+    auto disabled = image; disabled[1] = 0;
+    result = launch(f.root,{},disabled);
+    CHECK(!result.failed && result.stage == Stage::logger && result.sntpWaiting && !result.bootComplete());
     auto external = image;
     text(external,2002,"/prop/net.xml");
     result = launch(f.root,{},external);
@@ -183,10 +199,28 @@ int main(int argc, char **argv) { try {
                 image[i] = uint8_t(std::stoul(hex.substr(2*i,2),nullptr,16));
             applyAvsProductMode(image,image[0] != 0);
         }
-        const auto result = launch(fs::absolute(argv[2]),{},image);
+        std::optional<Property> sntp;
+        if (std::string(argv[1]) == "--read-image") {
+            std::string key, hex;
+            unsigned type;
+            while (std::cin >> key >> type >> hex) {
+                if (!sntp) {
+                    sntp.emplace().name = "sntp";
+                    sntp->children.emplace_back().name = "servers";
+                }
+                auto &parent = key == "addr" ? sntp->children.front() : *sntp;
+                auto &field = parent.children.emplace_back();
+                field.name = key;
+                field.type = uint8_t(type);
+                CHECK(!(hex.size() % 2) && hex.find_first_not_of("0123456789abcdef") == std::string::npos);
+                for (size_t i = 0; i < hex.size(); i += 2)
+                    field.value.push_back(uint8_t(std::stoul(hex.substr(i,2),nullptr,16)));
+            }
+        }
+        const auto result = launch(fs::absolute(argv[2]),{},image,{},std::move(sntp));
         for (const auto &line : result.trace) std::cout << line << '\n';
         std::cout << Runtime::address(result.stage) << ": " << result.message << '\n';
-        CHECK(!result.failed && result.clockRestored && result.stage == Stage::sntp && !result.bootComplete());
+        CHECK(!result.failed && result.clockRestored && result.stage == Stage::netsci && !result.bootComplete());
         return 0;
     }
     Fixture fixture(fs::absolute(argv[0]).parent_path()/"avs-native-filesystem-test");
@@ -199,12 +233,12 @@ int main(int argc, char **argv) { try {
             if (!(devices & 4)) image[1217] = 0;
             put(image,2260,uint32_t(gmt),4); put(image,2264,uint32_t(local),4);
             auto saved = launch(fixture.root,fixture.backups,image);
-            CHECK(saved.stage == Stage::sntp && saved.clockCreated);
+            CHECK(saved.stage == Stage::netsci && saved.clockCreated);
             const auto data = readFile(fixture.clock.string());
             auto loaded = launch(fixture.root,{},cabinet());
-            CHECK(loaded.clockRestored && loaded.stage == Stage::sntp);
+            CHECK(loaded.clockRestored && loaded.stage == Stage::netsci);
             std::cout << saved.registeredFilesystems << ' ' << saved.mountedFilesystems << ' '
-                      << saved.privateUsedBytes << ' ' << loaded.gmtOffset << ' ' << loaded.localOffset << ' ';
+                      << saved.cabinetHeapBytes << ' ' << loaded.gmtOffset << ' ' << loaded.localOffset << ' ';
             const char digits[] = "0123456789abcdef";
             for (auto c : data) std::cout << digits[c >> 4] << digits[c & 15];
             std::cout << '\n';

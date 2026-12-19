@@ -90,3 +90,4 @@ Authored documentation, interface strings and comments are English. Original gam
 - [AVS boot services](AVS_BOOT_SERVICES.md): filesystem pools, private network records, both heaps, reserved streams, environment and clock.
 - [Native AVS filesystem](AVS_NATIVE_FILESYSTEM.md): factory registration, scoped default mounts, clock load and missing-file creation.
 - [Local AVS network startup](AVS_NETWORK_BOOT.md): condition-state ownership, address cache, protocol slots and SNTP boundary.
+- [Offline AVS SNTP](AVS_SNTP.md): typed configuration, datagram and worker ownership, backup restoration and clocks.

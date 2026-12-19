@@ -1,6 +1,8 @@
 #pragma once
 #include "rb/AvsArena.hpp"
 #include "rb/AvsBootConfig.hpp"
+#include "rb/Property.hpp"
+#include <optional>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -14,19 +16,22 @@ class AvsNativeRuntime {
 public:
     enum class Stage { descriptors, platform, tasks, workers, mutexes,
         synchronization, alarms, descriptorService, mainThread, filesystem,
-        privateNetwork, privateHeap, standardStreams, standardHeap, environment, clock, mounts, clockFile, network, sntp };
+        privateNetwork, privateHeap, standardStreams, standardHeap, environment, clock, mounts, clockFile, network, sntp, netsci, logger };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
         int32_t standardUtcOffset;
         // Headless prefix tests supply neither path and never use the process cwd.
         std::string resourceRoot = {}, backupRoot = {};
+        // SNTP uses the property tree itself, not the 2,528-byte import map.
+        std::optional<Property> sntp = {};
     };
     struct ServiceHandles {
         uint32_t filesystemMutex = 0;
         std::array<uint32_t, 4> filesystemPools{};
         uint32_t tableMutex = 0, socketMutex = 0, socketPool = 0;
         uint32_t cacheCondition = 0;
+        uint32_t sntpSocket = 0, sntpTask = 0, sntpMutex = 0, sntpWriteMutex = 0;
         uint32_t privateMutex = 0, standardMutex = 0, clockMutex = 0, clockAlarm = 0;
     };
     struct Report {
@@ -42,6 +47,8 @@ public:
         uint32_t registeredFilesystems = 0, mountedFilesystems = 0;
         bool clockRestored = false, clockCreated = false;
         uint32_t registeredProtocols = 0, addressCacheCapacity = 0;
+        bool sntpBackup = false, sntpWaiting = false;
+        uint32_t sntpServerAttempts = 0, cabinetHeapBytes = 0;
         bool failed = false;
         std::string message;
         std::vector<std::string> trace;

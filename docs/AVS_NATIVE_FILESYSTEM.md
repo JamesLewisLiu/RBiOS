@@ -1,6 +1,6 @@
 # AVS factory registration, cabinet mounts and clock
 
-The Apple entry passes the security-scoped game directory and a separate per-root Application Support backup path to the C++ runtime. With the supplied 2019121100 cabinet layout startup reaches [local network initialization](AVS_NETWORK_BOOT.md) at `libavs-win32.dll:10014140` and stops before SNTP. Without a selected root, portable prefix tests still stop before registration. Neither route starts EA3 or claims full AVS boot.
+The Apple entry passes the security-scoped game directory and a separate per-root Application Support backup path to the C++ runtime. With the supplied 2019121100 cabinet layout startup reaches [local network initialization](AVS_NETWORK_BOOT.md) at `libavs-win32.dll:10014140` and continues into [offline SNTP](AVS_SNTP.md). Without a selected root, portable prefix tests still stop before registration. Neither route starts EA3 or claims full AVS boot.
 
 ## Source map
 

@@ -4,6 +4,7 @@
 #include "rb/AvsNativeFilesystem.hpp"
 #include "rb/AvsNetworkBootstrap.hpp"
 #include "rb/AvsStandardServices.hpp"
+#include "rb/AvsSntp.hpp"
 #include "rb/AvsReservedAlarmTask.hpp"
 #include "rb/AvsSynchronizationPools.hpp"
 #include "rb/AvsTasks.hpp"
@@ -181,6 +182,7 @@ struct AvsNativeRuntime::Impl {
             enter(Stage::mounts);
             std::unique_ptr<AvsNativeFilesystem> backend;
             std::unique_ptr<AvsNetworkBootstrap> systemNetwork;
+            std::unique_ptr<AvsSntp> sntp;
             if (context.resourceRoot.empty()) {
                 report.message = "No game directory was supplied for AVS mounting.";
             } else {
@@ -212,7 +214,30 @@ struct AvsNativeRuntime::Impl {
                 report.trace.push_back("Local AVS protocols registered: " + std::to_string(report.registeredProtocols) +
                                        "; address cache entries: " + std::to_string(report.addressCacheCapacity));
                 enter(Stage::sntp);
-                report.message = "AVS time synchronization startup is incomplete. No remote services were contacted.";
+                report.cabinetHeapBytes = report.privateUsedBytes;
+                sntp = std::make_unique<AvsSntp>(context.sntp ? &*context.sntp : nullptr, descriptors,
+                    mutexes, heap, network, *systemNetwork, filesystem.registry(), clock, tasks);
+                const auto sync = sntp->state();
+                handles.sntpSocket = sync.socket;
+                handles.sntpTask = sync.task;
+                handles.sntpMutex = sync.mutex;
+                handles.sntpWriteMutex = sync.writeMutex;
+                report.sntpBackup = sync.restored;
+                report.sntpWaiting = sync.waiting;
+                report.sntpServerAttempts = sync.config.attempts;
+                report.privateUsedBytes = heap.usage().usedBytes;
+                report.trace.push_back(sync.restored ? "SNTP clock backup restored" : "SNTP using local clock baseline");
+                report.trace.push_back("SNTP worker waiting offline; " + std::to_string(sync.config.attempts) +
+                    " address candidates, no DNS or external clock adjustment");
+                if (!sync.timeoutsApplied) report.trace.push_back("SNTP socket timeout option unavailable");
+                enter(Stage::netsci);
+                if (image[1] && image[2]) {
+                    report.message = "Optional netsci filesystem registration is incomplete. No server was contacted.";
+                } else {
+                    report.trace.push_back(image[1] ? "Invalid empty netsci server" : "Netsci disabled by configuration");
+                    enter(Stage::logger);
+                    report.message = "AVS logger startup is incomplete. No server was contacted.";
+                }
             }
             report.status = Status::blocked;
             { std::lock_guard<std::mutex> lock(mutex); state = report; }
@@ -220,6 +245,7 @@ struct AvsNativeRuntime::Impl {
             { std::unique_lock<std::mutex> lock(mutex); wake.wait(lock,[&]{return stopping;}); }
             // Native cancellation at an unrecovered boundary. Do not call main
             // complete(0): the original main/game lifecycle has not completed.
+            sntp.reset();
             alarmTask.stop();
             workers.stop();
             systemNetwork.reset();
@@ -235,6 +261,7 @@ struct AvsNativeRuntime::Impl {
         report.status = report.failed ? Status::failed : Status::stopped;
         report.originalArenaBytes = arena.used();
         report.handles = {};
+        report.sntpWaiting = false;
         report.threadPrefixReady = false;
         report.mainDescriptor = report.descriptorMutex = report.initialWorkers = 0;
         report.alarmEntered = report.alarmPriorityApplied = false;
@@ -308,6 +335,8 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::clockFile: return "libavs-win32.dll:0x100140B0";
     case Stage::network: return "libavs-win32.dll:0x10014140";
     case Stage::sntp: return "libavs-win32.dll:0x100142D0";
+    case Stage::netsci: return "libavs-win32.dll:0x10014310";
+    case Stage::logger: return "libavs-win32.dll:0x100302B0";
     }
     return "Unknown AVS stage";
 }

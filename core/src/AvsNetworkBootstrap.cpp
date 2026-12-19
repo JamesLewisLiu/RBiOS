@@ -108,7 +108,7 @@ void AvsNetworkBootstrap::add(Protocol protocol) {
     protocols_.push_back(protocol); // capacity reserved before changing slots
     setReferences(entry, 0);
 }
-std::optional<AvsNetworkBootstrap::Protocol> AvsNetworkBootstrap::lookup(uint32_t id) const {
+std::optional<AvsNetworkBootstrap::Protocol> AvsNetworkBootstrap::retain(uint32_t id) const {
     const auto index = slot(id);
     if (!index) return std::nullopt;
     auto *entry = network_.table().data + 28 * *index;
@@ -116,9 +116,20 @@ std::optional<AvsNetworkBootstrap::Protocol> AvsNetworkBootstrap::lookup(uint32_
     const auto count = references(entry);
     if (count < 0 || count == INT32_MAX || !entries_[*index]) return std::nullopt;
     setReferences(entry, count + 1);
-    auto copy = entries_[*index];
-    setReferences(entry, count);
-    return copy;
+    return entries_[*index];
+}
+void AvsNetworkBootstrap::release(uint32_t id) const {
+    const auto index = slot(id);
+    if (!index) return;
+    auto *entry = network_.table().data + 28 * *index;
+    std::lock_guard<AvsServiceMutex> lock(network_.tableGuard());
+    const auto count = references(entry);
+    if (entries_[*index] && count > 0) setReferences(entry, count - 1);
+}
+std::optional<AvsNetworkBootstrap::Protocol> AvsNetworkBootstrap::lookup(uint32_t id) const {
+    auto protocol = retain(id);
+    if (protocol) release(id);
+    return protocol;
 }
 AvsNetworkBootstrap::AvsNetworkBootstrap(AvsDescriptors &d, AvsSynchronizationPools &sync,
                                          AvsPrivateNetwork &network, uint32_t limit)

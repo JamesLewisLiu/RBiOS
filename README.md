@@ -1,6 +1,6 @@
 # RBiOS native migration
 
-> **Recovery status:** The default Apple entry builds native AVS thread, filesystem, private network, heap, standard stream, environment and clock resources. It registers six filesystem types, mounts the supplied cabinet devices, loads the clock and initializes the local network cache and protocol table. It stops before AVS time synchronization (0x100142D0). This Release build does not enter the game. The old component harness is available only through an explicit Debug launch argument. Full AVS2/EA3 boot and original scene ownership remain incomplete. See [startup entry](docs/ORIGINAL_STARTUP_ENTRY.md).
+> **Recovery status:** The default Apple entry builds native AVS thread, filesystem, private network, heap, standard stream, environment and clock resources. It registers six filesystem types, mounts the supplied cabinet devices, loads the clock and initializes the local network cache and protocol table. The offline SNTP worker uses the local clock or an existing backup. With the supplied configuration the next unimplemented stage is netsci registration (0x10014310). This Release build does not enter the game. The old component harness is available only through an explicit Debug launch argument. Full AVS2/EA3 boot and original scene ownership remain incomplete. See [startup entry](docs/ORIGINAL_STARTUP_ENTRY.md).
 
 Native C++ restoration of REFLEC BEAT MBR:J:A:A:2019121100, with an iPad application targeting iPadOS 14.0 and later. The primary device is an M1 iPad Pro running iPadOS 14.6.
 

@@ -218,6 +218,7 @@ rb::PropertyDocument decodeOriginalXml(NSData *data) {
                           URLByAppendingPathComponent:@(key.c_str()) isDirectory:YES];
         rb::AvsNativeRuntime::Context context{rb::AvsArena(0x1000000), rb::AvsArena(0x1000000), standardOffset,
                                               path, backups.fileSystemRepresentation};
+        if (const auto *node = document.root.child("sntp")) context.sntp = *node;
         _config = rb::importAvsBootConfig(&document.root);
         const auto fixes = rb::applyAvsProductMode(_config, _config[0] != 0);
         _runtime = std::make_unique<rb::AvsNativeRuntime>();
@@ -232,6 +233,8 @@ rb::PropertyDocument decodeOriginalXml(NSData *data) {
         if (state.failed) _runtime.reset();
         return @{ @"bootComplete": @(state.bootComplete()), @"threadPrefixReady": @(state.threadPrefixReady),
             @"registeredFilesystems": @(state.registeredFilesystems), @"mountedFilesystems": @(state.mountedFilesystems),
+            @"sntpBackup": @(state.sntpBackup), @"sntpWaiting": @(state.sntpWaiting),
+            @"sntpServerAttempts": @(state.sntpServerAttempts),
             @"registeredProtocols": @(state.registeredProtocols), @"addressCacheCapacity": @(state.addressCacheCapacity),
             @"clockRestored": @(state.clockRestored), @"clockCreated": @(state.clockCreated),
             @"failed": @(state.failed), @"blockedAddress": @(rb::AvsNativeRuntime::address(state.stage)),

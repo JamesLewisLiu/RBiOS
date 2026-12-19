@@ -187,3 +187,9 @@ The native owner initialized the address cache and five local protocols using th
 The [network bootstrap oracle](AVS_NETWORK_BOOT.md) passed 161 cases, including all combinations of the four protocol flags. Native tests also check duplicate owners, partial rollback, slot boundaries, descriptor and condition-state exhaustion. Registration is not verification of any network exchange.
 
 All 60 Windows C++ tests and nine Python tests passed for this increment. Reruns passed the 281 configuration, 35 startup, 36 mounted cabinet and 161 local network cases. Both complete 4,618-session chart logs matched the prior baselines. The 4,834-file asset snapshot matched. The host XML fixture check does not replace Apple parser or device validation.
+
+## Offline SNTP, 2026-12-20
+
+The selected configuration now starts a real waiting task and binds clock selectors 1 and 3. The read-only cabinet run considered three candidates (one configured and two fallback names), with no DNS lookup or external adjustment. It reached the optional netsci registration boundary `10014310`. Missing and invalid time backups fall back to local clocks. See [offline SNTP](AVS_SNTP.md).
+
+All 61 Windows C++ test programs and nine Python tests passed. Original-instruction checks passed for 210 SNTP settings cases, 1,028 clock pairs, 281 configuration images, 35 startup cases, 36 mounted clock round trips and 161 network cases. The [previous Apple build](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50506386498) passed but predates SNTP. No full client, device or server result is claimed. Both 4,618-session stage logs matched the previous per-side baselines and all 4,834 original asset snapshot entries matched.

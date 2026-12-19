@@ -136,9 +136,21 @@ def main():
     cabinet_trace = None
     if args.cabinet_executable:
         # The final case is the actual selected configuration, not synthetic overrides.
+        # The SNTP owner searches the tree, not the fixed import image.
+        inputs = [actual[-1]]
+        for addr in root.findall('sntp/servers/addr'):
+            assert addr.get('__type') == 'str'
+            inputs.append('addr 11 ' + ((addr.text or '').encode('shift_jis') + b'\0').hex())
+        for name in ['ea_on','adjust','recv_timeout','retry_interval1','retry_interval2','interval']:
+            node = root.find('sntp/' + name)
+            if node is not None:
+                width = 1 if name in ('ea_on','adjust') else 4
+                kind = 52 if width == 1 else 7
+                assert types[node.attrib['__type']] == kind
+                inputs.append(f'{name} {kind} ' + int(node.text).to_bytes(width,'big').hex())
         cabinet_trace = subprocess.check_output(
             [str(args.cabinet_executable), '--read-image', str(args.game_root.resolve())],
-            input=actual[-1] + '\n', text=True).splitlines()
+            input='\n'.join(inputs) + '\n', text=True).splitlines()
         print('\n'.join(cabinet_trace))
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps({
