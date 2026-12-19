@@ -95,3 +95,4 @@ Authored documentation, interface strings and comments are English. Original gam
 - [Post-AVS launcher](ORIGINAL_LAUNCHER.md): TLS provider, cabinet defaults, EA3/app properties and MBR game entry.
 - [EA3 startup](EA3_BOOTSTRAP.md): AVS finalizers, configuration, debug filters, environment and service arguments through XRPC call entry.
 - [EA3 local XRPC](EA3_XRPC.md): local registry, startup method definitions, per-method filters and service-list arguments.
+- [EA3 service list](EA3_SERVICE_LIST.md): AVS events, string arenas, offline refresh task, notifications, message buffers and dispatch routing.

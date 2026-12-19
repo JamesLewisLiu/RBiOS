@@ -288,6 +288,8 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"ea3ConfigReady": @(state.ea3ConfigReady), @"ea3TimeReady": @(state.ea3TimeReady),
             @"ea3Finalizers": @(state.ea3Finalizers), @"ea3FilterCount": @(state.ea3FilterCount),
             @"ea3Modules": @(state.ea3Modules), @"ea3Methods": @(state.ea3Methods),
+            @"serviceListCount": @(state.serviceListCount), @"serviceRetryMs": @(state.serviceRetryMs),
+            @"ea3Routes": @(state.ea3Routes),
             @"installedDefaults": @(state.launcher.installedDefaults), @"rebuiltFiles": @(state.launcher.rebuiltFiles),
             @"registeredFilesystems": @(state.registeredFilesystems), @"mountedFilesystems": @(state.mountedFilesystems),
             @"netsciRegistration": @(state.netsciRegistration), @"avsLog": @(state.bootLog.c_str()),

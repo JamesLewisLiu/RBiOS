@@ -993,5 +993,46 @@
     "registered_modules": 7,
     "registered_methods": 11,
     "active_ea3_finalizers": 3
+  },
+  "ea3_service_list": {
+    "date": "2026-12-20",
+    "host_test_programs": 65,
+    "python_tests": 9,
+    "ea3_comparisons": {
+      "map_images": 265,
+      "validation_cases": 1567,
+      "service_urls": 817,
+      "finalizer_cases": 800,
+      "boot_prefix_cases": 99,
+      "xrpc_registry_cases": 80
+    },
+    "unchanged_cabinet_files": 24,
+    "game_init_cases": 18,
+    "boot_config_images": 281,
+    "aggregate_boot_cases": 35,
+    "mounted_clock_and_finish_cases": 36,
+    "network_registration_cases": 161,
+    "sntp_configurations": 210,
+    "sntp_clock_pairs": 1028,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "default_entry": "libavs-win32-ea3.dll:0x10013680: EA3 keepalive initialization is incomplete. No server was contacted.",
+    "limits": [
+      "Original event-bit, string, address, service-list, refresh and msgbuf instructions. Synthetic values only. Allocation, notification pool, mutex, event wait, task, alarm and logging boundaries; named-host cache always unavailable. Native side uses actual AVS pools, a worker and manually advanced alarm ticks. No live network.",
+      "Service-list registration and a local refresh pass do not imply discovery. No keepalive or session startup, player activity or game main."
+    ],
+    "registered_modules": 7,
+    "registered_methods": 11,
+    "active_ea3_finalizers": 5,
+    "service_comparisons": {
+      "event_masks": 600,
+      "string_sequences": 66,
+      "address_cases": 234,
+      "service_list_cases": 36,
+      "message_sequences": 40,
+      "route_cases": 6,
+      "string_insertions": 550
+    },
+    "registered_routes": 31
   }
 }

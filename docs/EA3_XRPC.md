@@ -1,6 +1,6 @@
 # Local XRPC registration and service-list arguments
 
-On the matching offline startup path, [EA3 configuration](EA3_BOOTSTRAP.md) feeds the local XRPC owner. The next call is `libavs-win32-ea3.dll:100120F0` from `1000CE47`, before the service-list buffers, task and refresh alarm are created. Nothing in the registration path invokes a method, resolves a hostname, opens an external connection or reports remote success.
+On the matching offline startup path, [EA3 configuration](EA3_BOOTSTRAP.md) feeds the local XRPC owner. The next call, `libavs-win32-ea3.dll:100120F0` from `1000CE47`, starts the [local service list](EA3_SERVICE_LIST.md). Nothing in the registration path invokes a method, resolves a hostname, opens an external connection or reports remote success.
 
 ## State and source mapping
 

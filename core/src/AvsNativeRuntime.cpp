@@ -355,7 +355,32 @@ struct AvsNativeRuntime::Impl {
                             report.trace.push_back("Local XRPC tables registered: " + std::to_string(report.ea3Modules) +
                                                    " modules, " + std::to_string(report.ea3Methods) + " methods");
                             enter(Stage::ea3ServiceList);
-                            report.message = "EA3 service-list initialization is incomplete. No server was contacted.";
+                            auto &services = ea3->startServiceList(descriptors,mutexes,synchronization,tasks,alarms);
+                            const auto list = services.state();
+                            handles.serviceListMutex = list.mutex;
+                            handles.serviceListEvent = list.event;
+                            handles.serviceListTask = list.task;
+                            handles.serviceListAlarm = list.alarm;
+                            handles.notifierPool = list.notifyPool;
+                            report.serviceListCount = uint32_t(list.records.size());
+                            report.serviceRetryMs = list.retryMilliseconds;
+                            report.trace.push_back("EA3 service-list worker scanned " + std::to_string(report.serviceListCount) +
+                                                   " local entries; DNS and outbound requests disabled");
+                            if (!list.alarm) report.trace.push_back("EA3 service-list expiry alarm unavailable");
+                            if (report.serviceRetryMs && list.warnOnUnknown)
+                                report.trace.push_back("EA3 service address unresolved; offline retry scheduled");
+                            enter(Stage::ea3Messages);
+                            if (auto *messages = ea3->startMessages(descriptors,mutexes)) {
+                                handles.messageMutex = messages->mutexToken();
+                                report.trace.push_back("EA3 message double buffer allocated");
+                            } else report.trace.push_back("EA3 message double buffer unavailable");
+                            enter(Stage::ea3Routes);
+                            ea3->prepareRoutes();
+                            for (const auto &route : ea3->routes()) if (route) ++report.ea3Routes;
+                            report.ea3Finalizers = uint32_t(ea3->finalizerCount());
+                            report.privateUsedBytes = heap.usage().usedBytes;
+                            enter(Stage::ea3Keepalive);
+                            report.message = "EA3 keepalive initialization is incomplete. No server was contacted.";
                         }
                     }
                 }
@@ -390,6 +415,7 @@ struct AvsNativeRuntime::Impl {
         report.ea3ConfigReady = report.ea3TimeReady = false;
         report.ea3Finalizers = report.ea3FilterCount = 0;
         report.ea3Modules = report.ea3Methods = 0;
+        report.serviceListCount = report.serviceRetryMs = report.ea3Routes = 0;
         report.descriptorGroup = 0;
         report.threadPrefixReady = false;
         report.mainDescriptor = report.descriptorMutex = report.initialWorkers = 0;
@@ -485,6 +511,9 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::ea3Protocol: return "libavs-win32-ea3.dll:0x1000DA80";
     case Stage::ea3Modules: return "libavs-win32-ea3.dll:0x10029820";
     case Stage::ea3ServiceList: return "libavs-win32-ea3.dll:0x100120F0";
+    case Stage::ea3Messages: return "libavs-win32-ea3.dll:0x10027070";
+    case Stage::ea3Routes: return "libavs-win32-ea3.dll:0x1000CE7D";
+    case Stage::ea3Keepalive: return "libavs-win32-ea3.dll:0x10013680";
     }
     return "Unknown AVS stage";
 }

@@ -11,28 +11,10 @@ import subprocess
 import sys
 
 
-def main():
-    if not __debug__:
-        raise RuntimeError('Assertions are required for instruction comparisons')
-    parser = argparse.ArgumentParser(description=__doc__)
-    for key in ('game-root', 'dependencies', 'executable', 'report'):
-        parser.add_argument('--' + key, type=Path, required=True)
-    args = parser.parse_args()
-    if args.report.exists() or any(
-        args.report.resolve().is_relative_to((args.game_root / folder).resolve())
-        for folder in ('data', 'modules', 'prop', 'dev')
-    ):
-        raise ValueError('Report must have a fresh path outside original files')
-    sys.path.insert(0, str(args.dependencies.resolve()))
+def map_pair(game_root):
+    """Map both original images without Windows loading, initialization or host I/O."""
     import pefile
-    from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
-    from unicorn.x86_const import (
-        UC_X86_REG_EAX,
-        UC_X86_REG_ECX,
-        UC_X86_REG_EDX,
-        UC_X86_REG_EIP,
-        UC_X86_REG_ESP,
-    )
+    from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
 
     u = Uc(UC_ARCH_X86, UC_MODE_32)
     avs, ea = 0x10000000, 0x18000000
@@ -52,7 +34,7 @@ def main():
 
     exports = {}
     for base, (name, digest) in zip((avs, ea), hashes.items()):
-        data = (args.game_root / 'modules' / name).read_bytes()
+        data = (game_root / 'modules' / name).read_bytes()
         assert hashlib.sha256(data).hexdigest() == digest
         pe = pefile.PE(data=data)
         old = pe.OPTIONAL_HEADER.ImageBase
@@ -71,6 +53,32 @@ def main():
     arena, stack, end = 0x6000000, 0x7000000, 0x8000000
     for address in (arena, stack, end):
         u.mem_map(address, 65536)
+    return u, avs, ea, hashes, exports, arena, stack, end, put, get, cstr
+
+
+def main():
+    if not __debug__:
+        raise RuntimeError('Assertions are required for instruction comparisons')
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ('game-root', 'dependencies', 'executable', 'report'):
+        parser.add_argument('--' + key, type=Path, required=True)
+    args = parser.parse_args()
+    if args.report.exists() or any(
+        args.report.resolve().is_relative_to((args.game_root / folder).resolve())
+        for folder in ('data', 'modules', 'prop', 'dev')
+    ):
+        raise ValueError('Report must have a fresh path outside original files')
+    sys.path.insert(0, str(args.dependencies.resolve()))
+    from unicorn import UC_HOOK_CODE
+    from unicorn.x86_const import (
+        UC_X86_REG_EAX,
+        UC_X86_REG_ECX,
+        UC_X86_REG_EDX,
+        UC_X86_REG_EIP,
+        UC_X86_REG_ESP,
+    )
+
+    u, avs, ea, hashes, exports, arena, stack, end, put, get, cstr = map_pair(args.game_root)
     fields = []
     table = ea + 0x52CA0
     for i in range(44):

@@ -1,6 +1,8 @@
 #pragma once
 #include "rb/AvsFinalizer.hpp"
 #include "rb/Ea3Config.hpp"
+#include "rb/Ea3MessageBuffer.hpp"
+#include "rb/Ea3ServiceList.hpp"
 #include "rb/Ea3Xrpc.hpp"
 #include <array>
 #include <string_view>
@@ -37,6 +39,18 @@ class Ea3Bootstrap {
     const XrpcInput &xrpcInput() const;
     Ea3Xrpc &startXrpc(AvsDescriptors &, AvsMutexes &, const Ea3Xrpc::Clock &,
                        const std::vector<Ea3Xrpc::Interface> &interfaces = {});
+    Ea3ServiceList &startServiceList(AvsDescriptors &, AvsMutexes &, AvsSynchronizationPools &,
+                                     AvsTasks &, AvsAlarms &);
+    Ea3MessageBuffer *startMessages(AvsDescriptors &, AvsMutexes &);
+    // Captures dispatch targets, not the execution of any scheduled operation.
+    struct Route {
+        uint8_t ownerOffset, index;
+        bool special;
+    };
+    void prepareRoutes();
+    const std::array<std::optional<Route>, 32> &routes() const {
+        return routes_;
+    }
     const Ea3ConfigImage &image() const {
         return image_;
     }
@@ -49,16 +63,32 @@ class Ea3Bootstrap {
         AvsBlockHeap::Lease text, offsets;
         size_t count = 0;
     };
-    enum class Phase { created, configured, filters, profile, endpoint, xrpc, stopped };
+    enum class Phase {
+        created,
+        configured,
+        filters,
+        profile,
+        endpoint,
+        xrpc,
+        services,
+        messages,
+        routes,
+        stopped
+    };
     void require(Phase) const;
     static void releaseConfiguration(void *) noexcept;
     static void releaseFilters(void *) noexcept;
     static void releaseXrpc(void *) noexcept;
+    static void releaseServiceList(void *) noexcept;
+    static void releaseMessages(void *) noexcept;
     AvsBlockHeap &heap_;
     Ea3ConfigImage image_{};
     std::array<FilterList, 3> lists_;
     XrpcInput xrpc_;
     std::unique_ptr<Ea3Xrpc> registry_;
+    std::unique_ptr<Ea3ServiceList> services_;
+    std::unique_ptr<Ea3MessageBuffer> messages_;
+    std::array<std::optional<Route>, 32> routes_{};
     Phase phase_ = Phase::created;
     alignas(4) std::array<uint8_t, 272> records_{};
     // Destroyed first: callbacks still have all their records and owners.

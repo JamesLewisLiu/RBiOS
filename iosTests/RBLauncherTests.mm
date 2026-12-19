@@ -89,10 +89,16 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3ServiceList);
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Keepalive);
             XCTAssertTrue(result.ea3ConfigReady && result.ea3TimeReady);
             XCTAssertTrue(result.launcher.usedOfflineCabinetDefaults);
-            XCTAssertEqual(result.ea3Finalizers,3u);
+            XCTAssertEqual(result.ea3Finalizers,5u);
+            XCTAssertNotEqual(result.handles.serviceListTask,0u);
+            XCTAssertNotEqual(result.handles.serviceListAlarm,0u);
+            XCTAssertNotEqual(result.handles.messageMutex,0u);
+            XCTAssertEqual(result.serviceListCount,1u);
+            XCTAssertEqual(result.serviceRetryMs,10000u);
+            XCTAssertEqual(result.ea3Routes,31u);
             XCTAssertNotEqual(result.handles.xrpcMutex,0u);
             XCTAssertEqual(result.ea3Modules,7u);
             XCTAssertEqual(result.ea3Methods,11u);
@@ -103,6 +109,8 @@
             NSLog(@"RBiOS launcher run %d milestones (ms):%s",i+1,timing.str().c_str());
             XCTAssertFalse(runtime.report().tlsRegistered);
             XCTAssertEqual(runtime.report().handles.xrpcMutex,0u);
+            XCTAssertEqual(runtime.report().handles.serviceListTask,0u);
+            XCTAssertEqual(runtime.report().handles.messageMutex,0u);
             XCTAssertEqual(runtime.report().ea3Modules,0u);
         }
         NSData *installed = [NSData dataWithContentsOfURL:[root URLByAppendingPathComponent:@"dev/nvram/ea3-config.xml"]];

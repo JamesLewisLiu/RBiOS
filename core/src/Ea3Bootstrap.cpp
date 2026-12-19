@@ -133,4 +133,49 @@ Ea3Xrpc &Ea3Bootstrap::startXrpc(AvsDescriptors &descriptors, AvsMutexes &mutexe
 void Ea3Bootstrap::releaseXrpc(void *context) noexcept {
     static_cast<Ea3Bootstrap *>(context)->registry_.reset();
 }
+Ea3ServiceList &Ea3Bootstrap::startServiceList(AvsDescriptors &d, AvsMutexes &m,
+                                               AvsSynchronizationPools &sync, AvsTasks &tasks,
+                                               AvsAlarms &alarms) {
+    require(Phase::xrpc);
+    auto services = std::make_unique<Ea3ServiceList>(d, m, sync, heap_, tasks, alarms,
+                                                     registry_->serviceListInput());
+    if (!finalizers_.push(releaseServiceList, this))
+        throw Error("EA3 finalizer full at service list");
+    services_ = std::move(services);
+    phase_ = Phase::services;
+    return *services_;
+}
+void Ea3Bootstrap::releaseServiceList(void *context) noexcept {
+    static_cast<Ea3Bootstrap *>(context)->services_.reset();
+}
+Ea3MessageBuffer *Ea3Bootstrap::startMessages(AvsDescriptors &d, AvsMutexes &m) {
+    require(Phase::services);
+    // 1000CE63 does not test the return of 10027070. Retain the failure for
+    // diagnostics, and register cleanup even if the double buffer is absent.
+    auto messages = Ea3MessageBuffer::create(d, m, heap_);
+    if (!finalizers_.push(releaseMessages, this))
+        throw Error("EA3 finalizer full at message buffer");
+    messages_ = std::move(messages);
+    phase_ = Phase::messages;
+    return messages_.get();
+}
+void Ea3Bootstrap::releaseMessages(void *context) noexcept {
+    auto &owner = *static_cast<Ea3Bootstrap *>(context);
+    owner.routes_.fill(std::nullopt);
+    owner.messages_.reset();
+}
+void Ea3Bootstrap::prepareRoutes() {
+    require(Phase::messages);
+    // 100469A0 -> 100561B4. The last nonempty range has a dedicated
+    // dispatcher taking the global index, not the first six local indexes.
+    struct Range {
+        uint8_t first, limit, owner;
+    };
+    constexpr Range ranges[] = {{0, 6, 0x8c},   {6, 12, 0x88},  {12, 17, 0x84}, {17, 21, 0x90},
+                                {21, 25, 0x94}, {25, 28, 0x98}, {28, 31, 0},    {32, 32, 0}};
+    for (const auto &r : ranges)
+        for (uint8_t i = r.first; i < r.limit; ++i)
+            routes_[i] = Route{r.owner, uint8_t(r.owner ? i - r.first : i), !r.owner};
+    phase_ = Phase::routes;
+}
 } // namespace rb
