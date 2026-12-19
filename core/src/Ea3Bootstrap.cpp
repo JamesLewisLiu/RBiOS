@@ -275,4 +275,24 @@ Ea3Pos &Ea3Bootstrap::preparePos(AvsDescriptors &d, AvsMutexes &m, const Propert
     phase_ = Phase::pos;
     return *pos_;
 }
+Ea3Bookkeeping &Ea3Bootstrap::startBookkeeping(AvsDescriptors &d, AvsMutexes &m,
+                                               AvsResourcePool &events, AvsTasks &tasks,
+                                               Ea3Bookkeeping::Clock clock,
+                                               Ea3Bookkeeping::IO access) {
+    require(Phase::pos);
+    auto service = std::make_unique<Ea3Bookkeeping>(d, m, events, heap_, tasks, std::move(clock),
+                                                    std::move(access));
+    // 1000B077 registers 100252C0 only after the bookkeeping task was admitted.
+    if (!finalizers_.push(
+            [](void *p) noexcept {
+                auto &owner = *static_cast<Ea3Bootstrap *>(p);
+                owner.bookkeeping_.reset();
+                owner.pos_.reset();
+            },
+            this))
+        throw Error("EA3 finalizer full at POS");
+    bookkeeping_ = std::move(service);
+    phase_ = Phase::bookkeeping;
+    return *bookkeeping_;
+}
 } // namespace rb

@@ -2,6 +2,7 @@
 #include "../ios/RBLauncherPlatform.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsNativeRuntime.hpp"
+#include "rb/Ea3Bookkeeping.hpp"
 #include <algorithm>
 #include <chrono>
 #include <sstream>
@@ -75,6 +76,10 @@
         XCTAssertTrue(written, @"%@", error);
     }
     try {
+        const auto bank = rb::Ea3BookkeepingData{}.document(2).encode();
+        NSData *originalBank = [NSData dataWithBytes:bank.data() length:bank.size()];
+        NSURL *bankURL = [root URLByAppendingPathComponent:@"dev/nvram/bookkeep2.xml"];
+        XCTAssertTrue([originalBank writeToURL:bankURL atomically:YES]);
         auto platform = rb::appleLauncherPlatform();
         auto image = rb::importAvsBootConfig();
         image[88] = 2;
@@ -99,10 +104,13 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Bookkeeping);
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Share);
             XCTAssertTrue(result.ea3ConfigReady && result.ea3TimeReady);
             XCTAssertTrue(result.launcher.usedOfflineCabinetDefaults);
-            XCTAssertEqual(result.ea3Finalizers,11u);
+            XCTAssertEqual(result.ea3Finalizers,12u);
+            XCTAssertNotEqual(result.handles.bookkeepingTask,0u);
+            XCTAssertEqual(result.bookkeepingLoaded,4u);
+            XCTAssertEqual(result.bookkeepingInvalid,0u);
             XCTAssertNotEqual(result.handles.posMutex,0u);
             XCTAssertEqual(result.posRules,1u);
             XCTAssertEqual(result.posNames,1u);
@@ -136,6 +144,10 @@
             XCTAssertEqual(runtime.report().handles.xrpcMutex,0u);
             XCTAssertEqual(runtime.report().handles.clientWorker,0u);
             XCTAssertEqual(runtime.report().handles.posMutex,0u);
+            XCTAssertEqual(runtime.report().handles.bookkeepingTask,0u);
+            XCTAssertEqual(runtime.report().bookkeepingWriteFailures & 3u,3u);
+            XCTAssertEqualObjects([NSData dataWithContentsOfURL:bankURL],originalBank);
+            XCTAssertFalse([files fileExistsAtPath:[root URLByAppendingPathComponent:@"dev/nvram/bookkeep0.xml"].path]);
             XCTAssertEqual(runtime.report().clientMachines,0u);
             XCTAssertEqual(runtime.report().handles.sessionTask,0u);
             XCTAssertEqual(runtime.report().handles.facilityMutex,0u);

@@ -1,6 +1,6 @@
 # EA3 cabinet POS configuration
 
-The [primary client](EA3_PRIMARY.md) now enters EA3 `10025330` with the working `ea3` property, configured slot count and option buffer size. It reads the selected cabinet's existing settings without applying a transaction. The next call is `100199C0` from `1002548F`, before bookkeeping startup. This is not the end of POS or EA3 boot.
+The [primary client](EA3_PRIMARY.md) now enters EA3 `10025330` with the working `ea3` property, configured slot count and option buffer size. It reads the selected cabinet's existing settings without applying a transaction. The next call from `1002548F` enters [bookkeeping](EA3_BOOKKEEPING.md) at `100199C0`. The POS configuration checks below stop at that call, not at EA3 completion.
 
 ## Source and implementation
 
@@ -21,6 +21,6 @@ The selected source has 204 nodes and 1,924 bytes of external values in the coin
 
 Run `python -B tools/verify_ea3_pos.py --game-root <root> --dependencies <pefile-and-unicorn-directory> --executable <rbea3pos> --report <fresh-json>`. The isolated host harness uses the two hash-checked modules, feeds XML bytes through an input callback and executes the original packed parser, size query, subtree clone and POS control path. It stops before bookkeeping or on the original fatal branch. Opening the options document, locks, allocation and logs are fixtures. The native comparison receives XML token events; the separate mounted launcher run verifies file access and unchanged bytes. The harness does not start a Windows process or connect to a server.
 
-The 81 size comparisons, 178 synthetic POS cases and one selected-cabinet comparison include 88 matched rejections. They cover storage boundaries, nested events, duplicate and missing links, conversion indexes, table growth, disabled PCB events, and conflicting slots. The native tests also check partial cleanup and name-table exhaustion. The comparison is not a general AVS property allocator proof. Bookkeeping, active cabinet input, live transactions, full EA3 boot and device play remain unverified.
+The 81 size comparisons, 178 synthetic POS cases and one selected-cabinet comparison include 88 matched rejections. They cover storage boundaries, nested events, duplicate and missing links, conversion indexes, table growth, disabled PCB events, and conflicting slots. The native tests also check partial cleanup and name-table exhaustion. The comparison is not a general AVS property allocator proof. Active cabinet input, live transactions, full EA3 boot and device play remain unverified.
 
 External Official IDA MCP records include `official-ea3-pos-boot.json`, `official-ea3-pos-config.json`, `official-ea3-pos-tree.json`, `official-ea3-pos-parameters.json`, `official-ea3-pos-rules.json`, `official-ea3-pos-event-release.json`, `official-avs-pos-stat.json`, `official-avs-pos-property.json`, `official-avs-pos-property-counts.json`, `official-avs-pos-workspace.json` and `official-avs-pos-private-realloc.json`. Original input files and local captures are not in Git.

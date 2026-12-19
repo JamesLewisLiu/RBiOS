@@ -99,3 +99,4 @@ Authored documentation, interface strings and comments are English. Original gam
 - [EA3 session setup](EA3_SESSION.md): keepalive backup, idle session task, service metadata, facility and client inputs.
 - [EA3 primary client](EA3_PRIMARY.md): working buffers, idle XRPC task, six state-machine tables, packed dispatch and optional service registration.
 - [EA3 POS configuration](EA3_POS.md): packed subtree sizing, mounted option references, event names and slot validation.
+- [EA3 bookkeeping](EA3_BOOKKEEPING.md): packed cabinet records, time buckets, command and worker lifecycles, read-only policy and isolated write checks.

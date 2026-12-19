@@ -13,6 +13,7 @@
 #include "rb/AvsThreadContext.hpp"
 #include "rb/AvsThreadLocal.hpp"
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <future>
 #include <mutex>
@@ -37,6 +38,7 @@ struct AvsNativeRuntime::Impl {
     std::condition_variable wake;
     std::thread owner;
     bool stopping = false;
+    std::atomic<uint32_t> bookkeepingWriteFailures{0};
     Report state;
 
     void execute(AvsBootConfigImage image, uint32_t mask, Context context,
@@ -460,7 +462,30 @@ struct AvsNativeRuntime::Impl {
                                 std::to_string(report.posNames) + " registered event names");
                             if (pos.unregisteredNames()) report.trace.push_back("Some POS event names could not be registered");
                             enter(Stage::ea3Bookkeeping);
-                            report.message = "EA3 bookkeeping startup is incomplete. No server was contacted.";
+                            // Cabinet configuration access does not authorize replacing
+                            // operational accounting records. Reads use the mounted originals;
+                            // a write request fails visibly without creating a shadow file.
+                            Ea3Bookkeeping::IO io;
+                            io.read = [&launcher](unsigned bank){return launcher->readBookkeeping(bank);};
+                            io.writeError = [this](unsigned bank){bookkeepingWriteFailures.fetch_or(1u<<bank);};
+                            auto &books = ea3->startBookkeeping(descriptors,mutexes,synchronization.event(),tasks,
+                                [&clock]{return clock.milliseconds(0);},std::move(io));
+                            if (!books.waitForPass(1,5000)) throw Error("EA3 bookkeeping task failed on first pass");
+                            const auto accounting = books.state();
+                            handles.bookkeepingMutex = accounting.mutex;
+                            handles.bookkeepingEvent = accounting.event;
+                            handles.bookkeepingTask = accounting.task;
+                            report.bookkeepingLoaded = accounting.loadedMask;
+                            report.bookkeepingInvalid = accounting.invalidMask;
+                            report.bookkeepingWriteFailures = bookkeepingWriteFailures.load();
+                            report.ea3Finalizers = uint32_t(ea3->finalizerCount());
+                            report.privateUsedBytes = heap.usage().usedBytes;
+                            report.trace.push_back(accounting.loadedMask == 7 ? "All three cabinet bookkeeping records loaded" :
+                                "Missing or invalid cabinet bookkeeping records use initial values");
+                            report.trace.push_back("Bookkeeping is read-only; requested accounting writes cannot be saved");
+                            if (accounting.failures) report.trace.push_back("A bookkeeping write was declined; original files are unchanged");
+                            enter(Stage::ea3Share);
+                            report.message = "EA3 share configuration is incomplete. No server was contacted.";
                         }
                     }
                 }
@@ -498,6 +523,9 @@ struct AvsNativeRuntime::Impl {
         report.serviceListCount = report.serviceRetryMs = report.ea3Routes = 0;
         report.clientMachines = report.clientOperationMask = report.clientBufferBytes = 0;
         report.posConfigBytes = report.posRules = report.posNames = 0;
+        report.bookkeepingWriteFailures = bookkeepingWriteFailures.load();
+        if (report.bookkeepingWriteFailures)
+            report.trace.push_back("Bookkeeping closed with unsaved accounting requests (read-only)");
         report.keepalivePeers = 0;
         report.keepaliveRestored = false;
         report.descriptorGroup = 0;
@@ -521,7 +549,9 @@ AvsNativeRuntime::Report AvsNativeRuntime::start(const AvsBootConfigImage &image
     {
         std::lock_guard<std::mutex> lifecycle(impl_->lifecycle);
         if (impl_->owner.joinable()) throw std::logic_error("Stop the existing AVS runtime before starting another");
-        { std::lock_guard<std::mutex> lock(impl_->mutex); impl_->stopping = false; impl_->state = {}; impl_->state.status = Status::starting; }
+        { std::lock_guard<std::mutex> lock(impl_->mutex);
+          impl_->stopping = false; impl_->state = {}; impl_->state.status = Status::starting;
+          impl_->bookkeepingWriteFailures = 0; }
         impl_->owner = std::thread(&Impl::execute,impl_.get(),image,mask,std::move(context),std::move(before),std::move(ready));
     }
     return result.get();
@@ -539,7 +569,10 @@ void AvsNativeRuntime::stop() {
     impl_->owner.join();
 }
 AvsNativeRuntime::Report AvsNativeRuntime::report() const {
-    std::lock_guard<std::mutex> lock(impl_->mutex); return impl_->state;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    auto report = impl_->state;
+    report.bookkeepingWriteFailures = impl_->bookkeepingWriteFailures.load();
+    return report;
 }
 uint32_t AvsNativeRuntime::nativeProcessAffinityMask() {
 #if defined(_WIN32)
@@ -612,6 +645,7 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::ea3PosOptions: return "libavs-win32-ea3.dll:0x100239B0";
     case Stage::ea3PosRules: return "libavs-win32-ea3.dll:0x10023A6C";
     case Stage::ea3Bookkeeping: return "libavs-win32-ea3.dll:0x100199C0";
+    case Stage::ea3Share: return "libavs-win32-ea3.dll:0x10028B40";
     }
     return "Unknown AVS stage";
 }

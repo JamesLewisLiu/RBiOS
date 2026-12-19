@@ -223,6 +223,10 @@ Property &OriginalLauncher::prepareOfflineEa3() {
     // Parsing a configured endpoint is separate from contacting it.
     return root;
 }
+std::optional<Bytes> OriginalLauncher::readBookkeeping(unsigned bank) const {
+    if (bank >= 3) throw Error("Invalid bookkeeping bank");
+    return read("/dev/nvram/bookkeep" + std::to_string(bank) + ".xml");
+}
 std::optional<PropertyDocument> OriginalLauncher::readCoinOptions(AvsArenaSpan work) const {
     // The POS arena bounds the decoded tree, not the byte count of a
     // whitespace-padded XML stream. read() retains the launcher input cap.

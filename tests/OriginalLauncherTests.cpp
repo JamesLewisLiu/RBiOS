@@ -122,6 +122,8 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     const auto result = runtime.start(image,3,std::move(context),std::move(before));
     runtime.stop();
     CHECK(!runtime.report().tlsRegistered && !runtime.report().threadPrefixReady);
+    CHECK(!runtime.report().handles.bookkeepingTask && !runtime.report().handles.bookkeepingEvent);
+    if (result.handles.bookkeepingTask) CHECK((runtime.report().bookkeepingWriteFailures & 3u)==3u);
     CHECK(!runtime.report().handles.posMutex && !runtime.report().posConfigBytes && !runtime.report().posRules);
     CHECK(!runtime.report().handles.clientWorker && !runtime.report().clientMachines && !runtime.report().clientOperationMask);
     CHECK(!runtime.report().handles.keepaliveEvent && !runtime.report().handles.sessionTask && !runtime.report().handles.facilityMutex);
@@ -153,11 +155,13 @@ void startup(const Fixture &f) {
           Stage::ea3Messages, Stage::ea3Routes, Stage::ea3Keepalive, Stage::ea3Session, Stage::ea3Options,
           Stage::ea3Metadata, Stage::ea3Facility, Stage::ea3ClientInput, Stage::ea3Client,
           Stage::ea3ClientWorker, Stage::ea3CoreMachines, Stage::ea3OptionalModules, Stage::ea3Pos,
-          Stage::ea3PosConfiguration, Stage::ea3PosOptions, Stage::ea3PosRules, Stage::ea3Bookkeeping}));
+          Stage::ea3PosConfiguration, Stage::ea3PosOptions, Stage::ea3PosRules, Stage::ea3Bookkeeping, Stage::ea3Share}));
     if (r.failed) throw Error(r.message);
-    CHECK(r.stage == Stage::ea3Bookkeeping && r.gameInitRan && r.tlsRegistered && r.bootComplete());
+    CHECK(r.stage == Stage::ea3Share && r.gameInitRan && r.tlsRegistered && r.bootComplete());
     CHECK(r.launcher.appFallback && !r.launcher.identFallback && r.launcher.accountFound);
-    CHECK(r.ea3ConfigReady && r.ea3TimeReady && r.ea3Finalizers == 11 && !r.ea3FilterCount);
+    CHECK(r.ea3ConfigReady && r.ea3TimeReady && r.ea3Finalizers == 12 && !r.ea3FilterCount);
+    CHECK(r.handles.bookkeepingMutex && r.handles.bookkeepingEvent && r.handles.bookkeepingTask);
+    CHECK(!r.bookkeepingLoaded && !r.bookkeepingInvalid);
     CHECK(r.handles.clientWorker && r.handles.clientEvent && r.handles.clientWake && r.handles.clientCompletion);
     CHECK(r.handles.clientRpcMutex && r.handles.clientCoreMutex && r.handles.clientEventMutex);
     CHECK(r.clientMachines==6 && r.clientOperationMask==0x7ffffffbu && r.clientBufferBytes==4096);
@@ -228,7 +232,7 @@ void startup(const Fixture &f) {
                         Stage::ea3Keepalive,Stage::ea3Session,Stage::ea3Options,Stage::ea3Metadata,Stage::ea3Facility,
                         Stage::ea3ClientInput,Stage::ea3Client,Stage::ea3ClientWorker,Stage::ea3CoreMachines,
                         Stage::ea3OptionalModules,Stage::ea3Pos,Stage::ea3PosConfiguration,Stage::ea3PosOptions,
-                        Stage::ea3PosRules,Stage::ea3Bookkeeping}) {
+                        Stage::ea3PosRules,Stage::ea3Bookkeeping,Stage::ea3Share}) {
         r = launch(f.root,{},platform(),nullptr,[=](Stage current) {
             if (stage == current) throw Error("Cancelled launcher stage");
         });
@@ -296,7 +300,7 @@ void original(const fs::path &root) {
     const auto r = launch(root,{},std::move(host),&avs.root);
     for (const auto &line : r.trace) std::cout << line << '\n';
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
-    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3Bookkeeping && r.ea3ConfigReady && r.ea3TimeReady);
+    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3Share && r.ea3ConfigReady && r.ea3TimeReady);
     CHECK(!r.launcher.installedDefaults && !r.launcher.rebuiltFiles && !r.clockCreated);
 }
 } // namespace
