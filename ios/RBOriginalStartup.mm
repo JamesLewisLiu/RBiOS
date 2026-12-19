@@ -285,6 +285,8 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
         if (state.failed) _runtime.reset();
         return @{ @"bootComplete": @(state.bootComplete()), @"threadPrefixReady": @(state.threadPrefixReady),
             @"tlsRegistered": @(state.tlsRegistered), @"gameInitRan": @(state.gameInitRan),
+            @"ea3ConfigReady": @(state.ea3ConfigReady), @"ea3TimeReady": @(state.ea3TimeReady),
+            @"ea3Finalizers": @(state.ea3Finalizers), @"ea3FilterCount": @(state.ea3FilterCount),
             @"installedDefaults": @(state.launcher.installedDefaults), @"rebuiltFiles": @(state.launcher.rebuiltFiles),
             @"registeredFilesystems": @(state.registeredFilesystems), @"mountedFilesystems": @(state.mountedFilesystems),
             @"netsciRegistration": @(state.netsciRegistration), @"avsLog": @(state.bootLog.c_str()),

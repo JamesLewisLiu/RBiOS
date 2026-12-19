@@ -35,6 +35,7 @@ public:
     const Property &root() const { return root_; }
     // Bounded initial insertion only, not a host process environment variable.
     void addString(std::string_view group, std::string_view key, std::string_view value);
+    void setProfileString(std::string_view key, std::string_view value);
     uint32_t randomState() const { return seed_; }
 private:
     uint32_t seed_ = 1103515245;

@@ -1,4 +1,5 @@
 #include "rb/AvsNativeRuntime.hpp"
+#include "rb/Ea3Bootstrap.hpp"
 #include "rb/AvsBootClock.hpp"
 #include "rb/AvsBootLogger.hpp"
 #include "rb/AvsBootServices.hpp"
@@ -190,6 +191,7 @@ struct AvsNativeRuntime::Impl {
             std::unique_ptr<AvsSntp> sntp;
             std::unique_ptr<AvsBootLogger> logger;
             std::unique_ptr<OriginalLauncher> launcher;
+            std::unique_ptr<Ea3Bootstrap> ea3;
             if (context.resourceRoot.empty()) {
                 report.message = "No game directory was supplied for AVS mounting.";
             } else {
@@ -311,7 +313,33 @@ struct AvsNativeRuntime::Impl {
                             report.gameInitRan = true;
                             report.trace.push_back("Game entry initialization completed; cabinet APS setting matched");
                             enter(Stage::ea3Policy);
-                            report.message = "EA3 service configuration and startup are not complete. No server was contacted.";
+                            auto &root = launcher->prepareOfflineEa3();
+                            report.trace.push_back("EA3 software fields refreshed; external discovery disabled");
+                            enter(Stage::ea3Boot);
+                            ea3 = std::make_unique<Ea3Bootstrap>(heap);
+                            enter(Stage::ea3Import);
+                            ea3->configure(root,environment);
+                            report.ea3ConfigReady = true;
+                            report.trace.push_back("EA3 43-field configuration imported and validated");
+                            if (report.launcher.usedOfflineCabinetDefaults)
+                                report.trace.push_back("Offline launcher cabinet defaults applied in memory");
+                            enter(Stage::ea3Debug);
+                            ea3->loadDebugLists(root);
+                            for (size_t i=0;i<3;++i) report.ea3FilterCount += uint32_t(ea3->filterCount(i));
+                            enter(Stage::ea3Profile);
+                            ea3->publishProfile(environment);
+                            report.trace.push_back("EA3 initializers registered; cabinet environment updated");
+                            enter(Stage::ea3Time);
+                            if (!sntp->waitForInitialScan()) throw Error("EA3 time service stopped before initial scan");
+                            report.ea3TimeReady = true;
+                            report.trace.push_back("EA3 initial clock scan complete without external adjustment");
+                            enter(Stage::ea3Services);
+                            ea3->prepareServiceUrl();
+                            report.ea3Finalizers = uint32_t(ea3->finalizerCount());
+                            report.privateUsedBytes = heap.usage().usedBytes;
+                            report.trace.push_back("EA3 service address parsed locally");
+                            enter(Stage::ea3Xrpc);
+                            report.message = "EA3 XRPC initialization is incomplete. No server was contacted.";
                         }
                     }
                 }
@@ -322,6 +350,7 @@ struct AvsNativeRuntime::Impl {
             { std::unique_lock<std::mutex> lock(mutex); wake.wait(lock,[&]{return stopping;}); }
             // Native cancellation at an unrecovered boundary. Do not call main
             // complete(0): the original main/game lifecycle has not completed.
+            ea3.reset();
             launcher.reset();
             logger.reset();
             sntp.reset();
@@ -342,6 +371,8 @@ struct AvsNativeRuntime::Impl {
         report.handles = {};
         report.sntpWaiting = false;
         report.tlsRegistered = false;
+        report.ea3ConfigReady = report.ea3TimeReady = false;
+        report.ea3Finalizers = report.ea3FilterCount = 0;
         report.descriptorGroup = 0;
         report.threadPrefixReady = false;
         report.mainDescriptor = report.descriptorMutex = report.initialWorkers = 0;
@@ -427,6 +458,13 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::gameNvram: return "reflecbeat.dll:0x100B2BD0";
     case Stage::gameAps: return "reflecbeat.dll:0x101686D0";
     case Stage::ea3Policy: return "launcher:EA3 service configuration";
+    case Stage::ea3Boot: return "libavs-win32-ea3.dll:0x1000AD20";
+    case Stage::ea3Import: return "libavs-win32-ea3.dll:0x1000B2A0";
+    case Stage::ea3Debug: return "libavs-win32-ea3.dll:0x1000B880";
+    case Stage::ea3Profile: return "libavs-win32-ea3.dll:0x1000BB40";
+    case Stage::ea3Time: return "libavs-win32.dll:0x10012D70";
+    case Stage::ea3Services: return "libavs-win32-ea3.dll:0x1000CCD0";
+    case Stage::ea3Xrpc: return "libavs-win32-ea3.dll:0x10010FE0";
     }
     return "Unknown AVS stage";
 }

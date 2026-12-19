@@ -20,6 +20,13 @@ std::string stringField(const Property &parent, const char *key, size_t capacity
 void requireRoot(const PropertyDocument &doc, const char *root) {
     if (doc.root.name != root) throw Error(std::string("Expected configuration root: ") + root);
 }
+void appendText(Property &node, const char *name, std::string_view value) {
+    auto &leaf = node.children.emplace_back();
+    leaf.name = name;
+    leaf.type = 11;
+    leaf.value.assign(value.begin(),value.end());
+    leaf.value.push_back(0);
+}
 void removeField(Property &node, std::string_view name) {
     auto &children = node.children;
     children.erase(std::remove_if(children.begin(),children.end(),[&](const auto &v) {
@@ -125,8 +132,23 @@ void OriginalLauncher::loadConfiguration() {
     const auto initCode = model+dest+spec+rev+ext;
     std::copy(initCode.begin(),initCode.end(),code_.begin());
     env_.addString("profile","soft_id_code",build);
-    // Cabinet attributes stay in session memory. Never invent a player or
-    // machine identity, or put any of these fields into a boot diagnostic.
+    // The supplied MBR launcher applies these fixed cabinet defaults only
+    // when the corresponding property is absent. Never generate a PCB ID,
+    // insert a player/card identity or persist/transmit these working nodes.
+    for (auto &ids : ea3_.root.children) if (ids.name == "id") {
+        if (ids.child("pcbid")) {
+            const auto missing = [&](const char *key,const char *value) {
+                if (!ids.child(key)) {
+                    appendText(ids,key,value);
+                    results_.usedOfflineCabinetDefaults = true;
+                }
+            };
+            missing("hardid","0100DEADBEEF");
+            missing("softid","012199999999");
+            missing("accountid","012018008135");
+        }
+        break;
+    }
     if (const auto *ids = ea3_.root.child("id")) {
         const auto add = [&](const char *source, const char *key) {
             auto value = stringField(*ids,source,21);
@@ -177,5 +199,28 @@ bool OriginalLauncher::checkApsManager() {
     if (!aps || aps->type != 3 || aps->value.size() != 1) return false;
     results_.apsMatched = aps->value.front() == uint8_t(korea_);
     return results_.apsMatched;
+}
+Property &OriginalLauncher::prepareOfflineEa3() {
+    if (!results_.apsMatched) throw Error("EA3 preparation requires the game entry checks");
+    auto &root = ea3_.root;
+    auto soft = std::find_if(root.children.begin(),root.children.end(),[](const Property &node) {
+        return node.name == "soft";
+    });
+    if (soft == root.children.end()) throw Error("EA3 software node missing after game entry");
+    const std::string_view code(reinterpret_cast<const char *>(code_.data()),code_.size());
+    const char *names[] = {"model","dest","spec","rev","ext"};
+    const std::string_view parts[] = {code.substr(0,3),code.substr(3,1),code.substr(4,1),
+                                      code.substr(5,1),code.substr(6)};
+    for (auto name : names) removeField(*soft,name);
+    std::string label;
+    for (size_t i = 0; i < 5; ++i) {
+        appendText(*soft,names[i],parts[i]);
+        if (i) label.push_back(':');
+        label.append(parts[i]);
+    }
+    env_.setProfileString("soft_id_code",label);
+    // The offline profile does not launch SmartEA or override the service URL.
+    // Parsing a configured endpoint is separate from contacting it.
+    return root;
 }
 } // namespace rb

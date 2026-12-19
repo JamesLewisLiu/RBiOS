@@ -100,4 +100,24 @@ void AvsBootEnvironment::addString(std::string_view group, std::string_view key,
     store(key); store(value);
     nodes_ -= 48;
 }
+void AvsBootEnvironment::setProfileString(std::string_view key, std::string_view value) {
+    for (auto &group : root_.children.front().children) {
+        if (group.name != "profile") continue;
+        for (auto &node : group.children) {
+            if (node.name != key) continue;
+            if (node.type != 11 || value.find('\0') != value.npos || value.size() >= 3320)
+                throw Error("Invalid AVS environment replacement");
+            if (node.string() == value) return;
+            const size_t bytes = (value.size()+8) & ~size_t(7);
+            if (text_ > nodes_ || bytes > nodes_ - text_) throw Error("AVS environment exhausted");
+            Bytes updated(value.begin(),value.end());
+            updated.push_back(0);
+            std::memcpy(storage_.get()+text_,updated.data(),updated.size());
+            text_ += bytes;
+            node.value = std::move(updated);
+            return;
+        }
+    }
+    addString("profile",key,value);
+}
 } // namespace rb

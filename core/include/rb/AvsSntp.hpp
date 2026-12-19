@@ -41,6 +41,8 @@ public:
     AvsSntp(const AvsSntp &) = delete;
     AvsSntp &operator=(const AvsSntp &) = delete;
     State state() const;
+    // Export 059 waits for the initial scan, not for an adjustment to succeed.
+    bool waitForInitialScan() const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

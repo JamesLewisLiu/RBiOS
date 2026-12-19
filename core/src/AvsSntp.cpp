@@ -266,6 +266,11 @@ AvsSntp::AvsSntp(const Property *node, AvsDescriptors &d, AvsMutexes &m, AvsBloc
     impl_->start(node, d, m, heap, registry);
 }
 AvsSntp::~AvsSntp() = default;
+bool AvsSntp::waitForInitialScan() const {
+    std::unique_lock<std::mutex> lock(impl_->lifecycle);
+    impl_->wake.wait(lock,[&]{ return impl_->info.waiting || impl_->stopping; });
+    return impl_->info.waiting && !impl_->stopping;
+}
 AvsSntp::State AvsSntp::state() const {
     std::lock_guard<std::mutex> lock(impl_->lifecycle);
     return impl_->info;

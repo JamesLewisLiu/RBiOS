@@ -21,6 +21,7 @@ public:
         uint32_t installedDefaults = 0, rebuiltFiles = 0;
         bool appFallback = false, identFallback = false, accountFound = false;
         bool rebuildSucceeded = false, apsMatched = false;
+        bool usedOfflineCabinetDefaults = false;
     };
     OriginalLauncher(AvsNativeFilesystem &, AvsBootEnvironment &, const LauncherPlatform &,
                      std::filesystem::path backupRoot);
@@ -30,6 +31,9 @@ public:
     void rebuildNvram();
     // Returns false for an unported write branch, never for successful init.
     bool checkApsManager();
+    // Refresh the MBR software fields after entry_init. Cabinet defaults are
+    // confined to this offline session, never a remote or player identity.
+    Property &prepareOfflineEa3();
     const Results &results() const { return results_; }
     const OriginalEntryIdentity &identity() const { return identity_; }
     const std::array<uint8_t,16> &softwareId() const { return code_; }

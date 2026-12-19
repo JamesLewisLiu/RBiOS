@@ -79,7 +79,7 @@ def main():
     report = {'status':'passed', 'dll_sha256':dll, 'unchanged_cabinet_files':len(before),
               'trace':result.stdout.splitlines(),
               'limits':'Platform XML tokens from ElementTree, TLS provider fixture that rejects all peer use. '
-                       'Original NVRAM and game configuration read via native mounts. No server, live TLS, EA3 or gameplay.'}
+                       'Original NVRAM and game configuration read via native mounts. No live server, handshake, completed EA3 boot or gameplay.'}
     args.report.write_text(json.dumps(report,indent=2)+'\n',encoding='utf8')
 
 

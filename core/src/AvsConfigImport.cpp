@@ -57,41 +57,46 @@ constexpr std::array<AvsConfigField, 48> fields{{
 }};
 } // namespace
 const std::array<AvsConfigField, 48> &avsBootConfigFields() { return fields; }
+void importAvsConfigField(const Property *config, const AvsConfigField &field, uint8_t *image, size_t bytes) {
+    if (!image || field.offset > bytes || field.size > bytes - field.offset)
+        throw Error("AVS map field outside destination image");
+    const auto reference = config ? referAvsProperty(*config, field.path) : AvsPropertyReference{};
+    if (reference.error != AvsPathError::none || reference.attribute)
+        throw Error(std::string("AVS boot: property path failed at ") + field.path);
+    const auto *node = reference.node;
+    auto destination = image + field.offset;
+    if (!node) {
+        if (field.required) throw Error(std::string("Required AVS configuration field missing: ") + field.path);
+        if (field.defaultString) {
+            const auto size = std::strlen(field.defaultString);
+            if (size >= field.size) throw Error("AVS boot: default string exceeds field");
+            std::copy_n(field.defaultString, size, destination);
+        } else {
+            if (field.size > sizeof(field.defaultInteger)) throw Error("AVS integer default too wide");
+            for (size_t i = 0; i < field.size; ++i)
+                destination[i] = uint8_t(field.defaultInteger >> (8 * i));
+        }
+        return;
+    }
+    const uint8_t nodeType = field.handleType == 10 ? 11 : field.handleType == 50 ? 52 : field.handleType;
+    if (node->type != nodeType)
+        throw Error(std::string("AVS boot: property type mismatch at ") + field.path);
+    if (nodeType == 11) {
+        // 0x100340CC copies the recorded byte count verbatim. It neither
+        // scans for a terminator nor truncates or converts the string.
+        if (node->value.size() > field.size)
+            throw Error(std::string("AVS boot: string exceeds field at ") + field.path);
+        std::copy(node->value.begin(), node->value.end(), destination);
+    } else {
+        if (node->value.size() != field.size)
+            throw Error(std::string("AVS boot: scalar size mismatch at ") + field.path);
+        std::reverse_copy(node->value.begin(), node->value.end(), destination);
+    }
+}
 AvsBootConfigImage importAvsBootConfig(const Property *config) {
     if (config && config->name != "config") throw Error("AVS boot: bad configuration root name");
     AvsBootConfigImage image{};
-    for (const auto &field : fields) {
-        const auto reference = config ? referAvsProperty(*config, field.path) : AvsPropertyReference{};
-        if (reference.error != AvsPathError::none || reference.attribute)
-            throw Error(std::string("AVS boot: property path failed at ") + field.path);
-        const auto *node = reference.node;
-        auto destination = image.begin() + field.offset;
-        if (!node) {
-            if (field.defaultString) {
-                const auto size = std::strlen(field.defaultString);
-                if (size >= field.size) throw Error("AVS boot: default string exceeds field");
-                std::copy_n(field.defaultString, size, destination);
-            } else {
-                for (size_t i = 0; i < field.size; ++i)
-                    destination[i] = uint8_t(field.defaultInteger >> (8 * i));
-            }
-            continue;
-        }
-        const uint8_t nodeType = field.handleType == 10 ? 11 : field.handleType == 50 ? 52 : field.handleType;
-        if (node->type != nodeType)
-            throw Error(std::string("AVS boot: property type mismatch at ") + field.path);
-        if (nodeType == 11) {
-            // 0x100340CC copies the recorded byte count verbatim. It neither
-            // scans for a terminator nor truncates or converts the string.
-            if (node->value.size() > field.size)
-                throw Error(std::string("AVS boot: string exceeds field at ") + field.path);
-            std::copy(node->value.begin(), node->value.end(), destination);
-        } else {
-            if (node->value.size() != field.size)
-                throw Error(std::string("AVS boot: scalar size mismatch at ") + field.path);
-            std::reverse_copy(node->value.begin(), node->value.end(), destination);
-        }
-    }
+    for (const auto &field : fields) importAvsConfigField(config,field,image.data(),image.size());
     return image;
 }
 } // namespace rb

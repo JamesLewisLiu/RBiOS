@@ -48,7 +48,7 @@
                        withIntermediateDirectories:YES attributes:nil error:&error];
         XCTAssertTrue(created, @"%@", error);
     }
-    NSString *ea3 = @"<?xml version=\"1.0\" encoding=\"shift_jis\"?><ea3><network/>"
+    NSString *ea3 = @"<?xml version=\"1.0\" encoding=\"shift_jis\"?><ea3><network/><id><pcbid>00</pcbid></id>"
                     @"<soft><model __type=\"str\">MBR</model><dest>J</dest><spec>A</spec><rev>A</rev>"
                     @"<ext>2019121100</ext></soft><option><time __type=\"u64\">4294967296</time></option></ea3>";
     NSString *nvram = @"<ea3><pos><coin><mode_reflesia/></coin></pos>"
@@ -89,7 +89,10 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Policy);
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Xrpc);
+            XCTAssertTrue(result.ea3ConfigReady && result.ea3TimeReady);
+            XCTAssertTrue(result.launcher.usedOfflineCabinetDefaults);
+            XCTAssertEqual(result.ea3Finalizers,2u);
             XCTAssertEqual(result.launcher.installedDefaults,i ? 0u : 2u);
             XCTAssertEqual(result.launcher.rebuiltFiles,0u);
             runtime.stop();

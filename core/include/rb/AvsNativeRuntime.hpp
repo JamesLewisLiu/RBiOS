@@ -18,7 +18,8 @@ public:
     enum class Stage { earlyLog, descriptors, platform, tasks, workers, mutexes,
         synchronization, alarms, descriptorService, mainThread, filesystem,
         privateNetwork, privateHeap, standardStreams, standardHeap, environment, clock, mounts, clockFile, network, sntp, netsci, logger, finish,
-        launcher, cabinetDefaults, ea3Configuration, gameIdentity, gameNvram, gameAps, ea3Policy };
+        launcher, cabinetDefaults, ea3Configuration, gameIdentity, gameNvram, gameAps, ea3Policy,
+        ea3Boot, ea3Import, ea3Debug, ea3Profile, ea3Time, ea3Services, ea3Xrpc };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -59,6 +60,8 @@ public:
         uint32_t descriptorGroup = 0;
         std::string bootLog;
         bool tlsRegistered = false, gameInitRan = false;
+        bool ea3ConfigReady = false, ea3TimeReady = false;
+        uint32_t ea3Finalizers = 0, ea3FilterCount = 0;
         OriginalLauncher::Results launcher;
         bool failed = false;
         std::string message;

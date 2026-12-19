@@ -1,0 +1,62 @@
+#pragma once
+#include "rb/AvsFinalizer.hpp"
+#include "rb/Ea3Config.hpp"
+#include <array>
+#include <string_view>
+
+namespace rb {
+// Service startup for the supplied 2.15.8 EA3. The application owner keeps
+// this object alive until it has unwound the services, before releasing AVS.
+class Ea3Bootstrap {
+  public:
+    explicit Ea3Bootstrap(AvsBlockHeap &);
+    Ea3Bootstrap(const Ea3Bootstrap &) = delete;
+    Ea3Bootstrap &operator=(const Ea3Bootstrap &) = delete;
+    void configure(Property &ea3, const AvsBootEnvironment &);
+    void loadDebugLists(const Property &ea3);
+    void publishProfile(AvsBootEnvironment &);
+    // 1000CD4E: three filter owners followed by the URL flags and tag.
+    struct XrpcInput {
+        Ea3ServiceUrl endpoint;
+        bool urlSlash = false, ssl = false, http11 = false;
+        std::string tag;
+    };
+    void prepareServiceUrl();
+    bool productMode() const {
+        return image_[0] != 0;
+    }
+    bool pcbEvents() const {
+        return image_[425] != 0;
+    }
+    size_t finalizerCount() const {
+        return finalizers_.size();
+    }
+    size_t filterCount(size_t list) const;
+    std::string_view filter(size_t list, size_t index) const;
+    const XrpcInput &xrpcInput() const;
+    const Ea3ConfigImage &image() const {
+        return image_;
+    }
+    void shutdown() noexcept {
+        finalizers_.unwind();
+    }
+
+  private:
+    struct FilterList {
+        AvsBlockHeap::Lease text, offsets;
+        size_t count = 0;
+    };
+    enum class Phase { created, configured, filters, profile, endpoint, stopped };
+    void require(Phase) const;
+    static void releaseConfiguration(void *) noexcept;
+    static void releaseFilters(void *) noexcept;
+    AvsBlockHeap &heap_;
+    Ea3ConfigImage image_{};
+    std::array<FilterList, 3> lists_;
+    XrpcInput xrpc_;
+    Phase phase_ = Phase::created;
+    alignas(4) std::array<uint8_t, 272> records_{};
+    // Destroyed first: callbacks still have all their records and owners.
+    AvsFinalizer finalizers_;
+};
+} // namespace rb

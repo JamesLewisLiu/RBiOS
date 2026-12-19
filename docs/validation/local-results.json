@@ -935,5 +935,32 @@
       "Portable validation uses an offline non-connecting TLS fixture and ElementTree events. No login, packet exchanges or game main loop.",
       "APS rewrite, full EA3 startup and device play remain incomplete."
     ]
+  },
+  "ea3_bootstrap": {
+    "date": "2026-12-20",
+    "host_test_programs": 64,
+    "python_tests": 9,
+    "ea3_comparisons": {
+      "map_images": 265,
+      "validation_cases": 1567,
+      "service_urls": 817,
+      "finalizer_cases": 800,
+      "boot_prefix_cases": 99
+    },
+    "unchanged_cabinet_files": 24,
+    "game_init_cases": 18,
+    "boot_config_images": 281,
+    "aggregate_boot_cases": 35,
+    "mounted_clock_and_finish_cases": 36,
+    "network_registration_cases": 161,
+    "sntp_configurations": 210,
+    "sntp_clock_pairs": 1028,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "default_entry": "libavs-win32-ea3.dll:0x10010FE0: EA3 XRPC initialization is incomplete. No server was contacted.",
+    "limits": [
+      "Original EA3 boot through XRPC call entry or fatal branch. Synthetic nodes, name/search/removal, environment, clock-ready flag, log and allocator fixtures. No network or cabinet data.",
+      "The separate mounted host test uses XML events and a non-connecting TLS fixture. Not a full game launch, hardware validation or real server test."
+    ]
   }
 }
