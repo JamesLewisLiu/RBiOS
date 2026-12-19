@@ -108,3 +108,4 @@ The next thread increment maps AVS 0x10039530/0x1001ABC0 and 0x1005C1D0/0x1005C1
 The enclosing original boot still requires correct task-pool-before-worker construction, reserved alarm task binding, unified exported task/TLS access, completion-handler registration and remaining service lifetimes. These components do not silently complete the aggregate or enter a game scene.
 
 - [AVS boot services](AVS_BOOT_SERVICES.md): filesystem pools, private network records, both heaps, reserved streams, environment and clock.
+- [Native AVS filesystem](AVS_NATIVE_FILESYSTEM.md): factory registration, scoped default mounts, clock load and missing-file creation.

@@ -5,6 +5,7 @@ from pathlib import Path
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ['dll','dependencies','executable','report']:p.add_argument('--'+name,type=Path,required=True)
+    p.add_argument('--cabinet-executable', type=Path, help='Optional rbavsnativefilesystem executable for the mounted cabinet phase')
     a=p.parse_args()
     if a.report.exists():raise ValueError('Report already exists')
     sys.path.insert(0,str(a.dependencies))
@@ -23,11 +24,14 @@ def main():
     def put(address,value):u.mem_write(address,struct.pack('<I',value&0xffffffff))
     def get(address):return struct.unpack('<I',u.mem_read(address,4))[0]
     imports={b'GetStdHandle':(1,3),b'InitializeCriticalSectionAndSpinCount':(2,1),b'CreateMutexA':(3,1),b'CreateSemaphoreA':(4,2),b'CloseHandle':(1,1),b'EnterCriticalSection':(1,0),b'LeaveCriticalSection':(1,0)}
+    imports.update({b'GetTimeZoneInformation':(1,0), b'GetSystemTimeAsFileTime':(1,0),
+                    b'QueryPerformanceFrequency':(1,1), b'timeGetTime':(0,1000),
+                    b'WaitForSingleObject':(2,0), b'ReleaseMutex':(1,1), b'ReleaseSemaphore':(3,1)})
     stubs={}
     for module in pe.DIRECTORY_ENTRY_IMPORT:
         for imp in module.imports:
             if imp.name in imports:
-                target=end+16+len(stubs)*16;stubs[target]=imports[imp.name];put(imp.address,target)
+                target=end+16+len(stubs)*16;stubs[target]=imp.name;put(imp.address,target)
     # Native main registration is a platform boundary in this oracle. Its
     # known public type-2 binding still executes original descriptor allocate.
     mainStub=end+512;mainToken=end+1024
@@ -38,11 +42,17 @@ def main():
     ordered=[0x10015110,0x10029410,0x10039530,0x1001abc0,0x10041e40,0x10022b80,0x1000ec00,0x10018b60,0x10019470,0x1001bf70,0x10040700,0x100150e0,0x1001aa40,0x10022cd0]
     ordered += [0x10043780,0x1002c610,0x10043620,0x1002d0e0,0x100428e0,0x1002d640,
                 0x10011fb0,0x1003aff0,0x1003b4d0,0x1003a7f0,0x1002b080,
-                0x10013d50,0x100436b0,0x10005fe0,0x10013dc0,0x10019830]
+                0x10013d50,0x100436b0,0x10005fe0,0x10013dc0,0x10019830,0x10040e50,0x10040fd0,0x10018e10]
     trace=[];wrapperStarts=[];cursor=net=heap=workerSupply=0
     streamTokens=[];requests=[]
+    registrations=[];mounts=[];clock=bytearray();position=0
+    def cstring(address):return bytes(u.mem_read(address,64)).split(b'\0',1)[0].decode('ascii')
+    def factory(address):
+        name,magic,ops,fs,mount,file,flags,extra=struct.unpack('<6I2H',u.mem_read(address,28))
+        assert magic==0xa94bee7c and all(struct.unpack('<27I',u.mem_read(ops,108)))
+        registrations.append((cstring(name),fs,mount,file,flags,extra,get(ops)))
     def hook(uc,address,size,data):
-        nonlocal cursor,net,heap,workerSupply
+        nonlocal cursor,net,heap,workerSupply,position
         sp=uc.reg_read(UC_X86_REG_ESP);pop=4;result=0
         if address in ordered:trace.append(address)
         if address==0x10022cd0:cursor=get(sp+4)
@@ -51,10 +61,27 @@ def main():
         if address==0x10015490 and get(sp+4) in range(0x180000,0x180003):streamTokens.append(get(sp+4))
         if address==0x1002ae30:requests.append(get(sp+4))
         if address==0x10039d20:wrapperStarts.append((get(sp+8),get(sp+12),get(sp+16)));return
+        if address==0x10029080:factory(get(sp+4))
+        if address==0x1001b2d0:mounts.append(cstring(get(sp+4)))
         if address in stubs:
-            arguments,result=stubs[address];pop+=arguments*4
+            name=stubs[address];arguments,result=imports[name];pop+=arguments*4
+            if name==b'GetTimeZoneInformation':uc.mem_write(get(sp+4),struct.pack('<i',-480)+bytes(168))
+            elif name==b'GetSystemTimeAsFileTime':uc.mem_write(get(sp+4),struct.pack('<Q',116444736000000000+17690000000000000))
+            elif name==b'QueryPerformanceFrequency':uc.mem_write(get(sp+4),struct.pack('<Q',10000000))
+        elif address==0x10006a60:
+            assert cstring(get(sp+4))=='/dev/nvram/clock.xml'
+            flags=get(sp+8);assert flags in (1,50);position=0
+            if flags==50:clock.clear()
+            result=0x1800ef if clock or flags==50 else 0x80070002
+        elif address in (0x100067c0,0x10006940,0x100069e0):
+            assert get(sp+4)==0x1800ef
+            if address==0x100067c0:
+                result=get(sp+12);clock.extend(uc.mem_read(get(sp+8),result))
+            elif address==0x10006940:
+                result=min(get(sp+12),len(clock)-position)
+                if result:uc.mem_write(get(sp+8),bytes(clock[position:position+result]))
+                position+=result
         elif address==0x10011090:uc.mem_write(get(sp+4),bytes([get(sp+8)&255])*get(sp+12))
-        elif address==0x10040e50:result=28800 # platform clock and repeating alarm tested natively
         elif address==0x10039570:result=2
         elif address==0x10041e40:workerSupply=get(sp+8);result=get(sp+4)
         elif address==0x1001aa40:uc.reg_write(UC_X86_REG_EIP,mainStub);return
@@ -74,13 +101,21 @@ def main():
                      [rng.randrange(65536),rng.randrange(65536),rng.randrange(65),
                       rng.choice([-2147483648,-86399,0,86400,rng.randrange(-86399,86400)]),i%2])
     commands=[];expected=[];residues=set();details=[]
-    for values in cases:
+    cabinet_cases=[];cabinet_commands=[];cabinet_expected=[]
+    if a.cabinet_executable:
+        for i,gmt in enumerate([-2147483648,-86400,-86399,-18000,0,28800,86399,86400,2147483647]):
+            for devices in (1,3,5,7):
+                local=(0 if gmt==-18000 else rng.randrange(-2147483648,2147483648))
+                cabinet_cases.append((cases[2][:-2]+[gmt,i%2],devices,local))
+    for values,devices,local in [(v,0,0) for v in cases]+cabinet_cases:
         threads=values[1]
         config=arena+0x710000;u.mem_write(config,bytes(2528));put(config+96,4096);put(config+100,131072);put(config+80,65536)
         put(config+72,3);put(config+120,2)
         fields=[68,104,106,108,110,112,114,116,128,130,132,134,136,1988,1990]
         for offset,value in zip(fields,values):u.mem_write(config+offset,struct.pack('<H',value))
         put(config+2260,values[-2]);put(0x1007b364,values[-1]);u.mem_write(config+2272,b'/dev/nvram/clock.xml\0')
+        put(config+2264,local)
+        registrations.clear();mounts.clear();clock.clear()
         trace.clear();wrapperStarts.clear();streamTokens.clear();requests.clear();put(mainToken,0)
         put(0x1007b5d0,0)
         sp=stack+60000
@@ -109,14 +144,42 @@ def main():
                                   0x1007c6e0,0x1007cf84,0x1007c998,0x1007c994,0x1007bda4,0x1007b29c]]
         result=[cursor-arena,net-cursor,heap-arena]+tokens+[get(heap+4)//64,get(heap+40),get(standard+4)//16,
                 get(standard+40),get(heap+52)*64,struct.unpack('<i',u.mem_read(0x1007b648,4))[0]]
+        if devices:
+            for i,(device,option) in enumerate([(b'.',b'posix=0'),(b'./dev/nvram',b'sz_block=512,nr_block=32,nr_mirror=4'),(b'./dev/raw',b'posix=1')]):
+                if not devices & (1<<i):continue
+                origin=config+138+i*531
+                for offset,data in [(0,b'fs'),(17,device),(274,option)]:u.mem_write(origin+offset,data+b'\0')
+            for start in [0x10013e00,0x100140b0,0x100140b0]:
+                put(sp,end);u.reg_write(UC_X86_REG_ESP,sp);u.reg_write(UC_X86_REG_EAX,config)
+                try:u.emu_start(start,end,count=2000000)
+                except Exception as error:raise RuntimeError(f'Cabinet stopped at {u.reg_read(UC_X86_REG_EIP):08X}; stages {trace[-4:]}, mounts {mounts}') from error
+                assert u.reg_read(UC_X86_REG_EIP)==end
+                if start==0x100140b0 and not position:
+                    assert len(clock)==60
+                    put(0x1007b650,7);put(0x1007b654,9)
+            assert position==len(clock)
+            assert registrations==[('fs',24,2,268,243,0,0x1002ab90),('nvram',0,8,12,243,0,0x100514e0),
+                ('imagefs',0,632,260,1,242,0x100514e0),('mirrorfs',0,932,408,243,0,0x100514e0),
+                ('cryptfs',0,260,552,243,0,0x100514e0),('nvram2',0,1288,4,243,0,0x100514e0)]
+            assert mounts==[path for i,path in enumerate(['/','/dev/nvram','/dev/raw']) if devices & (1<<i)]
+            gmt,loaded_local=struct.unpack('<ii',u.mem_read(0x1007b650,8))
+            cabinet_commands.append(f'{values[-2]} {local} {devices}')
+            cabinet_expected.append(f'{len(registrations)} {len(mounts)} {get(heap+52)*64} {gmt} {loaded_local} {clock.hex()}')
+            continue
         commands.append(' '.join(map(str,values)));expected.append(' '.join(map(str,result)))
         details.append({'configuration':values,'result':result,'worker_cursor_mod16':residue})
     actual=subprocess.check_output([str(a.executable),'--boot-batch'],input='\n'.join(commands)+'\n',text=True).splitlines()
     assert len(actual)==len(expected),(len(actual),len(expected),actual)
     for command,x,y in zip(commands,actual,expected):assert x==y,(command,x,y)
+    if cabinet_commands:
+        results=subprocess.check_output([str(a.cabinet_executable),'--clock-batch'],input='\n'.join(cabinet_commands)+'\n',text=True).splitlines()
+        assert len(results)==len(cabinet_commands)
+        for cmd,x,y in zip(cabinet_commands,results,cabinet_expected):assert x==y,(cmd,x,y)
+        print('PASS',len(results),'original registration, mount, clock save bytes and reload cases')
     a.report.write_text(json.dumps({'status':'passed','cases':len(cases),'dll_sha256':digest,
+        'cabinet_cases':len(cabinet_cases),'cabinet_commands':cabinet_commands,'cabinet_expected':cabinet_expected,
         'ordered_functions':[f'{address:08X}' for address in ordered],
         'worker_cursor_mod16':sorted(residues),'cases_detail':details,
-        'limits':'Original 13BC0, 13D50 and 13DC0 called separately. OS worker start, TLS/priority, platform clocks and time alarm, mutex primitives, logging and memset are boundaries. The main stub uses original type-2 allocation. No backend registration, mounting, socket traffic, EA3 or game execution.'},indent=2)+'\n',encoding='utf-8')
+        'limits':'Original 13BC0, 13D50 and 13DC0 called separately. OS worker start, TLS/priority, platform clock imports, mutex primitives, logging and memset are boundaries. The main stub uses original type-2 allocation. Optional cabinet cases execute original registration, default mounts, and clock property save/load with file I/O intercepted in memory. No socket traffic, EA3 or game execution.'},indent=2)+'\n',encoding='utf-8')
     print('PASS',len(cases),'original AVS boot order, pools, both heaps, environment and clock settings')
 if __name__=='__main__':main()

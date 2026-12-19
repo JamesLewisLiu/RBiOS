@@ -1,6 +1,7 @@
 #include "rb/AvsNativeRuntime.hpp"
 #include "rb/AvsBootClock.hpp"
 #include "rb/AvsBootServices.hpp"
+#include "rb/AvsNativeFilesystem.hpp"
 #include "rb/AvsStandardServices.hpp"
 #include "rb/AvsReservedAlarmTask.hpp"
 #include "rb/AvsSynchronizationPools.hpp"
@@ -177,8 +178,30 @@ struct AvsNativeRuntime::Impl {
             report.gmtOffset = clock.settings().gmtOffset;
             report.trace.push_back("Clock initialized with 60-second correction alarm");
             enter(Stage::mounts);
+            std::unique_ptr<AvsNativeFilesystem> backend;
+            if (context.resourceRoot.empty()) {
+                report.message = "No game directory was supplied for AVS mounting.";
+            } else {
+                backend = std::make_unique<AvsNativeFilesystem>(filesystem, descriptors, mutexes,
+                                                               alarms, heap, context.resourceRoot);
+                runAvsFilesystemBoot(image, *backend);
+                report.registeredFilesystems = uint32_t(backend->registeredCount());
+                report.mountedFilesystems = uint32_t(filesystem.registry().mountedCount());
+                report.trace.push_back("Registered " + std::to_string(report.registeredFilesystems) +
+                    " filesystem types; mounted " + std::to_string(report.mountedFilesystems) + " devices");
+                enter(Stage::clockFile);
+                const auto result = loadAvsClockFile(*backend, clock, context.backupRoot);
+                report.clockRestored = result == AvsClockFileResult::restored;
+                report.clockCreated = result == AvsClockFileResult::created;
+                report.gmtOffset = clock.current().gmt;
+                report.localOffset = clock.current().local;
+                report.privateUsedBytes = heap.usage().usedBytes;
+                report.trace.push_back(report.clockRestored ? "Cabinet clock offsets loaded" :
+                                                             "Created missing cabinet clock configuration");
+                enter(Stage::network);
+                report.message = "AVS network startup is not fully recovered. EA3 and game entry were not executed.";
+            }
             report.status = Status::blocked;
-            report.message = "Filesystem backend registration and mounting are incomplete. EA3 and game entry were not executed.";
             { std::lock_guard<std::mutex> lock(mutex); state = report; }
             ready.set_value(report); published = true;
             { std::unique_lock<std::mutex> lock(mutex); wake.wait(lock,[&]{return stopping;}); }
@@ -186,6 +209,7 @@ struct AvsNativeRuntime::Impl {
             // complete(0): the original main/game lifecycle has not completed.
             alarmTask.stop();
             workers.stop();
+            backend.reset();
             mutexes.stopDescriptorService();
         } catch (const std::exception &error) {
             report.failed = true; report.threadPrefixReady = false; report.message = error.what();
@@ -267,6 +291,8 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::environment: return "libavs-win32.dll:0x1000B080";
     case Stage::clock: return "libavs-win32.dll:0x10013DC0";
     case Stage::mounts: return "libavs-win32.dll:0x10013E00";
+    case Stage::clockFile: return "libavs-win32.dll:0x100140B0";
+    case Stage::network: return "libavs-win32.dll:0x10014140";
     }
     return "Unknown AVS stage";
 }

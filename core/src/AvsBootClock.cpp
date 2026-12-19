@@ -45,6 +45,7 @@ AvsBootClock::AvsBootClock(AvsDescriptors &d, AvsMutexes &m, AvsAlarms &alarms,
     if (end == first + 256) throw std::invalid_argument("AVS clock path is not terminated");
     settings_.configFile.assign(first, end);
     settings_.platformOffset = sources.standardUtcOffset;
+    current_.gmt = settings_.platformOffset;
     state_ = std::make_shared<State>(d, m, std::move(sources));
     // A retiring alarm may already be in the dispatcher's due list. Never
     // capture the clock owner or touch released state from that callback.
@@ -64,6 +65,12 @@ AvsBootClock::AvsBootClock(AvsDescriptors &d, AvsMutexes &m, AvsAlarms &alarms,
     settings_.gmtOffset = offset < -86399 || offset > 86399 ? settings_.platformOffset : offset;
     settings_.localOffset = signedField(image, 2264);
     settings_.debugMilliseconds = int64_t(signedField(image, 2268)) * 1000;
+}
+void AvsBootClock::setOffsets(Offsets values) {
+    // 10019720 and 10019550 command 8 both retain the previous GMT value
+    // outside the valid range, but always replace the local offset.
+    if (values.gmt >= -86399 && values.gmt <= 86399) current_.gmt = values.gmt;
+    current_.local = values.local;
 }
 AvsBootClock::~AvsBootClock() { alarms_.destroy(alarm_); }
 uint32_t AvsBootClock::mutexToken() const { return state_->mutex.token(); }

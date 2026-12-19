@@ -88,3 +88,4 @@ Authored documentation, interface strings and comments are English. Original gam
 - [AVS alarms](AVS_ALARMS.md): original schedules, callback order and reserved worker boundary.
 
 - [AVS boot services](AVS_BOOT_SERVICES.md): filesystem pools, private network records, both heaps, reserved streams, environment and clock.
+- [Native AVS filesystem](AVS_NATIVE_FILESYSTEM.md): factory registration, scoped default mounts, clock load and missing-file creation.

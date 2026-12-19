@@ -1,5 +1,7 @@
 # Concrete read-only AVS mount registry
 
+> Integration update: see [native filesystem and clock](AVS_NATIVE_FILESYSTEM.md) for the current Release path. The original component boundaries below are historical.
+
 `AvsMountRegistry` connects recovered path normalization, mount indexing,
 descriptor lifetime and actual default-filesystem host reads. It can mount
 `fs` at `/`, `/dev/nvram`, `/dev/raw` or another virtual prefix, and then open

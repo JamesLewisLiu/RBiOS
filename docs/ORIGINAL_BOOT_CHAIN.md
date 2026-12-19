@@ -1,5 +1,7 @@
 # Original loader, AVS and game-entry recovery
 
+> Integration update: see [native filesystem and clock](AVS_NATIVE_FILESYSTEM.md) for the current Release path. The original component boundaries below are historical.
+
 Updated 2026-11-11. This document separates the host launcher from AVS, EA3 and game code. It is a static source/instruction analysis, not proof of a successful native boot. No server, game executable or NVRAM writer was run.
 
 ## Target identities

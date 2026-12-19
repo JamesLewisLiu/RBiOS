@@ -1,5 +1,7 @@
 #pragma once
 #include "rb/AvsDefaultFile.hpp"
+#include "rb/AvsBlockHeap.hpp"
+#include <filesystem>
 #include "rb/AvsMount.hpp"
 #include <memory>
 namespace rb {
@@ -28,6 +30,9 @@ public:
     size_t mountedCount() const;
     std::string_view currentDirectory() const;
 private:
+    friend class AvsNativeFilesystem;
+    void bindDefault(const std::filesystem::path &root, AvsBlockHeap &heap);
+    void detachDefault();
     std::shared_ptr<State> state_;
 };
 class AvsMountedFile {
@@ -49,6 +54,7 @@ private:
     int32_t finish();
     uint32_t mount_, token_ = 0;
     void *slot_ = nullptr;
+    AvsBlockHeap::Lease work_;
     AvsDefaultFile file_;
 };
 }

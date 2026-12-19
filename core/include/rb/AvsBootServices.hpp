@@ -13,6 +13,7 @@ public:
     enum class Kind { filesystem, mount, table, file };
     AvsFilesystemResources(AvsDescriptors &, AvsMutexes &, const AvsBootConfigImage &, AvsArena &);
     AvsResourcePool &pool(Kind kind) { return *pools_.at(size_t(kind)); }
+    AvsServiceMutex &guard() { return mutex_; }
     uint32_t mutexToken() const { return mutex_.token(); }
     uint16_t linkLimit() const { return linkLimit_; }
     AvsMountRegistry &registry() { return *registry_; }

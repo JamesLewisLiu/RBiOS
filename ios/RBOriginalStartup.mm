@@ -207,7 +207,17 @@ rb::PropertyDocument decodeOriginalXml(NSData *data) {
         // Original launcher allocates two 0x1000000 heaps for this game.
         NSTimeZone *zone = NSTimeZone.localTimeZone;
         const auto standardOffset = int32_t(zone.secondsFromGMT - zone.daylightSavingTimeOffset);
-        rb::AvsNativeRuntime::Context context{rb::AvsArena(0x1000000), rb::AvsArena(0x1000000), standardOffset};
+        NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+                                                               inDomains:NSUserDomainMask].firstObject;
+        if (!support) throw rb::Error("Cabinet backup directory unavailable");
+        const std::string path = root.fileSystemRepresentation;
+        CC_SHA256(path.data(), CC_LONG(path.size()), digest);
+        std::string key;
+        for (auto byte : digest) { key += digits[byte >> 4]; key += digits[byte & 15]; }
+        NSURL *backups = [[support URLByAppendingPathComponent:@"CabinetBackups" isDirectory:YES]
+                          URLByAppendingPathComponent:@(key.c_str()) isDirectory:YES];
+        rb::AvsNativeRuntime::Context context{rb::AvsArena(0x1000000), rb::AvsArena(0x1000000), standardOffset,
+                                              path, backups.fileSystemRepresentation};
         _config = rb::importAvsBootConfig(&document.root);
         const auto fixes = rb::applyAvsProductMode(_config, _config[0] != 0);
         _runtime = std::make_unique<rb::AvsNativeRuntime>();
@@ -221,6 +231,8 @@ rb::PropertyDocument decodeOriginalXml(NSData *data) {
             (unsigned long long)state.originalArenaBytes]];
         if (state.failed) _runtime.reset();
         return @{ @"bootComplete": @(state.bootComplete()), @"threadPrefixReady": @(state.threadPrefixReady),
+            @"registeredFilesystems": @(state.registeredFilesystems), @"mountedFilesystems": @(state.mountedFilesystems),
+            @"clockRestored": @(state.clockRestored), @"clockCreated": @(state.clockCreated),
             @"failed": @(state.failed), @"blockedAddress": @(rb::AvsNativeRuntime::address(state.stage)),
             @"message": @(state.message.c_str()), @"trace": trace };
     } catch (const std::exception &e) {

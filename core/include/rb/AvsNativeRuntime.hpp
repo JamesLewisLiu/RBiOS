@@ -14,11 +14,13 @@ class AvsNativeRuntime {
 public:
     enum class Stage { descriptors, platform, tasks, workers, mutexes,
         synchronization, alarms, descriptorService, mainThread, filesystem,
-        privateNetwork, privateHeap, standardStreams, standardHeap, environment, clock, mounts };
+        privateNetwork, privateHeap, standardStreams, standardHeap, environment, clock, mounts, clockFile, network };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
         int32_t standardUtcOffset;
+        // Headless prefix tests supply neither path and never use the process cwd.
+        std::string resourceRoot = {}, backupRoot = {};
     };
     struct ServiceHandles {
         uint32_t filesystemMutex = 0;
@@ -35,7 +37,9 @@ public:
         uint64_t threadArenaBytes = 0, filesystemArenaBytes = 0;
         uint32_t privateHeapBlocks = 0, privatePayloadOffset = 0, privateUsedBytes = 0;
         uint32_t standardHeapBlocks = 0, standardPayloadOffset = 0;
-        int32_t gmtOffset = 0;
+        int32_t gmtOffset = 0, localOffset = 0;
+        uint32_t registeredFilesystems = 0, mountedFilesystems = 0;
+        bool clockRestored = false, clockCreated = false;
         bool failed = false;
         std::string message;
         std::vector<std::string> trace;

@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <unordered_set>
 namespace rb {
+namespace fs = std::filesystem;
 namespace {
 constexpr int32_t error(uint32_t code) { return int32_t(0x80070000u | code); }
 }
@@ -17,6 +18,7 @@ struct AvsMountRegistry::State {
     struct Mount {
         State *owner = nullptr;
         void *slot = nullptr;
+        AvsBlockHeap::Lease work;
         AvsResolvedPath target;
         std::string device;
         uint32_t token = 0;
@@ -70,6 +72,25 @@ struct AvsMountRegistry::State {
             depth(mount.target) == 0 ? path.path : path.path.substr(mount.target.path.size());
         const auto value = mount.device + suffix; // 0x1002A8B0 concatenates, no path join normalization.
         if (value.size() >= 256) return error(36);
+        if (mount.owner->heap) {
+            // Length checks apply to the original device string, not the
+            // potentially long iPad security-scoped directory prefix.
+            if (value.find_first_of(":\\") != std::string::npos) return error(13);
+            fs::path relative(value);
+            if (relative.has_root_path()) return error(13);
+            auto cursor = mount.owner->root;
+            for (const auto &part : relative) {
+                if (part.empty() || part == ".") continue;
+                if (part == "..") return error(13);
+                cursor /= part;
+                std::error_code ec;
+                const auto info = fs::symlink_status(cursor, ec);
+                if (fs::is_symlink(info) || (ec && ec != std::errc::no_such_file_or_directory))
+                    return error(13);
+            }
+            out = cursor.string();
+            return 0;
+        }
         out = value;
 #ifdef _WIN32
         std::replace(out.begin(), out.end(), '/', '\\'); // Original 0x1002A900.
@@ -85,6 +106,8 @@ struct AvsMountRegistry::State {
     std::unordered_set<AvsMountedFile *> files;
     const std::string cwd = "/"; // 1002C610
     bool defaultRegistered = false;
+    AvsBlockHeap *heap = nullptr;
+    fs::path root;
     std::array<std::list<Mount *>, 65*8> buckets;
     std::unordered_map<uint32_t, std::unique_ptr<Mount>> entries;
 };
@@ -99,6 +122,22 @@ AvsMountRegistry::~AvsMountRegistry() {
     while (!state_->files.empty()) (*state_->files.begin())->close();
 }
 std::string_view AvsMountRegistry::currentDirectory() const { return state_->cwd; }
+void AvsMountRegistry::bindDefault(const fs::path &root, AvsBlockHeap &heap) {
+    std::lock_guard<State> lock(*state_);
+    if (!state_->service || state_->defaultRegistered || !state_->entries.empty())
+        throw std::logic_error("AVS default filesystem is already bound or has no runtime");
+    state_->root = root;
+    state_->heap = &heap;
+    state_->defaultRegistered = true;
+}
+void AvsMountRegistry::detachDefault() {
+    std::lock_guard<State> lock(*state_);
+    while (!state_->files.empty()) (*state_->files.begin())->close();
+    while (!state_->entries.empty()) state_->descriptors.release(state_->entries.begin()->first);
+    state_->defaultRegistered = false;
+    state_->heap = nullptr;
+    state_->root.clear();
+}
 void AvsMountRegistry::registerReadOnlyDefaultFilesystem() {
     std::lock_guard<State> lock(*state_);
     state_->defaultRegistered = true;
@@ -109,8 +148,7 @@ int32_t AvsMountRegistry::mount(const AvsMountRequest &request) {
     if (target.status < 0) return target.status;
     std::lock_guard<State> lock(*state_);
     if (!state_->defaultRegistered || request.filesystem != "fs") return error(19);
-    // This native capability is intentionally separate from the full AVS
-    // registration API. No nvram/imagefs/cryptfs backend is claimed.
+    // No other filesystem type is ever routed through the default host path.
     const auto token = state_->descriptors.allocate(10, nullptr, 0);
     if (!token) return 0; // Do not bind the original reserved token zero on exhaustion.
     void *slot = nullptr;
@@ -122,12 +160,23 @@ int32_t AvsMountRegistry::mount(const AvsMountRequest &request) {
     if (state_->exact(target)) return fail(error(17));
     if (state_->entries.size() >= state_->capacity) return fail(error(12));
     if (state_->mountPool && !(slot = state_->mountPool->allocate())) return fail(error(12));
+    AvsBlockHeap::Lease work;
+    if (state_->heap) {
+        work = AvsBlockHeap::Lease(static_cast<uint8_t *>(state_->heap->allocatePrivate(2 + 8)),
+                                   AvsBlockHeap::Free{state_->heap});
+        if (!work) return fail(error(12));
+    }
     AvsDefaultMountOptions options;
     const auto optionResult = parseAvsDefaultMountOptions(request.options, options);
     if (optionResult < 0) return fail(optionResult);
     if (request.device.size() >= 256 || request.device.find('\0') != std::string::npos) return fail(error(36));
     try {
         auto entry = std::make_unique<State::Mount>();
+        if (work) {
+            work.get()[8] = uint8_t(options.posix);
+            work.get()[9] = uint8_t(options.volumeFlush);
+            entry->work = std::move(work);
+        }
         entry->slot = slot;
         entry->owner = state_.get(); entry->target = std::move(target);
         entry->token = token; entry->device = request.device; entry->posix = options.posix;
@@ -184,6 +233,11 @@ int32_t AvsMountRegistry::open(std::string_view path, std::unique_ptr<AvsMounted
         if (!file->token_) return error(12);
         file->slot_ = state_->filePool->allocate();
         if (!file->slot_) return error(12);
+        if (state_->heap) {
+            file->work_ = AvsBlockHeap::Lease(static_cast<uint8_t *>(state_->heap->allocatePrivate(268 + 16)),
+                                               AvsBlockHeap::Free{state_->heap});
+            if (!file->work_) return error(12);
+        }
         state_->files.insert(file.get());
     }
     const auto status = file->file_.open(host, flags, permissions, mount->posix);
@@ -217,6 +271,7 @@ int32_t AvsMountedFile::finish() {
     {
         std::lock_guard<AvsMountRegistry::State> lock(*state_);
         state_->files.erase(this);
+        work_.reset();
         if (slot_) state_->filePool->release(slot_);
         slot_ = nullptr;
         token_ = 0;

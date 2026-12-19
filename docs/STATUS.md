@@ -4,6 +4,7 @@ Updated 2026-12-19. Implementation, host validation, Apple builds and device pla
 
 | Area | Implemented or verified | Remaining work |
 | --- | --- | --- |
+| Default boot | Six registered types, configured default mounts and cabinet clock restore | Stopped before AVS network startup (`10014140`); no EA3, TEST or game entry |
 | Scope | Historical plans preserved; score/profile persistence removed | Future account data will come from a server |
 | Restored core | Chart preparation, destinations, routes, states, pool ordering, touch, CPU, judgment, scoring and stage initialization | Full original page state machines, account eligibility and some presentation side effects |
 | Complete-song audit | 2,309 catalog charts x both sides x auto/no-contact: 9,236 runs passed | No full original-game trace or device replay comparison |
@@ -18,7 +19,7 @@ Updated 2026-12-19. Implementation, host validation, Apple builds and device pla
 | Scores and profiles | Memory only; no database, history or upload queue | Persistence intentionally excluded |
 | Networking | Original fields, selected callbacks, protocol/transport isolation, mocks and configuration | Full EA3 envelope, discovery/card/profile/score flow and URLSession bridge |
 | Embedded server | Lifecycle interface; unavailable without source | Server-source migration |
-| Windows build | Zig C++17 and 58 test programs passed, including native AVS services and configuration backup/replacement | Not ARM64/iOS compilation evidence |
+| Windows build | Zig C++17 and 59 test programs passed, including native AVS services and configuration backup/replacement | Not ARM64/iOS compilation evidence |
 | macos-15 Actions | Worker foundation at 9056cb0 passed 49 portable tests, arm64 archive, minimum-OS validation and 48 simulator tests; see Actions for subsequent revisions | Simulator tests do not establish iPadOS 14.6 hardware behavior |
 | M1 / iPadOS 14.6 | User reports installation and provides stage-completion screenshots with corrected field framing | New frame graphics, performance, synchronization and instrumented touch testing |
 | Live server | No probe, login or upload | Offline tests do not establish live compatibility |
@@ -39,7 +40,7 @@ The user reported the sound/ProMotion build is playable with occasional acceptab
 
 ## Original-execution correction
 
-The previous Apple menu/game flow remains a regression harness only. The default entry runs the recovered prefix through AVS time initialization; Release no longer opens the harness. See [startup entry](ORIGINAL_STARTUP_ENTRY.md). Frozen original art plus newly authored page decisions are excluded from the accepted migration. No replacement bootstrap or successful-service placeholders are introduced. The original startup and TEST behavior must own game creation and mode selection before integration is considered faithful.
+The previous Apple menu/game flow remains a regression harness only. The default entry runs the recovered prefix through cabinet mounts and clock restoration; Release no longer opens the harness. See [startup entry](ORIGINAL_STARTUP_ENTRY.md). Frozen original art plus newly authored page decisions are excluded from the accepted migration. No replacement bootstrap or successful-service placeholders are introduced. The original startup and TEST behavior must own game creation and mode selection before integration is considered faithful.
 
 New bounded recovery: original TEST record tables/navigation/exit flags, game-entry identity mutations and AVS2 product-mode configuration normalization. These are tested components, not a working AVS boot. See [FIDELITY_AUDIT](FIDELITY_AUDIT.md), [ORIGINAL_BOOT_CHAIN](ORIGINAL_BOOT_CHAIN.md), [ORIGINAL_TEST_MENU](ORIGINAL_TEST_MENU.md) and [AVS_BOOT_CONFIG](AVS_BOOT_CONFIG.md). No live services or NVRAM writers were executed.
 
@@ -76,3 +77,9 @@ The increments above are historical snapshots. The current default entry connect
 ## Native AVS service startup, 2026-12-19
 
 The owner now executes through the time service and stops before registration at `10013E00`. All 58 Windows C++ test programs and nine Python tests passed. The extended boot oracle passed 35 instruction comparisons, including the supplied resource counts. The independent pool and mount lookup regressions passed 18,894 commands and 500 cases. See [boot services](AVS_BOOT_SERVICES.md) for inputs, substitutions and limits. No EA3, original game scene, live server or device result is implied.
+
+## Native filesystem and cabinet clock, 2026-12-19
+
+With the selected root, boot now reaches the network boundary `10014140` after six registrations, three default `fs` mounts and an actual read of the supplied clock. The portable check used matching cabinet settings, no write destination and no live network. The previous [Actions run for d2e624f](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50500080902) passed; that archive stops before registration.
+
+All 59 Windows C++ programs and nine Python tests passed. Original instruction checks passed for 35 startup cases, 36 [mounted clock round trips](AVS_NATIVE_FILESYSTEM.md), 281 configuration images, 960 mount dispatches, 500 path mappings and 1,259 option parses. Re-running the two-sided chart harness completed 9,236 sessions with output matching both prior per-side logs line for line. All 4,834 files in the game asset snapshot matched. These are not whole-client traces or physical-device acceptance.

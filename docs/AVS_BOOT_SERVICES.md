@@ -1,6 +1,6 @@
 # AVS service startup after main TLS binding
 
-The 2026-12-19 prefix starts at `libavs-win32.dll:10022CD0`. It is part of the default native runtime, not the Debug component harness. The next unexecuted call in this increment is registration and mounting at `10013E00`, not another thread startup. Resource construction does not imply that a filesystem is mounted or that networking is enabled.
+The 2026-12-19 prefix starts at `libavs-win32.dll:10022CD0`. It is part of the default native runtime, not the Debug component harness. The [next increment](AVS_NATIVE_FILESYSTEM.md) connects registration and mounting at `10013E00` when a game root is supplied. Resource construction does not imply that a filesystem is mounted or that networking is enabled.
 
 ## Source and ownership
 
@@ -20,6 +20,6 @@ OS synchronization, clock sources and standard handles are platform adaptations.
 
 ## Reproduction and limits
 
-`tools/verify_avs_runtime_boot.py --dll <libavs-win32.dll> --dependencies <analysis-packages> --executable <rbavsnativeruntime.exe> --report <new-json>` checks SHA-256 `d062780e88927b442eb6443f310d9b9f692ce6426e3bbf7e284e9d0a15bdfc91`. It calls the three original stages independently and compares order, byte extents, tokens, heap geometry, consumption and GMT selection. It also checks the original stream bindings, work requests and private table bytes. Platform calls, native thread entry, locks, time source setup, logging and memset have explicit boundaries. No Windows game process is launched.
+`tools/verify_avs_runtime_boot.py --dll <libavs-win32.dll> --dependencies <analysis-packages> --executable <rbavsnativeruntime.exe> --report <new-json>` checks SHA-256 `d062780e88927b442eb6443f310d9b9f692ce6426e3bbf7e284e9d0a15bdfc91`. It calls the three original stages independently and compares order, byte extents, tokens, heap geometry, consumption and GMT selection. It also checks the original stream bindings, work requests and private table bytes. Platform imports, native thread entry, locks, logging and memset have explicit boundaries. The updated oracle executes the time alarm setup with deterministic Win32 clock inputs. No Windows game process is launched.
 
 Official IDA MCP evidence and offline reports are in `E:/MBR-2019121100/IDA/RBiOS/.build/original-boot-review/native-port-346cf6a/`: `official-fs-heap.json`, `official-stdio-time.json`, `official-init-helpers.json`, `official-block-allocator.json`, `official-allocation.json`, `official-heap-split.json`, `official-file-lease.json`, `official-environment.json` and `boot-trace.json`. These files and all original binaries remain outside Git.

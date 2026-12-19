@@ -1,5 +1,7 @@
 # Cabinet configuration write boundary
 
+> Integration update: see [native filesystem and clock](AVS_NATIVE_FILESYSTEM.md) for the current Release path. The original component boundaries below are historical.
+
 `CabinetConfigStore` is native platform code implementing the accepted storage policy. It is not claimed as a recovered AVS file export or XML serializer. The caller provides original serialized bytes, the original relative path and the original write trigger.
 
 Only XML paths under prop/dev are accepted. Scores, profiles and history must never be passed to this API. It rejects traversal, absolute paths, symlinked target components, absent parent directories and backup roots overlapping the resource root. The first existing file version is copied byte-for-byte to a separate backup root; an existing backup is retained. Backup failure prevents replacement.

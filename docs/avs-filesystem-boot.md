@@ -1,5 +1,7 @@
 # Recovered AVS filesystem boot phase
 
+> Integration update: see [native filesystem and clock](AVS_NATIVE_FILESYSTEM.md) for the current Release path. The original component boundaries below are historical.
+
 This module restores the control flow of `libavs-win32.dll` at `0x10013E00`,
 including helpers `0x10013FA0` and `0x10014010`. It does not provide filesystem
 implementations or establish that AVS or REFLEC BEAT can boot. The application

@@ -173,3 +173,9 @@ The previous worker revision 9056cb0 passed [Actions 43106827921](https://github
 ## Native AVS service startup, 2026-12-19
 
 The owner now executes through the time service and stops before registration at `10013E00`. All 58 Windows C++ test programs and nine Python tests passed. The extended boot oracle passed 35 instruction comparisons, including the supplied resource counts. The independent pool and mount lookup regressions passed 18,894 commands and 500 cases. See [boot services](AVS_BOOT_SERVICES.md) for inputs, substitutions and limits. No EA3, original game scene, live server or device result is implied.
+
+## Native filesystem and cabinet clock, 2026-12-19
+
+With the selected root, boot now reaches the network boundary `10014140` after six registrations, three default `fs` mounts and an actual read of the supplied clock. The portable check used matching cabinet settings, no write destination and no live network. The previous [Actions run for d2e624f](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50500080902) passed; that archive stops before registration.
+
+All 59 Windows C++ programs and nine Python tests passed. Original instruction checks passed for 35 startup cases, 36 [mounted clock round trips](AVS_NATIVE_FILESYSTEM.md), 281 configuration images, 960 mount dispatches, 500 path mappings and 1,259 option parses. Re-running the two-sided chart harness completed 9,236 sessions with output matching both prior per-side logs line for line. All 4,834 files in the game asset snapshot matched. These are not whole-client traces or physical-device acceptance.

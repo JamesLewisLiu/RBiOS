@@ -18,8 +18,8 @@ struct AvsMountRequest {
     std::string path, device, filesystem, options;
 };
 
-// No production implementation is supplied. A backend must implement the real
-// filesystem services before this recovered boot phase can be used by the app.
+// The boot-owned backend accepts the six fixed AVS factory identities.
+// Unavailable operations must fail rather than become successful no-ops.
 // Descriptor tokens are host-sized handles, never relocated x86 pointers.
 class AvsFilesystemBackend {
 public:

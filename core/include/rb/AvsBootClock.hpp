@@ -25,11 +25,15 @@ public:
     // 10019900 raw clock dispatch, before higher-level local/debug adjustments.
     uint64_t rawMilliseconds(unsigned index) const;
     const Settings &settings() const { return settings_; }
+    struct Offsets { int32_t gmt, local; };
+    Offsets current() const { return current_; }
+    void setOffsets(Offsets values);
     uint32_t alarmToken() const { return alarm_; }
     uint32_t mutexToken() const;
 private:
     struct State;
     Settings settings_{};
+    Offsets current_{};
     AvsAlarms &alarms_;
     std::shared_ptr<State> state_;
     uint32_t alarm_ = 0;

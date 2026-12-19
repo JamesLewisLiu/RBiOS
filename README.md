@@ -1,6 +1,6 @@
 # RBiOS native migration
 
-> **Recovery status:** The default Apple entry builds native AVS thread, filesystem, private network, heap, standard stream, environment and clock resources. It stops before filesystem backend registration (0x10013E00). This Release build does not enter the game. The old component harness is available only through an explicit Debug launch argument. Full AVS2/EA3 boot and original scene ownership remain incomplete. See [startup entry](docs/ORIGINAL_STARTUP_ENTRY.md).
+> **Recovery status:** The default Apple entry builds native AVS thread, filesystem, private network, heap, standard stream, environment and clock resources. It registers six filesystem types, mounts the supplied cabinet devices, loads the clock and stops before AVS network startup (0x10014140). This Release build does not enter the game. The old component harness is available only through an explicit Debug launch argument. Full AVS2/EA3 boot and original scene ownership remain incomplete. See [startup entry](docs/ORIGINAL_STARTUP_ENTRY.md).
 
 Native C++ restoration of REFLEC BEAT MBR:J:A:A:2019121100, with an iPad application targeting iPadOS 14.0 and later. The primary device is an M1 iPad Pro running iPadOS 14.6.
 
@@ -46,7 +46,7 @@ The prepared Windows toolchain can run python -B tools/build_host.py. Optional a
 
 ## Original resources
 
-This repository does not include the original DLL, game files or decompilation output. Keep the original data directory and modules/reflecbeat.dll together, then select their parent directory in the app. Files retain their original names, formats and bytes. Images and audio are decoded only in memory; no converted PNG, WAV or replacement resource bundle is generated.
+This repository does not include the original DLL, game files or decompilation output. Keep `data/`, `modules/reflecbeat.dll`, `prop/avs-config.xml` and the `dev/` cabinet directories together, then select their parent directory in the app. A missing `dev/nvram/clock.xml` is initialized only at its original cabinet location. Existing unsupported clock files are not overwritten. Files retain their original names, formats and bytes. Images and audio are decoded only in memory; no converted PNG, WAV or replacement resource bundle is generated.
 
 The DLL is read as version-bound data and is not executed on iPad. This application contains no x86 execution layer or JIT. See [RESOURCES](docs/RESOURCES.md) for the accepted layout and exact source hash.
 

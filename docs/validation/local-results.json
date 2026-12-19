@@ -844,5 +844,24 @@
       "Offline synthetic inputs and bounded x86 execution only",
       "Not full AVS, EA3, device or server verification"
     ]
+  },
+  "avs_cabinet_mounts": {
+    "date": "2026-12-19",
+    "host_test_programs": 59,
+    "python_tests": 9,
+    "aggregate_boot_cases": 35,
+    "mounted_clock_round_trips": 36,
+    "config_images": 281,
+    "mount_dispatches": 960,
+    "mount_lookups": 500,
+    "mount_options": 1259,
+    "charts_per_side": 2309,
+    "session_runs": 9236,
+    "matching_asset_files": 4834,
+    "default_entry": "6 types registered, 3 default mounts, cabinet clock restored; stopped before AVS network startup 0x10014140",
+    "limits": [
+      "Mounted clock oracle uses in-memory I/O and synthetic offsets",
+      "Not full AVS, EA3, game scene, device or server verification"
+    ]
   }
 }

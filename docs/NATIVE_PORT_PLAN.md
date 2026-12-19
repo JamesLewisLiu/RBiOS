@@ -15,7 +15,7 @@ The user explicitly permits cabinet configuration writes in the selected origina
 
 Do not add local score/profile/history persistence or a deferred upload queue. Configuration storage is a platform boundary, not permission to save arbitrary player data. Only recovered cabinet configuration call sites may invoke it.
 
-Default remains offline. Remote mode targets 10.9.0.19:18083 after original protocol recovery and offline tests. The accepted plan permits service discovery/compatibility checks. No test identity has been selected: login, registration and score submission remain pending explicit test identity; do not generate or guess one. Embedded server implementation awaits source.
+Default remains offline. Remote mode targets 10.9.0.19:18083 after original protocol recovery and offline tests. The accepted plan permits service discovery/compatibility checks. No test identity has been selected: login, registration and score submission remain pending explicit test identity; do not generate or guess one. An embedded server is outside the current client delivery. The hidden cabinet panel will emit button and insert/remove events; only explicit, session-scoped test card input is allowed.
 
 ## Verification and delivery
 

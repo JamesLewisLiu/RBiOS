@@ -1,0 +1,203 @@
+#include "rb/AvsNativeFilesystem.hpp"
+#include "rb/AvsConfigImport.hpp"
+#include "rb/AvsNativeRuntime.hpp"
+#include "rb/AvsThreadLocal.hpp"
+#include <algorithm>
+#include <fstream>
+#include <iostream>
+
+using namespace rb;
+namespace fs = std::filesystem;
+namespace {
+void require(bool condition, int line) {
+    if (!condition) throw std::runtime_error("AVS native filesystem regression at line " + std::to_string(line));
+}
+#define CHECK(x) require(bool(x), __LINE__)
+using Runtime = AvsNativeRuntime;
+using Stage = Runtime::Stage;
+using Kind = AvsFilesystemResources::Kind;
+void put(AvsBootConfigImage &image, size_t offset, uint32_t value, size_t bytes = 2) {
+    for (size_t i = 0; i < bytes; ++i) image[offset+i] = uint8_t(value >> (8*i));
+}
+void text(AvsBootConfigImage &image, size_t offset, const std::string &value) {
+    std::copy_n(value.c_str(),value.size()+1,image.begin()+offset);
+}
+auto cabinet() {
+    auto image = importAvsBootConfig();
+    text(image,412,"posix=0"); text(image,669,"fs");
+    text(image,686,"./dev/nvram"); text(image,1217,"./dev/raw");
+    put(image,68,2048); put(image,104,50); put(image,106,250); put(image,112,50);
+    put(image,130,500); put(image,134,256); put(image,1988,20); put(image,1990,64);
+    image[1997] = 1;
+    return image;
+}
+struct Thread {
+    AvsDescriptors descriptors{64};
+    AvsMutexes mutexes{descriptors,16};
+    AvsArena arena{0x180000};
+    Thread() {
+        auto id = reinterpret_cast<uintptr_t>(this);
+        AvsThreadLocal::bind(id);
+        mutexes.registerCurrentThread(id);
+    }
+    ~Thread() {
+        mutexes.unregisterCurrentThread();
+        AvsThreadLocal::unbind(reinterpret_cast<uintptr_t>(this));
+    }
+};
+struct Fixture {
+    fs::path base, root, backups, clock;
+    explicit Fixture(fs::path base) : base(base), root(base / "root"), backups(base / "backups"),
+                                     clock(root / "dev/nvram/clock.xml") {
+        CHECK(fs::create_directory(base));
+        fs::create_directories(root / "dev/nvram");
+        fs::create_directories(root / "dev/raw");
+        fs::create_directories(root / "dev/vfs/drive_e");
+        std::ofstream(root / "dev/raw/probe",std::ios::binary) << "raw";
+    }
+    ~Fixture() {
+        std::error_code ec;
+        for (auto name : {"root/dev/raw/probe","root/dev/raw/link","root/dev/nvram/clock.xml",
+                          "root/dev/vfs/drive_e","root/dev/vfs","root/dev/nvram","root/dev/raw",
+                          "root/dev","root","backups/dev/nvram","backups/dev","backups"}) fs::remove(base / name,ec);
+        fs::remove(base,ec);
+    }
+};
+Runtime::Report launch(const fs::path &root, const fs::path &backups, const AvsBootConfigImage &image,
+                       Runtime::BeforeStage before = {}) {
+    Runtime runtime;
+    Runtime::Context context{AvsArena(0x1000000),AvsArena(0x1000000),28800,root.string(),backups.string()};
+    auto result = runtime.start(image,3,std::move(context),std::move(before));
+    runtime.stop();
+    CHECK(!runtime.report().handles.clockAlarm && !runtime.report().threadPrefixReady);
+    return result;
+}
+void registration(const Fixture &fixture) {
+    Thread t;
+    auto image = cabinet();
+    AvsFilesystemResources resources(t.descriptors,t.mutexes,image,t.arena);
+    AvsBlockHeap heap(t.descriptors,t.mutexes,t.arena.tail(),AvsBlockHeap::Kind::privateHeap);
+    AvsAlarms alarms(t.descriptors,2,2);
+    std::unique_ptr<AvsMountedFile> lease;
+    for (int i = 0; i < 3; ++i) {
+        AvsNativeFilesystem backend(resources,t.descriptors,t.mutexes,alarms,heap,fixture.root);
+        CHECK(backend.createFilesystem({"fs",0x10029510}) == 0);
+        CHECK(backend.addFilesystem(42) == int32_t(0x80070016u));
+        CHECK(runAvsFilesystemBoot(image,backend) == 0);
+        CHECK(backend.registeredCount() == 6 && backend.registry().mountedCount() == 3);
+        CHECK(resources.pool(Kind::filesystem).statistics().active == 6);
+        CHECK(resources.pool(Kind::mount).statistics().active == 3);
+        CHECK(alarms.state().used == 1 && alarms.state().queue.empty());
+        CHECK(heap.usage().usedBytes == 256);
+        for (const auto &type : avsFilesystemTypes()) {
+            const auto token = backend.descriptor(type.name == "default" ? "fs" : type.name);
+            CHECK(((token >> 17) & 63) == 9 && t.descriptors.lookup(token));
+            CHECK(backend.addFilesystem(backend.createFilesystem(type)) == int32_t(0x80070011u));
+        }
+        CHECK(backend.mount({"/x","../escape","fs",""}) < 0);
+        CHECK(backend.mount({"/x","C:/escape","fs",""}) < 0);
+        CHECK(backend.mount({"/x",".","nvram",""}) == int32_t(0x8007005fu));
+        CHECK(backend.mount({"/e_drive","e:/","fs","posix=0"}) > 0);
+        std::string path;
+        CHECK(backend.registry().convertPath("/e_drive/foo",path) == 0);
+        CHECK(fs::path(path) == fs::canonical(fixture.root) / "dev/vfs/drive_e/foo");
+        std::error_code ec;
+        fs::create_symlink(fixture.base / "outside",fixture.root / "dev/raw/link",ec);
+        if (!ec) {
+            CHECK(backend.registry().convertPath("/dev/raw/link",path) < 0);
+            fs::remove(fixture.root / "dev/raw/link");
+        }
+        lease.reset();
+        CHECK(backend.registry().open("/dev/raw/probe",lease) == 0);
+        char buffer[3];
+        CHECK(lease->read(buffer,3) == 3 && std::string(buffer,3) == "raw");
+        CHECK(heap.usage().usedBytes == 640);
+        CHECK(backend.registry().unmount("/dev/raw") == int32_t(0x80070010u));
+        // Drop the boot owner with an outstanding reader and mount leases.
+    }
+    CHECK(!lease->descriptor() && heap.usage().usedBytes == 0 && !alarms.state().used);
+    CHECK(resources.pool(Kind::filesystem).freeCount() == 8);
+    CHECK(resources.pool(Kind::file).freeCount() == 256 && resources.pool(Kind::mount).freeCount() == 500);
+    CHECK(t.mutexes.available() == 14);
+}
+void runtimeChecks(const Fixture &f) {
+    auto image = cabinet();
+    auto result = launch(f.root,{},image);
+    CHECK(result.failed && result.stage == Stage::clockFile && !fs::exists(f.clock));
+    put(image,2260,uint32_t(-18000),4);
+    result = launch(f.root,f.backups,image);
+    CHECK(!result.failed && !result.bootComplete() && result.status == Runtime::Status::blocked);
+    CHECK(result.stage == Stage::network && result.clockCreated && !result.clockRestored);
+    CHECK(result.registeredFilesystems == 6 && result.mountedFilesystems == 3);
+    CHECK(result.gmtOffset == -18000 && result.localOffset == 0 && result.privateUsedBytes == 4672);
+    const auto bytes = readFile(f.clock.string());
+    CHECK(bytes.size() == 60 && bytes[0] == 0xa0 && bytes[1] == 0x42 && bytes[2] == 0);
+    const auto decoded = PropertyDocument::decode(bytes);
+    CHECK(decoded.root.child("clock")->child("gmt_offset")->integers().front() == -18000);
+    image = cabinet();
+    result = launch(f.root,{},image);
+    CHECK(!result.failed && result.clockRestored && !result.clockCreated && result.gmtOffset == -18000);
+    CHECK(readFile(f.clock.string()) == bytes && !fs::exists(f.backups / "dev/nvram/clock.xml"));
+    for (auto stage : {Stage::mounts,Stage::clockFile,Stage::network}) {
+        result = launch(f.root,{},image,[=](Stage current) {
+            if (stage == current) throw std::runtime_error("Interrupted");
+        });
+        CHECK(result.failed && result.stage == stage && !result.handles.filesystemMutex);
+    }
+    for (auto offset : {128,130,116,106}) {
+        auto bad = image;
+        put(bad,offset,offset == 128 ? 5 : offset == 130 ? 2 : offset == 116 ? 1 : 7);
+        result = launch(f.root,{},bad);
+        CHECK(result.failed && result.stage == Stage::mounts);
+    }
+    for (auto offset : {155,669,686,1731}) {
+        auto bad = image;
+        text(bad,offset,offset == 155 ? "" : offset == 669 ? "imagefs" : offset == 686 ? "../x" : "/opt/mount.xml");
+        result = launch(f.root,{},bad);
+        CHECK(result.failed && result.stage == Stage::mounts);
+    }
+    { std::ofstream(f.clock,std::ios::binary) << "bad"; }
+    result = launch(f.root,f.backups,image);
+    CHECK(result.failed && result.stage == Stage::clockFile && readFile(f.clock.string()) == Bytes({'b','a','d'}));
+    fs::remove(f.clock);
+    text(image,2272,"/dev/raw/other.xml");
+    result = launch(f.root,f.backups,image);
+    CHECK(result.failed && !fs::exists(f.root / "dev/raw/other.xml"));
+}
+} // namespace
+int main(int argc, char **argv) { try {
+    if (argc == 3 && std::string(argv[1]) == "--read-cabinet") {
+        // No backup destination: this validation path cannot write a clock file.
+        const auto result = launch(fs::absolute(argv[2]),{},cabinet());
+        for (const auto &line : result.trace) std::cout << line << '\n';
+        std::cout << Runtime::address(result.stage) << ": " << result.message << '\n';
+        CHECK(!result.failed && result.clockRestored && result.stage == Stage::network && !result.bootComplete());
+        return 0;
+    }
+    Fixture fixture(fs::absolute(argv[0]).parent_path()/"avs-native-filesystem-test");
+    if (argc == 2 && std::string(argv[1]) == "--clock-batch") {
+        int32_t gmt,local;
+        unsigned devices;
+        while (std::cin >> gmt >> local >> devices) {
+            auto image = cabinet();
+            if (!(devices & 2)) image[686] = 0;
+            if (!(devices & 4)) image[1217] = 0;
+            put(image,2260,uint32_t(gmt),4); put(image,2264,uint32_t(local),4);
+            auto saved = launch(fixture.root,fixture.backups,image);
+            CHECK(saved.stage == Stage::network && saved.clockCreated);
+            const auto data = readFile(fixture.clock.string());
+            auto loaded = launch(fixture.root,{},cabinet());
+            CHECK(loaded.clockRestored && loaded.stage == Stage::network);
+            std::cout << saved.registeredFilesystems << ' ' << saved.mountedFilesystems << ' '
+                      << saved.privateUsedBytes << ' ' << loaded.gmtOffset << ' ' << loaded.localOffset << ' ';
+            const char digits[] = "0123456789abcdef";
+            for (auto c : data) std::cout << digits[c >> 4] << digits[c & 15];
+            std::cout << '\n';
+            fs::remove(fixture.clock);
+        }
+        return 0;
+    }
+    registration(fixture);
+    runtimeChecks(fixture);
+    std::cout << "PASS native AVS factories, scoped filesystem boot, clock reload and failure unwinding\n";
+} catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; } }
