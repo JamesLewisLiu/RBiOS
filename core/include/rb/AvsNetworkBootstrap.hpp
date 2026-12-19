@@ -1,5 +1,6 @@
 #pragma once
 #include "rb/AvsBootServices.hpp"
+#include "rb/AvsTls.hpp"
 #include "rb/AvsSynchronizationPools.hpp"
 #include <array>
 #include <optional>
@@ -27,6 +28,10 @@ public:
     // A socket holds its source protocol until finalization, unlike lookup().
     std::optional<Protocol> retain(uint32_t id) const;
     void release(uint32_t id) const;
+    static constexpr uint32_t tlsProtocolId = 0x102;
+    // This replaces the initial TCP alias only after the core boot marker.
+    void installLauncherTls(AvsBlockHeap &, const AvsTlsFactory &);
+    const AvsTlsProvider *tlsProvider() const { return tls_.get(); }
     uint32_t conditionToken() const;
     CacheSettings cacheSettings() const;
     std::vector<uint8_t> freeCacheEntries() const;
@@ -43,5 +48,7 @@ private:
     std::unique_ptr<Platform> platform_;
     std::array<std::optional<Protocol>, 32> entries_{};
     std::vector<Protocol> protocols_;
+    AvsBlockHeap::Lease tlsWork_;
+    std::unique_ptr<AvsTlsProvider> tls_;
 };
 } // namespace rb

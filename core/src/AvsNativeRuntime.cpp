@@ -189,6 +189,7 @@ struct AvsNativeRuntime::Impl {
             std::unique_ptr<AvsNetworkBootstrap> systemNetwork;
             std::unique_ptr<AvsSntp> sntp;
             std::unique_ptr<AvsBootLogger> logger;
+            std::unique_ptr<OriginalLauncher> launcher;
             if (context.resourceRoot.empty()) {
                 report.message = "No game directory was supplied for AVS mounting.";
             } else {
@@ -275,7 +276,44 @@ struct AvsNativeRuntime::Impl {
                     report.trace.push_back("Offline AVS core startup reached the finish marker");
                     enter(Stage::launcher);
                     report.status = Status::booted;
-                    report.message = "Offline AVS core initialized. Launcher transport and EA3 startup are incomplete.";
+                    if (!context.launcher) {
+                        report.message = "Offline AVS core initialized. No launcher platform was supplied.";
+                    } else {
+                        systemNetwork->installLauncherTls(heap,context.launcher->makeTls);
+                        report.tlsRegistered = systemNetwork->tlsProvider() != nullptr;
+                        report.trace.push_back("Launcher registered native TLS in protocol slot 0x102");
+                        launcher = std::make_unique<OriginalLauncher>(*backend, environment, *context.launcher,
+                                                                     context.backupRoot);
+                        enter(Stage::cabinetDefaults);
+                        launcher->copyDefaults();
+                        report.launcher = launcher->results();
+                        report.trace.push_back("Missing cabinet defaults installed: " +
+                                               std::to_string(report.launcher.installedDefaults));
+                        enter(Stage::ea3Configuration);
+                        launcher->loadConfiguration();
+                        report.trace.push_back("EA3 and application configuration loaded; software identity verified");
+                        enter(Stage::gameIdentity);
+                        launcher->initializeIdentity();
+                        report.trace.push_back("Original game entry identity applied");
+                        enter(Stage::gameNvram);
+                        launcher->rebuildNvram();
+                        report.launcher = launcher->results();
+                        report.trace.push_back("Cabinet files rebuilt: " + std::to_string(report.launcher.rebuiltFiles));
+                        if (!report.launcher.rebuildSucceeded)
+                            report.trace.push_back("Game NVRAM check reported missing configuration");
+                        enter(Stage::gameAps);
+                        const bool matched = launcher->checkApsManager();
+                        report.launcher = launcher->results();
+                        report.privateUsedBytes = heap.usage().usedBytes;
+                        if (!matched) {
+                            report.message = "Cabinet APS setting missing or requires an unrecovered rewrite.";
+                        } else {
+                            report.gameInitRan = true;
+                            report.trace.push_back("Game entry initialization completed; cabinet APS setting matched");
+                            enter(Stage::ea3Policy);
+                            report.message = "EA3 service configuration and startup are not complete. No server was contacted.";
+                        }
+                    }
                 }
             }
             if (report.status == Status::starting) report.status = Status::blocked;
@@ -284,6 +322,7 @@ struct AvsNativeRuntime::Impl {
             { std::unique_lock<std::mutex> lock(mutex); wake.wait(lock,[&]{return stopping;}); }
             // Native cancellation at an unrecovered boundary. Do not call main
             // complete(0): the original main/game lifecycle has not completed.
+            launcher.reset();
             logger.reset();
             sntp.reset();
             alarmTask.stop();
@@ -302,6 +341,7 @@ struct AvsNativeRuntime::Impl {
         report.originalArenaBytes = arena.used();
         report.handles = {};
         report.sntpWaiting = false;
+        report.tlsRegistered = false;
         report.descriptorGroup = 0;
         report.threadPrefixReady = false;
         report.mainDescriptor = report.descriptorMutex = report.initialWorkers = 0;
@@ -381,6 +421,12 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::logger: return "libavs-win32.dll:0x100302B0";
     case Stage::finish: return "libavs-win32.dll:0x10015040";
     case Stage::launcher: return "launcher:post-AVS transport";
+    case Stage::cabinetDefaults: return "launcher:copy_defaults";
+    case Stage::ea3Configuration: return "launcher:EA3 configuration";
+    case Stage::gameIdentity: return "reflecbeat.dll:0x10168840";
+    case Stage::gameNvram: return "reflecbeat.dll:0x100B2BD0";
+    case Stage::gameAps: return "reflecbeat.dll:0x101686D0";
+    case Stage::ea3Policy: return "launcher:EA3 service configuration";
     }
     return "Unknown AVS stage";
 }

@@ -915,5 +915,25 @@
       "Optional netsci registration returns 0x80070006 without an authorized cabinet interface. Default console logging only.",
       "No full client, device, live network or EA3 validation."
     ]
+  },
+  "post_avs_launcher": {
+    "date": "2026-12-20",
+    "host_test_programs": 63,
+    "python_tests": 9,
+    "xml_document_cases": 82,
+    "xml_trees": 64,
+    "xml_metadata_cases": 803,
+    "game_init_cases": 18,
+    "identity_cases": 512,
+    "aggregate_boot_cases": 35,
+    "mounted_clock_and_finish_cases": 36,
+    "network_registration_cases": 161,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "default_entry": "Game init reached the matching APS path. Next: EA3 service policy.",
+    "limits": [
+      "Portable validation uses an offline non-connecting TLS fixture and ElementTree events. No login, packet exchanges or game main loop.",
+      "APS rewrite, full EA3 startup and device play remain incomplete."
+    ]
   }
 }

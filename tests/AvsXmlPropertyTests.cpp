@@ -32,5 +32,12 @@ int main(int argc, char **argv) { try {
     AvsXmlPropertyBuilder a(0x80, true); a.begin("v", {{"__type", {'u','1','6'}}, {"__count", {'3'}}}); a.text({'1',' ','2'}); a.end("v");
     const auto array = a.finish().root;
     if (!array.array || array.value != Bytes{0,1,0,2,0,0}) throw std::runtime_error("original array zero fill");
+    AvsXmlPropertyBuilder large(0x80, true);
+    large.begin("v", {{"__type", {'u','6','4'}}, {"__count", {'2'}}});
+    const std::string values = "4294967296 18446744073709551615";
+    large.text(Bytes(values.begin(), values.end())); large.end("v");
+    const auto u64 = large.finish().root;
+    if (u64.type != 9 || !u64.array || u64.value != Bytes{0,0,0,1,0,0,0,0,255,255,255,255,255,255,255,255})
+        throw std::runtime_error("u64 AVS property data truncated");
     std::cout << "PASS XML event conversion, split text, array zero fill and boot configuration import\n";
 } catch (const std::exception &e) { if (argc > 1) { std::cout << "ERROR\n"; return 0; } std::cerr << e.what() << '\n'; return 1; } }

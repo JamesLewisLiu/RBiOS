@@ -30,7 +30,7 @@ def main():
     u.hook_add(UC_HOOK_CODE, reader)
     def call(address, *args):
         sp = 0x72ff000; u.mem_write(sp, struct.pack('<' + 'I' * (len(args) + 1), 0x7100010, *args))
-        u.reg_write(UC_X86_REG_ESP, sp); u.emu_start(address, 0x7100010, count=3000000)
+        u.reg_write(UC_X86_REG_ESP, sp); u.emu_start(address, 0x7100010, count=30000000)
         assert u.reg_read(UC_X86_REG_EIP) == 0x7100010
         return u.reg_read(UC_X86_REG_EAX)
     def node_info(node):
@@ -58,8 +58,15 @@ def main():
             lines += dump(child); child = node_info(child)[5]
         return lines + ['X']
     original = (a.game_root / 'prop/avs-config.xml').read_bytes()
-    documents = [original]
-    for kind in ('', 'str', 'u8', 'u16', 'u32', 'bool'):
+    cabinet = [a.game_root / name for name in ('prop/ea3-config.xml', 'prop/app-config.xml',
+               'prop/defaults/ea3-config.xml', 'dev/nvram/ea3-config.xml', 'dev/nvram/eacoin.xml')]
+    documents = [original] + [p.read_bytes() for p in cabinet if p.is_file()]
+    cabinet_count = len(documents)
+    for value in ('0', '1', '1A', '08', '-1', '4294967295', '4294967296', '9223372036854775808',
+                  '18446744073709551615', '18446744073709551616', '0xffffffffffffffff', '0x10000000000000000'):
+        documents.append(f'<config><u __type="u64">{value}</u></config>'.encode())
+    documents.append(b'<config><u __type="u64" __count="2">4294967296 18446744073709551615</u></config>')
+    for kind in ('', 'str', 'u8', 'u16', 'u32', 'u64', 'bool'):
         for value in ('', '0', '1', '08', '1A', ' 12 ', '1 2', '4294967296'):
             attr = f' __type="{kind}"' if kind else ''
             documents.append(f'<config><v{attr}>{value}</v></config>'.encode())
@@ -74,11 +81,13 @@ def main():
     successful = 0
     for index, raw in enumerate(documents):
         if not raw.startswith(b'<?xml'): raw = b'<?xml version="1.0" encoding="Shift-JIS"?>' + raw
+        # Never include machine IDs or account-bearing documents in diagnostics.
+        tree = ET.fromstring(raw.decode('cp932'))
         position = 0; prop = call(0x1000b080, 0x1017, 0x7000000, 0x100000)
         status = call(0x1000b180, prop, 0, 0x7100000, 0)
         if status & 0x80000000: expected = ['ERROR']
         else:
-            u.mem_write(0x7101000, b'config\0'); root = call(0x1000cc40, prop, 0, 0x7101000)
+            u.mem_write(0x7101000, tree.tag.encode('ascii') + b'\0'); root = call(0x1000cc40, prop, 0, 0x7101000)
             assert root; expected = dump(root); successful += 1
         tokens = []
         def encoded(text): return text.encode('cp932').hex() or '-'
@@ -92,9 +101,13 @@ def main():
                 emit(child)
                 if child.tail: tokens.append('T ' + encoded(child.tail))
             tokens.append('E ' + encoded(node.tag))
-        emit(ET.fromstring(raw.decode('cp932')))
+        emit(tree)
         actual = subprocess.check_output([str(a.executable), '--tokens'], input='\n'.join(tokens) + '\n', text=True).splitlines()
-        assert actual == expected, (index, raw, actual, expected)
+        if index < cabinet_count:
+            assert expected != ['ERROR'], f'Original cabinet XML case {index} rejected'
+        if actual != expected:
+            mismatch = next((i for i,(n,o) in enumerate(zip(actual,expected)) if n != o), min(len(actual),len(expected)))
+            raise AssertionError(f'XML document {index} differs at record {mismatch}, native={len(actual)}, original={len(expected)}')
     a.report.parent.mkdir(parents=True, exist_ok=True)
     a.report.write_text(json.dumps({'status': 'passed', 'documents': len(documents), 'successful_trees': successful,
         'dll_sha256': digest, 'original_config_sha256': hashlib.sha256(original).hexdigest(),

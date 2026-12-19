@@ -52,7 +52,7 @@ void AvsXmlPropertyBuilder::begin(const std::string &name, const std::vector<std
         else { frame.node.attributes[key] = bytes; frame.node.attributes[key].push_back(0); }
     }
     const auto t = frame.requestedType;
-    if (t != 0 && t != 1 && t != 3 && t != 5 && t != 7 && t != 11 && t != 52)
+    if (t != 0 && t != 1 && t != 3 && t != 5 && t != 7 && t != 9 && t != 11 && t != 52)
         throw Error("AVS XML: content type is not recovered");
     if (t == 11 && frame.count) throw Error("AVS XML: strings cannot have count");
     state.stack.push_back(std::move(frame));
@@ -77,8 +77,8 @@ void AvsXmlPropertyBuilder::end(const std::string &name) {
     else if (node.type == 1) {
         if (!blank(frame.content)) throw Error("AVS XML: void content is not recovered");
     } else {
-        const size_t width = node.type == 5 ? 2 : node.type == 7 ? 4 : 1;
-        const uint32_t maximum = node.type == 52 ? 1 : width == 1 ? 255 : width == 2 ? 65535 : UINT32_MAX;
+        const size_t width = node.type == 52 ? 1 : size_t(1) << ((node.type - 3) / 2);
+        const uint64_t maximum = node.type == 52 ? 1 : UINT64_MAX >> (8 * (8 - width));
         const size_t count = frame.count.value_or(1);
         if (count > (16 * 1024 * 1024) / width) throw Error("AVS XML: array resource limit");
         node.array = frame.count.has_value(); node.value.assign(count * width, 0);
@@ -89,7 +89,7 @@ void AvsXmlPropertyBuilder::end(const std::string &name) {
             const size_t begin = pos;
             while (pos < frame.content.size() && !space(frame.content[pos])) ++pos;
             if (index >= count) throw Error("AVS XML: excess values");
-            const auto parsed = avsXmlCount(std::string(frame.content.begin() + begin, frame.content.begin() + pos));
+            const auto parsed = avsXmlUnsigned(std::string(frame.content.begin() + begin, frame.content.begin() + pos));
             if (parsed.status < 0 || parsed.value > maximum) throw Error("AVS XML: invalid scalar");
             for (size_t i = 0; i < width; ++i) node.value[index * width + i] = uint8_t(parsed.value >> (8 * (width - i - 1)));
             ++index;

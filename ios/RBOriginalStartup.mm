@@ -1,5 +1,7 @@
 #import "RBBridge.h"
 #import <CommonCrypto/CommonDigest.h>
+#import <Network/Network.h>
+#include "RBLauncherPlatform.hpp"
 #include "rb/AvsXmlProperty.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsDefaultFile.hpp"
@@ -175,6 +177,54 @@ rb::PropertyDocument decodeOriginalXml(NSData *data) {
 }
 }
 
+namespace {
+class AppleTlsPeer final : public rb::AvsTlsPeer {
+public:
+    explicit AppleTlsPeer(nw_connection_t connection) : connection_(connection) {}
+    ~AppleTlsPeer() override { cancel(); }
+    void cancel() noexcept override {
+        if (connection_) nw_connection_cancel(connection_);
+        connection_ = nullptr;
+    }
+private:
+    nw_connection_t connection_;
+};
+
+class AppleTlsProvider final : public rb::AvsTlsProvider {
+public:
+    AppleTlsProvider()
+        : parameters_(nw_parameters_create_secure_tcp(NW_PARAMETERS_DEFAULT_CONFIGURATION,
+                                                      NW_PARAMETERS_DEFAULT_CONFIGURATION)) {
+        if (!parameters_) throw rb::Error("Cannot initialize Apple TLS parameters");
+    }
+    std::unique_ptr<rb::AvsTlsPeer> prepare(const std::string &host, uint16_t port) const override {
+        if (host.empty() || host.find('\0') != std::string::npos || !port)
+            throw rb::Error("TLS peer requires a hostname and port");
+        auto service = std::to_string(port);
+        nw_endpoint_t endpoint = nw_endpoint_create_host(host.c_str(),service.c_str());
+        if (!endpoint) throw rb::Error("Invalid TLS peer");
+        nw_connection_t connection = nw_connection_create(endpoint,parameters_);
+        if (!connection) throw rb::Error("Cannot prepare TLS connection");
+        // The launcher installs the protocol, not a live peer. Starting a
+        // connection is reserved for the separate opt-in EA3 network owner.
+        return std::make_unique<AppleTlsPeer>(connection);
+    }
+private:
+    nw_parameters_t parameters_;
+};
+} // namespace
+
+rb::LauncherPlatform rb::appleLauncherPlatform() {
+    return {[]() -> std::unique_ptr<rb::AvsTlsProvider> {
+                @autoreleasepool { return std::make_unique<AppleTlsProvider>(); }
+            },
+            [](const rb::Bytes &bytes) -> rb::PropertyDocument {
+                @autoreleasepool {
+                    return decodeOriginalXml([NSData dataWithBytes:bytes.data() length:bytes.size()]);
+                }
+            }};
+}
+
 @implementation RBOriginalStartup {
     std::unique_ptr<rb::AvsNativeRuntime> _runtime;
     rb::AvsBootConfigImage _config;
@@ -218,6 +268,7 @@ rb::PropertyDocument decodeOriginalXml(NSData *data) {
                           URLByAppendingPathComponent:@(key.c_str()) isDirectory:YES];
         rb::AvsNativeRuntime::Context context{rb::AvsArena(0x1000000), rb::AvsArena(0x1000000), standardOffset,
                                               path, backups.fileSystemRepresentation};
+        context.launcher = rb::appleLauncherPlatform();
         if (const auto *node = document.root.child("sntp")) context.sntp = *node;
         if (const auto *node = document.root.child("log")) context.log = *node;
         _config = rb::importAvsBootConfig(&document.root);
@@ -233,6 +284,8 @@ rb::PropertyDocument decodeOriginalXml(NSData *data) {
             (unsigned long long)state.originalArenaBytes]];
         if (state.failed) _runtime.reset();
         return @{ @"bootComplete": @(state.bootComplete()), @"threadPrefixReady": @(state.threadPrefixReady),
+            @"tlsRegistered": @(state.tlsRegistered), @"gameInitRan": @(state.gameInitRan),
+            @"installedDefaults": @(state.launcher.installedDefaults), @"rebuiltFiles": @(state.launcher.rebuiltFiles),
             @"registeredFilesystems": @(state.registeredFilesystems), @"mountedFilesystems": @(state.mountedFilesystems),
             @"netsciRegistration": @(state.netsciRegistration), @"avsLog": @(state.bootLog.c_str()),
             @"sntpBackup": @(state.sntpBackup), @"sntpWaiting": @(state.sntpWaiting),

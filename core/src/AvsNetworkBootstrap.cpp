@@ -122,6 +122,39 @@ AvsNetworkBootstrap::AvsNetworkBootstrap(AvsDescriptors &d, AvsSynchronizationPo
         add({0x102, base->sourceID, base->socketBytes});
     } catch (...) { clear(); throw; }
 }
+void AvsNetworkBootstrap::installLauncherTls(AvsBlockHeap &heap, const AvsTlsFactory &factory) {
+    if (!factory) throw std::invalid_argument("AVS launcher requires a native TLS provider");
+    const auto index = *slot(tlsProtocolId);
+    auto *entry = network_.table().data + 28 * index;
+    // Never leave the TCP alias available as a fallback after a failed install.
+    // Export 00F refuses a positive reference count before retirement (-3).
+    {
+        std::lock_guard<AvsServiceMutex> lock(network_.tableGuard());
+        if (tls_ || !entries_[index] || entries_[index]->sourceID != 0)
+            throw std::logic_error("Initial AVS TLS alias unavailable");
+        if (references(entry) != 0) throw std::runtime_error("AVS TLS alias is busy");
+        setReferences(entry, -3);
+        const auto found = std::find_if(protocols_.begin(), protocols_.end(), [](const auto &p) {
+            return p.id == tlsProtocolId;
+        });
+        protocols_.erase(found);
+        entries_[index].reset();
+        std::memset(entry, 0, 24);
+        setReferences(entry, -1);
+    }
+    // x86 launcher work records: 68 bytes per protocol, 184 per socket.
+    // Native retained handles live outside those byte extents.
+    auto work = heap.reservePrivate(68);
+    auto provider = factory();
+    if (!provider) throw std::runtime_error("Native TLS initialization failed");
+    std::lock_guard<AvsServiceMutex> lock(network_.tableGuard());
+    if (references(entry) != -1) throw std::runtime_error("AVS TLS slot changed during initialization");
+    constexpr uint32_t protocolBytes = 68;
+    std::memcpy(entry + 12, &protocolBytes, 4);
+    tlsWork_ = std::move(work);
+    tls_ = std::move(provider);
+    add({tlsProtocolId,tlsProtocolId,184});
+}
 void AvsNetworkBootstrap::clear() {
     if (protocols_.empty()) return;
     std::lock_guard<AvsServiceMutex> lock(network_.tableGuard());

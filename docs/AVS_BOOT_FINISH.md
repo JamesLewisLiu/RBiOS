@@ -1,6 +1,6 @@
 # AVS offline boot tail and default logger
 
-The supported offline profile now reaches the original core finish store at `libavs-win32.dll:10013A2C`. `AvsNativeRuntime::Report::bootComplete()` refers **only to AVS core startup**. It is not a result for the launcher transport, EA3, TEST, a full set of service exports, normal end-of-game shutdown or device gameplay. The next boundary is the launcher's post-AVS transport setup. The controller continues to display diagnostics instead of dispatching the Debug harness.
+The supported offline profile now reaches the original core finish store at `libavs-win32.dll:10013A2C`. `AvsNativeRuntime::Report::bootComplete()` refers **only to AVS core startup**. It is not a result for the launcher transport, EA3, TEST, a full set of service exports, normal end-of-game shutdown or device gameplay. The [post-AVS launcher](ORIGINAL_LAUNCHER.md) follows the core finish marker. The controller continues to display diagnostics instead of dispatching the Debug harness.
 
 ## Original decisions and native substitutions
 

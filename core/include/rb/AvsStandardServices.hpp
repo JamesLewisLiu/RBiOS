@@ -3,6 +3,7 @@
 #include "rb/Property.hpp"
 #include <array>
 #include <cstdio>
+#include <string_view>
 
 namespace rb {
 // AVS owns the descriptor bindings and private work areas, not the host streams.
@@ -32,10 +33,13 @@ class AvsBootEnvironment {
 public:
     AvsBootEnvironment(AvsBlockHeap &, bool product);
     const Property &root() const { return root_; }
+    // Bounded initial insertion only, not a host process environment variable.
+    void addString(std::string_view group, std::string_view key, std::string_view value);
     uint32_t randomState() const { return seed_; }
 private:
     uint32_t seed_ = 1103515245;
     AvsBlockHeap::Lease storage_;
     Property root_;
+    size_t text_ = 576, nodes_ = 3320 - 48;
 };
 } // namespace rb

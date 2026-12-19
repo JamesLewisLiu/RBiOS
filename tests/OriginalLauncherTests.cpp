@@ -1,0 +1,253 @@
+#include "rb/AvsConfigImport.hpp"
+#include "rb/AvsNativeRuntime.hpp"
+#include "rb/AvsNetworkBootstrap.hpp"
+#include "rb/AvsThreadLocal.hpp"
+#include "rb/AvsXmlProperty.hpp"
+#include "rb/OriginalLauncher.hpp"
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <stdexcept>
+
+using namespace rb;
+namespace fs = std::filesystem;
+namespace {
+using Runtime = AvsNativeRuntime;
+using Stage = Runtime::Stage;
+void check(bool value, int line) {
+    if (!value) throw std::runtime_error("Launcher assertion failed at line " + std::to_string(line));
+}
+#define CHECK(x) check(bool(x),__LINE__)
+struct FixtureTls final : AvsTlsProvider {
+    std::unique_ptr<AvsTlsPeer> prepare(const std::string &, uint16_t) const override {
+        throw std::logic_error("No outbound connection permitted in a launcher fixture");
+    }
+};
+LauncherPlatform platform() {
+    return {[] {return std::make_unique<FixtureTls>();}, {}};
+}
+struct Thread {
+    AvsDescriptors descriptors{64};
+    AvsMutexes mutexes{descriptors,16};
+    Thread() {
+        const auto id = reinterpret_cast<uintptr_t>(this);
+        AvsThreadLocal::bind(id); mutexes.registerCurrentThread(id);
+    }
+    ~Thread() { mutexes.unregisterCurrentThread(); AvsThreadLocal::unbind(reinterpret_cast<uintptr_t>(this)); }
+};
+void transport() {
+    Thread owner;
+    auto image = importAvsBootConfig();
+    AvsSynchronizationPools sync(owner.descriptors,image);
+    AvsArena arena(0x40000);
+    AvsPrivateNetwork net(owner.descriptors,owner.mutexes,image,arena);
+    AvsBlockHeap heap(owner.descriptors,owner.mutexes,arena.tail(),AvsBlockHeap::Kind::privateHeap);
+    constexpr auto id = AvsNetworkBootstrap::tlsProtocolId;
+    {
+        AvsNetworkBootstrap table(owner.descriptors,sync,net,4);
+        const auto count = table.protocols().size();
+        CHECK(table.retain(id)->sourceID == 0);
+        bool failed = false;
+        try {table.installLauncherTls(heap,platform().makeTls);} catch (const std::runtime_error &) {failed = true;}
+        CHECK(failed && table.lookup(id)->sourceID == 0 && !table.tlsProvider());
+        table.release(id);
+        table.installLauncherTls(heap,platform().makeTls);
+        CHECK(table.tlsProvider() && table.protocols().size() == count);
+        CHECK(table.lookup(id)->sourceID == id && table.lookup(id)->socketBytes == 184);
+        CHECK(table.lookup(0)->sourceID == 0 && table.lookup(1)->socketBytes == 12);
+        CHECK(heap.usage().usedBytes == 128 && net.sockets()->statistics().active == 0);
+    }
+    CHECK(!heap.usage().usedBytes);
+    {
+        AvsNetworkBootstrap table(owner.descriptors,sync,net,4);
+        bool failed = false;
+        try {table.installLauncherTls(heap,[] {return std::unique_ptr<AvsTlsProvider>{};});}
+        catch (const std::runtime_error &) {failed = true;}
+        CHECK(failed && !table.tlsProvider() && !table.lookup(id) && !heap.usage().usedBytes);
+    }
+}
+Property node(std::string name, std::vector<Property> children = {}) {
+    Property p; p.name = std::move(name); p.children = std::move(children); return p;
+}
+Property text(std::string name, std::string value) {
+    auto p = node(name); p.type = 11; p.value.assign(value.begin(),value.end()); p.value.push_back(0); return p;
+}
+Bytes encode(Property root) { PropertyDocument doc; doc.root = std::move(root); return doc.encode(); }
+Property soft(std::string ext = "2019121100") {
+    return node("soft",{text("model","MBR"),text("dest","J"),text("spec","A"),text("rev","A"),text("ext",ext)});
+}
+Bytes config(int apsValue = 0, bool withMarker = true) {
+    auto aps = node("apsmanager"); aps.type = 3; aps.value = {uint8_t(apsValue)};
+    auto doc = node("ea3",{node("option",{aps})});
+    if (withMarker) doc.children.push_back(node("pos",{node("coin",{node("mode_reflesia")})}));
+    return encode(doc);
+}
+struct Fixture {
+    fs::path base,root,backup;
+    explicit Fixture(fs::path base) : base(base),root(base/"root"),backup(base/"backup") {
+        CHECK(fs::create_directory(base));
+        fs::create_directories(root/"prop/defaults"); fs::create_directories(root/"dev/nvram");
+    }
+    void write(const fs::path &name,const Bytes &bytes) const {
+        std::ofstream file(root/name,std::ios::binary|std::ios::trunc);
+        file.write(reinterpret_cast<const char *>(bytes.data()),std::streamsize(bytes.size()));
+        CHECK(file.good());
+    }
+    ~Fixture() {
+        std::error_code ec;
+        for (const auto &dir : {root/"prop/defaults",root/"dev/nvram",backup/"dev/nvram",root/"prop"}) {
+            for (auto name : {"clock.xml","coin.xml","ea3-config.xml","ea3-cfg.xml","eacoin.xml","testmode-v.xml",
+                              "app-config.xml","ea3-ident.xml","bootstrap.xml"}) fs::remove(dir/name,ec);
+            fs::remove(dir,ec);
+        }
+        for (auto dir : {root/"dev",backup/"dev",backup,root,base}) fs::remove(dir,ec);
+    }
+};
+auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platform,
+            const Property *config = nullptr,Runtime::BeforeStage before = {}) {
+    auto image = importAvsBootConfig(config);
+    if (!config) {
+        image[88] = 2;
+        std::copy_n("posix=0",8,image.begin()+412);
+        std::copy_n("fs",3,image.begin()+669);
+        std::copy_n("./dev/nvram",12,image.begin()+686);
+    }
+    applyAvsProductMode(image,image[0] != 0);
+    Runtime::Context context{AvsArena(0x1000000),AvsArena(0x1000000),28800,root.string(),backup.string()};
+    context.launcher = std::move(platform);
+    if (config && config->child("log")) context.log = *config->child("log");
+    if (config && config->child("sntp")) context.sntp = *config->child("sntp");
+    Runtime runtime;
+    const auto result = runtime.start(image,3,std::move(context),std::move(before));
+    runtime.stop();
+    CHECK(!runtime.report().tlsRegistered && !runtime.report().threadPrefixReady);
+    return result;
+}
+void startup(const Fixture &f) {
+    const auto active = encode(node("ea3",{node("network"),soft(),node("id",{text("accountid","fixture-private")})}));
+    const auto coin = encode(node("opt",{node("eacoin",{node("game",{node("nstart")})})}));
+    const auto machine = config();
+    f.write("prop/ea3-config.xml",active);
+    f.write("prop/defaults/ea3-config.xml",machine);
+    f.write("prop/defaults/eacoin.xml",coin);
+    f.write("prop/coin.xml",{7,0,245});
+    f.write("prop/defaults/coin.xml",{2,3,4});
+    f.write("prop/testmode-v.xml",{0,2,0});
+    auto r = launch(f.root,f.backup,platform());
+    if (r.failed) throw Error(r.message);
+    CHECK(r.stage == Stage::ea3Policy && r.gameInitRan && r.tlsRegistered && r.bootComplete());
+    CHECK(r.launcher.appFallback && !r.launcher.identFallback && r.launcher.accountFound);
+    CHECK(r.launcher.installedDefaults == 4 && !r.launcher.rebuiltFiles && r.launcher.apsMatched);
+    CHECK(readFile((f.root/"dev/nvram/ea3-config.xml").string()) == machine);
+    CHECK(readFile((f.root/"dev/nvram/eacoin.xml").string()) == coin);
+    CHECK(readFile((f.root/"dev/nvram/coin.xml").string()) == Bytes({2,3,4}));
+    CHECK(readFile((f.root/"dev/nvram/testmode-v.xml").string()) == Bytes({0,2,0}));
+    for (const auto &line : r.trace) CHECK(line.find("fixture-private") == std::string::npos);
+    f.write("dev/nvram/coin.xml",{9});
+    f.write("prop/app-config.xml",encode(node("param")));
+    r = launch(f.root,{},platform());
+    CHECK(!r.failed && r.gameInitRan && !r.launcher.installedDefaults && !r.launcher.appFallback);
+    CHECK(readFile((f.root/"dev/nvram/coin.xml").string()) == Bytes{9});
+    // NVRAM damage and repair, isolated from the user's original directory.
+    const auto oldEa3 = encode(node("ea3")), oldCoin = encode(node("opt"));
+    f.write("dev/nvram/ea3-config.xml",oldEa3); f.write("dev/nvram/eacoin.xml",oldCoin);
+    r = launch(f.root,{},platform());
+    CHECK(r.failed && r.stage == Stage::gameNvram);
+    CHECK(readFile((f.root/"dev/nvram/ea3-config.xml").string()) == oldEa3);
+    r = launch(f.root,f.backup,platform());
+    CHECK(!r.failed && r.gameInitRan && r.launcher.rebuiltFiles == 2 && r.launcher.rebuildSucceeded);
+    CHECK(readFile((f.backup/"dev/nvram/ea3-config.xml").string()) == oldEa3);
+    CHECK(readFile((f.backup/"dev/nvram/eacoin.xml").string()) == oldCoin);
+    f.write("dev/nvram/ea3-config.xml",config(1));
+    r = launch(f.root,f.backup,platform());
+    CHECK(r.bootComplete() && !r.gameInitRan && r.stage == Stage::gameAps);
+    CHECK(readFile((f.root/"dev/nvram/ea3-config.xml").string()) == config(1));
+    f.write("dev/nvram/ea3-config.xml",machine);
+    f.write("prop/ea3-config.xml",encode(node("ea3",{node("network"),soft("2019121200")})));
+    r = launch(f.root,{},platform());
+    CHECK(r.failed && r.stage == Stage::ea3Configuration && !r.gameInitRan);
+    fs::remove(f.root/"prop/ea3-config.xml");
+    f.write("prop/ea3-cfg.xml",encode(node("ea3",{node("network")})));
+    f.write("prop/ea3-ident.xml",encode(node("ea3_conf",{soft()})));
+    r = launch(f.root,{},platform());
+    CHECK(!r.failed && r.launcher.identFallback && r.gameInitRan && !r.launcher.accountFound);
+    for (Stage stage : {Stage::launcher,Stage::cabinetDefaults,Stage::ea3Configuration,
+                        Stage::gameIdentity,Stage::gameNvram,Stage::gameAps,Stage::ea3Policy}) {
+        r = launch(f.root,{},platform(),nullptr,[=](Stage current) {
+            if (stage == current) throw Error("Cancelled launcher stage");
+        });
+        CHECK(r.failed && r.stage == stage && !r.tlsRegistered && !r.handles.sntpTask);
+    }
+}
+Bytes unhex(const std::string &s) {
+    if (s == "-") return {};
+    CHECK(!(s.size() % 2));
+    Bytes data; data.reserve(s.size()/2);
+    for (size_t i=0;i<s.size();i+=2) data.push_back(uint8_t(std::stoul(s.substr(i,2),nullptr,16)));
+    return data;
+}
+void initBatch(const Fixture &f) {
+    const auto coin = encode(node("opt",{node("eacoin",{node("game",{node("nstart")})})}));
+    unsigned ea,ec,account;
+    while (std::cin >> ea >> ec >> account) {
+        auto profile = node("ea3",{node("network"),soft()});
+        if (account) profile.children.push_back(node("id",{text("accountid","fixture-private")}));
+        f.write("prop/ea3-config.xml",encode(profile));
+        // The launcher defaults phase sees both files. Vary only the game's
+        // marker checks and the availability of each repair source.
+        f.write("dev/nvram/ea3-config.xml",config(0,ea == 0));
+        f.write("dev/nvram/eacoin.xml",ec ? encode(node("opt")) : coin);
+        if (ea == 1) f.write("prop/defaults/ea3-config.xml",config());
+        else fs::remove(f.root/"prop/defaults/ea3-config.xml");
+        if (ec == 1) f.write("prop/defaults/eacoin.xml",coin);
+        else fs::remove(f.root/"prop/defaults/eacoin.xml");
+        const auto state = launch(f.root,f.backup,platform());
+        CHECK(!state.failed && state.gameInitRan && state.stage == Stage::ea3Policy);
+        const auto &result = state.launcher;
+        std::cout << state.gameInitRan << ' ' << result.accountFound << ' ' << result.rebuildSucceeded
+                  << ' ' << result.rebuiltFiles << ' ' << result.apsMatched << '\n';
+    }
+}
+void original(const fs::path &root) {
+    // XML tokenization is a platform adapter. Bind each fixture tree to the
+    // exact raw input; file selection and access still use the native VFS.
+    std::map<Bytes,PropertyDocument> docs;
+    std::string raw;
+    while (std::cin >> raw) {
+        unsigned encoding; CHECK(std::cin >> encoding);
+        AvsXmlPropertyBuilder builder(uint8_t(encoding),true);
+        std::string op;
+        while (std::cin >> op && op != "X") {
+            std::string name,data;
+            if (op == "B") {
+                unsigned count; CHECK(std::cin >> name >> count);
+                std::vector<std::pair<std::string,Bytes>> attrs;
+                for (unsigned i=0;i<count;++i) {
+                    std::string key; CHECK(std::cin >> key >> data); attrs.emplace_back(key,unhex(data));
+                }
+                builder.begin(name,attrs);
+            } else if (op == "E") { CHECK(std::cin >> name); builder.end(name); }
+            else if (op == "T") { CHECK(std::cin >> data); builder.text(unhex(data)); }
+            else throw Error("Bad XML event");
+        }
+        docs.emplace(unhex(raw),builder.finish());
+    }
+    auto host = platform();
+    host.decodeXml = [&](const Bytes &data) {return docs.at(data);};
+    const auto avs = host.decodeXml(readFile((root/"prop/avs-config.xml").string()));
+    const auto r = launch(root,{},std::move(host),&avs.root);
+    for (const auto &line : r.trace) std::cout << line << '\n';
+    std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
+    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3Policy);
+    CHECK(!r.launcher.installedDefaults && !r.launcher.rebuiltFiles && !r.clockCreated);
+}
+} // namespace
+int main(int argc, char **argv) {try {
+    if (argc == 3 && std::string(argv[1]) == "--read-cabinet") {original(fs::absolute(argv[2]));return 0;}
+    transport();
+    Fixture f(fs::absolute(argv[0]).parent_path()/"original-launcher-test");
+    if (argc == 2 && std::string(argv[1]) == "--init-batch") {initBatch(f);return 0;}
+    startup(f);
+    std::cout << "PASS launcher TLS ownership, cabinet defaults, EA3 selection and game entry checks\n";
+} catch (const std::exception &e) {std::cerr << e.what() << '\n';return 1;} }

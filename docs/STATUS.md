@@ -4,7 +4,7 @@ Updated 2026-12-20. Implementation, host validation, Apple builds and device pla
 
 | Area | Implemented or verified | Remaining work |
 | --- | --- | --- |
-| Default boot | Supplied offline profile reaches the AVS core finish marker, including the default console logger | Stopped at launcher transport preparation; no EA3, TEST or game entry |
+| Default boot | Offline AVS core, native TLS registration, mounted cabinet defaults, EA3/app configuration and matching game initialization | Stopped before EA3 service startup; no TEST or game main loop |
 | Scope | Historical plans preserved; score/profile persistence removed | Future account data will come from a server |
 | Restored core | Chart preparation, destinations, routes, states, pool ordering, touch, CPU, judgment, scoring and stage initialization | Full original page state machines, account eligibility and some presentation side effects |
 | Complete-song audit | 2,309 catalog charts x both sides x auto/no-contact: 9,236 runs passed | No full original-game trace or device replay comparison |
@@ -19,7 +19,7 @@ Updated 2026-12-20. Implementation, host validation, Apple builds and device pla
 | Scores and profiles | Memory only; no database, history or upload queue | Persistence intentionally excluded |
 | Networking | Original fields, selected callbacks, protocol/transport isolation, mocks and configuration | Full EA3 envelope, discovery/card/profile/score flow and URLSession bridge |
 | Embedded server | Lifecycle interface; unavailable without source | Server-source migration |
-| Windows build | Zig C++17 and 62 test programs passed, including native AVS services and configuration backup/replacement | Not ARM64/iOS compilation evidence |
+| Windows build | Zig C++17 and 63 test programs passed, including native AVS services and configuration backup/replacement | Not ARM64/iOS compilation evidence |
 | macos-15 Actions | Worker foundation at 9056cb0 passed 49 portable tests, arm64 archive, minimum-OS validation and 48 simulator tests; see Actions for subsequent revisions | Simulator tests do not establish iPadOS 14.6 hardware behavior |
 | M1 / iPadOS 14.6 | User reports installation and provides stage-completion screenshots with corrected field framing | New frame graphics, performance, synchronization and instrumented touch testing |
 | Live server | No probe, login or upload | Offline tests do not establish live compatibility |
@@ -101,3 +101,9 @@ All 61 Windows C++ test programs and nine Python tests passed. Original-instruct
 For the selected cabinet configuration, the native owner now reports the [core finish marker](AVS_BOOT_FINISH.md) and the next unsupported launcher transport stage. This is not EA3 or a playable Release. The previous [SNTP Apple build](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50511734268) passed, before this logger integration.
 
 All 62 Windows C++ test programs and nine Python tests passed. The 36 mounted clock cases now also compare the optional device failure, logger heap delta, group 1 and the core finish store. The 35 prefix, 281 configuration, 161 network, 210 SNTP configuration and 1,028 time-pair checks passed. Each has the platform and fixture limits in its own evidence guide.
+
+## Post-AVS launcher and original game init, 2026-12-20
+
+The [launcher](ORIGINAL_LAUNCHER.md) moved the supplied offline path through the matching game entry checks to EA3 service configuration. The original cabinet files already had the required game markers and APS value. No existing file was changed in the read-only run. Real TLS traffic, EA3 boot and game main remain unverified. The previous [AVS finish build](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50515121439) predates these adapters.
+
+Windows passed 63 C++ programs and nine Python tests. Original comparisons passed for 82 XML documents (64 decoded trees), 803 XML metadata cases, 512 entry-identity cases, 18 complete entry control-flow fixtures, 35 AVS prefix cases, 36 mounted finish cases and 161 protocol registration cases. Both chart logs matched the 9,236 original harness baselines. The 4,834-file asset snapshot matched. Fixture scopes and limitations are documented separately.

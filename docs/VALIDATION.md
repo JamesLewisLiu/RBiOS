@@ -199,3 +199,9 @@ All 61 Windows C++ test programs and nine Python tests passed. Original-instruct
 For the selected cabinet configuration, the native owner now reports the [core finish marker](AVS_BOOT_FINISH.md) and the next unsupported launcher transport stage. This is not EA3 or a playable Release. The previous [SNTP Apple build](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50511734268) passed, before this logger integration.
 
 All 62 Windows C++ test programs and nine Python tests passed. The 36 mounted clock cases now also compare the optional device failure, logger heap delta, group 1 and the core finish store. The 35 prefix, 281 configuration, 161 network, 210 SNTP configuration and 1,028 time-pair checks passed. Each has the platform and fixture limits in its own evidence guide. Both per-side logs matched all 9,236 previous stage sessions. All 4,834 original asset snapshot entries matched. The logger, SNTP, native filesystem and runtime suites each survived 12 repeated runs.
+
+## Post-AVS launcher and original game init, 2026-12-20
+
+The [launcher](ORIGINAL_LAUNCHER.md) moved the supplied offline path through the matching game entry checks to EA3 service configuration. The original cabinet files already had the required game markers and APS value. No existing file was changed in the read-only run. Real TLS traffic, EA3 boot and game main remain unverified. The previous [AVS finish build](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50515121439) predates these adapters.
+
+Windows passed 63 C++ programs and nine Python tests. Original comparisons passed for 82 XML documents (64 decoded trees), 803 XML metadata cases, 512 entry-identity cases, 18 complete entry control-flow fixtures, 35 AVS prefix cases, 36 mounted finish cases and 161 protocol registration cases. Both chart logs matched the 9,236 original harness baselines. The 4,834-file asset snapshot matched. Fixture scopes and limitations are documented separately.

@@ -21,10 +21,11 @@ Original paths were followed through Official IDA MCP:
 | `0x10054C50` | Untyped whitespace stays void; nonwhitespace promotes to string. |
 | `0x10055100` / `0x10054DF0` | Allocate numeric scalar/array storage and split numeric tokens. |
 | `0x10054A30`, `0x10054810`, `0x100545F0`, `0x100543B0` | Unsigned 8/16/32-bit and boolean conversion. |
+| `0x100540D0`, `0x10024AF0` | Unsigned 64-bit scalar and array content used by EA3. |
 
 ## Implemented behavior
 
-- Void/untyped nodes, inferred strings, explicit strings, `u8`, `u16`, `u32`
+- Void/untyped nodes, inferred strings, explicit strings, `u8`, `u16`, `u32`, `u64`
   and numeric booleans. Boolean values must evaluate to 0 or 1.
 - Original type aliases and integer conversion quirks from `AvsXmlMetadata`.
 - `__count` numeric arrays, zero-filled missing values, and rejection of excess

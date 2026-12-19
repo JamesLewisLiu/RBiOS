@@ -92,3 +92,4 @@ Authored documentation, interface strings and comments are English. Original gam
 - [Local AVS network startup](AVS_NETWORK_BOOT.md): condition-state ownership, address cache, protocol slots and SNTP boundary.
 - [Offline AVS SNTP](AVS_SNTP.md): typed configuration, datagram and worker ownership, backup restoration and clocks.
 - [AVS boot finish](AVS_BOOT_FINISH.md): optional cabinet interface, default logger, group switch and launcher boundary.
+- [Post-AVS launcher](ORIGINAL_LAUNCHER.md): TLS provider, cabinet defaults, EA3/app properties and MBR game entry.

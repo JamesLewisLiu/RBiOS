@@ -6,6 +6,11 @@ Select a directory retaining this original layout:
 GameRoot/
   modules/reflecbeat.dll
   prop/avs-config.xml
+  prop/ea3-config.xml
+  prop/app-config.xml
+  prop/defaults/
+  dev/nvram/ea3-config.xml
+  dev/nvram/eacoin.xml
   dev/nvram/clock.xml
   dev/raw/
   dev/vfs/drive_e/
@@ -50,4 +55,4 @@ python -B tools/hash_original.py creates a local snapshot and refuses to overwri
 
 ## Original startup recovery entry
 
-The default entry additionally requires the unchanged prop/avs-config.xml next to data/ and modules/. It verifies modules/reflecbeat.dll before parsing the configuration. Do not copy only data/ and the DLL for this route. The default `fs` mounts are scoped to the selected root. A supported clock is read without modification. If the canonical clock is missing, its parent directory must already exist and be writable; the app creates only the original binary cabinet clock document. Backups are separate under Application Support. Unsupported existing files, redirected writes and missing permissions produce visible errors. The SNTP reader optionally uses an existing `dev/nvram/sntp.xml` and does not create one. Startup currently stops at the post-AVS launcher boundary for this layout; successful import does not enter the game. Other resource formats remain unchanged. See [startup entry](ORIGINAL_STARTUP_ENTRY.md).
+The default entry additionally requires the unchanged prop/avs-config.xml next to data/ and modules/. It verifies modules/reflecbeat.dll before parsing the configuration. Do not copy only data/ and the DLL for this route. The default `fs` mounts are scoped to the selected root. A supported clock is read without modification. If the canonical clock is missing, its parent directory must already exist and be writable; the app creates only the original binary cabinet clock document. Backups are separate under Application Support. Unsupported existing files, redirected writes and missing permissions produce visible errors. The SNTP reader optionally uses an existing `dev/nvram/sntp.xml` and does not create one. The [launcher](ORIGINAL_LAUNCHER.md) can install missing cabinet defaults and back up and replace EA3/eacoin files when the original markers are absent. The app configuration can be omitted for an empty `param` root. Use an isolated configuration copy to test. Startup currently stops before EA3 boot for this layout; successful import does not enter the game. Other resource formats remain unchanged. See [startup entry](ORIGINAL_STARTUP_ENTRY.md).

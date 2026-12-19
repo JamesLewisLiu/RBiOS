@@ -1,0 +1,181 @@
+#include "rb/OriginalLauncher.hpp"
+#include "rb/AvsPropertyPath.hpp"
+#include "rb/BuildIdentity.hpp"
+#include <algorithm>
+
+namespace rb {
+namespace {
+namespace fs = std::filesystem;
+constexpr int32_t missing = int32_t(0x80070002u);
+constexpr size_t maxDocument = 16 * 1024 * 1024;
+
+std::string stringField(const Property &parent, const char *key, size_t capacity) {
+    const auto *node = parent.child(key);
+    if (!node) return {};
+    if (node->type != 11 || node->value.empty() || node->value.size() > capacity ||
+        node->value.back() || std::find(node->value.begin(),node->value.end()-1,0) != node->value.end()-1)
+        throw Error(std::string("Invalid EA3 string field: ") + key);
+    return node->string();
+}
+void requireRoot(const PropertyDocument &doc, const char *root) {
+    if (doc.root.name != root) throw Error(std::string("Expected configuration root: ") + root);
+}
+void removeField(Property &node, std::string_view name) {
+    auto &children = node.children;
+    children.erase(std::remove_if(children.begin(),children.end(),[&](const auto &v) {
+        return v.name == name;
+    }),children.end());
+}
+} // namespace
+
+OriginalLauncher::OriginalLauncher(AvsNativeFilesystem &files, AvsBootEnvironment &env,
+                                   const LauncherPlatform &platform, fs::path backupRoot)
+    : files_(files), env_(env), platform_(platform), backupRoot_(std::move(backupRoot)) {}
+
+std::optional<Bytes> OriginalLauncher::read(std::string_view path) const {
+    std::unique_ptr<AvsMountedFile> file;
+    const auto opened = files_.registry().open(path,file,1,0644);
+    if (opened == missing) return std::nullopt;
+    if (opened < 0 || !file) throw Error("Cannot open mounted cabinet file: " + std::string(path));
+    Bytes bytes;
+    std::array<uint8_t,4096> buffer;
+    for (;;) {
+        const auto n = file->read(buffer.data(),uint32_t(buffer.size()));
+        if (n < 0) throw Error("Cabinet configuration read failed");
+        if (!n) break;
+        if (size_t(n) > maxDocument - bytes.size()) throw Error("Cabinet configuration too large");
+        bytes.insert(bytes.end(),buffer.begin(),buffer.begin()+n);
+    }
+    if (file->close() < 0) throw Error("Cabinet configuration close failed");
+    return bytes;
+}
+PropertyDocument OriginalLauncher::parse(const Bytes &bytes) const {
+    if (bytes.empty()) throw Error("Empty launcher configuration");
+    if (bytes.front() == 0xa0) return PropertyDocument::decode(bytes);
+    if (!platform_.decodeXml) throw Error("No native XML tokenizer for launcher configuration");
+    return platform_.decodeXml(bytes);
+}
+bool OriginalLauncher::save(const std::string &name, const Bytes &bytes, bool onlyMissing) {
+    const fs::path relative = fs::path("dev/nvram") / name;
+    std::string host;
+    if (backupRoot_.empty() || files_.registry().convertPath("/dev/nvram/"+name,host) < 0 ||
+        fs::path(host) != files_.root()/relative)
+        throw Error("Cabinet write requires its original destination and a separate backup root");
+    if (!store_) store_ = std::make_unique<CabinetConfigStore>(files_.root(),backupRoot_);
+    if (onlyMissing) return store_->createMissing(relative,bytes);
+    store_->replace(relative,bytes);
+    return true;
+}
+void OriginalLauncher::copyDefaults() {
+    // Launcher copy_defaults: never refresh an existing file here. The game
+    // entry has a separate, marker-driven replacement policy below.
+    struct Rule { const char *source, *destination; };
+    constexpr Rule rules[] = {{"ea3-config.xml","ea3-config.xml"},{"eamuse-config.xml","ea3-config.xml"},
+                              {"ea3-cfg.xml","ea3-config.xml"},{"eacoin.xml","eacoin.xml"},
+                              {"coin.xml","coin.xml"},{"testmode-v.xml","testmode-v.xml"}};
+    for (auto rule : rules) {
+        if (read(std::string("/dev/nvram/")+rule.destination)) continue;
+        auto source = read(std::string("/prop/defaults/")+rule.source);
+        if (!source) source = read(std::string("/prop/")+rule.source);
+        if (source && save(rule.destination,*source,true)) ++results_.installedDefaults;
+    }
+}
+void OriginalLauncher::loadConfiguration() {
+    std::optional<Bytes> config;
+    for (const char *name : {"/prop/ea3-config.xml","/prop/ea3-cfg.xml","/prop/eamuse-config.xml"}) {
+        config = read(name);
+        if (config) break;
+    }
+    if (!config) throw Error("Missing EA3 launcher configuration under prop");
+    ea3_ = parse(*config);
+    requireRoot(ea3_,"ea3");
+    if (!ea3_.root.child("network")) throw Error("EA3 network node is missing");
+    if (auto app = read("/prop/app-config.xml")) {
+        app_ = parse(*app);
+        requireRoot(app_,"param");
+    } else {
+        app_.root.name = "param";
+        results_.appFallback = true;
+    }
+    for (auto &node : ea3_.root.children) if (node.name == "debug") removeField(node,"verbose");
+    if (!ea3_.root.child("soft")) {
+        auto ident = read("/prop/ea3-ident.xml");
+        if (!ident) throw Error("Missing EA3 software identity");
+        auto document = parse(*ident);
+        requireRoot(document,"ea3_conf");
+        const auto *soft = document.root.child("soft");
+        if (!soft) throw Error("No software identity in ea3-ident.xml");
+        ea3_.root.children.push_back(*soft);
+        results_.identFallback = true;
+    }
+    const auto &soft = *ea3_.root.child("soft");
+    const auto model = stringField(soft,"model",4);
+    const auto dest = stringField(soft,"dest",2);
+    const auto spec = stringField(soft,"spec",2);
+    const auto rev = stringField(soft,"rev",2);
+    auto ext = stringField(soft,"ext",11);
+    if (auto bootstrap = read("/prop/bootstrap.xml")) {
+        auto doc = parse(*bootstrap);
+        requireRoot(doc,"config");
+        const auto release = stringField(doc.root,"release_code",11);
+        if (release.size() == 10 && release > ext) ext = release;
+    }
+    const auto build = model+":"+dest+":"+spec+":"+rev+":"+ext;
+    if (build != sourceBuild) throw Error("EA3 software identity does not match the supported original build");
+    const auto initCode = model+dest+spec+rev+ext;
+    std::copy(initCode.begin(),initCode.end(),code_.begin());
+    env_.addString("profile","soft_id_code",build);
+    // Cabinet attributes stay in session memory. Never invent a player or
+    // machine identity, or put any of these fields into a boot diagnostic.
+    if (const auto *ids = ea3_.root.child("id")) {
+        const auto add = [&](const char *source, const char *key) {
+            auto value = stringField(*ids,source,21);
+            if (!value.empty()) env_.addString("profile",key,value);
+        };
+        add("pcbid","system_id"); add("hardid","hardware_id");
+        add("softid","license_id"); add("softid","software_id"); add("accountid","account_id");
+    }
+}
+void OriginalLauncher::initializeIdentity() {
+    if (app_.root.name != "param" || !code_[0]) throw Error("Game init requires launcher configuration");
+    korea_ = identity_.apply(code_);
+    // 1005B580 only populates the account field while it is empty. The
+    // original missing-value display is not an authentication credential.
+    if (account_.empty()) {
+        const auto *id = referAvsProperty(env_.root(),"/env/profile/account_id").node;
+        results_.accountFound = id && id->type == 11 && id->value.size() <= 32;
+        account_ = results_.accountFound ? id->string() : std::string(24,'-');
+    }
+}
+bool OriginalLauncher::repair(const char *name, const char *root, const char *marker) {
+    auto data = read(std::string("/dev/nvram/")+name);
+    if (!data) return false;
+    auto doc = parse(*data);
+    requireRoot(doc,root);
+    if (referAvsProperty(doc.root,marker).node) return true;
+    auto defaults = read(std::string("/prop/defaults/")+name);
+    if (!defaults) return false;
+    auto replacement = parse(*defaults);
+    requireRoot(replacement,root);
+    if (!referAvsProperty(replacement.root,marker).node)
+        throw Error("Cabinet default is missing its required game marker");
+    save(name,*defaults,false);
+    ++results_.rebuiltFiles;
+    return true;
+}
+void OriginalLauncher::rebuildNvram() {
+    const bool ea3 = repair("ea3-config.xml","ea3","pos/coin/mode_reflesia");
+    const bool coin = repair("eacoin.xml","opt","eacoin/game/nstart");
+    results_.rebuildSucceeded = ea3 && coin;
+}
+bool OriginalLauncher::checkApsManager() {
+    const auto data = read("/dev/nvram/ea3-config.xml");
+    if (!data) return false;
+    auto doc = parse(*data);
+    requireRoot(doc,"ea3");
+    const auto *aps = referAvsProperty(doc.root,"option/apsmanager").node;
+    if (!aps || aps->type != 3 || aps->value.size() != 1) return false;
+    results_.apsMatched = aps->value.front() == uint8_t(korea_);
+    return results_.apsMatched;
+}
+} // namespace rb

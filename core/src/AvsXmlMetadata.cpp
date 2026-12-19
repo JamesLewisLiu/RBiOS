@@ -79,7 +79,7 @@ uint8_t avsXmlType(std::string_view text) {
         [](const Type &type, std::string_view name) { return type.name < name; });
     return found != std::end(types) && found->name == text ? found->value : 0;
 }
-AvsXmlCount avsXmlCount(std::string_view text) {
+AvsXmlUnsigned avsXmlUnsigned(std::string_view text) {
     text = text.substr(0, text.find('\0'));
     size_t pos = 0;
     while (pos < text.size() && space(uint8_t(text[pos]))) ++pos;
@@ -106,7 +106,12 @@ AvsXmlCount avsXmlCount(std::string_view text) {
         if (next < value) return {};
         value = next;
     }
-    if ((negative && value != 0) || value > UINT32_MAX) return {};
-    return {0, uint32_t(value)};
+    if (negative && value != 0) return {};
+    return {0, value};
+}
+AvsXmlCount avsXmlCount(std::string_view text) {
+    const auto parsed = avsXmlUnsigned(text);
+    if (parsed.value > UINT32_MAX) return {};
+    return {parsed.status, uint32_t(parsed.value)};
 }
 } // namespace rb

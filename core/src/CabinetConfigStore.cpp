@@ -29,6 +29,12 @@ CabinetConfigStore::CabinetConfigStore(fs::path root, fs::path backups)
         throw Error("Cabinet backup root must be separate from resource root");
 }
 void CabinetConfigStore::replace(const fs::path &relative, const Bytes &bytes) {
+    commit(relative, bytes, false);
+}
+bool CabinetConfigStore::createMissing(const fs::path &relative, const Bytes &bytes) {
+    return commit(relative, bytes, true);
+}
+bool CabinetConfigStore::commit(const fs::path &relative, const Bytes &bytes, bool onlyIfMissing) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (relative.empty() || relative.is_absolute() || relative.has_root_name())
         throw Error("Cabinet configuration path must be relative");
@@ -45,11 +51,15 @@ void CabinetConfigStore::replace(const fs::path &relative, const Bytes &bytes) {
         if (fs::is_symlink(fs::symlink_status(cursor))) throw Error("Cabinet configuration symlink");
     }
     if (!fs::is_directory(target.parent_path())) throw Error("Cabinet configuration directory is unavailable");
+    if (onlyIfMissing && fs::exists(target)) {
+        if (!fs::is_regular_file(target)) throw Error("Cabinet configuration is not a regular file");
+        return false;
+    }
     const auto backup = backups_ / relative;
     fs::create_directories(backup.parent_path());
     if (!within(fs::canonical(backup.parent_path()), backups_) || fs::is_symlink(fs::symlink_status(backup)))
         throw Error("Cabinet backup path escapes backup root");
-    if (fs::exists(target)) {
+    if (!onlyIfMissing && fs::exists(target)) {
         if (!fs::is_regular_file(target)) throw Error("Cabinet configuration is not a regular file");
         // First version is retained across later writes. Existing backups are
         // never overwritten. Failure to back up prevents replacement.
@@ -66,6 +76,18 @@ void CabinetConfigStore::replace(const fs::path &relative, const Bytes &bytes) {
     const auto temporary = staging / "replacement";
     try {
         writeBytes(temporary, bytes);
+        if (onlyIfMissing) {
+            // Publish without clobbering a file created between the check and
+            // commit. Both names are on the same selected volume.
+            std::error_code ec;
+            fs::create_hard_link(temporary, target, ec);
+            if (ec && ec != std::errc::file_exists)
+                throw Error("Cannot create missing cabinet configuration file");
+            std::error_code ignored;
+            fs::remove(temporary, ignored);
+            fs::remove(staging, ignored);
+            return !ec;
+        }
 #ifdef _WIN32
         if (!MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
             throw Error("Cannot replace cabinet configuration file");
@@ -76,6 +98,7 @@ void CabinetConfigStore::replace(const fs::path &relative, const Bytes &bytes) {
         // write after the destination has already changed.
         std::error_code cleanupError;
         fs::remove(staging, cleanupError);
+        return true;
     } catch (...) {
         std::error_code ignored;
         fs::remove(temporary, ignored);

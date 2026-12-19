@@ -1,4 +1,5 @@
 #include "rb/AvsStandardServices.hpp"
+#include <algorithm>
 #include <cstring>
 #include <string_view>
 
@@ -54,34 +55,49 @@ AvsBootEnvironment::AvsBootEnvironment(AvsBlockHeap &heap, bool product)
     // this is the bounded initial tree, not a general property allocator.
     constexpr uint32_t flags = 7;
     std::memcpy(storage_.get() + 560, &flags, sizeof(flags));
-    size_t text = 576, nodes = 3320 - 48;
-    const auto store = [&](std::string_view value) {
-        const size_t bytes = (value.size() + 1 + 7) & ~size_t(7);
-        if (text > nodes || bytes > nodes - text) throw std::runtime_error("AVS environment exhausted");
-        auto *start = storage_.get() + text;
-        std::memcpy(start, value.data(), value.size());
-        text += bytes;
-        return start;
+    root_.children.emplace_back().name = "env";
+    nodes_ -= 48;
+    std::memcpy(storage_.get() + text_, "env", 4);
+    text_ += 8;
+    addString("avs2", "build", "2012-10-09 16:24:25+9");
+    addString("avs2", "version", "2.15.8");
+    addString("avs2", "revision", "r6631");
+    addString("avs2", "platform", "win32");
+    addString("avs2", "product_mode", product ? "1" : "0");
+}
+void AvsBootEnvironment::addString(std::string_view group, std::string_view key, std::string_view value) {
+    if (group.empty() || key.empty() || group.find_first_of("/@#") != group.npos ||
+        key.find_first_of("/@#") != key.npos || group.find('\0') != group.npos ||
+        key.find('\0') != key.npos || value.find('\0') != value.npos)
+        throw Error("Invalid AVS environment string");
+    auto &groups = root_.children.front().children;
+    auto found = std::find_if(groups.begin(), groups.end(), [&](const auto &g) {return g.name == group;});
+    const bool create = found == groups.end();
+    if (!create && found->child(std::string(key))) throw Error("AVS environment key already exists");
+    const auto extent = [](std::string_view v) {
+        if (v.size() >= 3320) throw Error("AVS environment string too large");
+        return (v.size() + 8) & ~size_t(7);
     };
-    const auto child = [&](Property &parent, const char *name) -> Property & {
-        if (nodes < text + 48) throw std::runtime_error("AVS environment node storage exhausted");
-        nodes -= 48;
-        parent.children.emplace_back();
-        auto &node = parent.children.back();
-        node.name = reinterpret_cast<const char *>(store(name));
-        return node;
+    const auto bytes = (create ? extent(group) + 48 : 0) + extent(key) + extent(value) + 48;
+    if (text_ > nodes_ || bytes > nodes_ - text_) throw Error("AVS environment exhausted");
+    const auto store = [&](std::string_view v) {
+        auto *ptr = storage_.get() + text_;
+        if (!v.empty()) std::memcpy(ptr, v.data(), v.size());
+        ptr[v.size()] = 0;
+        text_ += extent(v);
     };
-    auto &avs = child(child(root_, "env"), "avs2");
-    const auto field = [&](const char *name, std::string_view value) {
-        auto &node = child(avs, name);
-        node.type = 11;
-        auto *bytes = store(value);
-        node.value.assign(bytes, bytes + value.size() + 1);
-    };
-    field("build", "2012-10-09 16:24:25+9");
-    field("version", "2.15.8");
-    field("revision", "r6631");
-    field("platform", "win32"); // Original environment data, not the native platform name.
-    field("product_mode", product ? "1" : "0");
+    if (create) {
+        groups.emplace_back().name = group;
+        found = groups.end() - 1;
+        store(group);
+        nodes_ -= 48;
+    }
+    auto &entry = found->children.emplace_back();
+    entry.name = key;
+    entry.type = 11;
+    entry.value.assign(value.begin(),value.end());
+    entry.value.push_back(0);
+    store(key); store(value);
+    nodes_ -= 48;
 }
 } // namespace rb

@@ -2,6 +2,7 @@
 #include "rb/AvsArena.hpp"
 #include "rb/AvsBootConfig.hpp"
 #include "rb/Property.hpp"
+#include "rb/OriginalLauncher.hpp"
 #include <optional>
 #include <cstdint>
 #include <functional>
@@ -16,7 +17,8 @@ class AvsNativeRuntime {
 public:
     enum class Stage { earlyLog, descriptors, platform, tasks, workers, mutexes,
         synchronization, alarms, descriptorService, mainThread, filesystem,
-        privateNetwork, privateHeap, standardStreams, standardHeap, environment, clock, mounts, clockFile, network, sntp, netsci, logger, finish, launcher };
+        privateNetwork, privateHeap, standardStreams, standardHeap, environment, clock, mounts, clockFile, network, sntp, netsci, logger, finish,
+        launcher, cabinetDefaults, ea3Configuration, gameIdentity, gameNvram, gameAps, ea3Policy };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -26,6 +28,7 @@ public:
         // SNTP uses the property tree itself, not the 2,528-byte import map.
         std::optional<Property> sntp = {}, log = {};
         std::optional<std::array<uint8_t, 6>> cabinetInterface = {};
+        std::optional<LauncherPlatform> launcher = {};
     };
     struct ServiceHandles {
         uint32_t filesystemMutex = 0;
@@ -55,6 +58,8 @@ public:
         int32_t netsciRegistration = 0;
         uint32_t descriptorGroup = 0;
         std::string bootLog;
+        bool tlsRegistered = false, gameInitRan = false;
+        OriginalLauncher::Results launcher;
         bool failed = false;
         std::string message;
         std::vector<std::string> trace;
