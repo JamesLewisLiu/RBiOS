@@ -169,3 +169,7 @@ All 52 Windows C++ test programs pass after integrating the latest services. Res
 Native regressions also cover externally pooled mutexes, deferred descriptor owner teardown, stale-token rejection after payload reuse, admission during shutdown and bounded alarm semaphore wake counts. These failure-containment checks are separate from original-instruction comparisons. The alarm oracle's synchronization hooks do not validate the native semaphore limit or scheduling.
 
 The previous worker revision 9056cb0 passed [Actions 43106827921](https://github.com/JamesLewisLiu/RBiOS/actions/runs/43106827921): 49 portable tests, nine Python tests, an arm64 archive with minimum OS 14.0, and all 48 simulator tests. Its matching IPA/TIPA artifact is retained by Actions. The current service revision has its own Actions record; Windows results alone do not establish Apple correctness. No device gameplay, full AVS boot or live server compatibility is claimed.
+
+## Native AVS service startup, 2026-12-19
+
+The owner now executes through the time service and stops before registration at `10013E00`. All 58 Windows C++ test programs and nine Python tests passed. The extended boot oracle passed 35 instruction comparisons, including the supplied resource counts. The independent pool and mount lookup regressions passed 18,894 commands and 500 cases. See [boot services](AVS_BOOT_SERVICES.md) for inputs, substitutions and limits. No EA3, original game scene, live server or device result is implied.

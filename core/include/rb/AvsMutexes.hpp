@@ -71,4 +71,21 @@ private:
     std::map<std::thread::id, uintptr_t> registrations_;
     uint32_t service_ = 0;
 };
+
+// A service mutex is a real type-3 token from this runtime, not a second lock table.
+class AvsServiceMutex {
+public:
+    AvsServiceMutex(AvsDescriptors &, AvsMutexes &, const char *service);
+    ~AvsServiceMutex();
+    AvsServiceMutex(const AvsServiceMutex &) = delete;
+    AvsServiceMutex &operator=(const AvsServiceMutex &) = delete;
+    uint32_t token() const { return token_; }
+    void lock();
+    void unlock();
+private:
+    AvsDescriptors &descriptors_;
+    AvsMutexes &mutexes_;
+    uint32_t token_;
+};
+
 } // namespace rb

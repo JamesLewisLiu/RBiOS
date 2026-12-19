@@ -4,10 +4,19 @@
 #include <memory>
 namespace rb {
 class AvsMountedFile;
+class AvsDescriptors;
+class AvsResourcePool;
+class AvsServiceMutex;
 class AvsMountRegistry {
 public:
     struct State;
     explicit AvsMountRegistry(uint32_t descriptorCapacity = 256, uint32_t mountCapacity = 32);
+    // Boot-owned mode borrows the runtime services. All operations, including
+    // teardown, require registered AVS threads. Teardown closes outstanding files.
+    AvsMountRegistry(AvsDescriptors &, AvsResourcePool &mounts, AvsResourcePool &files, AvsServiceMutex &);
+    AvsMountRegistry(const AvsMountRegistry &) = delete;
+    AvsMountRegistry &operator=(const AvsMountRegistry &) = delete;
+    ~AvsMountRegistry();
     // Explicitly registers the recovered read-only native capability. This is
     // not the original addfs API, which requires all 27 filesystem callbacks.
     void registerReadOnlyDefaultFilesystem();
@@ -17,6 +26,7 @@ public:
                  uint32_t flags = 1, uint16_t permissions = 0444);
     int32_t convertPath(std::string_view virtualPath, std::string &hostPath) const;
     size_t mountedCount() const;
+    std::string_view currentDirectory() const;
 private:
     std::shared_ptr<State> state_;
 };
@@ -30,11 +40,15 @@ public:
     int64_t seek(int64_t offset, int origin) { return file_.seek(offset, origin); }
     bool stat(AvsFileStat &info) const { return file_.stat(info); }
     int32_t close();
+    uint32_t descriptor() const { return token_; }
 private:
     friend class AvsMountRegistry;
     AvsMountedFile(std::shared_ptr<AvsMountRegistry::State>, uint32_t mount);
     std::shared_ptr<AvsMountRegistry::State> state_;
-    uint32_t mount_;
+    static int32_t dispose(uintptr_t);
+    int32_t finish();
+    uint32_t mount_, token_ = 0;
+    void *slot_ = nullptr;
     AvsDefaultFile file_;
 };
 }

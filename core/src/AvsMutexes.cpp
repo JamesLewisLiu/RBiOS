@@ -1,3 +1,4 @@
+#include "rb/AvsThreadLocal.hpp"
 #include "rb/AvsMutexes.hpp"
 #include "rb/AvsResourcePool.hpp"
 #include <stdexcept>
@@ -216,4 +217,13 @@ size_t AvsMutexes::releaseCurrentThreadLocksAfterFailure() {
     }
     return released;
 }
+
+AvsServiceMutex::AvsServiceMutex(AvsDescriptors &descriptors, AvsMutexes &mutexes, const char *name)
+    : descriptors_(descriptors), mutexes_(mutexes), token_(mutexes.create()) {
+    if (!token_) throw std::runtime_error(std::string("AVS cannot allocate mutex for ") + name);
+}
+AvsServiceMutex::~AvsServiceMutex() { descriptors_.release(token_); }
+void AvsServiceMutex::lock() { mutexes_.lock(token_, AvsThreadLocal::currentIdentity()); }
+void AvsServiceMutex::unlock() { mutexes_.unlock(token_); }
+
 } // namespace rb

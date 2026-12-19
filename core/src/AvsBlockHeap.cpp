@@ -1,0 +1,101 @@
+#include "rb/AvsBlockHeap.hpp"
+#include <algorithm>
+#include <cstring>
+
+namespace rb {
+AvsBlockHeap::Layout AvsBlockHeap::layout(AvsArenaSpan span, Kind kind) {
+    // 1001D660 rounds the end down, but aligns the first payload up after
+    // the 60-byte control area and the 8-byte record for every block.
+    const auto start = reinterpret_cast<uintptr_t>(span.data);
+    const uint32_t block = kind == Kind::privateHeap ? 64 : 16;
+    const auto mask = uintptr_t(block - 1);
+    if (!start || (start & 15) || span.size > UINTPTR_MAX - start)
+        throw std::invalid_argument("AVS heap requires an aligned non-wrapping span");
+    const auto end = (start + span.size) & ~mask;
+    if (end < start || end - start < 60 + block + 8)
+        throw std::length_error("AVS heap cannot hold a block");
+    const auto count = (end - start - 60) / (block + 8);
+    if (count >= 0x200000) throw std::length_error("AVS heap exceeds 21-bit block count");
+    const auto payload = (start + 60 + count * 8 + mask) & ~mask;
+    return {block, uint32_t(count), uint32_t(payload - start), uint32_t(count * block)};
+}
+AvsBlockHeap::AvsBlockHeap(AvsDescriptors &descriptors, AvsMutexes &mutexes, AvsArenaSpan span, Kind kind)
+    : mutex_(descriptors, mutexes, kind == Kind::privateHeap ? "private heap" : "standard heap"),
+      layout_(layout(span, kind)), records_(span.data + 60), payload_(span.data + layout_.payloadOffset) {
+    static_assert(sizeof(Run) == 8, "One native extent record per original slot");
+    std::memset(span.data, 0, layout_.payloadOffset);
+    write(0, {layout_.blocks, 0});
+}
+AvsBlockHeap::Run AvsBlockHeap::read(uint32_t i) const {
+    Run run;
+    std::memcpy(&run, records_ + i * sizeof(Run), sizeof(run));
+    return run;
+}
+void AvsBlockHeap::write(uint32_t i, Run run) {
+    std::memcpy(records_ + i * sizeof(Run), &run, sizeof(run));
+}
+void AvsBlockHeap::linkNext(uint32_t i, uint32_t blocks) {
+    const auto next = i + blocks;
+    if (next < layout_.blocks) write(next, {read(next).length, blocks});
+}
+void *AvsBlockHeap::allocatePrivate(int32_t bytes) {
+    if (layout_.blockSize != 64) throw std::logic_error("Private allocation requires the AVS private heap");
+    if (bytes < 0) return nullptr;
+    const uint32_t request = uint32_t(std::max(bytes, 1));
+    const uint32_t blocks = (request + 63) / 64;
+    std::lock_guard<AvsServiceMutex> lock(mutex_);
+    for (uint32_t i = 0; i < layout_.blocks;) {
+        const auto run = read(i);
+        const auto count = run.length & ~busy;
+        if ((run.length & busy) || count < blocks) { i += count; continue; }
+        if (count > blocks) {
+            write(i + blocks, {count - blocks, blocks});
+            linkNext(i + blocks, count - blocks);
+        }
+        write(i, {blocks | busy, run.previous});
+        ++usage_.allocations;
+        usage_.usedBytes += blocks * 64;
+        usage_.peakBytes = std::max(usage_.peakBytes, usage_.usedBytes);
+        usage_.largestRequest = std::max(usage_.largestRequest, request);
+        return std::memset(payload_ + i * 64, 0, blocks * 64);
+    }
+    return nullptr;
+}
+AvsBlockHeap::Lease AvsBlockHeap::reservePrivate(int32_t bytes) {
+    auto *data = static_cast<uint8_t *>(allocatePrivate(bytes));
+    if (!data) throw std::runtime_error("AVS private heap allocation failed");
+    return Lease(data, Free{this});
+}
+int32_t AvsBlockHeap::release(void *ptr) {
+    if (!ptr) return 0;
+    const auto address = reinterpret_cast<uintptr_t>(ptr);
+    const auto offset = address - reinterpret_cast<uintptr_t>(payload_);
+    if (address % layout_.blockSize) return int32_t(0x800b2484u);
+    if (offset >= layout_.payloadBytes) return int32_t(0x800b2485u);
+    std::lock_guard<AvsServiceMutex> lock(mutex_);
+    auto index = uint32_t(offset / layout_.blockSize);
+    auto run = read(index);
+    if (!(run.length & busy)) return int32_t(0x800b2486u);
+    run.length &= ~busy;
+    usage_.usedBytes -= run.length * layout_.blockSize;
+    ++usage_.releases;
+    if (index && !(read(index - run.previous).length & busy)) {
+        write(index, {});
+        index -= run.previous;
+        run.length += run.previous;
+        run.previous = read(index).previous;
+    }
+    const auto next = index + run.length;
+    if (next < layout_.blocks && !(read(next).length & busy)) {
+        run.length += read(next).length;
+        write(next, {});
+    }
+    write(index, run);
+    linkNext(index, run.length);
+    return 0;
+}
+AvsBlockHeap::Usage AvsBlockHeap::usage() const {
+    std::lock_guard<AvsServiceMutex> lock(mutex_);
+    return usage_;
+}
+} // namespace rb

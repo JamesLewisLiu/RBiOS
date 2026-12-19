@@ -8,20 +8,10 @@ The current owner verifies the hash-bound game DLL, reads prop/avs-config.xml th
 
 The owner allocates the two 16 MiB heap buffers selected by the original launcher for this game, imports the original 2528-byte configuration, applies product-mode corrections and allocates the recovered descriptor pool. It checks the descriptor arena extent using the original 24-byte record accounting, while native payloads remain pointer-width safe.
 
-It now executes the recovered thread construction chain, starts the reserved alarm task, starts the descriptor-service mutex and binds the main-thread context. With the normal configuration it reports bootComplete=false at libavs-win32.dll:0x10022CD0, the filesystem bootstrap. Earlier failures identify their actual stage. See [native runtime](AVS_NATIVE_RUNTIME.md) for ownership, source ordering and platform substitutions. Filesystem boot, EA3, game entry and TEST are not invoked. The original logging/filtering subsystem is also incomplete; the on-screen trace is adapter diagnostics, not original log replay. These facts prevent interpreting this prefix as successful AVS initialization.
+The [native runtime](AVS_NATIVE_RUNTIME.md) starts the reserved alarm worker, binds the main TLS context and initializes [filesystem resources, private network tables, heaps, streams, environment and clocks](AVS_BOOT_SERVICES.md). With the normal configuration it reports `bootComplete=false` at `libavs-win32.dll:0x10013E00`, before filesystem registration and mounts. Earlier failures identify the real stage. No game, EA3, SNTP or live network connection is started. The trace is adapter diagnostics, not a recovered logging subsystem.
 
-This Release build stops before the game. The next required integration is filesystem bootstrap, followed by heap/network stages and actual EA3/game ownership, while completing missing service exports and logging/property behavior. Do not bypass the stop by supplying a successful callback. Retry and directory changes stop and join the existing native owner before resource access is released.
-
-## Other recovered services in this increment
-
-- XML event-to-property conversion covers the actual original AVS config; full original comparisons include complete trees and errors. Serialization and other content types remain unfinished.
-- Real mutex resources and calling-thread TLS registration have explicit ownership, error and completion behavior. Native initial-worker creation and task execution are now implemented independently; task admission/recycling now has a concrete implementation, while original aggregate construction order and exported task/TLS integration remain unfinished.
-- A concrete read-only fs mount registry resolves virtual paths, holds busy references during file access, and preserves mount options, including ignored nvram-specific keys in the original fs parser. Full addfs callbacks and other filesystem types remain unfinished.
-
-These components are independently tested but are not invoked out of the original boot order to move the startup screen forward. Original resources and configs remain unchanged in this increment; no server or public SNTP endpoint is contacted.
+Both heap buffers move into the runtime thread. Retry and directory changes stop and join the old owner before resource access is released. The bridge exposes the actual boot status, not a constant response. File and network services must not return fabricated success to advance startup.
 
 ## Verification
 
-Portable suites cover XML-to-config import, native synchronization and mount/file lifetimes. Apple tests cover UTF-8 and CP932 config bytes, CDATA/entities, malformed/unsupported input, missing DLL failure and default-root selection. A successful build/test does not establish completion of the stopped bootstrap or device playability.
-
-Finite resource pools and the alarm dispatcher are now implemented separately. The boot owner still must bind the reserved alarm task and construct the services in original order. No new component is called out of order to advance the displayed stop address.
+Portable tests exercise startup and failure unwind, configuration import, finite resources and actual host file reads. Apple tests cover XML conversion, missing DLL failure and default-root selection. Neither a successful archive nor these tests establish device playability.

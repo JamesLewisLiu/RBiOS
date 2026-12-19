@@ -1,4 +1,5 @@
 #pragma once
+#include "rb/AvsArena.hpp"
 #include "rb/AvsDescriptors.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -16,7 +17,9 @@ public:
     static Layout layout(uintptr_t arenaAddress, uint32_t elementSize, uint32_t count, uint32_t alignment = 8);
     // Exact arena advance used by 10039D20 (alignment eight).
     static uint64_t wrapperArenaBytes(uint32_t elementSize, uint32_t count);
-    AvsResourcePool(AvsDescriptors &, uint32_t elementSize, uint32_t count, uint32_t alignment = 8);
+    // A supplied arena is borrowed and must outlive all pool leases.
+    AvsResourcePool(AvsDescriptors &, uint32_t elementSize, uint32_t count, uint32_t alignment = 8,
+                    AvsArenaSpan storage = {});
     ~AvsResourcePool();
     AvsResourcePool(const AvsResourcePool &) = delete;
     AvsResourcePool &operator=(const AvsResourcePool &) = delete;

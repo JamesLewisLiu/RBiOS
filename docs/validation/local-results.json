@@ -831,5 +831,18 @@
       "Logging/property services, filesystem boot, EA3 and original TEST/game ownership remain incomplete",
       "No original resource/configuration writes, game-server traffic or device play"
     ]
+  },
+  "avs_boot_services": {
+    "date": "2026-12-19",
+    "host_test_programs": 58,
+    "python_tests": 9,
+    "aggregate_boot_cases": 35,
+    "resource_pool_commands": 18894,
+    "mount_lookup_cases": 500,
+    "default_entry": "Time service initialized; blocked before registration at 0x10013E00",
+    "limits": [
+      "Offline synthetic inputs and bounded x86 execution only",
+      "Not full AVS, EA3, device or server verification"
+    ]
   }
 }

@@ -106,3 +106,5 @@ The next thread increment maps AVS 0x10039530/0x1001ABC0 and 0x1005C1D0/0x1005C1
 | 0x100405E0 / 0x10040490 / 0x10040A60 / 0x100409C0 / 0x10040960 / 0x10040870 | AvsAlarms | Real finite records, wrapped clock, schedule/callback order and blocking dispatcher; reserved task and boot ownership remain external |
 
 The enclosing original boot still requires correct task-pool-before-worker construction, reserved alarm task binding, unified exported task/TLS access, completion-handler registration and remaining service lifetimes. These components do not silently complete the aggregate or enter a game scene.
+
+- [AVS boot services](AVS_BOOT_SERVICES.md): filesystem pools, private network records, both heaps, reserved streams, environment and clock.

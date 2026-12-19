@@ -178,7 +178,6 @@ rb::PropertyDocument decodeOriginalXml(NSData *data) {
 @implementation RBOriginalStartup {
     std::unique_ptr<rb::AvsNativeRuntime> _runtime;
     rb::AvsBootConfigImage _config;
-    rb::Bytes _standardHeap, _avsHeap;
 }
 - (void)stop { _runtime.reset(); }
 - (void)dealloc { _runtime.reset(); }
@@ -196,7 +195,7 @@ rb::PropertyDocument decodeOriginalXml(NSData *data) {
     } catch (const std::exception &e) { reportError(error, e); return nil; }
 }
 - (NSDictionary<NSString *, id> *)startAtRoot:(NSURL *)root error:(NSError **)error {
-    _runtime.reset(); _standardHeap.clear(); _avsHeap.clear();
+    _runtime.reset();
     try {
         const auto dll = readHostFile([root URLByAppendingPathComponent:@"modules/reflecbeat.dll"]);
         unsigned char digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(dll.data(), CC_LONG(dll.size()), digest);
@@ -206,11 +205,13 @@ rb::PropertyDocument decodeOriginalXml(NSData *data) {
         const auto bytes = readHostFile([root URLByAppendingPathComponent:@"prop/avs-config.xml"]);
         const auto document = decodeOriginalXml([NSData dataWithBytes:bytes.data() length:bytes.size()]);
         // Original launcher allocates two 0x1000000 heaps for this game.
-        _standardHeap.resize(0x1000000); _avsHeap.resize(0x1000000);
+        NSTimeZone *zone = NSTimeZone.localTimeZone;
+        const auto standardOffset = int32_t(zone.secondsFromGMT - zone.daylightSavingTimeOffset);
+        rb::AvsNativeRuntime::Context context{rb::AvsArena(0x1000000), rb::AvsArena(0x1000000), standardOffset};
         _config = rb::importAvsBootConfig(&document.root);
         const auto fixes = rb::applyAvsProductMode(_config, _config[0] != 0);
         _runtime = std::make_unique<rb::AvsNativeRuntime>();
-        const auto state = _runtime->start(_config,rb::AvsNativeRuntime::nativeProcessAffinityMask(),_avsHeap.size());
+        const auto state = _runtime->start(_config,rb::AvsNativeRuntime::nativeProcessAffinityMask(),std::move(context));
         NSMutableArray<NSString *> *trace = [NSMutableArray arrayWithArray:@[
             @"Original DLL identity verified", @"Original AVS XML loaded",
             @"AVS heap buffers allocated", @"AVS configuration imported",
@@ -219,11 +220,11 @@ rb::PropertyDocument decodeOriginalXml(NSData *data) {
         [trace addObject:[NSString stringWithFormat:@"Original arena extent: %llu bytes",
             (unsigned long long)state.originalArenaBytes]];
         if (state.failed) _runtime.reset();
-        return @{ @"bootComplete": @NO, @"threadPrefixReady": @(state.threadPrefixReady),
+        return @{ @"bootComplete": @(state.bootComplete()), @"threadPrefixReady": @(state.threadPrefixReady),
             @"failed": @(state.failed), @"blockedAddress": @(rb::AvsNativeRuntime::address(state.stage)),
             @"message": @(state.message.c_str()), @"trace": trace };
     } catch (const std::exception &e) {
-        _runtime.reset(); rb::Bytes{}.swap(_standardHeap); rb::Bytes{}.swap(_avsHeap);
+        _runtime.reset();
         reportError(error, e); return nil;
     }
 }

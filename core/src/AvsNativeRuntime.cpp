@@ -1,4 +1,7 @@
 #include "rb/AvsNativeRuntime.hpp"
+#include "rb/AvsBootClock.hpp"
+#include "rb/AvsBootServices.hpp"
+#include "rb/AvsStandardServices.hpp"
 #include "rb/AvsReservedAlarmTask.hpp"
 #include "rb/AvsSynchronizationPools.hpp"
 #include "rb/AvsTasks.hpp"
@@ -31,9 +34,11 @@ struct AvsNativeRuntime::Impl {
     bool stopping = false;
     Report state;
 
-    void execute(AvsBootConfigImage image, uint32_t mask, uint64_t heapBytes,
+    void execute(AvsBootConfigImage image, uint32_t mask, Context context,
                  BeforeStage before, std::promise<Report> ready) {
         Report report;
+        report.status = Status::starting;
+        auto &arena = context.avs;
         bool published = false;
         struct OwnerBinding {
             explicit OwnerBinding(const void *value) { activeRuntimeOwner = value; }
@@ -49,15 +54,10 @@ struct AvsNativeRuntime::Impl {
             if (before) before(stage);
             checkCancellation();
         };
-        const auto consume = [&](uint64_t amount) {
-            if (report.originalArenaBytes > heapBytes || amount > heapBytes - report.originalArenaBytes)
-                throw std::runtime_error("AVS original arena exceeds supplied heap");
-            report.originalArenaBytes += amount;
-        };
         try {
             enter(Stage::descriptors);
             const auto count = read(image,68);
-            consume((24ull * (count + 4) + 15) & ~15ull);
+            arena.take((24ull * (count + 4) + 15) & ~15ull);
             AvsDescriptors descriptors(count);
             report.trace.push_back("Descriptor pool allocated: " + std::to_string(count));
 
@@ -78,33 +78,33 @@ struct AvsNativeRuntime::Impl {
             AvsMutexes mutexes(descriptors);
             AvsTaskCompletionRegistry completions;
             enter(Stage::tasks);
-            consume(plan.taskArenaBytes);
+            arena.take(plan.taskArenaBytes);
             taskPool = std::make_unique<AvsResourcePool>(descriptors,AvsTasks::recordSize(),
                 plan.threadCount,AvsTasks::recordAlignment());
             report.trace.push_back("Task resource pool and completion registry initialized");
 
             enter(Stage::workers);
-            consume(plan.workerArenaConsumedBytes);
+            arena.take(plan.workerArenaConsumedBytes);
             AvsNativeWorkerPool workers(plan,mutexes);
             AvsTasks tasks(descriptors,workers,plan,*taskPool,&completions);
             report.initialWorkers = uint32_t(workers.initialStartOrder().size());
             report.trace.push_back("Native worker pool started: " + std::to_string(report.initialWorkers));
 
             enter(Stage::mutexes);
-            consume(AvsResourcePool::wrapperArenaBytes(16,read(image,106)));
-            mutexPool = std::make_unique<AvsResourcePool>(descriptors,16,read(image,106));
+            const auto mutexBytes = AvsResourcePool::wrapperArenaBytes(16,read(image,106));
+            mutexPool = std::make_unique<AvsResourcePool>(descriptors,16,read(image,106),8,arena.take(mutexBytes));
             mutexes.bindResourcePool(*mutexPool,uint16_t(read(image,118)));
             report.trace.push_back("Mutex pool bound with original delay setting");
 
             enter(Stage::synchronization);
             const uint32_t sizes[] = {20,24,4,20};
             for (size_t i = 0; i < 4; ++i)
-                consume(AvsResourcePool::wrapperArenaBytes(sizes[i],read(image,108+2*i)));
+                arena.take(AvsResourcePool::wrapperArenaBytes(sizes[i],read(image,108+2*i)));
             AvsSynchronizationPools synchronization(descriptors,image);
             report.trace.push_back("Condition, event, semaphore and condition-state arenas allocated");
 
             enter(Stage::alarms);
-            consume(40ull * read(image,116)); // 10040BC0 returns start + count * 40.
+            arena.take(40ull * read(image,116)); // 10040BC0 returns start + count * 40.
             AvsAlarms alarms(descriptors,uint16_t(read(image,116)),plan.semaphoreLimit);
             AvsReservedAlarmTask alarmTask(descriptors,mutexes,alarms);
             alarmTask.start();
@@ -113,7 +113,8 @@ struct AvsNativeRuntime::Impl {
             report.alarmEntered = alarm.taskEntered;
             report.alarmPriorityApplied = alarm.priorityApplied;
             report.trace.push_back("Reserved alarm task 0x40003 entered on its private worker");
-            consume((16 - (report.originalArenaBytes & 15)) & 15);
+            arena.align16();
+            report.threadArenaBytes = arena.used();
 
             enter(Stage::descriptorService);
             report.descriptorMutex = mutexes.startDescriptorService();
@@ -125,9 +126,59 @@ struct AvsNativeRuntime::Impl {
             report.mainDescriptor = main.descriptor();
             report.trace.push_back("Original main-thread context bound on the runtime owner");
 
-            enter(Stage::filesystem);
             report.threadPrefixReady = true;
-            report.message = "Filesystem bootstrap is not fully recovered. EA3 and game entry were not executed.";
+            enter(Stage::filesystem);
+            AvsFilesystemResources filesystem(descriptors, mutexes, image, arena);
+            arena.align16();
+            report.filesystemArenaBytes = arena.used() - report.threadArenaBytes;
+            auto &handles = report.handles;
+            handles.filesystemMutex = filesystem.mutexToken();
+            for (size_t i = 0; i < handles.filesystemPools.size(); ++i)
+                handles.filesystemPools[i] = filesystem.pool(AvsFilesystemResources::Kind(i)).descriptor();
+            report.trace.push_back("Filesystem pools: " + std::to_string(read(image,128)) + " types, " +
+                std::to_string(read(image,130)) + " mounts, " + std::to_string(read(image,132)) +
+                " tables, " + std::to_string(read(image,134)) + " files");
+
+            enter(Stage::privateNetwork);
+            AvsPrivateNetwork network(descriptors, mutexes, image, arena);
+            arena.align16();
+            handles.tableMutex = network.tableMutex();
+            handles.socketMutex = network.socketMutex();
+            if (network.sockets()) handles.socketPool = network.sockets()->descriptor();
+            report.originalArenaBytes = arena.used();
+            report.trace.push_back("Private network records initialized without opening sockets");
+
+            enter(Stage::privateHeap);
+            if (arena.remaining() <= 0x10000) throw std::runtime_error("AVS private heap requires more than 64 KiB");
+            AvsBlockHeap heap(descriptors, mutexes, arena.tail(), AvsBlockHeap::Kind::privateHeap);
+            handles.privateMutex = heap.mutexToken();
+            report.privateHeapBlocks = heap.geometry().blocks;
+            report.privatePayloadOffset = heap.geometry().payloadOffset;
+            report.trace.push_back("Private heap initialized: " + std::to_string(report.privateHeapBlocks) + " blocks");
+
+            enter(Stage::standardStreams);
+            AvsStandardStreams streams(descriptors, heap);
+            report.trace.push_back("Reserved stdin, stdout and stderr descriptors bound");
+            enter(Stage::standardHeap);
+            AvsBlockHeap standard(descriptors, mutexes, context.standard.tail(), AvsBlockHeap::Kind::standardHeap);
+            handles.standardMutex = standard.mutexToken();
+            report.standardHeapBlocks = standard.geometry().blocks;
+            report.standardPayloadOffset = standard.geometry().payloadOffset;
+            enter(Stage::environment);
+            AvsBootEnvironment environment(heap, image[0] != 0);
+            report.privateUsedBytes = heap.usage().usedBytes;
+            report.trace.push_back("Standard heap and AVS environment initialized");
+
+            enter(Stage::clock);
+            AvsBootClock clock(descriptors, mutexes, alarms, image,
+                               AvsBootClock::nativeSources(context.standardUtcOffset));
+            handles.clockMutex = clock.mutexToken();
+            handles.clockAlarm = clock.alarmToken();
+            report.gmtOffset = clock.settings().gmtOffset;
+            report.trace.push_back("Clock initialized with 60-second correction alarm");
+            enter(Stage::mounts);
+            report.status = Status::blocked;
+            report.message = "Filesystem backend registration and mounting are incomplete. EA3 and game entry were not executed.";
             { std::lock_guard<std::mutex> lock(mutex); state = report; }
             ready.set_value(report); published = true;
             { std::unique_lock<std::mutex> lock(mutex); wake.wait(lock,[&]{return stopping;}); }
@@ -143,10 +194,13 @@ struct AvsNativeRuntime::Impl {
         }
         // The trace/arena extent are historical evidence; live readiness and
         // descriptor handles must not survive their native owners.
+        report.status = report.failed ? Status::failed : Status::stopped;
+        report.originalArenaBytes = arena.used();
+        report.handles = {};
         report.threadPrefixReady = false;
         report.mainDescriptor = report.descriptorMutex = report.initialWorkers = 0;
         report.alarmEntered = report.alarmPriorityApplied = false;
-        if (!report.failed) report.message = "Native AVS runtime stopped at the unrecovered filesystem boundary.";
+        if (!report.failed) report.message = "Native AVS runtime stopped.";
         { std::lock_guard<std::mutex> lock(mutex); state = report; }
         if (!published) ready.set_value(report);
     }
@@ -155,12 +209,16 @@ AvsNativeRuntime::AvsNativeRuntime() : impl_(new Impl) {}
 AvsNativeRuntime::~AvsNativeRuntime() { stop(); }
 AvsNativeRuntime::Report AvsNativeRuntime::start(const AvsBootConfigImage &image,
         uint32_t mask, uint64_t bytes, BeforeStage before) {
+    return start(image, mask, Context{AvsArena(0x1000000), AvsArena(bytes), 0}, std::move(before));
+}
+AvsNativeRuntime::Report AvsNativeRuntime::start(const AvsBootConfigImage &image,
+        uint32_t mask, Context context, BeforeStage before) {
     std::promise<Report> ready; auto result = ready.get_future();
     {
         std::lock_guard<std::mutex> lifecycle(impl_->lifecycle);
         if (impl_->owner.joinable()) throw std::logic_error("Stop the existing AVS runtime before starting another");
-        { std::lock_guard<std::mutex> lock(impl_->mutex); impl_->stopping = false; impl_->state = {}; }
-        impl_->owner = std::thread(&Impl::execute,impl_.get(),image,mask,bytes,std::move(before),std::move(ready));
+        { std::lock_guard<std::mutex> lock(impl_->mutex); impl_->stopping = false; impl_->state = {}; impl_->state.status = Status::starting; }
+        impl_->owner = std::thread(&Impl::execute,impl_.get(),image,mask,std::move(context),std::move(before),std::move(ready));
     }
     return result.get();
 }
@@ -202,6 +260,13 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::descriptorService: return "libavs-win32.dll:export013";
     case Stage::mainThread: return "libavs-win32.dll:0x1001AA40";
     case Stage::filesystem: return "libavs-win32.dll:0x10022CD0";
+    case Stage::privateNetwork: return "libavs-win32.dll:0x10011FB0";
+    case Stage::privateHeap: return "libavs-win32.dll:0x1002B080";
+    case Stage::standardStreams: return "libavs-win32.dll:0x100436B0";
+    case Stage::standardHeap: return "libavs-win32.dll:0x10005FE0";
+    case Stage::environment: return "libavs-win32.dll:0x1000B080";
+    case Stage::clock: return "libavs-win32.dll:0x10013DC0";
+    case Stage::mounts: return "libavs-win32.dll:0x10013E00";
     }
     return "Unknown AVS stage";
 }

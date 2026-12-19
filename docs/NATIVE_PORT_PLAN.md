@@ -1,6 +1,6 @@
 # Complete original native port: accepted execution plan
 
-Accepted 2026-11-11, based on 377228b. Completion requires the real AVS2 -> EA3 -> game entry -> loading -> TEST/game scene chain, with no successful placeholders on required paths. The current Apple application remains a component harness.
+Accepted 2026-11-11, based on 377228b. Completion requires the real AVS2 -> EA3 -> game entry -> loading -> TEST/game scene chain, with no successful placeholders on required paths. The Release path follows the recovered startup chain; only Debug can select the component harness.
 
 ## Required order and remaining work
 
@@ -23,4 +23,4 @@ Keep original function addresses and evidence; compare instructions, then subsys
 
 Code: G:/vibe/RBiOS. Analysis, tool caches and fixtures: E:/MBR-2019121100/IDA. Leave the Spice repository unchanged. Use Official IDA MCP for decompilation. Authored documentation, code comments and app strings remain English.
 
-Commit verified increments and follow macos-15 Actions directly to completion; create no recurring task. Package matching IPA/TIPA. Report code coverage, instruction checks, Apple builds, device verification and server verification separately. Do not label an increment as completion of the full port.
+Push verified increments on `codex/reflecbeat-native-port` and follow macos-15 Actions directly to completion; create no recurring task. Package matching IPA/TIPA. Report code coverage, instruction checks, Apple builds, device verification and server verification separately. Do not label an increment as completion of the full port.

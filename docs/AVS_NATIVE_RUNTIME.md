@@ -14,7 +14,7 @@ The order comes from `libavs-win32.dll` `10013BC0`, `10029410`, `1001ABC0` and t
 6. Allocate condition, event, semaphore and condition-state pools in source order.
 7. Allocate alarm records and enter the private alarm worker under reserved token `0x40003`.
 8. Align the original arena extent, create the descriptor-service mutex and bind the original main-thread context.
-9. Stop at the unrecovered filesystem bootstrap `10022CD0`.
+9. Continue into [AVS storage, standard services and time](AVS_BOOT_SERVICES.md) on the same owner.
 
 The reserved alarm uses no ordinary task descriptor or pool checkout. The main task and worker callbacks share one TLS model. `AvsTasks` borrows the preallocated task arena and completion registry, avoiding the extra resource descriptor that creating a second independent service would introduce. Without other allocations, the six type-1 resource descriptors occupy indices 4 through 9, the service mutex takes index 10, and the main task takes index 11.
 
@@ -30,8 +30,8 @@ Stopping joins the private alarm and pooled workers and releases descriptor-serv
 
 ## Validation
 
-`AvsNativeRuntimeTests` verifies real startup order and descriptor indices, owner-thread affinity, readiness, concurrent-caller stop, each stage's injected failure, zero capacities, descriptor exhaustion before service/main startup, invalid priority, heap overflow and repeated startup. Original callback, mutex delay and passive-pool behavior have separate instruction oracles. The aggregate boot oracle passes 24 cases, comparing original ordering and arena/descriptor values with explicit native OS boundaries; it does not execute filesystem boot or the game.
+`AvsNativeRuntimeTests` verifies real startup order and descriptor indices, owner-thread affinity, readiness, concurrent-caller stop, each stage's injected failure, zero capacities, descriptor exhaustion before service/main startup, invalid priority, heap overflow and repeated startup. Original callback, mutex delay and passive-pool behavior have separate instruction oracles. The initial thread-only aggregate boot oracle passed 24 cases, comparing original ordering and arena/descriptor values with explicit native OS boundaries; it does not execute filesystem boot or the game.
 
 Official IDA MCP evidence is retained under the E-drive analysis workspace: `official-runtime-platform-pseudocode.json`, `official-runtime-registry-pseudocode.json`, `official-runtime-lifecycle-pseudocode.json`, `official-runtime-self-pseudocode.json`, and the earlier thread-pool/alarm files. Source DLL SHA-256 remains `d062780e88927b442eb6443f310d9b9f692ce6426e3bbf7e284e9d0a15bdfc91`.
 
-Remaining barriers include full logging/filtering and property services, filesystem boot/backends, heap/network stages, EA3, original TEST and game scene ownership. No original resources/configuration were changed, and no server traffic was performed. Host or simulator tests cannot establish M1/iPadOS 14.6 gameplay acceptance.
+Remaining barriers include full logging/filtering and property services, filesystem backends, network startup, EA3, original TEST and game scene ownership. No original resources/configuration were changed, and no server traffic was performed. Host or simulator tests cannot establish M1/iPadOS 14.6 gameplay acceptance.

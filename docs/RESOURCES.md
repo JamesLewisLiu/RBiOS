@@ -46,4 +46,4 @@ python -B tools/hash_original.py creates a local snapshot and refuses to overwri
 
 ## Original startup recovery entry
 
-The default entry additionally requires the unchanged prop/avs-config.xml next to data/ and modules/. It verifies modules/reflecbeat.dll before parsing the configuration. Do not copy only data/ and the DLL for this route. The current startup stops at an unrecovered thread dependency; successful import does not enter the game. Other resource formats remain unchanged. See [startup entry](ORIGINAL_STARTUP_ENTRY.md).
+The default entry additionally requires the unchanged prop/avs-config.xml next to data/ and modules/. It verifies modules/reflecbeat.dll before parsing the configuration. Do not copy only data/ and the DLL for this route. The current startup stops at the filesystem registration boundary; successful import does not enter the game. Other resource formats remain unchanged. See [startup entry](ORIGINAL_STARTUP_ENTRY.md).

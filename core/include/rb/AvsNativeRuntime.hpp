@@ -1,4 +1,5 @@
 #pragma once
+#include "rb/AvsArena.hpp"
 #include "rb/AvsBootConfig.hpp"
 #include <cstdint>
 #include <functional>
@@ -12,10 +13,29 @@ namespace rb {
 class AvsNativeRuntime {
 public:
     enum class Stage { descriptors, platform, tasks, workers, mutexes,
-        synchronization, alarms, descriptorService, mainThread, filesystem };
+        synchronization, alarms, descriptorService, mainThread, filesystem,
+        privateNetwork, privateHeap, standardStreams, standardHeap, environment, clock, mounts };
+    enum class Status { idle, starting, blocked, booted, failed, stopped };
+    struct Context {
+        AvsArena standard, avs;
+        int32_t standardUtcOffset;
+    };
+    struct ServiceHandles {
+        uint32_t filesystemMutex = 0;
+        std::array<uint32_t, 4> filesystemPools{};
+        uint32_t tableMutex = 0, socketMutex = 0, socketPool = 0;
+        uint32_t privateMutex = 0, standardMutex = 0, clockMutex = 0, clockAlarm = 0;
+    };
     struct Report {
         Stage stage = Stage::descriptors;
+        Status status = Status::idle;
+        bool bootComplete() const { return status == Status::booted; }
         bool threadPrefixReady = false;
+        ServiceHandles handles;
+        uint64_t threadArenaBytes = 0, filesystemArenaBytes = 0;
+        uint32_t privateHeapBlocks = 0, privatePayloadOffset = 0, privateUsedBytes = 0;
+        uint32_t standardHeapBlocks = 0, standardPayloadOffset = 0;
+        int32_t gmtOffset = 0;
         bool failed = false;
         std::string message;
         std::vector<std::string> trace;
@@ -33,6 +53,7 @@ public:
     AvsNativeRuntime &operator=(const AvsNativeRuntime &) = delete;
     Report start(const AvsBootConfigImage &, uint32_t processAffinityMask,
                  uint64_t avsHeapBytes, BeforeStage = {});
+    Report start(const AvsBootConfigImage &, uint32_t processAffinityMask, Context, BeforeStage = {});
     void requestStop();
     void stop();
     Report report() const;

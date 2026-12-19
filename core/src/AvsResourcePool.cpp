@@ -23,15 +23,18 @@ uint64_t AvsResourcePool::wrapperArenaBytes(uint32_t size,uint32_t count) {
         throw std::overflow_error("AVS resource pool wrapper stride or arena size overflows");
     return (uint64_t(count)*stride+51)&~uint64_t(15);
 }
-AvsResourcePool::AvsResourcePool(AvsDescriptors &descriptors,uint32_t size,uint32_t count,uint32_t alignment)
+AvsResourcePool::AvsResourcePool(AvsDescriptors &descriptors,uint32_t size,uint32_t count,uint32_t alignment,
+                                 AvsArenaSpan storage)
     : descriptors_(descriptors),elementSize_(size),count_(count),stride_(0),alignment_(alignment) {
-    auto plan=layout(alignment,size,count,alignment);
+    auto plan=layout(storage.data ? reinterpret_cast<uintptr_t>(storage.data) : alignment,size,count,alignment);
     count_=plan.count;stride_=plan.stride;
     if(plan.arenaBytes>SIZE_MAX) throw std::overflow_error("AVS resource pool allocation is too large");
+    if (storage.data && storage.size < plan.arenaBytes)
+        throw std::length_error("AVS resource pool exceeds its borrowed arena");
     slots_.resize(count_);
-    arena_=static_cast<std::byte *>(::operator new(size_t(plan.arenaBytes),std::align_val_t(alignment_)));
-    const auto actual=layout(reinterpret_cast<uintptr_t>(arena_),size,count_,alignment_);
-    payload_=arena_+actual.firstPayloadOffset;
+    if (!storage.data)
+        arena_=static_cast<std::byte *>(::operator new(size_t(plan.arenaBytes),std::align_val_t(alignment_)));
+    payload_=(storage.data ? reinterpret_cast<std::byte *>(storage.data) : arena_) + plan.firstPayloadOffset;
     initialize();
     // The original array owns a type-1 descriptor with a no-op callback; its
     // arena lifetime belongs to the enclosing resource owner.
