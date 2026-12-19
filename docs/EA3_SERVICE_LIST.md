@@ -1,6 +1,6 @@
 # EA3 service list and message buffers
 
-The [local XRPC registry](EA3_XRPC.md) hands the boot URL, 2,048-byte bank size, notifier capacity and service option to `100120F0`. The default owner now runs the refresh worker and registers the service and message finalizers. It reaches `libavs-win32-ea3.dll:10013680` (keepalive), not EA3 boot completion, game main or a remote session.
+The [local XRPC registry](EA3_XRPC.md) hands the boot URL, 2,048-byte bank size, notifier capacity and service option to `100120F0`. The default owner now runs the refresh worker and registers the service and message finalizers. It hands off to [keepalive and idle session setup](EA3_SESSION.md) at `libavs-win32-ea3.dll:10013680`. This is not EA3 boot completion, game main or a remote session.
 
 ## Local execution
 

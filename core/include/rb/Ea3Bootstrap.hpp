@@ -1,8 +1,11 @@
 #pragma once
 #include "rb/AvsFinalizer.hpp"
+#include "rb/Ea3ClientSetup.hpp"
 #include "rb/Ea3Config.hpp"
+#include "rb/Ea3Keepalive.hpp"
 #include "rb/Ea3MessageBuffer.hpp"
 #include "rb/Ea3ServiceList.hpp"
+#include "rb/Ea3Session.hpp"
 #include "rb/Ea3Xrpc.hpp"
 #include <array>
 #include <string_view>
@@ -51,6 +54,17 @@ class Ea3Bootstrap {
     const std::array<std::optional<Route>, 32> &routes() const {
         return routes_;
     }
+    Ea3Keepalive &startKeepalive(AvsDescriptors &, AvsMutexes &, AvsResourcePool &,
+                                 Ea3Keepalive::Clock, const Ea3Keepalive::Backup &);
+    Ea3Session &startSession(const Property &, AvsDescriptors &, AvsMutexes &, AvsResourcePool &,
+                             AvsTasks &);
+    void configureOptions();
+    void startServices(AvsDescriptors &, AvsMutexes &, const AvsBootEnvironment &);
+    void startFacility(AvsDescriptors &, AvsMutexes &);
+    const Ea3ClientSetup::Arguments &prepareClient();
+    const Ea3ClientSetup &clientSetup() const {
+        return setup_;
+    }
     const Ea3ConfigImage &image() const {
         return image_;
     }
@@ -73,6 +87,12 @@ class Ea3Bootstrap {
         services,
         messages,
         routes,
+        keepalive,
+        session,
+        options,
+        metadata,
+        facility,
+        arguments,
         stopped
     };
     void require(Phase) const;
@@ -89,6 +109,10 @@ class Ea3Bootstrap {
     std::unique_ptr<Ea3ServiceList> services_;
     std::unique_ptr<Ea3MessageBuffer> messages_;
     std::array<std::optional<Route>, 32> routes_{};
+    std::unique_ptr<Ea3Keepalive> keepalive_;
+    std::unique_ptr<Ea3Session> session_;
+    Ea3ClientSetup setup_;
+    Ea3ClientSetup::Arguments clientInput_{};
     Phase phase_ = Phase::created;
     alignas(4) std::array<uint8_t, 272> records_{};
     // Destroyed first: callbacks still have all their records and owners.

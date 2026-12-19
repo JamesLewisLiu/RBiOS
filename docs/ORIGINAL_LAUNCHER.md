@@ -1,6 +1,6 @@
 # Post-AVS launcher and MBR entry initialization
 
-The Apple owner now continues past the AVS finish marker. It installs a native TLS provider, prepares cabinet defaults, loads the launcher EA3 and application properties, and runs the selected MBR entry decisions. The matching branch now enters [EA3 boot](EA3_BOOTSTRAP.md) at `1000AD20` and [registers XRPC tables](EA3_XRPC.md). The [service-list task](EA3_SERVICE_LIST.md) starts before keepalive `10013680`; game main `10168AA0` has not been reached. `bootComplete` is still AVS-only. `gameInitRan` records the matching game-init path, not playable output or a successful network session.
+The Apple owner now continues past the AVS finish marker. It installs a native TLS provider, prepares cabinet defaults, loads the launcher EA3 and application properties, and runs the selected MBR entry decisions. The matching branch now enters [EA3 boot](EA3_BOOTSTRAP.md) at `1000AD20` and [registers XRPC tables](EA3_XRPC.md). The [service-list task](EA3_SERVICE_LIST.md) is followed by [offline session setup](EA3_SESSION.md); game main `10168AA0` has not been reached. `bootComplete` is still AVS-only. `gameInitRan` records the matching game-init path, not playable output or a successful network session.
 
 ## Execution and native ownership
 

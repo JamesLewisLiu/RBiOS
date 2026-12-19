@@ -22,10 +22,11 @@ Original paths were followed through Official IDA MCP:
 | `0x10055100` / `0x10054DF0` | Allocate numeric scalar/array storage and split numeric tokens. |
 | `0x10054A30`, `0x10054810`, `0x100545F0`, `0x100543B0` | Unsigned 8/16/32-bit and boolean conversion. |
 | `0x100540D0`, `0x10024AF0` | Unsigned 64-bit scalar and array content used by EA3. |
+| `0x100249B0` | XML `ip4` content: four one-to-three digit decimal octets, no hostname resolution. |
 
 ## Implemented behavior
 
-- Void/untyped nodes, inferred strings, explicit strings, `u8`, `u16`, `u32`, `u64`
+- Void/untyped nodes, inferred strings, explicit strings, `u8`, `u16`, `u32`, `u64`, `ip4`
   and numeric booleans. Boolean values must evaluate to 0 or 1.
 - Original type aliases and integer conversion quirks from `AvsXmlMetadata`.
 - `__count` numeric arrays, zero-filled missing values, and rejection of excess
@@ -58,15 +59,18 @@ ElementTree solely as the explicit XML syntax boundary and split text events to
 test callback chunk independence.
 
 The initial run passed 56 document comparisons: 42 complete decoded trees and
-14 rejected inputs. Native unit tests also exercise XML events through boot
-configuration import.
+14 rejected inputs. The expanded run passed 161 documents, including the
+unchanged keepalive backup, IPv4 arrays, decimal leading zeros, invalid octets
+and scalar boundaries (98 decoded trees). Address bytes retain their network
+order, separately from the hostname/numeric address parser. Native unit tests
+also exercise XML events through boot configuration import.
 
 ## Explicit limits
 
 This module does not reproduce the entire original XML grammar. Platform XML
 parsers may differ on malformed syntax, declarations, entities and namespaces;
 those differences must not be reported as original-parser equivalence.
-Explicit `__size`, signed/64-bit/floating-point/vector/binary content, mixed text
+Explicit `__size`, signed/floating-point/vector/binary content, mixed text
 and children, and names outside the recovered ASCII subset remain unsupported.
 Numeric/text allocations are capped at 16 MiB as a native resource limit.
 Exceptions preserve failure rather than fabricating a usable property. Original

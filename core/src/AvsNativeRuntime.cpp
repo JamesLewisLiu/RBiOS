@@ -380,7 +380,40 @@ struct AvsNativeRuntime::Impl {
                             report.ea3Finalizers = uint32_t(ea3->finalizerCount());
                             report.privateUsedBytes = heap.usage().usedBytes;
                             enter(Stage::ea3Keepalive);
-                            report.message = "EA3 keepalive initialization is incomplete. No server was contacted.";
+                            auto &keepalive = ea3->startKeepalive(descriptors,mutexes,synchronization.event(),
+                                [&clock]{return clock.milliseconds(0);},
+                                [&launcher](AvsArenaSpan span){return launcher->readKeepalive(span);});
+                            const auto peers = keepalive.state();
+                            handles.keepaliveMutex = peers.mutex;
+                            handles.keepaliveEvent = peers.event;
+                            report.keepaliveRestored = peers.restored;
+                            report.keepalivePeers = uint32_t(peers.peers.size());
+                            report.trace.push_back("Raw keepalive transport unavailable offline; probes disabled");
+                            report.trace.push_back(peers.restored ? "EA3 keepalive backup restored" :
+                                                                    "EA3 keepalive backup unavailable; using defaults");
+                            if (peers.peers.size() != 3) report.trace.push_back("EA3 keepalive peer registration incomplete");
+                            enter(Stage::ea3Session);
+                            const auto session = ea3->startSession(root,descriptors,mutexes,synchronization.event(),tasks).handles();
+                            handles.sessionMutex = session.mutex;
+                            handles.sessionWake = session.wake;
+                            handles.sessionCompletion = session.completion;
+                            handles.sessionTask = session.task;
+                            report.trace.push_back("EA3 session worker entered with no player session");
+                            enter(Stage::ea3Options);
+                            ea3->configureOptions();
+                            enter(Stage::ea3Metadata);
+                            ea3->startServices(descriptors,mutexes,environment);
+                            handles.servicesMutex = ea3->clientSetup().servicesMutex();
+                            enter(Stage::ea3Facility);
+                            ea3->startFacility(descriptors,mutexes);
+                            handles.facilityMutex = ea3->clientSetup().facilityMutex();
+                            enter(Stage::ea3ClientInput);
+                            ea3->prepareClient();
+                            report.ea3Finalizers = uint32_t(ea3->finalizerCount());
+                            report.privateUsedBytes = heap.usage().usedBytes;
+                            report.trace.push_back("EA3 service metadata, facility and client arguments prepared");
+                            enter(Stage::ea3Client);
+                            report.message = "EA3 client allocation is incomplete. No server was contacted.";
                         }
                     }
                 }
@@ -416,6 +449,8 @@ struct AvsNativeRuntime::Impl {
         report.ea3Finalizers = report.ea3FilterCount = 0;
         report.ea3Modules = report.ea3Methods = 0;
         report.serviceListCount = report.serviceRetryMs = report.ea3Routes = 0;
+        report.keepalivePeers = 0;
+        report.keepaliveRestored = false;
         report.descriptorGroup = 0;
         report.threadPrefixReady = false;
         report.mainDescriptor = report.descriptorMutex = report.initialWorkers = 0;
@@ -514,6 +549,12 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::ea3Messages: return "libavs-win32-ea3.dll:0x10027070";
     case Stage::ea3Routes: return "libavs-win32-ea3.dll:0x1000CE7D";
     case Stage::ea3Keepalive: return "libavs-win32-ea3.dll:0x10013680";
+    case Stage::ea3Session: return "libavs-win32-ea3.dll:0x1001CD90";
+    case Stage::ea3Options: return "libavs-win32-ea3.dll:0x1000AE9D";
+    case Stage::ea3Metadata: return "libavs-win32-ea3.dll:0x10016BF0";
+    case Stage::ea3Facility: return "libavs-win32-ea3.dll:0x10026A80";
+    case Stage::ea3ClientInput: return "libavs-win32-ea3.dll:0x1000BCBC";
+    case Stage::ea3Client: return "libavs-win32-ea3.dll:0x1000BE98";
     }
     return "Unknown AVS stage";
 }

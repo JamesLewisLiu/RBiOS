@@ -39,5 +39,20 @@ int main(int argc, char **argv) { try {
     const auto u64 = large.finish().root;
     if (u64.type != 9 || !u64.array || u64.value != Bytes{0,0,0,1,0,0,0,0,255,255,255,255,255,255,255,255})
         throw std::runtime_error("u64 AVS property data truncated");
+    AvsXmlPropertyBuilder ips(0x80,true);
+    ips.begin("addr", {{"__type",{'i','p','4'}},{"__count",{'3'}}});
+    for(const std::string chunk : {"192.0.","2.3 001.002.0","10.255"}) ips.text(Bytes(chunk.begin(),chunk.end()));
+    ips.end("addr");
+    const auto addresses=ips.finish().root;
+    if(!addresses.array || addresses.type!=12 || addresses.value!=Bytes{192,0,2,3,1,2,10,255,0,0,0,0})
+        throw std::runtime_error("AVS IPv4 order or width");
+    for(const std::string bad : {"1..3.4","256.0.0.1","127.0.0.0001","host.invalid"}) {
+        bool rejected=false;
+        try {
+            AvsXmlPropertyBuilder ip(0x80,true);
+            ip.begin("addr",{{"__type",{'i','p','4'}}});ip.text(Bytes(bad.begin(),bad.end()));ip.end("addr");
+        } catch(const Error &) {rejected=true;}
+        if(!rejected) throw std::runtime_error("Invalid AVS IPv4 accepted");
+    }
     std::cout << "PASS XML event conversion, split text, array zero fill and boot configuration import\n";
 } catch (const std::exception &e) { if (argc > 1) { std::cout << "ERROR\n"; return 0; } std::cerr << e.what() << '\n'; return 1; } }

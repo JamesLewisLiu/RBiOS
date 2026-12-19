@@ -1034,5 +1034,53 @@
       "string_insertions": 550
     },
     "registered_routes": 31
+  },
+  "ea3_session": {
+    "date": "2026-12-20",
+    "host_test_programs": 66,
+    "python_tests": 9,
+    "ea3_comparisons": {
+      "map_images": 265,
+      "validation_cases": 1567,
+      "service_urls": 817,
+      "finalizer_cases": 800,
+      "boot_prefix_cases": 99,
+      "xrpc_registry_cases": 80
+    },
+    "unchanged_cabinet_files": 24,
+    "game_init_cases": 18,
+    "boot_config_images": 281,
+    "aggregate_boot_cases": 35,
+    "mounted_clock_and_finish_cases": 36,
+    "network_registration_cases": 161,
+    "sntp_configurations": 210,
+    "sntp_clock_pairs": 1028,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "default_entry": "libavs-win32-ea3.dll:0x1000BE98: EA3 client allocation is incomplete. No server was contacted.",
+    "limits": [
+      "No transport, real cabinet IDs or authenticated sessions. Original raw socket failure, property search/backup, descriptors, synchronization, environment, clock and allocation use synthetic fixtures. Idle worker waits are scripted. The controller stops at ea3_new entry.",
+      "The separate read-only mounted test restored the supplied keepalive settings. It did not execute game main or validate a physical device."
+    ],
+    "registered_modules": 7,
+    "registered_methods": 11,
+    "active_ea3_finalizers": 10,
+    "service_comparisons": {
+      "event_masks": 600,
+      "string_sequences": 66,
+      "address_cases": 234,
+      "service_list_cases": 36,
+      "message_sequences": 40,
+      "route_cases": 6,
+      "string_insertions": 550
+    },
+    "registered_routes": 31,
+    "session_comparisons": {
+      "keepalive_cases": 88,
+      "session_group_cases": 260,
+      "client_input_cases": 32
+    },
+    "xml_document_cases": 161,
+    "xml_trees": 98
   }
 }

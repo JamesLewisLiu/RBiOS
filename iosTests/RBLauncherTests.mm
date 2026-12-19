@@ -53,7 +53,11 @@
                     @"<ext>2019121100</ext></soft><option><time __type=\"u64\">4294967296</time></option></ea3>";
     NSString *nvram = @"<ea3><pos><coin><mode_reflesia/></coin></pos>"
                       @"<option><apsmanager __type=\"u8\">0</apsmanager></option></ea3>";
+    NSString *params = @"<addr __type=\"ip4\">192.0.2.1</addr><short_interval __type=\"u32\">1000</short_interval>"
+                       @"<long_interval __type=\"u32\">5000</long_interval>";
+    NSString *keepalive = [NSString stringWithFormat:@"<keepalive><server>%@</server><center>%@</center><router>%@</router></keepalive>",params,params,params];
     NSDictionary<NSString *,NSString *> *inputs = @{
+        @"dev/nvram/keepalive.xml":keepalive,
         @"prop/ea3-config.xml":ea3,
         @"prop/defaults/ea3-config.xml":nvram,
         @"prop/defaults/eacoin.xml":@"<opt><eacoin><game><nstart/></game></eacoin></opt>",
@@ -89,10 +93,16 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Keepalive);
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Client);
             XCTAssertTrue(result.ea3ConfigReady && result.ea3TimeReady);
             XCTAssertTrue(result.launcher.usedOfflineCabinetDefaults);
-            XCTAssertEqual(result.ea3Finalizers,5u);
+            XCTAssertEqual(result.ea3Finalizers,10u);
+            XCTAssertTrue(result.keepaliveRestored);
+            XCTAssertEqual(result.keepalivePeers,3u);
+            XCTAssertNotEqual(result.handles.sessionTask,0u);
+            XCTAssertNotEqual(result.handles.sessionWake,0u);
+            XCTAssertNotEqual(result.handles.sessionCompletion,0u);
+            XCTAssertNotEqual(result.handles.facilityMutex,0u);
             XCTAssertNotEqual(result.handles.serviceListTask,0u);
             XCTAssertNotEqual(result.handles.serviceListAlarm,0u);
             XCTAssertNotEqual(result.handles.messageMutex,0u);
@@ -109,6 +119,8 @@
             NSLog(@"RBiOS launcher run %d milestones (ms):%s",i+1,timing.str().c_str());
             XCTAssertFalse(runtime.report().tlsRegistered);
             XCTAssertEqual(runtime.report().handles.xrpcMutex,0u);
+            XCTAssertEqual(runtime.report().handles.sessionTask,0u);
+            XCTAssertEqual(runtime.report().handles.facilityMutex,0u);
             XCTAssertEqual(runtime.report().handles.serviceListTask,0u);
             XCTAssertEqual(runtime.report().handles.messageMutex,0u);
             XCTAssertEqual(runtime.report().ea3Modules,0u);

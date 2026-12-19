@@ -122,6 +122,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     const auto result = runtime.start(image,3,std::move(context),std::move(before));
     runtime.stop();
     CHECK(!runtime.report().tlsRegistered && !runtime.report().threadPrefixReady);
+    CHECK(!runtime.report().handles.keepaliveEvent && !runtime.report().handles.sessionTask && !runtime.report().handles.facilityMutex);
     CHECK(!runtime.report().handles.serviceListTask && !runtime.report().handles.messageMutex && !runtime.report().ea3Routes);
     CHECK(!runtime.report().handles.xrpcMutex && !runtime.report().ea3Modules && !runtime.report().ea3Methods);
     CHECK(!runtime.report().ea3ConfigReady && !runtime.report().ea3TimeReady && !runtime.report().ea3Finalizers);
@@ -144,11 +145,15 @@ void startup(const Fixture &f) {
     CHECK(observed == std::vector<Stage>({Stage::gameAps, Stage::ea3Policy, Stage::ea3Boot,
           Stage::ea3Import, Stage::ea3Debug, Stage::ea3Profile, Stage::ea3Time,
           Stage::ea3Services, Stage::ea3Xrpc, Stage::ea3Protocol, Stage::ea3Modules, Stage::ea3ServiceList,
-          Stage::ea3Messages, Stage::ea3Routes, Stage::ea3Keepalive}));
+          Stage::ea3Messages, Stage::ea3Routes, Stage::ea3Keepalive, Stage::ea3Session, Stage::ea3Options,
+          Stage::ea3Metadata, Stage::ea3Facility, Stage::ea3ClientInput, Stage::ea3Client}));
     if (r.failed) throw Error(r.message);
-    CHECK(r.stage == Stage::ea3Keepalive && r.gameInitRan && r.tlsRegistered && r.bootComplete());
+    CHECK(r.stage == Stage::ea3Client && r.gameInitRan && r.tlsRegistered && r.bootComplete());
     CHECK(r.launcher.appFallback && !r.launcher.identFallback && r.launcher.accountFound);
-    CHECK(r.ea3ConfigReady && r.ea3TimeReady && r.ea3Finalizers == 5 && !r.ea3FilterCount);
+    CHECK(r.ea3ConfigReady && r.ea3TimeReady && r.ea3Finalizers == 10 && !r.ea3FilterCount);
+    CHECK(r.handles.keepaliveMutex && r.handles.keepaliveEvent && r.keepalivePeers==3 && !r.keepaliveRestored);
+    CHECK(r.handles.sessionMutex && r.handles.sessionTask && r.handles.sessionWake && r.handles.sessionCompletion);
+    CHECK(r.handles.servicesMutex && r.handles.facilityMutex);
     CHECK(r.handles.serviceListMutex && r.handles.serviceListTask && r.handles.serviceListAlarm);
     CHECK(r.handles.serviceListEvent && r.handles.notifierPool && r.handles.messageMutex);
     CHECK(r.serviceListCount == 1 && r.serviceRetryMs == 10000 && r.ea3Routes == 31);
@@ -203,7 +208,8 @@ void startup(const Fixture &f) {
                         Stage::gameIdentity,Stage::gameNvram,Stage::gameAps,Stage::ea3Policy,Stage::ea3Boot,
                         Stage::ea3Import,Stage::ea3Debug,Stage::ea3Profile,Stage::ea3Time,Stage::ea3Services,Stage::ea3Xrpc,
                         Stage::ea3Protocol,Stage::ea3Modules,Stage::ea3ServiceList,Stage::ea3Messages,Stage::ea3Routes,
-                        Stage::ea3Keepalive}) {
+                        Stage::ea3Keepalive,Stage::ea3Session,Stage::ea3Options,Stage::ea3Metadata,Stage::ea3Facility,
+                        Stage::ea3ClientInput,Stage::ea3Client}) {
         r = launch(f.root,{},platform(),nullptr,[=](Stage current) {
             if (stage == current) throw Error("Cancelled launcher stage");
         });
@@ -271,7 +277,7 @@ void original(const fs::path &root) {
     const auto r = launch(root,{},std::move(host),&avs.root);
     for (const auto &line : r.trace) std::cout << line << '\n';
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
-    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3Keepalive && r.ea3ConfigReady && r.ea3TimeReady);
+    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3Client && r.ea3ConfigReady && r.ea3TimeReady);
     CHECK(!r.launcher.installedDefaults && !r.launcher.rebuiltFiles && !r.clockCreated);
 }
 } // namespace

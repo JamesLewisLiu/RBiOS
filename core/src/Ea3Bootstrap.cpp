@@ -178,4 +178,65 @@ void Ea3Bootstrap::prepareRoutes() {
             routes_[i] = Route{r.owner, uint8_t(r.owner ? i - r.first : i), !r.owner};
     phase_ = Phase::routes;
 }
+Ea3Keepalive &Ea3Bootstrap::startKeepalive(AvsDescriptors &d, AvsMutexes &m,
+                                           AvsResourcePool &events, Ea3Keepalive::Clock clock,
+                                           const Ea3Keepalive::Backup &backup) {
+    require(Phase::routes);
+    auto service = std::make_unique<Ea3Keepalive>(d, m, events, heap_, productMode(),
+                                                  std::move(clock), backup);
+    if (!finalizers_.push(
+            [](void *p) noexcept { static_cast<Ea3Bootstrap *>(p)->keepalive_.reset(); }, this))
+        throw Error("EA3 finalizer full at keepalive");
+    keepalive_ = std::move(service);
+    phase_ = Phase::keepalive;
+    return *keepalive_;
+}
+Ea3Session &Ea3Bootstrap::startSession(const Property &root, AvsDescriptors &d, AvsMutexes &m,
+                                       AvsResourcePool &events, AvsTasks &tasks) {
+    require(Phase::keepalive);
+    auto session = std::make_unique<Ea3Session>(root, d, m, events, tasks);
+    if (!finalizers_.push(
+            [](void *p) noexcept { static_cast<Ea3Bootstrap *>(p)->session_.reset(); }, this))
+        throw Error("EA3 finalizer full at session");
+    session_ = std::move(session);
+    phase_ = Phase::session;
+    return *session_;
+}
+void Ea3Bootstrap::configureOptions() {
+    require(Phase::session);
+    setup_.configure(image_);
+    // The two original 10016640 callbacks return immediately. The native
+    // owner uses those lifetime slots to clear its tag and metadata lock.
+    if (!finalizers_.push(
+            [](void *p) noexcept { static_cast<Ea3ClientSetup *>(p)->clearLocalTag(); }, &setup_))
+        throw Error("EA3 finalizer full at options");
+    phase_ = Phase::options;
+}
+void Ea3Bootstrap::startServices(AvsDescriptors &d, AvsMutexes &m, const AvsBootEnvironment &env) {
+    require(Phase::options);
+    setup_.startServices(d, m, env);
+    if (!finalizers_.push(
+            [](void *p) noexcept { static_cast<Ea3ClientSetup *>(p)->releaseServices(); }, &setup_))
+        throw Error("EA3 finalizer full at service metadata");
+    phase_ = Phase::metadata;
+}
+void Ea3Bootstrap::startFacility(AvsDescriptors &d, AvsMutexes &m) {
+    require(Phase::metadata);
+    setup_.startFacility(d, m, image_);
+    if (!finalizers_.push(
+            [](void *p) noexcept {
+                auto &owner = *static_cast<Ea3Bootstrap *>(p);
+                owner.clientInput_ = {};
+                owner.setup_.releaseFacility();
+            },
+            this))
+        throw Error("EA3 finalizer full at facility");
+    phase_ = Phase::facility;
+}
+const Ea3ClientSetup::Arguments &Ea3Bootstrap::prepareClient() {
+    require(Phase::facility);
+    clientInput_ = setup_.arguments(image_);
+    phase_ = Phase::arguments;
+    return clientInput_;
+}
 } // namespace rb

@@ -223,4 +223,19 @@ Property &OriginalLauncher::prepareOfflineEa3() {
     // Parsing a configured endpoint is separate from contacting it.
     return root;
 }
+std::optional<PropertyDocument> OriginalLauncher::readKeepalive(AvsArenaSpan work) const {
+    std::unique_ptr<AvsMountedFile> file;
+    if (!work.data || work.size!=1456) throw Error("Invalid keepalive property workspace");
+    if (files_.registry().open("/dev/nvram/keepalive.xml",file,1,0644)<0 || !file) return std::nullopt;
+    size_t size=0;
+    while (size < work.size) {
+        const auto n=file->read(work.data+size,uint32_t(work.size-size));
+        if(n<0) return std::nullopt;
+        if(!n) break;
+        size+=size_t(n);
+    }
+    uint8_t extra;
+    if((size==work.size && file->read(&extra,1)!=0) || file->close()<0) return std::nullopt;
+    return parse(Bytes(work.data,work.data+size));
+}
 } // namespace rb

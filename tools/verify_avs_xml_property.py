@@ -8,7 +8,7 @@ def main():
     for key in ('game-root', 'dependencies', 'executable', 'report'): p.add_argument('--' + key, type=Path, required=True)
     a = p.parse_args()
     if a.report.exists(): raise ValueError('Report already exists')
-    for name in ('data', 'modules', 'prop'):
+    for name in ('data', 'modules', 'prop', 'dev'):
         if a.report.resolve().is_relative_to((a.game_root / name).resolve()): raise ValueError('Report overlaps original assets')
     sys.path.insert(0, str(a.dependencies.resolve()))
     import pefile
@@ -59,7 +59,7 @@ def main():
         return lines + ['X']
     original = (a.game_root / 'prop/avs-config.xml').read_bytes()
     cabinet = [a.game_root / name for name in ('prop/ea3-config.xml', 'prop/app-config.xml',
-               'prop/defaults/ea3-config.xml', 'dev/nvram/ea3-config.xml', 'dev/nvram/eacoin.xml')]
+               'prop/defaults/ea3-config.xml', 'dev/nvram/ea3-config.xml', 'dev/nvram/eacoin.xml', 'dev/nvram/keepalive.xml')]
     documents = [original] + [p.read_bytes() for p in cabinet if p.is_file()]
     cabinet_count = len(documents)
     for value in ('0', '1', '1A', '08', '-1', '4294967295', '4294967296', '9223372036854775808',
@@ -78,6 +78,15 @@ def main():
         b'<config><v id="a"/><v id="b"/></config>',
         b'<config><v __unknown="1"/></config>',
         b'<config><v __type="str" __count="2">a</v></config>']
+    for attr in ('', ' __count="2"'):
+        for value in ('', '01.02.03.04', '0.0.0.0', '127.0.0.1', '192.0.2.1 192.0.2.2', 'host.invalid',
+                      '255.255.255.255', '1.2.3.', '.1.2.3', '  1.2.3.4  ', '1.2.3.4.5', '1..2.', '1.2.3.4x'):
+            documents.append(f'<config><addr __type="ip4"{attr}>{value}</addr></config>'.encode())
+    for index in range(4):
+        for value in ('', '0', '01', '010', '009', '0001', '255', '256', '999', '1000', '-1', '+1', '0xF'):
+            parts = ['192', '0', '2', '3']
+            parts[index] = value
+            documents.append(('<config><v __type="ip4">' + '.'.join(parts) + '</v></config>').encode())
     successful = 0
     for index, raw in enumerate(documents):
         if not raw.startswith(b'<?xml'): raw = b'<?xml version="1.0" encoding="Shift-JIS"?>' + raw
