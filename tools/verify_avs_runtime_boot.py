@@ -46,6 +46,10 @@ def main():
     trace=[];wrapperStarts=[];cursor=net=heap=workerSupply=0
     streamTokens=[];requests=[]
     registrations=[];mounts=[];clock=bytearray();position=0
+    finish_trace=[]
+    finish_points=[0x10014310,0x1001a160,0x10013fc8,0x1000abf0,0x100302b0,0x100504b0,
+                   0x1001a7d0,0x100502a0,0x1004fc80,0x10050330,0x1005eb00,0x1005c630,
+                   0x10015040,0x10013a2c]
     def cstring(address):return bytes(u.mem_read(address,64)).split(b'\0',1)[0].decode('ascii')
     def factory(address):
         name,magic,ops,fs,mount,file,flags,extra=struct.unpack('<6I2H',u.mem_read(address,28))
@@ -55,6 +59,10 @@ def main():
         nonlocal cursor,net,heap,workerSupply,position
         sp=uc.reg_read(UC_X86_REG_ESP);pop=4;result=0
         if address in ordered:trace.append(address)
+        if address in finish_points:finish_trace.append(address)
+        if address==0x10013fc8 and len(registrations)==7:
+            assert uc.reg_read(UC_X86_REG_EAX)==0x80070006
+
         if address==0x10022cd0:cursor=get(sp+4)
         if address==0x10011fb0:net=get(sp+4)
         if address==0x1002b080:heap=get(sp+4)
@@ -82,10 +90,17 @@ def main():
                 if result:uc.mem_write(get(sp+8),bytes(clock[position:position+result]))
                 position+=result
         elif address==0x10011090:uc.mem_write(get(sp+4),bytes([get(sp+8)&255])*get(sp+12))
+        elif address==0x10011cc0:
+            assert get(sp+4)==1 and get(sp+12)==192
+            result=0  # no cabinet hardware addresses on this platform
+        elif address==0x1001a7d0:
+            assert [get(sp+i) for i in (4,8,12,16)]==[0x10050500,0,4096,4]
+            result=0x4001f  # dispatcher admission boundary; native tests run the actual task
+        elif address in [0x1001bd80,0x1001bb20,0x1001bcf0]:result=0
         elif address==0x10039570:result=2
         elif address==0x10041e40:workerSupply=get(sp+8);result=get(sp+4)
         elif address==0x1001aa40:uc.reg_write(UC_X86_REG_EIP,mainStub);return
-        elif address==0x1000a780:raise AssertionError('Original fatal handler reached')
+        elif address==0x1000a780:raise AssertionError(f'Original fatal handler at {get(sp):08X}')
         elif address not in [0x1000a950,0x1000a980,0x100395f0,0x10041090,0x10041990,
                              0x100411b0,0x100417c0,0x10041580,0x100414c0,
                              0x100399f0,0x10022940,0x100228b0]:return
@@ -107,7 +122,13 @@ def main():
             for devices in (1,3,5,7):
                 local=(0 if gmt==-18000 else rng.randrange(-2147483648,2147483648))
                 cabinet_cases.append((cases[2][:-2]+[gmt,i%2],devices,local))
+    # Each fixture is a fresh process. In particular preboot must not discover
+    # the previous case's logger through retained AVS globals.
+    globals_image = [(base+s.VirtualAddress,bytes(u.mem_read(base+s.VirtualAddress,s.Misc_VirtualSize)))
+                     for s in pe.sections if s.Name.rstrip(b'\0') == b'.data']
+    assert globals_image
     for values,devices,local in [(v,0,0) for v in cases]+cabinet_cases:
+        for target,initial in globals_image:u.mem_write(target,initial)
         threads=values[1]
         config=arena+0x710000;u.mem_write(config,bytes(2528));put(config+96,4096);put(config+100,131072);put(config+80,65536)
         put(config+72,3);put(config+120,2)
@@ -117,7 +138,7 @@ def main():
         put(config+2264,local)
         registrations.clear();mounts.clear();clock.clear()
         trace.clear();wrapperStarts.clear();streamTokens.clear();requests.clear();put(mainToken,0)
-        put(0x1007b5d0,0)
+        put(0x1007b5d0,0);put(0x1007b5d4,0)
         sp=stack+60000
         for start,eax,edx,ecx in [(0x10013bc0,config,arena,arena+0x600000),
                                   (0x10013d50,standard,0x100000,0),(0x10013dc0,config,0,0)]:
@@ -164,7 +185,31 @@ def main():
             assert mounts==[path for i,path in enumerate(['/','/dev/nvram','/dev/raw']) if devices & (1<<i)]
             gmt,loaded_local=struct.unpack('<ii',u.mem_read(0x1007b650,8))
             cabinet_commands.append(f'{values[-2]} {local} {devices}')
-            cabinet_expected.append(f'{len(registrations)} {len(mounts)} {get(heap+52)*64} {gmt} {loaded_local} {clock.hex()}')
+            row=f'{len(registrations)} {len(mounts)} {get(heap+52)*64} {gmt} {loaded_local} {clock.hex()}'
+            # The early logger is a separate call. Exercise the unchanged tail
+            # of 100138C0 starting at the instruction after SNTP returns.
+            tail_sp=stack+0x9000
+            u.mem_write(tail_sp,struct.pack('<6I',end,0,end+2048,0,arena+0x720000,8192))
+            u.reg_write(UC_X86_REG_ESP,tail_sp)
+            try:u.emu_start(0x1000ac00,end,count=1000000)
+            except Exception as error:
+                raise RuntimeError(f'AVS prelog at {u.reg_read(UC_X86_REG_EIP):08X}; caller {get(u.reg_read(UC_X86_REG_ESP)):08X}') from error
+            assert u.reg_read(UC_X86_REG_EIP)==end
+            u.mem_write(tail_sp+0x200c,bytes(2528))
+            u.mem_write(tail_sp+0x200d,b'\x01localhost:42197\0')
+            u.mem_write(0x1007b365,b'\0')
+            u.reg_write(UC_X86_REG_ESP,tail_sp)
+            initial_used=get(heap+52);finish_trace.clear();requests.clear()
+            try:u.emu_start(0x10013a02,0x10013a33,count=2000000)
+            except Exception as error:
+                raise RuntimeError(f'AVS finish stopped at {u.reg_read(UC_X86_REG_EIP):08X}; calls {[hex(x) for x in finish_trace]}; work {requests}') from error
+            assert u.reg_read(UC_X86_REG_EIP)==0x10013a33
+            assert finish_trace==finish_points, [hex(x) for x in finish_trace]
+            assert registrations[-1]==('netsci',6,44,4,3,0,0x1001a160)
+            used=(get(heap+52)-initial_used)*64
+            group=get(0x1007b5d4);ready=u.mem_read(0x1007b365,1)[0]
+            assert group==1 and ready==1
+            cabinet_expected.append(row+f' {0x80070006-2**32} {used} {group} {ready}')
             continue
         commands.append(' '.join(map(str,values)));expected.append(' '.join(map(str,result)))
         details.append({'configuration':values,'result':result,'worker_cursor_mod16':residue})
@@ -175,11 +220,11 @@ def main():
         results=subprocess.check_output([str(a.cabinet_executable),'--clock-batch'],input='\n'.join(cabinet_commands)+'\n',text=True).splitlines()
         assert len(results)==len(cabinet_commands)
         for cmd,x,y in zip(cabinet_commands,results,cabinet_expected):assert x==y,(cmd,x,y)
-        print('PASS',len(results),'original registration, mount, clock save bytes and reload cases')
+        print('PASS',len(results),'original registration, mount, clock reload and AVS finish cases')
     a.report.write_text(json.dumps({'status':'passed','cases':len(cases),'dll_sha256':digest,
         'cabinet_cases':len(cabinet_cases),'cabinet_commands':cabinet_commands,'cabinet_expected':cabinet_expected,
         'ordered_functions':[f'{address:08X}' for address in ordered],
         'worker_cursor_mod16':sorted(residues),'cases_detail':details,
-        'limits':'Original 13BC0, 13D50 and 13DC0 called separately. OS worker start, TLS/priority, platform clock imports, mutex primitives, logging and memset are boundaries. The main stub uses original type-2 allocation. Optional cabinet cases execute original registration, default mounts, and clock property save/load with file I/O intercepted in memory. No socket traffic, EA3 or game execution.'},indent=2)+'\n',encoding='utf-8')
+        'limits':'Original 13BC0, 13D50 and 13DC0 called separately. OS worker start, TLS/priority, platform clock imports, mutex primitives, logging and memset are boundaries. The main stub uses original type-2 allocation. Cabinet cases execute original registration, default mounts and clock property save/load with in-memory file I/O, plus the original post-SNTP tail with no cabinet interface. Logger dispatch task admission, condition locks, console and log output are boundaries. No socket traffic, EA3 or game execution.'},indent=2)+'\n',encoding='utf-8')
     print('PASS',len(cases),'original AVS boot order, pools, both heaps, environment and clock settings')
 if __name__=='__main__':main()

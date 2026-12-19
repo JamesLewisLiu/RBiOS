@@ -1,5 +1,6 @@
 #include "rb/AvsNativeRuntime.hpp"
 #include "rb/AvsBootClock.hpp"
+#include "rb/AvsBootLogger.hpp"
 #include "rb/AvsBootServices.hpp"
 #include "rb/AvsNativeFilesystem.hpp"
 #include "rb/AvsNetworkBootstrap.hpp"
@@ -58,6 +59,10 @@ struct AvsNativeRuntime::Impl {
             checkCancellation();
         };
         try {
+            enter(Stage::earlyLog);
+            const auto *log = context.log ? &*context.log : nullptr;
+            AvsEarlyLog early(log);
+            early.write(3, "boot: AVS2 2.15.8 r6631,win32\n");
             enter(Stage::descriptors);
             const auto count = read(image,68);
             arena.take((24ull * (count + 4) + 15) & ~15ull);
@@ -183,6 +188,7 @@ struct AvsNativeRuntime::Impl {
             std::unique_ptr<AvsNativeFilesystem> backend;
             std::unique_ptr<AvsNetworkBootstrap> systemNetwork;
             std::unique_ptr<AvsSntp> sntp;
+            std::unique_ptr<AvsBootLogger> logger;
             if (context.resourceRoot.empty()) {
                 report.message = "No game directory was supplied for AVS mounting.";
             } else {
@@ -230,21 +236,55 @@ struct AvsNativeRuntime::Impl {
                 report.trace.push_back("SNTP worker waiting offline; " + std::to_string(sync.config.attempts) +
                     " address candidates, no DNS or external clock adjustment");
                 if (!sync.timeoutsApplied) report.trace.push_back("SNTP socket timeout option unavailable");
+                report.sntpHeapBytes = report.privateUsedBytes;
                 enter(Stage::netsci);
                 if (image[1] && image[2]) {
-                    report.message = "Optional netsci filesystem registration is incomplete. No server was contacted.";
+                    // This is an optional device: 10014310 logs a failed addfs
+                    // and returns to the boot caller without issuing a mount.
+                    report.netsciRegistration = backend->registerNetsci(context.cabinetInterface);
+                    report.registeredFilesystems = uint32_t(backend->registeredCount());
+                    if (report.netsciRegistration <= 0) {
+                        report.trace.push_back("Netsci registration unavailable: " +
+                                               std::to_string(report.netsciRegistration));
+                        early.write(2, "boot: cannot add netsci filesystem\n");
+                    } else {
+                        report.message = "Netsci is registered; its cabinet transport mount is not recovered.";
+                    }
                 } else {
                     report.trace.push_back(image[1] ? "Invalid empty netsci server" : "Netsci disabled by configuration");
+                    if (image[1]) early.write(2,"boot: bad netsci server address\n");
+                }
+                if (report.netsciRegistration <= 0) {
                     enter(Stage::logger);
-                    report.message = "AVS logger startup is incomplete. No server was contacted.";
+                    logger = std::make_unique<AvsBootLogger>(log,early,descriptors,mutexes,synchronization,
+                                                             tasks,alarms,heap,plan.semaphoreLimit);
+                    const auto logHandles = logger->handles();
+                    handles.loggerTask = logHandles.task;
+                    handles.loggerAlarm = logHandles.delayAlarm;
+                    handles.loggerMutex = logHandles.serviceMutex;
+                    report.trace.push_back("AVS console logger and buffer dispatcher initialized");
+                    enter(Stage::finish);
+                    {
+                        const uint32_t previous = descriptors.setGroup(1);
+                        if (previous != 0) throw std::logic_error("Unexpected initial AVS descriptor group");
+                    }
+                    report.descriptorGroup = 1;
+                    logger->write(3,"boot: finish\n");
+                    report.bootLog = logger->flush();
+                    report.privateUsedBytes = heap.usage().usedBytes;
+                    report.trace.push_back("Offline AVS core startup reached the finish marker");
+                    enter(Stage::launcher);
+                    report.status = Status::booted;
+                    report.message = "Offline AVS core initialized. Launcher transport and EA3 startup are incomplete.";
                 }
             }
-            report.status = Status::blocked;
+            if (report.status == Status::starting) report.status = Status::blocked;
             { std::lock_guard<std::mutex> lock(mutex); state = report; }
             ready.set_value(report); published = true;
             { std::unique_lock<std::mutex> lock(mutex); wake.wait(lock,[&]{return stopping;}); }
             // Native cancellation at an unrecovered boundary. Do not call main
             // complete(0): the original main/game lifecycle has not completed.
+            logger.reset();
             sntp.reset();
             alarmTask.stop();
             workers.stop();
@@ -262,6 +302,7 @@ struct AvsNativeRuntime::Impl {
         report.originalArenaBytes = arena.used();
         report.handles = {};
         report.sntpWaiting = false;
+        report.descriptorGroup = 0;
         report.threadPrefixReady = false;
         report.mainDescriptor = report.descriptorMutex = report.initialWorkers = 0;
         report.alarmEntered = report.alarmPriorityApplied = false;
@@ -316,6 +357,7 @@ uint32_t AvsNativeRuntime::nativeProcessAffinityMask() {
 }
 const char *AvsNativeRuntime::address(Stage stage) noexcept {
     switch(stage) {
+    case Stage::earlyLog: return "libavs-win32.dll:0x1000AC00";
     case Stage::descriptors: return "libavs-win32.dll:export103";
     case Stage::platform: return "libavs-win32.dll:0x10039530";
     case Stage::tasks: case Stage::workers: return "libavs-win32.dll:0x1001ABC0";
@@ -337,6 +379,8 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::sntp: return "libavs-win32.dll:0x100142D0";
     case Stage::netsci: return "libavs-win32.dll:0x10014310";
     case Stage::logger: return "libavs-win32.dll:0x100302B0";
+    case Stage::finish: return "libavs-win32.dll:0x10015040";
+    case Stage::launcher: return "launcher:post-AVS transport";
     }
     return "Unknown AVS stage";
 }

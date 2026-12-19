@@ -138,6 +138,10 @@ def main():
         # The final case is the actual selected configuration, not synthetic overrides.
         # The SNTP owner searches the tree, not the fixed import image.
         inputs = [actual[-1]]
+        level = root.find('log/level')
+        if level is not None:
+            assert level.get('__type') == 'str'
+            inputs.append('log/level 11 ' + ((level.text or '').encode('shift_jis') + b'\0').hex())
         for addr in root.findall('sntp/servers/addr'):
             assert addr.get('__type') == 'str'
             inputs.append('addr 11 ' + ((addr.text or '').encode('shift_jis') + b'\0').hex())

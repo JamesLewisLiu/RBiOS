@@ -2,6 +2,7 @@
 #include "rb/AvsBootConfig.hpp"
 #include "rb/AvsResourcePool.hpp"
 #include <array>
+#include <condition_variable>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -38,4 +39,23 @@ private:
     std::array<std::unique_ptr<AvsResourcePool>,4> pools_;
     uint64_t arenaBytes_ = 0;
 };
-}
+
+// Shared owner for the native condition-state objects used by AVS services.
+// The enclosing service must stop its waiters before destruction.
+class AvsConditionState {
+public:
+    AvsConditionState(AvsDescriptors &, AvsResourcePool &, uint32_t semaphoreLimit);
+    ~AvsConditionState();
+    AvsConditionState(const AvsConditionState &) = delete;
+    AvsConditionState &operator=(const AvsConditionState &) = delete;
+    uint32_t token() const { return token_; }
+    std::recursive_mutex mutex;
+    std::condition_variable_any wake;
+private:
+    static int32_t dispose(uintptr_t);
+    AvsDescriptors &descriptors_;
+    AvsResourcePool &pool_;
+    void *slot_ = nullptr;
+    uint32_t token_ = 0;
+};
+} // namespace rb

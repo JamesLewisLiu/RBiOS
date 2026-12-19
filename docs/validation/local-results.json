@@ -897,5 +897,23 @@
       "Resolver disabled. No external synchronization, backup write, server login, packet exchange or game execution.",
       "Portable startup and instruction checks do not establish Apple or device results."
     ]
+  },
+  "avs_offline_boot_finish": {
+    "date": "2026-12-20",
+    "host_test_programs": 62,
+    "python_tests": 9,
+    "boot_config_images": 281,
+    "aggregate_boot_cases": 35,
+    "mounted_clock_and_finish_cases": 36,
+    "network_registration_cases": 161,
+    "sntp_configurations": 210,
+    "sntp_clock_pairs": 1028,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "default_entry": "Offline AVS core finish store reached; next boundary: launcher transport setup",
+    "limits": [
+      "Optional netsci registration returns 0x80070006 without an authorized cabinet interface. Default console logging only.",
+      "No full client, device, live network or EA3 validation."
+    ]
   }
 }

@@ -193,3 +193,9 @@ All 60 Windows C++ tests and nine Python tests passed for this increment. Reruns
 The selected configuration now starts a real waiting task and binds clock selectors 1 and 3. The read-only cabinet run considered three candidates (one configured and two fallback names), with no DNS lookup or external adjustment. It reached the optional netsci registration boundary `10014310`. Missing and invalid time backups fall back to local clocks. See [offline SNTP](AVS_SNTP.md).
 
 All 61 Windows C++ test programs and nine Python tests passed. Original-instruction checks passed for 210 SNTP settings cases, 1,028 clock pairs, 281 configuration images, 35 startup cases, 36 mounted clock round trips and 161 network cases. The [previous Apple build](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50506386498) passed but predates SNTP. No full client, device or server result is claimed. Both 4,618-session stage logs matched the previous per-side baselines and all 4,834 original asset snapshot entries matched.
+
+## Offline AVS core finish, 2026-12-20
+
+For the selected cabinet configuration, the native owner now reports the [core finish marker](AVS_BOOT_FINISH.md) and the next unsupported launcher transport stage. This is not EA3 or a playable Release. The previous [SNTP Apple build](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50511734268) passed, before this logger integration.
+
+All 62 Windows C++ test programs and nine Python tests passed. The 36 mounted clock cases now also compare the optional device failure, logger heap delta, group 1 and the core finish store. The 35 prefix, 281 configuration, 161 network, 210 SNTP configuration and 1,028 time-pair checks passed. Each has the platform and fixture limits in its own evidence guide. Both per-side logs matched all 9,236 previous stage sessions. All 4,834 original asset snapshot entries matched. The logger, SNTP, native filesystem and runtime suites each survived 12 repeated runs.

@@ -22,19 +22,7 @@ void setReferences(uint8_t *entry, int32_t count) {
 } // namespace
 
 struct AvsNetworkBootstrap::Cache {
-    struct Condition {
-        std::recursive_mutex mutex;
-        std::condition_variable_any wake;
-        uint32_t semaphoreLimit;
-        explicit Condition(uint32_t limit) : semaphoreLimit(limit) {
-            if (!limit || limit > INT32_MAX) throw std::invalid_argument("Invalid AVS cache semaphore limit");
-        }
-    };
-    AvsDescriptors &descriptors;
-    AvsResourcePool &pool;
-    void *record = nullptr;
-    std::unique_ptr<Condition> condition;
-    uint32_t token = 0;
+    AvsConditionState condition;
     CacheSettings settings{};
     // The original contains sixteen 84-byte cache records. +16 is the
     // one-based identity, +18 the free link. No host address is synthesized.
@@ -42,13 +30,7 @@ struct AvsNetworkBootstrap::Cache {
     uint8_t freeHead = 0;
 
     Cache(AvsDescriptors &d, AvsResourcePool &p, const std::array<uint8_t,14> &config, uint32_t limit)
-        : descriptors(d), pool(p), record(p.allocate()) {
-        if (!record) throw std::runtime_error("AVS address cache condition pool exhausted");
-        try {
-            condition = std::make_unique<Condition>(limit);
-            token = d.allocate(5, dispose, reinterpret_cast<uintptr_t>(this));
-            if (!token) throw std::runtime_error("AVS address cache condition descriptor exhausted");
-        } catch (...) { pool.release(record); throw; }
+        : condition(d, p, limit) {
         // 10058CF0 reads a byte despite the u16 configuration field. Expiry
         // is expressed in ceiling units of 1024 ms, with a minimum of one.
         const auto seconds = uint32_t(config[4]) | (uint32_t(config[5]) << 8);
@@ -61,17 +43,7 @@ struct AvsNetworkBootstrap::Cache {
             records[i][18] = i + 1 == settings.capacity ? 0 : i + 2;
         }
     }
-    static int32_t dispose(uintptr_t payload) {
-        auto &self = *reinterpret_cast<Cache *>(payload);
-        self.condition.reset();
-        self.pool.release(self.record);
-        self.record = nullptr;
-        self.token = 0;
-        return 0;
-    }
-    ~Cache() {
-        if (token) descriptors.release(token);
-    }
+
 };
 
 struct AvsNetworkBootstrap::Platform {
@@ -163,11 +135,11 @@ void AvsNetworkBootstrap::clear() {
     protocols_.clear();
 }
 AvsNetworkBootstrap::~AvsNetworkBootstrap() { clear(); }
-uint32_t AvsNetworkBootstrap::conditionToken() const { return cache_->token; }
+uint32_t AvsNetworkBootstrap::conditionToken() const { return cache_->condition.token(); }
 AvsNetworkBootstrap::CacheSettings AvsNetworkBootstrap::cacheSettings() const { return cache_->settings; }
 std::vector<uint8_t> AvsNetworkBootstrap::freeCacheEntries() const {
-    if (!cache_->condition) throw std::logic_error("AVS address cache has been released");
-    std::lock_guard<std::recursive_mutex> lock(cache_->condition->mutex);
+    if (!cache_->condition.token()) throw std::logic_error("AVS address cache has been released");
+    std::lock_guard<std::recursive_mutex> lock(cache_->condition.mutex);
     std::vector<uint8_t> result;
     for (auto index = cache_->freeHead; index; index = cache_->records[index-1][18])
         result.push_back(cache_->records[index-1][16]);

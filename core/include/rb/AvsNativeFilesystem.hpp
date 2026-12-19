@@ -2,6 +2,7 @@
 #include "rb/AvsBootClock.hpp"
 #include "rb/AvsBootServices.hpp"
 #include <filesystem>
+#include <optional>
 
 namespace rb {
 // Boot-time registration for the closed set of factories in AVS2 2.15.8.
@@ -18,6 +19,10 @@ public:
     int32_t mount(const AvsMountRequest &) override;
     int32_t openMountTable(std::string_view) override;
     int32_t applyMountTable(int32_t, std::string_view) override;
+    using CabinetAddress = std::array<uint8_t, 6>;
+    // Only an explicitly provided cabinet interface is eligible, never an
+    // identifier inferred from the user's personal device.
+    int32_t registerNetsci(const std::optional<CabinetAddress> &);
     size_t registeredCount() const;
     uint32_t descriptor(std::string_view name) const;
     const std::filesystem::path &root() const { return root_; }
@@ -31,7 +36,8 @@ private:
     AvsAlarms &alarms_;
     AvsBlockHeap &heap_;
     std::filesystem::path root_;
-    std::array<std::unique_ptr<Registration>, 6> registrations_;
+    int32_t addBuiltin(uintptr_t, const CabinetAddress *);
+    std::array<std::unique_ptr<Registration>, 7> registrations_;
 };
 
 // 100140B0: load the two signed offsets, or initialize a missing cabinet clock.

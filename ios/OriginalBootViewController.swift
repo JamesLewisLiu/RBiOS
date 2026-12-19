@@ -77,7 +77,9 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
                     let trace = (state["trace"] as? [String] ?? []).joined(separator: "\n")
                     let address = state["blockedAddress"] as? String ?? "Unknown dependency"
                     let reason = state["message"] as? String ?? "Startup has not completed."
-                    let status = state["failed"] as? Bool == true ? "Startup failed" : "Startup stopped"
+                    let avsReady = state["bootComplete"] as? Bool == true
+                    let status = state["failed"] as? Bool == true ? "Startup failed" :
+                        (avsReady ? "Game startup paused" : "Startup stopped")
                     output.text = "\(trace)\n\n\(status) at \(address)\n\n\(reason)"
                 case .failure(let error): output.text = "Startup failed\n\n\(error.localizedDescription)"
                 }

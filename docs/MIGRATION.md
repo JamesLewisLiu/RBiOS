@@ -111,3 +111,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Native AVS filesystem](AVS_NATIVE_FILESYSTEM.md): factory registration, scoped default mounts, clock load and missing-file creation.
 - [Local AVS network startup](AVS_NETWORK_BOOT.md): condition-state ownership, address cache, protocol slots and SNTP boundary.
 - [Offline AVS SNTP](AVS_SNTP.md): typed configuration, datagram and worker ownership, backup restoration and clocks.
+- [AVS boot finish](AVS_BOOT_FINISH.md): optional cabinet interface, default logger, group switch and launcher boundary.

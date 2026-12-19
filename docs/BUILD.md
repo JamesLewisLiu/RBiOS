@@ -50,7 +50,7 @@ Keep analysis dependencies in .tools, caches in .cache and outputs in .build. Do
 
 ## Current runtime entry
 
-The Release package currently opens original startup preparation and reports the netsci boundary with the supplied layout. It does not enter TEST or gameplay. Resource selection requires the [original directory layout](RESOURCES.md), including cabinet configuration. This package is for recovery diagnostics, not a completed game build.
+The Release package currently opens original startup preparation and reports the post-AVS launcher transport boundary with the supplied layout. It does not enter TEST or gameplay. Resource selection requires the [original directory layout](RESOURCES.md), including cabinet configuration. This package is for recovery diagnostics, not a completed game build.
 
 For component regression work, run a Debug build from Xcode with --component-harness in the scheme launch arguments. That explicit route is not compiled as a selectable Release entry and is not evidence of recovered original menus.
 

@@ -8,7 +8,7 @@ namespace rb {
 namespace fs = std::filesystem;
 namespace {
 constexpr int32_t error(uint32_t code) { return int32_t(0x80070000u | code); }
-// Closed, version-bound input to 10029080. For these six immutable definitions
+// Closed, version-bound input to 10029080. For the main six immutable definitions
 // the magic, name bounds, sizes and 27 non-null source operations are checked
 // by the instruction oracle. Do not accept arbitrary addresses as factories.
 struct Definition {
@@ -16,10 +16,11 @@ struct Definition {
     uint32_t work, mount, file;
     uint16_t flags, extra;
 };
-constexpr std::array<Definition, 6> definitions{{
+constexpr std::array<Definition, 7> definitions{{
     {"fs", 24, 2, 268, 243, 0}, {"nvram", 0, 8, 12, 243, 0},
     {"imagefs", 0, 632, 260, 1, 242}, {"mirrorfs", 0, 932, 408, 243, 0},
-    {"cryptfs", 0, 260, 552, 243, 0}, {"nvram2", 0, 1288, 4, 243, 0}
+    {"cryptfs", 0, 260, 552, 243, 0}, {"nvram2", 0, 1288, 4, 243, 0},
+    {"netsci", 6, 44, 4, 3, 0}
 }};
 uint32_t hashName(std::string_view name) {
     uint32_t value = 0;
@@ -102,6 +103,12 @@ int32_t AvsNativeFilesystem::dispose(uintptr_t payload) {
     return 0;
 }
 int32_t AvsNativeFilesystem::addFilesystem(uintptr_t factory) {
+    return addBuiltin(factory, nullptr);
+}
+int32_t AvsNativeFilesystem::registerNetsci(const std::optional<CabinetAddress> &address) {
+    return addBuiltin(reinterpret_cast<uintptr_t>(&definitions.back()), address ? &*address : nullptr);
+}
+int32_t AvsNativeFilesystem::addBuiltin(uintptr_t factory, const CabinetAddress *address) {
     const auto it = std::find_if(definitions.begin(), definitions.end(), [factory](const auto &d) {
         return factory == reinterpret_cast<uintptr_t>(&d);
     });
@@ -124,8 +131,13 @@ int32_t AvsNativeFilesystem::addFilesystem(uintptr_t factory) {
         if (!work) return error(12);
         entry->work = AvsBlockHeap::Lease(work, AvsBlockHeap::Free{&heap_});
     }
-    // 1002AB90 is the only active init in this build. The other five point
-    // to the original 100514E0. Registration is distinct from mount support.
+    // The optional 1001A160 initializer asks for the first six-byte cabinet
+    // interface address. Zero bytes returned maps to AVS error 6, not success.
+    if (it == definitions.end() - 1) {
+        if (!address) return error(6);
+        std::copy(address->begin(), address->end(), entry->work.get());
+    }
+    // Of the six mandatory definitions, only 1002AB90 has a nontrivial init.
     if (index == 0) {
         try { entry->volume = std::make_shared<VolumeState>(descriptors_, mutexes_); }
         catch (const std::runtime_error &) { return -1; }

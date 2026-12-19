@@ -67,7 +67,7 @@ int main(int argc, char **argv) { try {
     require(state.initialWorkers == 2 && state.processors == 8 && state.spinCount == 4000);
     require(state.originalArenaBytes < 0x1000000 && !(state.originalArenaBytes & 15));
     require(!rb::AvsThreadLocal::currentIdentity());
-    require(order == std::vector<Stage>({Stage::descriptors,Stage::platform,Stage::tasks,
+    require(order == std::vector<Stage>({Stage::earlyLog,Stage::descriptors,Stage::platform,Stage::tasks,
         Stage::workers,Stage::mutexes,Stage::synchronization,Stage::alarms,
         Stage::descriptorService,Stage::mainThread,Stage::filesystem,Stage::privateNetwork,
         Stage::privateHeap,Stage::standardStreams,Stage::standardHeap,Stage::environment,

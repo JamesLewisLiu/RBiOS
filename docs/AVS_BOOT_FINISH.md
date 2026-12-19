@@ -1,0 +1,21 @@
+# AVS offline boot tail and default logger
+
+The supported offline profile now reaches the original core finish store at `libavs-win32.dll:10013A2C`. `AvsNativeRuntime::Report::bootComplete()` refers **only to AVS core startup**. It is not a result for the launcher transport, EA3, TEST, a full set of service exports, normal end-of-game shutdown or device gameplay. The next boundary is the launcher's post-AVS transport setup. The controller continues to display diagnostics instead of dispatching the Debug harness.
+
+## Original decisions and native substitutions
+
+| Address | Restored startup behavior |
+| --- | --- |
+| `1000AC00`, `10030540`, `1004FBC0`, `1004FC24`, `10050860` | Read `log/level` from the selected property tree. Use the six original levels, case-insensitive ASCII matching, eight-byte name field, default all, and bounded 8192-byte startup capture. |
+| `10014310`, `1001A160`, `1003AB50` | Skip disabled netsci or warn for an empty server string. Otherwise check out the optional filesystem registration and request six cabinet interface bytes. No authorized cabinet interface is supplied in offline mode. The original zero-byte result maps to `0x80070006`, unwinds the type-9 record, and logs a nonfatal registration error. This does not manufacture an address or pretend to mount `/dev/netsci`. |
+| `1000ABF0`, `100302B0`, `100504B0`, `1005DE10` | Allocate the type-5 dispatch condition and start a task with a 4096-byte stack request and priority 4. Create the service mutex, read the fixed logger configuration and reserve the shutdown-hook work area. |
+| `100502A0`, `1004FC80`, `1004FE00`, `10050330`, `1005DD20`, `1005EB00` | Reserve the console, destination list, four-segment buffering space, queue, condition, delay alarm and output serializer in the private heap and service pools. Nonzero buffer capacity rounds down to a power of two. The delay is capped at 1000 ms. A zero buffer selects direct output. |
+| `10013A13..10013A2C`, `10015040` | Change the current descriptor group from 0 to 1, submit the finish record and expose the AVS-only completion state. Cancellation joins the logger and time tasks before releasing their dependencies. |
+
+The native console accepts preformatted bytes and retains a bounded in-memory transcript. Its queue uses native locks and an interruptible worker instead of packed x86 linked lists. Full formatting and every diagnostic call site are not restored; the app trace remains distinct from the filtered log. The file, network and netsci logging backends are not substituted with console success. An unsupported destination fails explicitly. Supplying an actual interface to the optional registration path reaches a separate, still-unimplemented netsci mount boundary. There is no automatic use of a host network identifier or discovery of an external logging peer.
+
+## Evidence and reproduction
+
+Run `tools/verify_avs_runtime_boot.py` with `--cabinet-executable` as described in [the filesystem check](AVS_NATIVE_FILESYSTEM.md). It now also runs the original preboot logger and `10013A02..10013A32` instructions. Independent cases restore the original data section. The oracle observes actual no-interface registration failure, logger allocation, descriptor group and ready byte; the native comparison checks the same error, 4800-byte private-heap delta, final group and core outcome. The 36 cases vary clock offsets and cabinet mounts, not 36 separate logging configurations. Condition locks, dispatcher task admission, console output, clock file I/O and platform queries are explicit boundaries. This is not an unbroken Windows process trace.
+
+The native tests exercise level filtering, overflow limits, synchronous and buffered console paths, alarm-triggered flushing, missing conditions and alarms, worker exhaustion, invalid sinks, cancellation and clean re-entry. `verify_avs_config_import.py --cabinet-executable ...` supplies the actual cabinet XML image, log level and SNTP fields with writes disabled. Official IDA MCP evidence includes `official-avs-tail.json`, `official-netsci-owner.json`, `official-netsci-config.json`, `official-log-default.json`, `official-logger-alloc.json`, `official-logger-queue.json` and `official-logger-ring.json` in the external analysis directory. Source AVS2 SHA-256: `d062780e88927b442eb6443f310d9b9f692ce6426e3bbf7e284e9d0a15bdfc91`.

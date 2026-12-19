@@ -14,9 +14,9 @@ namespace rb {
 // manufacture a completed AVS boot or dispatch an unrecovered game scene.
 class AvsNativeRuntime {
 public:
-    enum class Stage { descriptors, platform, tasks, workers, mutexes,
+    enum class Stage { earlyLog, descriptors, platform, tasks, workers, mutexes,
         synchronization, alarms, descriptorService, mainThread, filesystem,
-        privateNetwork, privateHeap, standardStreams, standardHeap, environment, clock, mounts, clockFile, network, sntp, netsci, logger };
+        privateNetwork, privateHeap, standardStreams, standardHeap, environment, clock, mounts, clockFile, network, sntp, netsci, logger, finish, launcher };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -24,19 +24,22 @@ public:
         // Headless prefix tests supply neither path and never use the process cwd.
         std::string resourceRoot = {}, backupRoot = {};
         // SNTP uses the property tree itself, not the 2,528-byte import map.
-        std::optional<Property> sntp = {};
+        std::optional<Property> sntp = {}, log = {};
+        std::optional<std::array<uint8_t, 6>> cabinetInterface = {};
     };
     struct ServiceHandles {
         uint32_t filesystemMutex = 0;
         std::array<uint32_t, 4> filesystemPools{};
         uint32_t tableMutex = 0, socketMutex = 0, socketPool = 0;
         uint32_t cacheCondition = 0;
+        uint32_t loggerTask = 0, loggerAlarm = 0, loggerMutex = 0;
         uint32_t sntpSocket = 0, sntpTask = 0, sntpMutex = 0, sntpWriteMutex = 0;
         uint32_t privateMutex = 0, standardMutex = 0, clockMutex = 0, clockAlarm = 0;
     };
     struct Report {
         Stage stage = Stage::descriptors;
         Status status = Status::idle;
+        // AVS core initialization only; not launcher, EA3 or game readiness.
         bool bootComplete() const { return status == Status::booted; }
         bool threadPrefixReady = false;
         ServiceHandles handles;
@@ -48,7 +51,10 @@ public:
         bool clockRestored = false, clockCreated = false;
         uint32_t registeredProtocols = 0, addressCacheCapacity = 0;
         bool sntpBackup = false, sntpWaiting = false;
-        uint32_t sntpServerAttempts = 0, cabinetHeapBytes = 0;
+        uint32_t sntpServerAttempts = 0, cabinetHeapBytes = 0, sntpHeapBytes = 0;
+        int32_t netsciRegistration = 0;
+        uint32_t descriptorGroup = 0;
+        std::string bootLog;
         bool failed = false;
         std::string message;
         std::vector<std::string> trace;
