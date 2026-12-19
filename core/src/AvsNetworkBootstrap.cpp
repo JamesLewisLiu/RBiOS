@@ -1,0 +1,165 @@
+#include "rb/AvsNetworkBootstrap.hpp"
+#include <algorithm>
+#include <condition_variable>
+#include <cstring>
+#include <mutex>
+#include <stdexcept>
+#ifdef _WIN32
+#define NOMINMAX
+#include <winsock2.h>
+#endif
+
+namespace rb {
+namespace {
+int32_t references(const uint8_t *entry) {
+    int32_t count;
+    std::memcpy(&count, entry + 24, sizeof(count));
+    return count;
+}
+void setReferences(uint8_t *entry, int32_t count) {
+    std::memcpy(entry + 24, &count, sizeof(count));
+}
+} // namespace
+
+struct AvsNetworkBootstrap::Cache {
+    struct Condition {
+        std::recursive_mutex mutex;
+        std::condition_variable_any wake;
+        uint32_t semaphoreLimit;
+        explicit Condition(uint32_t limit) : semaphoreLimit(limit) {
+            if (!limit || limit > INT32_MAX) throw std::invalid_argument("Invalid AVS cache semaphore limit");
+        }
+    };
+    AvsDescriptors &descriptors;
+    AvsResourcePool &pool;
+    void *record = nullptr;
+    std::unique_ptr<Condition> condition;
+    uint32_t token = 0;
+    CacheSettings settings{};
+    // The original contains sixteen 84-byte cache records. +16 is the
+    // one-based identity, +18 the free link. No host address is synthesized.
+    std::array<std::array<uint8_t,84>,16> records{};
+    uint8_t freeHead = 0;
+
+    Cache(AvsDescriptors &d, AvsResourcePool &p, const std::array<uint8_t,14> &config, uint32_t limit)
+        : descriptors(d), pool(p), record(p.allocate()) {
+        if (!record) throw std::runtime_error("AVS address cache condition pool exhausted");
+        try {
+            condition = std::make_unique<Condition>(limit);
+            token = d.allocate(5, dispose, reinterpret_cast<uintptr_t>(this));
+            if (!token) throw std::runtime_error("AVS address cache condition descriptor exhausted");
+        } catch (...) { pool.release(record); throw; }
+        // 10058CF0 reads a byte despite the u16 configuration field. Expiry
+        // is expressed in ceiling units of 1024 ms, with a minimum of one.
+        const auto seconds = uint32_t(config[4]) | (uint32_t(config[5]) << 8);
+        settings.expiryUnits = uint16_t(std::max(1u, (1000 * seconds + 1023) >> 10));
+        settings.capacity = std::min<uint8_t>(config[6], 16);
+        settings.logging = config[8] != 0;
+        freeHead = settings.capacity ? 1 : 0;
+        for (uint8_t i = 0; i < settings.capacity; ++i) {
+            records[i][16] = i + 1;
+            records[i][18] = i + 1 == settings.capacity ? 0 : i + 2;
+        }
+    }
+    static int32_t dispose(uintptr_t payload) {
+        auto &self = *reinterpret_cast<Cache *>(payload);
+        self.condition.reset();
+        self.pool.release(self.record);
+        self.record = nullptr;
+        self.token = 0;
+        return 0;
+    }
+    ~Cache() {
+        if (token) descriptors.release(token);
+    }
+};
+
+struct AvsNetworkBootstrap::Platform {
+#ifdef _WIN32
+    Platform() {
+        WSADATA data{};
+        if (WSAStartup(2, &data)) throw std::runtime_error("AVS Winsock initialization failed");
+    }
+    ~Platform() { WSACleanup(); }
+#endif
+    // BSD sockets on iPadOS do not require a process-wide startup call.
+};
+
+std::optional<size_t> AvsNetworkBootstrap::slot(uint32_t id) {
+    const auto index = id & 255;
+    if ((id >> 8) == 0 && index < 8) return index;
+    if ((id >> 8) == 1 && index < 14) return 8 + index;
+    if ((id >> 8) == 2 && index < 10) return 22 + index;
+    return std::nullopt;
+}
+void AvsNetworkBootstrap::add(Protocol protocol) {
+    const auto index = slot(protocol.id);
+    if (!index) throw std::invalid_argument("AVS protocol ID is outside the system table");
+    auto *entry = network_.table().data + 28 * *index;
+    std::lock_guard<AvsServiceMutex> lock(network_.tableGuard());
+    if (references(entry) != -1) throw std::runtime_error("AVS protocol slot already registered");
+    setReferences(entry, -2);
+    // The built-ins have zero protocol-work bytes. Their init routines are
+    // either 100514E0 or report the socket work size. Do not put raw x86
+    // callbacks in the table. The native record retains the source identity.
+    std::memcpy(entry + 8, &protocol.id, 4);
+    std::memcpy(entry + 16, &protocol.socketBytes, 4);
+    entries_[*index] = protocol;
+    protocols_.push_back(protocol); // capacity reserved before changing slots
+    setReferences(entry, 0);
+}
+std::optional<AvsNetworkBootstrap::Protocol> AvsNetworkBootstrap::lookup(uint32_t id) const {
+    const auto index = slot(id);
+    if (!index) return std::nullopt;
+    auto *entry = network_.table().data + 28 * *index;
+    std::lock_guard<AvsServiceMutex> lock(network_.tableGuard());
+    const auto count = references(entry);
+    if (count < 0 || count == INT32_MAX || !entries_[*index]) return std::nullopt;
+    setReferences(entry, count + 1);
+    auto copy = entries_[*index];
+    setReferences(entry, count);
+    return copy;
+}
+AvsNetworkBootstrap::AvsNetworkBootstrap(AvsDescriptors &d, AvsSynchronizationPools &sync,
+                                         AvsPrivateNetwork &network, uint32_t limit)
+    : network_(network), cache_(std::make_unique<Cache>(d, sync.conditionState(), network.config(), limit)),
+      platform_(std::make_unique<Platform>()) {
+    protocols_.reserve(7);
+    const auto &config = network.config();
+    try {
+        // 10026435, then 1003AEC0. nr_protocol does not resize this table.
+        add({0, 0, 12});
+        add({1, 1, 12});
+        if (config[9]) add({2, 2, 12});
+        if (config[10]) add({0x100, 0x100, 8204});
+        if (config[11]) add({0x101, 0x101, 220});
+        if (config[12]) add({0x103, 0x103, 52});
+        auto base = lookup(0);
+        if (!base) throw std::runtime_error("Missing AVS base protocol");
+        add({0x102, base->sourceID, base->socketBytes});
+    } catch (...) { clear(); throw; }
+}
+void AvsNetworkBootstrap::clear() {
+    if (protocols_.empty()) return;
+    std::lock_guard<AvsServiceMutex> lock(network_.tableGuard());
+    for (const auto &p : protocols_) {
+        const auto i = *slot(p.id);
+        auto *entry = network_.table().data + i * 28;
+        entries_[i].reset();
+        std::memset(entry, 0, 24);
+        setReferences(entry, -1);
+    }
+    protocols_.clear();
+}
+AvsNetworkBootstrap::~AvsNetworkBootstrap() { clear(); }
+uint32_t AvsNetworkBootstrap::conditionToken() const { return cache_->token; }
+AvsNetworkBootstrap::CacheSettings AvsNetworkBootstrap::cacheSettings() const { return cache_->settings; }
+std::vector<uint8_t> AvsNetworkBootstrap::freeCacheEntries() const {
+    if (!cache_->condition) throw std::logic_error("AVS address cache has been released");
+    std::lock_guard<std::recursive_mutex> lock(cache_->condition->mutex);
+    std::vector<uint8_t> result;
+    for (auto index = cache_->freeHead; index; index = cache_->records[index-1][18])
+        result.push_back(cache_->records[index-1][16]);
+    return result;
+}
+} // namespace rb

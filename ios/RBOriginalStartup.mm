@@ -232,6 +232,7 @@ rb::PropertyDocument decodeOriginalXml(NSData *data) {
         if (state.failed) _runtime.reset();
         return @{ @"bootComplete": @(state.bootComplete()), @"threadPrefixReady": @(state.threadPrefixReady),
             @"registeredFilesystems": @(state.registeredFilesystems), @"mountedFilesystems": @(state.mountedFilesystems),
+            @"registeredProtocols": @(state.registeredProtocols), @"addressCacheCapacity": @(state.addressCacheCapacity),
             @"clockRestored": @(state.clockRestored), @"clockCreated": @(state.clockCreated),
             @"failed": @(state.failed), @"blockedAddress": @(rb::AvsNativeRuntime::address(state.stage)),
             @"message": @(state.message.c_str()), @"trace": trace };

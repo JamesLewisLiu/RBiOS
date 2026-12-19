@@ -1,0 +1,44 @@
+#pragma once
+#include "rb/AvsBootServices.hpp"
+#include "rb/AvsSynchronizationPools.hpp"
+#include <array>
+#include <optional>
+#include <vector>
+
+namespace rb {
+// Local startup of the fixed system protocol set. No resolver or remote
+// transport is activated by registration, including for raw protocol ID 2.
+class AvsNetworkBootstrap {
+public:
+    struct CacheSettings {
+        uint16_t expiryUnits;
+        uint8_t capacity;
+        bool logging;
+    };
+    struct Protocol {
+        uint32_t id, sourceID, socketBytes;
+    };
+    AvsNetworkBootstrap(AvsDescriptors &, AvsSynchronizationPools &, AvsPrivateNetwork &,
+                        uint32_t semaphoreLimit);
+    ~AvsNetworkBootstrap();
+    AvsNetworkBootstrap(const AvsNetworkBootstrap &) = delete;
+    AvsNetworkBootstrap &operator=(const AvsNetworkBootstrap &) = delete;
+    static std::optional<size_t> slot(uint32_t id);
+    uint32_t conditionToken() const;
+    CacheSettings cacheSettings() const;
+    std::vector<uint8_t> freeCacheEntries() const;
+    const std::vector<Protocol> &protocols() const { return protocols_; }
+    // Copy a registered protocol under an original search/release pair.
+    std::optional<Protocol> lookup(uint32_t id) const;
+private:
+    struct Cache;
+    struct Platform;
+    void add(Protocol);
+    void clear();
+    AvsPrivateNetwork &network_;
+    std::unique_ptr<Cache> cache_;
+    std::unique_ptr<Platform> platform_;
+    std::array<std::optional<Protocol>, 32> entries_{};
+    std::vector<Protocol> protocols_;
+};
+} // namespace rb

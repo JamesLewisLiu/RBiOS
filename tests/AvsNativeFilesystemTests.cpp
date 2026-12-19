@@ -127,8 +127,10 @@ void runtimeChecks(const Fixture &f) {
     put(image,2260,uint32_t(-18000),4);
     result = launch(f.root,f.backups,image);
     CHECK(!result.failed && !result.bootComplete() && result.status == Runtime::Status::blocked);
-    CHECK(result.stage == Stage::network && result.clockCreated && !result.clockRestored);
+    CHECK(result.stage == Stage::sntp && result.clockCreated && !result.clockRestored);
     CHECK(result.registeredFilesystems == 6 && result.mountedFilesystems == 3);
+    CHECK(result.registeredProtocols == 5 && result.addressCacheCapacity == 8);
+    CHECK(((result.handles.cacheCondition >> 17) & 63) == 5);
     CHECK(result.gmtOffset == -18000 && result.localOffset == 0 && result.privateUsedBytes == 4672);
     const auto bytes = readFile(f.clock.string());
     CHECK(bytes.size() == 60 && bytes[0] == 0xa0 && bytes[1] == 0x42 && bytes[2] == 0);
@@ -138,7 +140,7 @@ void runtimeChecks(const Fixture &f) {
     result = launch(f.root,{},image);
     CHECK(!result.failed && result.clockRestored && !result.clockCreated && result.gmtOffset == -18000);
     CHECK(readFile(f.clock.string()) == bytes && !fs::exists(f.backups / "dev/nvram/clock.xml"));
-    for (auto stage : {Stage::mounts,Stage::clockFile,Stage::network}) {
+    for (auto stage : {Stage::mounts,Stage::clockFile,Stage::network,Stage::sntp}) {
         result = launch(f.root,{},image,[=](Stage current) {
             if (stage == current) throw std::runtime_error("Interrupted");
         });
@@ -150,6 +152,10 @@ void runtimeChecks(const Fixture &f) {
         result = launch(f.root,{},bad);
         CHECK(result.failed && result.stage == Stage::mounts);
     }
+    auto external = image;
+    text(external,2002,"/prop/net.xml");
+    result = launch(f.root,{},external);
+    CHECK(result.failed && result.stage == Stage::network && !result.handles.cacheCondition);
     for (auto offset : {155,669,686,1731}) {
         auto bad = image;
         text(bad,offset,offset == 155 ? "" : offset == 669 ? "imagefs" : offset == 686 ? "../x" : "/opt/mount.xml");
@@ -166,12 +172,21 @@ void runtimeChecks(const Fixture &f) {
 }
 } // namespace
 int main(int argc, char **argv) { try {
-    if (argc == 3 && std::string(argv[1]) == "--read-cabinet") {
+    if (argc == 3 && (std::string(argv[1]) == "--read-cabinet" || std::string(argv[1]) == "--read-image")) {
         // No backup destination: this validation path cannot write a clock file.
-        const auto result = launch(fs::absolute(argv[2]),{},cabinet());
+        auto image = cabinet();
+        if (std::string(argv[1]) == "--read-image") {
+            std::string hex;
+            CHECK(std::cin >> hex);
+            CHECK(hex.size() == image.size() * 2 && hex.find_first_not_of("0123456789abcdef") == std::string::npos);
+            for (size_t i = 0; i < image.size(); ++i)
+                image[i] = uint8_t(std::stoul(hex.substr(2*i,2),nullptr,16));
+            applyAvsProductMode(image,image[0] != 0);
+        }
+        const auto result = launch(fs::absolute(argv[2]),{},image);
         for (const auto &line : result.trace) std::cout << line << '\n';
         std::cout << Runtime::address(result.stage) << ": " << result.message << '\n';
-        CHECK(!result.failed && result.clockRestored && result.stage == Stage::network && !result.bootComplete());
+        CHECK(!result.failed && result.clockRestored && result.stage == Stage::sntp && !result.bootComplete());
         return 0;
     }
     Fixture fixture(fs::absolute(argv[0]).parent_path()/"avs-native-filesystem-test");
@@ -184,10 +199,10 @@ int main(int argc, char **argv) { try {
             if (!(devices & 4)) image[1217] = 0;
             put(image,2260,uint32_t(gmt),4); put(image,2264,uint32_t(local),4);
             auto saved = launch(fixture.root,fixture.backups,image);
-            CHECK(saved.stage == Stage::network && saved.clockCreated);
+            CHECK(saved.stage == Stage::sntp && saved.clockCreated);
             const auto data = readFile(fixture.clock.string());
             auto loaded = launch(fixture.root,{},cabinet());
-            CHECK(loaded.clockRestored && loaded.stage == Stage::network);
+            CHECK(loaded.clockRestored && loaded.stage == Stage::sntp);
             std::cout << saved.registeredFilesystems << ' ' << saved.mountedFilesystems << ' '
                       << saved.privateUsedBytes << ' ' << loaded.gmtOffset << ' ' << loaded.localOffset << ' ';
             const char digits[] = "0123456789abcdef";

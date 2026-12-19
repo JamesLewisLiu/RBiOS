@@ -863,5 +863,22 @@
       "Mounted clock oracle uses in-memory I/O and synthetic offsets",
       "Not full AVS, EA3, game scene, device or server verification"
     ]
+  },
+  "avs_local_network_boot": {
+    "date": "2026-12-19",
+    "host_test_programs": 60,
+    "python_tests": 9,
+    "boot_config_images": 281,
+    "aggregate_boot_cases": 35,
+    "mounted_clock_round_trips": 36,
+    "network_registration_cases": 161,
+    "charts_per_side": 2309,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "default_entry": "Input: verified 2528-byte image from the original AVS XML, read-only cabinet root. 6 registered types, 3 mounts, clock restored, 5 protocol records and 8 cache slots. Blocked at SNTP 0x100142D0.",
+    "limits": [
+      "No live protocol, name resolution, time request or game connection",
+      "Host results are not device, EA3 or game-scene validation"
+    ]
   }
 }

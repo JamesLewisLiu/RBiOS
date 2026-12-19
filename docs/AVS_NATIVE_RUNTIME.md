@@ -34,4 +34,4 @@ Stopping joins the private alarm and pooled workers and releases descriptor-serv
 
 Official IDA MCP evidence is retained under the E-drive analysis workspace: `official-runtime-platform-pseudocode.json`, `official-runtime-registry-pseudocode.json`, `official-runtime-lifecycle-pseudocode.json`, `official-runtime-self-pseudocode.json`, and the earlier thread-pool/alarm files. Source DLL SHA-256 remains `d062780e88927b442eb6443f310d9b9f692ce6426e3bbf7e284e9d0a15bdfc91`.
 
-Remaining barriers include full logging/filtering and property services, filesystem backends, network startup, EA3, original TEST and game scene ownership. No original resources/configuration were changed, and no server traffic was performed. Host or simulator tests cannot establish M1/iPadOS 14.6 gameplay acceptance.
+Remaining barriers include full logging/filtering and property services, filesystem backends, SNTP and packet operations, EA3, original TEST and game scene ownership. No original resources/configuration were changed, and no server traffic was performed. Host or simulator tests cannot establish M1/iPadOS 14.6 gameplay acceptance.

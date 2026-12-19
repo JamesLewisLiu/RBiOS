@@ -16,6 +16,8 @@ def main():
     parser.add_argument('--dependencies', type=Path, required=True)
     parser.add_argument('--executable', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True)
+    parser.add_argument('--cabinet-executable', type=Path,
+                        help='Run the verified original XML image through the read-only native cabinet prefix')
     args = parser.parse_args()
     if args.report.exists():
         raise ValueError('Report already exists')
@@ -131,13 +133,21 @@ def main():
     assert len(actual) == len(expected)
     for index, (got, want) in enumerate(zip(actual, expected)):
         assert got == want, f'case {index} mismatch'
+    cabinet_trace = None
+    if args.cabinet_executable:
+        # The final case is the actual selected configuration, not synthetic overrides.
+        cabinet_trace = subprocess.check_output(
+            [str(args.cabinet_executable), '--read-image', str(args.game_root.resolve())],
+            input=actual[-1] + '\n', text=True).splitlines()
+        print('\n'.join(cabinet_trace))
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps({
         'status': 'passed', 'cases': len(cases), 'dll_sha256': digest,
+        'read_only_native_prefix': cabinet_trace,
         'config_sha256': hashlib.sha256(original_config.read_bytes()).hexdigest(),
         'addresses': ['0x10006C80', '0x10006C8C', '0x10006E20', '0x10007160', '0x1000D490', '0x10034000', '0x100340CC', '0x10076C20'],
         'compared': 'All 2528 image bytes; lookup order; 48 defaults; typed overrides, array flags, raw string boundaries; original config fixture',
-        'limits': 'Defaults run original instructions without stubs. Supplied values replace only property_search with a lookup callback to synthetic nodes; original node_read and byte-copy execute. XML parsing, property allocation/path lookup, full boot, filesystem and networking are not executed.'
+        'limits': 'Defaults run original instructions without stubs. Supplied values replace only property_search with a lookup callback to synthetic nodes; original node_read and byte-copy execute. The instruction comparison does not execute XML parsing, complete boot or live networking. Optional native prefix validation uses Python XML tokenization and the verified 2528-byte image, no cabinet writes or live server.'
     }, indent=2) + '\n')
     print(f'PASS {len(cases)} original AVS boot config image comparisons')
 

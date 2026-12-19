@@ -2,6 +2,7 @@
 #include "rb/AvsBootClock.hpp"
 #include "rb/AvsBootServices.hpp"
 #include "rb/AvsNativeFilesystem.hpp"
+#include "rb/AvsNetworkBootstrap.hpp"
 #include "rb/AvsStandardServices.hpp"
 #include "rb/AvsReservedAlarmTask.hpp"
 #include "rb/AvsSynchronizationPools.hpp"
@@ -179,6 +180,7 @@ struct AvsNativeRuntime::Impl {
             report.trace.push_back("Clock initialized with 60-second correction alarm");
             enter(Stage::mounts);
             std::unique_ptr<AvsNativeFilesystem> backend;
+            std::unique_ptr<AvsNetworkBootstrap> systemNetwork;
             if (context.resourceRoot.empty()) {
                 report.message = "No game directory was supplied for AVS mounting.";
             } else {
@@ -199,7 +201,18 @@ struct AvsNativeRuntime::Impl {
                 report.trace.push_back(report.clockRestored ? "Cabinet clock offsets loaded" :
                                                              "Created missing cabinet clock configuration");
                 enter(Stage::network);
-                report.message = "AVS network startup is not fully recovered. EA3 and game entry were not executed.";
+                // 10014140 uses a distinct property reader for an optional
+                // network config. Never silently ignore a configured file.
+                if (image[2002] != 0) throw std::runtime_error("External AVS network configuration is unsupported");
+                systemNetwork = std::make_unique<AvsNetworkBootstrap>(descriptors, synchronization,
+                                                                     network, plan.semaphoreLimit);
+                handles.cacheCondition = systemNetwork->conditionToken();
+                report.addressCacheCapacity = systemNetwork->cacheSettings().capacity;
+                report.registeredProtocols = uint32_t(systemNetwork->protocols().size());
+                report.trace.push_back("Local AVS protocols registered: " + std::to_string(report.registeredProtocols) +
+                                       "; address cache entries: " + std::to_string(report.addressCacheCapacity));
+                enter(Stage::sntp);
+                report.message = "AVS time synchronization startup is incomplete. No remote services were contacted.";
             }
             report.status = Status::blocked;
             { std::lock_guard<std::mutex> lock(mutex); state = report; }
@@ -209,6 +222,7 @@ struct AvsNativeRuntime::Impl {
             // complete(0): the original main/game lifecycle has not completed.
             alarmTask.stop();
             workers.stop();
+            systemNetwork.reset();
             backend.reset();
             mutexes.stopDescriptorService();
         } catch (const std::exception &error) {
@@ -293,6 +307,7 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::mounts: return "libavs-win32.dll:0x10013E00";
     case Stage::clockFile: return "libavs-win32.dll:0x100140B0";
     case Stage::network: return "libavs-win32.dll:0x10014140";
+    case Stage::sntp: return "libavs-win32.dll:0x100142D0";
     }
     return "Unknown AVS stage";
 }

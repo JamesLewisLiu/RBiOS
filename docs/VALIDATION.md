@@ -179,3 +179,11 @@ The owner now executes through the time service and stops before registration at
 With the selected root, boot now reaches the network boundary `10014140` after six registrations, three default `fs` mounts and an actual read of the supplied clock. The portable check used matching cabinet settings, no write destination and no live network. The previous [Actions run for d2e624f](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50500080902) passed; that archive stops before registration.
 
 All 59 Windows C++ programs and nine Python tests passed. Original instruction checks passed for 35 startup cases, 36 [mounted clock round trips](AVS_NATIVE_FILESYSTEM.md), 281 configuration images, 960 mount dispatches, 500 path mappings and 1,259 option parses. Re-running the two-sided chart harness completed 9,236 sessions with output matching both prior per-side logs line for line. All 4,834 files in the game asset snapshot matched. These are not whole-client traces or physical-device acceptance.
+
+## Local network startup, 2026-12-19
+
+The native owner initialized the address cache and five local protocols using the actual verified configuration image and the original cabinet clock. It stopped at `100142D0` before SNTP. No DNS, remote endpoint, login, game executable or live cabinet write was used. [Actions for 8c6a00c](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50503475751) passed; its package predates network registration.
+
+The [network bootstrap oracle](AVS_NETWORK_BOOT.md) passed 161 cases, including all combinations of the four protocol flags. Native tests also check duplicate owners, partial rollback, slot boundaries, descriptor and condition-state exhaustion. Registration is not verification of any network exchange.
+
+All 60 Windows C++ tests and nine Python tests passed for this increment. Reruns passed the 281 configuration, 35 startup, 36 mounted cabinet and 161 local network cases. Both complete 4,618-session chart logs matched the prior baselines. The 4,834-file asset snapshot matched. The host XML fixture check does not replace Apple parser or device validation.

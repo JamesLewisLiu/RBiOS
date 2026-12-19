@@ -14,7 +14,7 @@ class AvsNativeRuntime {
 public:
     enum class Stage { descriptors, platform, tasks, workers, mutexes,
         synchronization, alarms, descriptorService, mainThread, filesystem,
-        privateNetwork, privateHeap, standardStreams, standardHeap, environment, clock, mounts, clockFile, network };
+        privateNetwork, privateHeap, standardStreams, standardHeap, environment, clock, mounts, clockFile, network, sntp };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -26,6 +26,7 @@ public:
         uint32_t filesystemMutex = 0;
         std::array<uint32_t, 4> filesystemPools{};
         uint32_t tableMutex = 0, socketMutex = 0, socketPool = 0;
+        uint32_t cacheCondition = 0;
         uint32_t privateMutex = 0, standardMutex = 0, clockMutex = 0, clockAlarm = 0;
     };
     struct Report {
@@ -40,6 +41,7 @@ public:
         int32_t gmtOffset = 0, localOffset = 0;
         uint32_t registeredFilesystems = 0, mountedFilesystems = 0;
         bool clockRestored = false, clockCreated = false;
+        uint32_t registeredProtocols = 0, addressCacheCapacity = 0;
         bool failed = false;
         std::string message;
         std::vector<std::string> trace;

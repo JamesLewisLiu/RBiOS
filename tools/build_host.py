@@ -20,6 +20,9 @@ objects.mkdir(exist_ok=True)
 header_identity = b''.join(p.read_bytes() for p in sorted([*(ROOT/'core/include').rglob('*.hpp'), *(ROOT/'core/src').glob('*.inc')]))
 build_identity = repr(compiler+common).encode()+header_identity
 
+libraries = ['-lws2_32'] if sys.platform == 'win32' else []
+build_identity += repr(libraries).encode()
+
 def current(target, inputs):
     identity = hashlib.sha256(build_identity+b''.join(Path(p).read_bytes() for p in inputs)).hexdigest()
     stamp = Path(str(target)+'.sha256')
@@ -34,13 +37,13 @@ def compile_core(source):
 with ThreadPoolExecutor(max_workers=3) as pool:
     core_objects = list(pool.map(compile_core,sources))
 targets = [('rbtests', 'tests/CoreTests.cpp'), ('rbinspect', 'tools/Inspect.cpp')]
-targets += [('rb'+name.lower(), 'tests/'+name+'Tests.cpp') for name in ('Motion', 'Protocol', 'Score', 'JudgeDispatch', 'Touch', 'CPU', 'Gameplay', 'AFP', 'MusicSheet', 'NoteFrame', 'Route', 'NoteGraphic', 'TouchInput', 'StageScoreInitialization', 'StageSession', 'AfpTimeline', 'StageGraphic', 'LongNoteGraphic', 'OriginalAfpMoviePool', 'GamePresentation', 'StageLongPresentation', 'StageScoreGraphic', 'ScoreDisplay', 'StageLabelGraphic', 'StageSound', 'StageContinuousSound', 'StageContinuousSession', 'MenuSelection', 'MenuPresentation', 'OriginalTestMenu', 'OriginalEntryIdentity', 'AvsBootConfig', 'AvsConfigImport', 'AvsMount', 'OriginalTestReadiness', 'AvsPath', 'AvsPropertyPath', 'AvsDescriptors', 'AvsDefaultFile', 'CabinetConfigStore', 'AvsXmlMetadata', 'AvsXmlProperty', 'AvsMutexes', 'AvsMountRegistry', 'AvsDefaultMountOptions', 'AvsThreadContext', 'AvsThreadBootstrap', 'AvsNativeWorkerPool', 'AvsResourcePool', 'AvsTasks', 'AvsAlarms', 'AvsSynchronizationPools', 'AvsThreadLocal', 'AvsTaskCompletionRegistry', 'AvsReservedAlarmTask', 'AvsBootServices', 'AvsNativeFilesystem', 'AvsNativeRuntime')]
+targets += [('rb'+name.lower(), 'tests/'+name+'Tests.cpp') for name in ('Motion', 'Protocol', 'Score', 'JudgeDispatch', 'Touch', 'CPU', 'Gameplay', 'AFP', 'MusicSheet', 'NoteFrame', 'Route', 'NoteGraphic', 'TouchInput', 'StageScoreInitialization', 'StageSession', 'AfpTimeline', 'StageGraphic', 'LongNoteGraphic', 'OriginalAfpMoviePool', 'GamePresentation', 'StageLongPresentation', 'StageScoreGraphic', 'ScoreDisplay', 'StageLabelGraphic', 'StageSound', 'StageContinuousSound', 'StageContinuousSession', 'MenuSelection', 'MenuPresentation', 'OriginalTestMenu', 'OriginalEntryIdentity', 'AvsBootConfig', 'AvsConfigImport', 'AvsMount', 'OriginalTestReadiness', 'AvsPath', 'AvsPropertyPath', 'AvsDescriptors', 'AvsDefaultFile', 'CabinetConfigStore', 'AvsXmlMetadata', 'AvsXmlProperty', 'AvsMutexes', 'AvsMountRegistry', 'AvsDefaultMountOptions', 'AvsThreadContext', 'AvsThreadBootstrap', 'AvsNativeWorkerPool', 'AvsResourcePool', 'AvsTasks', 'AvsAlarms', 'AvsSynchronizationPools', 'AvsThreadLocal', 'AvsTaskCompletionRegistry', 'AvsReservedAlarmTask', 'AvsBootServices', 'AvsNativeFilesystem', 'AvsNetworkBootstrap', 'AvsNativeRuntime')]
 for name, source in targets:
     binary = out/(name+('.exe' if sys.platform == 'win32' else ''))
     inputs = [ROOT/source, *core_objects, *sorted((ROOT/'tests').glob('*.hpp'))]
     identity, stamp, cached = current(binary, inputs)
     if not cached:
-        subprocess.run(compiler+common+core_objects+[str(ROOT/source), '-o', str(binary)], cwd=ROOT, env=env, check=True)
+        subprocess.run(compiler+common+core_objects+[str(ROOT/source)]+libraries+['-o', str(binary)], cwd=ROOT, env=env, check=True)
         stamp.write_text(identity)
 for name, source in targets:
     if source.startswith('tests/'):
