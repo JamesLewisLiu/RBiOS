@@ -1,0 +1,276 @@
+#include "rb/Ea3PrimaryClient.hpp"
+#include "rb/AvsThreadLocal.hpp"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <mutex>
+#include <stdexcept>
+
+namespace rb {
+namespace {
+void put(uint8_t *p, uint32_t value) {
+    std::memcpy(p, &value, 4);
+}
+uint32_t get(const uint8_t *p) {
+    uint32_t value;
+    std::memcpy(&value, p, 4);
+    return value;
+}
+AvsBlockHeap::Lease high(AvsBlockHeap &heap, uint64_t bytes) {
+    if (bytes > INT32_MAX)
+        throw Error("EA3 private work size exceeds the supported range");
+    return heap.reservePrivate(int32_t(bytes), AvsBlockHeap::End::high);
+}
+// Separate from the local method registry: every client has its own two
+// buffers and task. Startup has an empty queue and no remote operation.
+class RpcWorker {
+  public:
+    RpcWorker(AvsTasks &tasks, AvsBlockHeap &heap, const Ea3ClientSetup::Arguments &args)
+        : tasks_(tasks), capacity_(args.words[12] ? args.words[12] : 4096),
+          work_(high(heap, 88ull + 2ull * capacity_)), request_{work_.get() + 88, capacity_},
+          response_{request_.data + capacity_, capacity_} {
+        auto *base = work_.get();
+        put(base, uint32_t(request_.data - base));
+        put(base + 4, capacity_);
+        put(base + 12, uint32_t(response_.data - base));
+        put(base + 16, capacity_);
+        put(base + 28, Ea3PrimaryClient::format(args.text[10]));
+    }
+    void start(AvsDescriptors &d, AvsMutexes &m, AvsResourcePool &events, uint32_t timeout) {
+        wake_ = std::make_unique<AvsEvent>(d, events);
+        put(work_.get() + 44, wake_->token());
+        mutex_ = std::make_unique<AvsServiceMutex>(d, m, "EA3 XRPC client");
+        put(work_.get() + 48, mutex_->token());
+        put(work_.get() + 52, 60000);
+        completion_ = std::make_unique<AvsEvent>(d, events);
+        put(work_.get() + 80, completion_->token());
+        auto id = tasks_.create(run, reinterpret_cast<uintptr_t>(this), 32768, 2);
+        if (id <= 0)
+            throw Error("EA3 XRPC task creation failed");
+        task_ = uint32_t(id);
+        put(work_.get() + 40, task_);
+        std::unique_lock<std::mutex> lock(lifecycle_);
+        if (!progress_.wait_for(lock, std::chrono::seconds(5),
+                                [&] { return entered_ || failed_; }) ||
+            failed_)
+            throw Error("EA3 XRPC worker did not enter with AVS TLS");
+        if (timeout)
+            put(work_.get() + 52, timeout);
+    }
+    ~RpcWorker() {
+        if (task_) {
+            {
+                std::lock_guard<AvsServiceMutex> lock(*mutex_);
+                work_.get()[60] = 1;
+                wake_->signal(2);
+            }
+            try {
+                tasks_.wait(task_);
+            } catch (...) { /* destroy still owns the descriptor */
+            }
+            try {
+                tasks_.destroy(task_);
+            } catch (...) { /* worker has already exited */
+            }
+        }
+        completion_.reset();
+        mutex_.reset();
+        wake_.reset();
+    }
+    void describe(Ea3PrimaryClient::State &s) const {
+        s.worker = task_;
+        s.wake = wake_->token();
+        s.completion = completion_->token();
+        s.rpcMutex = mutex_->token();
+        s.bufferCapacity = capacity_;
+        s.format = get(work_.get() + 28);
+        s.timeout = get(work_.get() + 52);
+        std::lock_guard<std::mutex> lock(lifecycle_);
+        s.workerEntered = entered_ && !failed_;
+    }
+
+  private:
+    static int32_t run(uintptr_t context) {
+        auto &self = *reinterpret_cast<RpcWorker *>(context);
+        try {
+            {
+                std::lock_guard<std::mutex> lock(self.lifecycle_);
+                self.entered_ = AvsThreadLocal::currentDescriptor() != 0;
+                self.failed_ = !self.entered_;
+                self.progress_.notify_all();
+                if (!self.entered_)
+                    return -1;
+            }
+            for (;;) {
+                uint32_t bits = 0;
+                if (self.wake_->wait(UINT32_MAX, AvsEvent::any, &bits) != 0)
+                    throw Error("XRPC wait failed");
+                if (bits & 2)
+                    self.wake_->signal(2);
+                std::lock_guard<AvsServiceMutex> lock(*self.mutex_);
+                // 1000E640 checks stop and queue under the same lock. No
+                // requests are admitted before the transaction layer exists.
+                if (get(self.work_.get() + 24))
+                    throw Error("XRPC transaction queue is not supported");
+                if (self.work_.get()[60])
+                    return 0;
+            }
+        } catch (...) {
+            std::lock_guard<std::mutex> lock(self.lifecycle_);
+            self.failed_ = true;
+            self.progress_.notify_all();
+            return -1;
+        }
+    }
+    AvsTasks &tasks_;
+    uint32_t capacity_;
+    AvsBlockHeap::Lease work_;
+    AvsArenaSpan request_, response_;
+    std::unique_ptr<AvsEvent> wake_, completion_;
+    std::unique_ptr<AvsServiceMutex> mutex_;
+    uint32_t task_ = 0;
+    mutable std::mutex lifecycle_;
+    std::condition_variable progress_;
+    bool entered_ = false, failed_ = false;
+};
+} // namespace
+uint32_t Ea3PrimaryClient::format(std::string_view encoding) {
+    // AVS 1006B960, EA3 1000E5E0. Unknown names have the same zero
+    // encoding value as "none"; 1000E470 always adds the low format bits.
+    static constexpr std::pair<std::string_view, uint32_t> encodings[] = {
+        {"ASCII", 32},      {"EUC-JP", 96},     {"EUCJP", 96},      {"EUC_JP", 96},
+        {"ISO-8859-1", 64}, {"ISO_8859-1", 64}, {"SHIFT-JIS", 128}, {"SHIFT_JIS", 128},
+        {"SJIS", 128},      {"UTF-8", 160},     {"UTF8", 160}};
+    const auto same = [](char c, char upper) {
+        return ((c >= 'a' && c <= 'z') ? c - 32 : c) == upper;
+    };
+    for (const auto &entry : encodings)
+        if (encoding.size() == entry.first.size() &&
+            std::equal(encoding.begin(), encoding.end(), entry.first.begin(), same))
+            return entry.second | 0x18;
+    return 0x18;
+}
+struct Ea3PrimaryClient::Impl {
+    struct Machine {
+        AvsBlockHeap::Lease record;
+        std::optional<Ea3StateMachine> engine;
+    };
+    const Ea3ClientSetup::Arguments arguments;
+    AvsBlockHeap &heap;
+    AvsBlockHeap::Lease work;
+    AvsEvent event;
+    std::unique_ptr<RpcWorker> rpc;
+    std::unique_ptr<AvsServiceMutex> core, eventMutex;
+    std::array<Machine, 6> machines;
+    AvsBlockHeap::Lease eventSlots, eventQueue;
+    Impl(AvsDescriptors &d, AvsResourcePool &events, AvsBlockHeap &h,
+         const Ea3ClientSetup::Arguments &args)
+        : arguments(args), heap(h), work(high(h, 156)), event(d, events) {
+        // The eleven views at +8 live in native storage. Only scalars and
+        // 32-bit descriptor tokens occupy the original byte offsets.
+        std::memcpy(work.get() + 52, arguments.words.data(), 56);
+        put(work.get() + 108, event.token());
+        put(work.get() + 112, UINT32_MAX);
+    }
+    void initMachine(Kind kind, AvsDescriptors &d, AvsMutexes &m, const Clock &clock) {
+        auto &machine = machines.at(size_t(kind));
+        const auto spec = Ea3StateMachine::layout(kind);
+        uint64_t tick = kind == Kind::events ? clock() : 0;
+        machine.record = high(heap, spec.recordBytes);
+        auto *record = machine.record.get();
+        if (kind == Kind::events) {
+            // PCBEVENT samples before allocation; its clock is at +288,
+            // not at the common +176 offset used by the other owners.
+            const uint32_t queueCount = arguments.words[5];
+            eventSlots = high(heap, 128);
+            eventQueue = high(heap, 12ull * queueCount);
+            std::memcpy(record + 288, &tick, 8);
+            put(record + 304, 32);
+            put(record + 316, queueCount);
+            eventMutex = std::make_unique<AvsServiceMutex>(d, m, "EA3 PCB event");
+            put(record + 296, eventMutex->token());
+        } else {
+            tick = clock();
+            std::memcpy(record + 176, &tick, 8);
+            if (kind == Kind::services)
+                put(record + 248, UINT32_MAX);
+            if (kind == Kind::tracker)
+                put(record + 340, UINT32_MAX);
+        }
+        machine.engine.emplace(kind, AvsArenaSpan{record, spec.recordBytes});
+        put(work.get() + 112, get(work.get() + 112) | spec.readyMask);
+    }
+    void start(AvsDescriptors &d, AvsMutexes &m, AvsResourcePool &events, AvsTasks &tasks,
+               bool pcbEvent, const Clock &clock, const BeforePart &before) {
+        if (before)
+            before(Part::xrpc);
+        rpc = std::make_unique<RpcWorker>(tasks, heap, arguments);
+        rpc->start(d, m, events, arguments.words[13]);
+        if (before)
+            before(Part::core);
+        put(work.get() + 112, 0);
+        core = std::make_unique<AvsServiceMutex>(d, m, "EA3 primary core");
+        for (Kind kind : {Kind::services, Kind::message, Kind::facility, Kind::tracker,
+                          Kind::events, Kind::aps}) {
+            if (kind != Kind::events || pcbEvent)
+                initMachine(kind, d, m, clock);
+        }
+        put(work.get() + 112, get(work.get() + 112) | 0x70000000u);
+    }
+    ~Impl() {
+        // 1000C364 joins XRPC before 10025AF0 releases the machines. This
+        // also reclaims partial native allocations when startup throws.
+        rpc.reset();
+        if (core) {
+            std::lock_guard<AvsServiceMutex> lock(*core);
+            for (Kind kind : {Kind::events, Kind::tracker, Kind::aps, Kind::facility, Kind::message,
+                              Kind::services}) {
+                auto &machine = machines[size_t(kind)];
+                if (kind == Kind::events) {
+                    eventMutex.reset();
+                    eventSlots.reset();
+                    eventQueue.reset();
+                }
+                machine.engine.reset();
+                machine.record.reset();
+            }
+        }
+    }
+};
+Ea3PrimaryClient::Ea3PrimaryClient(AvsDescriptors &d, AvsMutexes &m, AvsResourcePool &events,
+                                   AvsTasks &tasks, AvsBlockHeap &heap,
+                                   const Ea3ClientSetup::Arguments &args, bool pcbEvent,
+                                   const Clock &clock, const BeforePart &before) {
+    if (!clock || !args.text[0].data())
+        throw Error("Missing EA3 primary client inputs");
+    impl_ = std::make_unique<Impl>(d, events, heap, args);
+    impl_->start(d, m, events, tasks, pcbEvent, clock, before);
+}
+Ea3PrimaryClient::~Ea3PrimaryClient() = default;
+Ea3PrimaryClient::State Ea3PrimaryClient::state() const {
+    State s{};
+    s.event = impl_->event.token();
+    s.coreMutex = impl_->core->token();
+    s.eventMutex = impl_->eventMutex ? impl_->eventMutex->token() : 0;
+    impl_->rpc->describe(s);
+    s.operationMask = get(impl_->work.get() + 112);
+    for (const auto &machine : impl_->machines)
+        if (machine.engine)
+            ++s.machineCount;
+    return s;
+}
+const Ea3StateMachine *Ea3PrimaryClient::machine(Kind kind) const {
+    const auto &engine = impl_->machines.at(size_t(kind)).engine;
+    return engine ? &*engine : nullptr;
+}
+Ea3StateMachine::Transition Ea3PrimaryClient::dispatch(Kind kind, unsigned column,
+                                                       const Ea3StateMachine::Handler &handler) {
+    std::lock_guard<AvsServiceMutex> lock(*impl_->core);
+    auto &engine = impl_->machines.at(size_t(kind)).engine;
+    if (!engine)
+        throw Error("EA3 operation targets a disabled machine");
+    return engine->dispatch(column, handler);
+}
+} // namespace rb

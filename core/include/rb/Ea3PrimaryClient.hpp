@@ -1,0 +1,39 @@
+#pragma once
+#include "rb/AvsEvent.hpp"
+#include "rb/AvsTasks.hpp"
+#include "rb/Ea3ClientSetup.hpp"
+#include "rb/Ea3StateMachine.hpp"
+#include <functional>
+
+namespace rb {
+// Primary (no parent) branch of 1000BE98. Registered machine state and a
+// waiting XRPC worker do not constitute an active EA3 connection.
+class Ea3PrimaryClient {
+  public:
+    enum class Part { xrpc, core };
+    using BeforePart = std::function<void(Part)>;
+    using Clock = std::function<uint64_t()>;
+    using Kind = Ea3StateMachine::Kind;
+    struct State {
+        uint32_t event, worker, wake, completion, rpcMutex, coreMutex, eventMutex;
+        uint32_t bufferCapacity, format, timeout, operationMask, machineCount;
+        bool workerEntered;
+    };
+    // The source string storage belongs to the enclosing startup owner and
+    // must outlive this object. No string values are exposed in State.
+    Ea3PrimaryClient(AvsDescriptors &, AvsMutexes &, AvsResourcePool &events, AvsTasks &,
+                     AvsBlockHeap &, const Ea3ClientSetup::Arguments &, bool pcbEvent,
+                     const Clock &, const BeforePart & = {});
+    ~Ea3PrimaryClient();
+    Ea3PrimaryClient(const Ea3PrimaryClient &) = delete;
+    Ea3PrimaryClient &operator=(const Ea3PrimaryClient &) = delete;
+    State state() const;
+    const Ea3StateMachine *machine(Kind) const;
+    Ea3StateMachine::Transition dispatch(Kind, unsigned column, const Ea3StateMachine::Handler &);
+    static uint32_t format(std::string_view encoding);
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+} // namespace rb

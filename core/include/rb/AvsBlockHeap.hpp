@@ -11,7 +11,15 @@ public:
     struct Layout { uint32_t blockSize, blocks, payloadOffset, payloadBytes; };
     struct Usage { uint32_t allocations, releases, usedBytes, peakBytes, largestRequest; };
     static Layout layout(AvsArenaSpan, Kind);
-    AvsBlockHeap(AvsDescriptors &, AvsMutexes &, AvsArenaSpan, Kind);
+    // Optional passive allocation trace. The observer outlives this heap and
+    // must not reenter it. No native address or payload leaves the allocator.
+    struct Observer {
+        virtual void allocated(uint32_t block, uint32_t bytes) noexcept = 0;
+        virtual void released(uint32_t block) noexcept = 0;
+    protected:
+        ~Observer() = default;
+    };
+    AvsBlockHeap(AvsDescriptors &, AvsMutexes &, AvsArenaSpan, Kind, Observer * = nullptr);
     // Private, zero-filled, first-fit allocation. This is not the general
     // standard-malloc policy, which uses a different search direction.
     enum class End { low, high }; // export 168 uses low; export 167 with flag 0 uses high
@@ -36,5 +44,6 @@ private:
     Layout layout_;
     uint8_t *records_, *payload_;
     Usage usage_{};
+    Observer *observer_;
 };
 } // namespace rb

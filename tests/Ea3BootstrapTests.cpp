@@ -165,7 +165,7 @@ void batch(Host &host) {
                         row << ' ' << (host.heap.usage().usedBytes - base);
                         for (size_t i = 0; i < x.moduleCount(); ++i) {
                             const auto &m = x.module(i);
-                            row << ' ' << m.name << ' ' << m.internal << m.internal;
+                            row << ' ' << m.name << ' ' << m.internal << m.secondInternal;
                             for (size_t j = 0; j < m.count; ++j) {
                                 const auto &method = m.methods[j];
                                 const auto flags = x.filters(i, j);

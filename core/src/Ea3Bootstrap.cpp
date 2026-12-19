@@ -239,4 +239,23 @@ const Ea3ClientSetup::Arguments &Ea3Bootstrap::prepareClient() {
     phase_ = Phase::arguments;
     return clientInput_;
 }
+Ea3PrimaryClient &Ea3Bootstrap::startPrimary(AvsDescriptors &d, AvsMutexes &m,
+                                             AvsResourcePool &events, AvsTasks &tasks,
+                                             const Ea3PrimaryClient::Clock &clock,
+                                             const Ea3PrimaryClient::BeforePart &before) {
+    require(Phase::arguments);
+    auto owner = std::make_unique<Ea3PrimaryClient>(d, m, events, tasks, heap_, clientInput_,
+                                                    setup_.options()[4] != 0, clock, before);
+    if (!finalizers_.push(
+            [](void *p) noexcept { static_cast<Ea3Bootstrap *>(p)->primary_.reset(); }, this))
+        throw Error("EA3 finalizer full at primary client");
+    primary_ = std::move(owner);
+    phase_ = Phase::primary;
+    return *primary_;
+}
+void Ea3Bootstrap::registerOptionalModules() {
+    require(Phase::primary);
+    registry_->registerOptionalModules();
+    phase_ = Phase::optionalModules;
+}
 } // namespace rb

@@ -48,7 +48,9 @@
                        withIntermediateDirectories:YES attributes:nil error:&error];
         XCTAssertTrue(created, @"%@", error);
     }
-    NSString *ea3 = @"<?xml version=\"1.0\" encoding=\"shift_jis\"?><ea3><network/><id><pcbid>00</pcbid></id>"
+    NSString *ea3 = @"<?xml version=\"1.0\" encoding=\"shift_jis\"?><ea3><network>"
+                    @"<sz_xrpc_buf __type=\"u32\">102400</sz_xrpc_buf></network><id><pcbid>00</pcbid></id>"
+                    @"<service><cardmng __type=\"u8\">1</cardmng><package __type=\"u8\">1</package></service>"
                     @"<soft><model __type=\"str\">MBR</model><dest>J</dest><spec>A</spec><rev>A</rev>"
                     @"<ext>2019121100</ext></soft><option><time __type=\"u64\">4294967296</time></option></ea3>";
     NSString *nvram = @"<ea3><pos><coin><mode_reflesia/></coin></pos>"
@@ -93,10 +95,16 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Client);
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Pos);
             XCTAssertTrue(result.ea3ConfigReady && result.ea3TimeReady);
             XCTAssertTrue(result.launcher.usedOfflineCabinetDefaults);
-            XCTAssertEqual(result.ea3Finalizers,10u);
+            XCTAssertEqual(result.ea3Finalizers,11u);
+            XCTAssertNotEqual(result.handles.clientWorker,0u);
+            XCTAssertNotEqual(result.handles.clientRpcMutex,0u);
+            XCTAssertNotEqual(result.handles.clientEventMutex,0u);
+            XCTAssertEqual(result.clientMachines,6u);
+            XCTAssertEqual(result.clientBufferBytes,102400u);
+            XCTAssertEqual(result.clientOperationMask,0x7ffffffbu);
             XCTAssertTrue(result.keepaliveRestored);
             XCTAssertEqual(result.keepalivePeers,3u);
             XCTAssertNotEqual(result.handles.sessionTask,0u);
@@ -110,8 +118,8 @@
             XCTAssertEqual(result.serviceRetryMs,10000u);
             XCTAssertEqual(result.ea3Routes,31u);
             XCTAssertNotEqual(result.handles.xrpcMutex,0u);
-            XCTAssertEqual(result.ea3Modules,7u);
-            XCTAssertEqual(result.ea3Methods,11u);
+            XCTAssertEqual(result.ea3Modules,9u);
+            XCTAssertEqual(result.ea3Methods,21u);
             XCTAssertEqual(result.launcher.installedDefaults,i ? 0u : 2u);
             XCTAssertEqual(result.launcher.rebuiltFiles,0u);
             runtime.stop();
@@ -119,6 +127,8 @@
             NSLog(@"RBiOS launcher run %d milestones (ms):%s",i+1,timing.str().c_str());
             XCTAssertFalse(runtime.report().tlsRegistered);
             XCTAssertEqual(runtime.report().handles.xrpcMutex,0u);
+            XCTAssertEqual(runtime.report().handles.clientWorker,0u);
+            XCTAssertEqual(runtime.report().clientMachines,0u);
             XCTAssertEqual(runtime.report().handles.sessionTask,0u);
             XCTAssertEqual(runtime.report().handles.facilityMutex,0u);
             XCTAssertEqual(runtime.report().handles.serviceListTask,0u);

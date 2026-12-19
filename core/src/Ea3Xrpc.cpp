@@ -3,6 +3,7 @@
 #include "rb/Ea3Bootstrap.hpp"
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 #include <stdexcept>
 
@@ -23,10 +24,31 @@ constexpr Method methods[] = {{"get", Binding::servicesGet},
                               {"branch", Binding::sidmgrBranch, 1, 1, 1},
                               {"close", Binding::sidmgrClose, 1, 1, 1}};
 constexpr Ea3Xrpc::Module modules[] = {
-    {"services", true, methods, 1},      {"pcbtracker", false, methods + 1, 1},
-    {"pcbevent", false, methods + 2, 1}, {"message", false, methods + 3, 1},
-    {"facility", false, methods + 4, 1}, {"apsmanager", false, methods + 5, 1},
+    {"services", true, methods, 1, true}, {"pcbtracker", false, methods + 1, 1},
+    {"pcbevent", false, methods + 2, 1},  {"message", false, methods + 3, 1},
+    {"facility", false, methods + 4, 1},  {"apsmanager", false, methods + 5, 1},
     {"sidmgr", false, methods + 6, 5}};
+// Table registration at 1000AFFF is independent of invoking a method.
+constexpr Method cardMethods[] = {{"inquire", Binding::cardInquire},
+                                  {"getrefid", Binding::cardGetRefId},
+                                  {"authpass", Binding::cardAuthPass},
+                                  {"bindmodel", Binding::cardBindModel},
+                                  {"bindcard", Binding::cardBindCard},
+                                  {"getkeepspan", Binding::cardGetKeepSpan},
+                                  {"getkeepremain", Binding::cardGetKeepRemain},
+                                  {"getdatalist", Binding::cardGetDataList}};
+constexpr Method packageMethods[] = {{"list", Binding::packageList, 0},
+                                     {"intend", Binding::packageIntend, 0}};
+constexpr Method dataMethods[] = {{"read", Binding::userdataRead, 0},
+                                  {"write", Binding::userdataWrite, 0}};
+constexpr Method userMethods[] = {{"ctou", Binding::useridCtou},
+                                  {"adduser", Binding::useridAddUser},
+                                  {"addcard", Binding::useridAddCard}};
+constexpr Ea3Xrpc::Module optionalModules[] = {
+    {"cardmng", false, cardMethods, std::size(cardMethods)},
+    {"package", true, packageMethods, std::size(packageMethods)},
+    {"userdata", false, dataMethods, std::size(dataMethods)},
+    {"userid", false, userMethods, std::size(userMethods)}};
 std::string makeTag(AvsBlockHeap &heap, const Ea3Xrpc::Clock &readClock,
                     const std::vector<Ea3Xrpc::Interface> &interfaces,
                     std::string_view configured) {
@@ -116,7 +138,8 @@ void Ea3Xrpc::addModule(const Module &spec) {
     // Metadata pointers are native. Only internal flags and method filter
     // triples occupy their original positions in the bounded work lease.
     auto work = heap_.reservePrivate(int32_t(28 + 3 * spec.count), AvsBlockHeap::End::high);
-    work.get()[20] = work.get()[21] = spec.internal;
+    work.get()[20] = spec.internal;
+    work.get()[21] = spec.secondInternal;
     for (size_t i = 0; i < spec.count; ++i) {
         const auto full = std::string(spec.name) + "." + std::string(spec.methods[i].name);
         if (full.size() >= 64)
@@ -138,6 +161,13 @@ void Ea3Xrpc::registerModules() {
             throw Error("EA3 services URL too long");
     }
     serviceInput_ = {2048, std::move(url), image[476], image[424]};
+}
+void Ea3Xrpc::registerOptionalModules() {
+    if (!serviceInput_.bufferSize)
+        throw Error("Missing initial XRPC modules");
+    for (size_t i = 0; i < std::size(optionalModules); ++i)
+        if (owner_.image()[472 + i])
+            addModule(optionalModules[i]);
 }
 const Ea3Xrpc::ServiceListInput &Ea3Xrpc::serviceListInput() const {
     if (!serviceInput_.bufferSize)

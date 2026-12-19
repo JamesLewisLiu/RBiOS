@@ -9,7 +9,7 @@
 namespace rb {
 class Ea3Bootstrap;
 // Registration-only state. A route is not a successful method invocation.
-// Only the initial, type-1 method tables are admitted; no x86 function
+// Only the recovered type-1 method tables are admitted; no x86 function
 // addresses are used as callable native pointers.
 class Ea3Xrpc {
   public:
@@ -29,7 +29,22 @@ class Ea3Xrpc {
         sidmgrOpen,
         sidmgrTouch,
         sidmgrBranch,
-        sidmgrClose
+        sidmgrClose,
+        cardInquire,
+        cardGetRefId,
+        cardAuthPass,
+        cardBindModel,
+        cardBindCard,
+        cardGetKeepSpan,
+        cardGetKeepRemain,
+        cardGetDataList,
+        packageList,
+        packageIntend,
+        userdataRead,
+        userdataWrite,
+        useridCtou,
+        useridAddUser,
+        useridAddCard
     };
     struct Method {
         std::string_view name;
@@ -43,6 +58,7 @@ class Ea3Xrpc {
         bool internal;
         const Method *methods;
         size_t count;
+        bool secondInternal = false;
     };
     struct ServiceListInput {
         uint32_t bufferSize;
@@ -57,6 +73,7 @@ class Ea3Xrpc {
     Ea3Xrpc &operator=(const Ea3Xrpc &) = delete;
     void registerProtocol();
     void registerModules();
+    void registerOptionalModules();
     uint32_t mutexToken() const {
         return mutex_->token();
     }

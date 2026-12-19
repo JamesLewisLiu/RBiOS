@@ -1082,5 +1082,60 @@
     },
     "xml_document_cases": 161,
     "xml_trees": 98
+  },
+  "ea3_primary": {
+    "date": "2026-12-20",
+    "host_test_programs": 67,
+    "python_tests": 9,
+    "ea3_comparisons": {
+      "map_images": 265,
+      "validation_cases": 1567,
+      "service_urls": 817,
+      "finalizer_cases": 800,
+      "boot_prefix_cases": 99,
+      "xrpc_registry_cases": 80
+    },
+    "unchanged_cabinet_files": 24,
+    "game_init_cases": 18,
+    "boot_config_images": 281,
+    "aggregate_boot_cases": 35,
+    "mounted_clock_and_finish_cases": 36,
+    "network_registration_cases": 161,
+    "sntp_configurations": 210,
+    "sntp_clock_pairs": 1028,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "default_entry": "libavs-win32-ea3.dll:0x10025330: EA3 POS startup is incomplete. No server was contacted.",
+    "limits": [
+      "Paired original allocation, worker stop, shutdown, state-machine and optional registration instructions. Scripted action outcomes, host resource, clock, task and log fixtures. Native C++ uses real AVS resources. No method invocation, active client loop or network.",
+      "The mounted host run did not complete POS or EA3 startup. Device and live-server acceptance remain separate."
+    ],
+    "registered_modules": 9,
+    "registered_methods": 21,
+    "active_ea3_finalizers": 11,
+    "service_comparisons": {
+      "event_masks": 600,
+      "string_sequences": 66,
+      "address_cases": 234,
+      "service_list_cases": 36,
+      "message_sequences": 40,
+      "route_cases": 6,
+      "string_insertions": 550
+    },
+    "registered_routes": 31,
+    "session_comparisons": {
+      "keepalive_cases": 88,
+      "session_group_cases": 260,
+      "client_input_cases": 32
+    },
+    "xml_document_cases": 161,
+    "xml_trees": 98,
+    "primary_comparisons": {
+      "owners": 144,
+      "state_words": 1024,
+      "transitions": 2100,
+      "optional_registrations": 16
+    },
+    "primary_machines": 6
   }
 }

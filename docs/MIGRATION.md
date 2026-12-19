@@ -117,3 +117,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [EA3 local XRPC](EA3_XRPC.md): local registry, startup method definitions, per-method filters and service-list arguments.
 - [EA3 service list](EA3_SERVICE_LIST.md): AVS events, string arenas, offline refresh task, notifications, message buffers and dispatch routing.
 - [EA3 session setup](EA3_SESSION.md): keepalive backup, idle session task, service metadata, facility and client inputs.
+- [EA3 primary client](EA3_PRIMARY.md): working buffers, idle XRPC task, six state-machine tables, packed dispatch and optional service registration.

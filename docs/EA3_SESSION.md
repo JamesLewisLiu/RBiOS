@@ -1,6 +1,6 @@
 # Offline session startup and EA3 client inputs
 
-The selected non-product configuration continues from the [service-list owner](EA3_SERVICE_LIST.md) through facility initialization. The first missing call is `libavs-win32-ea3.dll:1000BE98` (`ea3_new`), reached from `1000BE61`. The primary EA3 client is not allocated. No remote session, EA3 start sequence or game main loop has run.
+The selected non-product configuration continues from the [service-list owner](EA3_SERVICE_LIST.md) through facility initialization. The [primary client](EA3_PRIMARY.md) is allocated at `libavs-win32-ea3.dll:1000BE98` (`ea3_new`), reached from `1000BE61`. No remote session, EA3 start sequence or game main loop has run.
 
 ## Source map and lifetimes
 
@@ -15,7 +15,7 @@ The selected non-product configuration continues from the [service-list owner](E
 | EA3 `1000AE9D`, `1000B278`, `100161E0`, `10016BF0`, `10016978` | Initialize the nine option words and local cabinet tag. Store the AVS2 version and revision in a 1,976-byte string arena. Invalid metadata bytes reject a pair. Exhaustion rolls back the pair. The two original `10016640` callbacks return immediately; native cleanup uses the same slots to release the metadata mutex and clear transient state. |
 | EA3 `10026A80`, `10026870`, `1000BCBC`, `1000BD40` | Acquire the facility mutex, retain the text encoding and assemble the software code. The 100-byte original client input block maps to eleven bounded string views followed by fourteen 32-bit values. The Apple bridge only receives status and counts. |
 
-Ten finalizers are live at this point. Cancellation unwinds facility, service metadata, local tag, idle session, keepalive, message storage, service list, XRPC, filters and configuration before AVS teardown. This does not establish shutdown of a fully started client.
+Ten finalizers are live immediately before primary client creation. Cancellation unwinds facility, service metadata, local tag, idle session, keepalive, message storage, service list, XRPC, filters and configuration before AVS teardown. This does not establish shutdown of a fully started client.
 
 ## Verification
 
@@ -23,4 +23,4 @@ Ten finalizers are live at this point. Cancellation unwinds facility, service me
 
 The external Official IDA MCP records are `official-ea3-module-allocation.json`, `official-ea3-service-list-extra.json`, `official-ea3-keepalive-session.json`, `official-avs-xml-ip4.json`, `official-avs-session-name-check.json`, `official-ea3-post-session-owners.json`, `official-ea3-boot-platform-id.json` and `official-ea3-services-environment.json`. The evidence files are not shipped with the app.
 
-The later EA3 owners, optional service modules, original game main, scenes, live client behavior and physical device acceptance remain open.
+The later EA3 owners, optional service method execution, original game main, scenes, live client behavior and physical device acceptance remain open.

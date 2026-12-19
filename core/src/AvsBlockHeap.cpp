@@ -19,9 +19,10 @@ AvsBlockHeap::Layout AvsBlockHeap::layout(AvsArenaSpan span, Kind kind) {
     const auto payload = (start + 60 + count * 8 + mask) & ~mask;
     return {block, uint32_t(count), uint32_t(payload - start), uint32_t(count * block)};
 }
-AvsBlockHeap::AvsBlockHeap(AvsDescriptors &descriptors, AvsMutexes &mutexes, AvsArenaSpan span, Kind kind)
+AvsBlockHeap::AvsBlockHeap(AvsDescriptors &descriptors, AvsMutexes &mutexes, AvsArenaSpan span, Kind kind, Observer *observer)
     : mutex_(descriptors, mutexes, kind == Kind::privateHeap ? "private heap" : "standard heap"),
-      layout_(layout(span, kind)), records_(span.data + 60), payload_(span.data + layout_.payloadOffset) {
+      layout_(layout(span, kind)), records_(span.data + 60), payload_(span.data + layout_.payloadOffset),
+      observer_(observer) {
     static_assert(sizeof(Run) == 8, "One native extent record per original slot");
     std::memset(span.data, 0, layout_.payloadOffset);
     write(0, {layout_.blocks, 0});
@@ -72,6 +73,7 @@ void *AvsBlockHeap::allocatePrivate(int32_t bytes, End end) {
     usage_.usedBytes += blocks * 64;
     usage_.peakBytes = std::max(usage_.peakBytes, usage_.usedBytes);
     usage_.largestRequest = std::max(usage_.largestRequest, request);
+    if (observer_) observer_->allocated(index, uint32_t(bytes));
     return std::memset(payload_ + index * 64, 0, blocks * 64);
 }
 AvsBlockHeap::Lease AvsBlockHeap::reservePrivate(int32_t bytes, End end) {
@@ -92,6 +94,7 @@ int32_t AvsBlockHeap::release(void *ptr) {
     run.length &= ~busy;
     usage_.usedBytes -= run.length * layout_.blockSize;
     ++usage_.releases;
+    if (observer_) observer_->released(index);
     if (index && !(read(index - run.previous).length & busy)) {
         write(index, {});
         index -= run.previous;

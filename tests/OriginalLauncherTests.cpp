@@ -122,6 +122,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     const auto result = runtime.start(image,3,std::move(context),std::move(before));
     runtime.stop();
     CHECK(!runtime.report().tlsRegistered && !runtime.report().threadPrefixReady);
+    CHECK(!runtime.report().handles.clientWorker && !runtime.report().clientMachines && !runtime.report().clientOperationMask);
     CHECK(!runtime.report().handles.keepaliveEvent && !runtime.report().handles.sessionTask && !runtime.report().handles.facilityMutex);
     CHECK(!runtime.report().handles.serviceListTask && !runtime.report().handles.messageMutex && !runtime.report().ea3Routes);
     CHECK(!runtime.report().handles.xrpcMutex && !runtime.report().ea3Modules && !runtime.report().ea3Methods);
@@ -146,11 +147,15 @@ void startup(const Fixture &f) {
           Stage::ea3Import, Stage::ea3Debug, Stage::ea3Profile, Stage::ea3Time,
           Stage::ea3Services, Stage::ea3Xrpc, Stage::ea3Protocol, Stage::ea3Modules, Stage::ea3ServiceList,
           Stage::ea3Messages, Stage::ea3Routes, Stage::ea3Keepalive, Stage::ea3Session, Stage::ea3Options,
-          Stage::ea3Metadata, Stage::ea3Facility, Stage::ea3ClientInput, Stage::ea3Client}));
+          Stage::ea3Metadata, Stage::ea3Facility, Stage::ea3ClientInput, Stage::ea3Client,
+          Stage::ea3ClientWorker, Stage::ea3CoreMachines, Stage::ea3OptionalModules, Stage::ea3Pos}));
     if (r.failed) throw Error(r.message);
-    CHECK(r.stage == Stage::ea3Client && r.gameInitRan && r.tlsRegistered && r.bootComplete());
+    CHECK(r.stage == Stage::ea3Pos && r.gameInitRan && r.tlsRegistered && r.bootComplete());
     CHECK(r.launcher.appFallback && !r.launcher.identFallback && r.launcher.accountFound);
-    CHECK(r.ea3ConfigReady && r.ea3TimeReady && r.ea3Finalizers == 10 && !r.ea3FilterCount);
+    CHECK(r.ea3ConfigReady && r.ea3TimeReady && r.ea3Finalizers == 11 && !r.ea3FilterCount);
+    CHECK(r.handles.clientWorker && r.handles.clientEvent && r.handles.clientWake && r.handles.clientCompletion);
+    CHECK(r.handles.clientRpcMutex && r.handles.clientCoreMutex && r.handles.clientEventMutex);
+    CHECK(r.clientMachines==6 && r.clientOperationMask==0x7ffffffbu && r.clientBufferBytes==4096);
     CHECK(r.handles.keepaliveMutex && r.handles.keepaliveEvent && r.keepalivePeers==3 && !r.keepaliveRestored);
     CHECK(r.handles.sessionMutex && r.handles.sessionTask && r.handles.sessionWake && r.handles.sessionCompletion);
     CHECK(r.handles.servicesMutex && r.handles.facilityMutex);
@@ -209,7 +214,8 @@ void startup(const Fixture &f) {
                         Stage::ea3Import,Stage::ea3Debug,Stage::ea3Profile,Stage::ea3Time,Stage::ea3Services,Stage::ea3Xrpc,
                         Stage::ea3Protocol,Stage::ea3Modules,Stage::ea3ServiceList,Stage::ea3Messages,Stage::ea3Routes,
                         Stage::ea3Keepalive,Stage::ea3Session,Stage::ea3Options,Stage::ea3Metadata,Stage::ea3Facility,
-                        Stage::ea3ClientInput,Stage::ea3Client}) {
+                        Stage::ea3ClientInput,Stage::ea3Client,Stage::ea3ClientWorker,Stage::ea3CoreMachines,
+                        Stage::ea3OptionalModules,Stage::ea3Pos}) {
         r = launch(f.root,{},platform(),nullptr,[=](Stage current) {
             if (stage == current) throw Error("Cancelled launcher stage");
         });
@@ -277,7 +283,7 @@ void original(const fs::path &root) {
     const auto r = launch(root,{},std::move(host),&avs.root);
     for (const auto &line : r.trace) std::cout << line << '\n';
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
-    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3Client && r.ea3ConfigReady && r.ea3TimeReady);
+    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3Pos && r.ea3ConfigReady && r.ea3TimeReady);
     CHECK(!r.launcher.installedDefaults && !r.launcher.rebuiltFiles && !r.clockCreated);
 }
 } // namespace

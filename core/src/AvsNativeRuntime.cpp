@@ -413,7 +413,35 @@ struct AvsNativeRuntime::Impl {
                             report.privateUsedBytes = heap.usage().usedBytes;
                             report.trace.push_back("EA3 service metadata, facility and client arguments prepared");
                             enter(Stage::ea3Client);
-                            report.message = "EA3 client allocation is incomplete. No server was contacted.";
+                            auto &client = ea3->startPrimary(descriptors,mutexes,synchronization.event(),tasks,
+                                [&clock]{ return clock.milliseconds(0); },[&](Ea3PrimaryClient::Part part) {
+                                    enter(part == Ea3PrimaryClient::Part::xrpc ? Stage::ea3ClientWorker : Stage::ea3CoreMachines);
+                                });
+                            const auto primary = client.state();
+                            if (!primary.workerEntered) throw Error("EA3 XRPC worker stopped during startup");
+                            handles.clientEvent = primary.event;
+                            handles.clientWorker = primary.worker;
+                            handles.clientWake = primary.wake;
+                            handles.clientCompletion = primary.completion;
+                            handles.clientRpcMutex = primary.rpcMutex;
+                            handles.clientCoreMutex = primary.coreMutex;
+                            handles.clientEventMutex = primary.eventMutex;
+                            report.clientMachines = primary.machineCount;
+                            report.clientOperationMask = primary.operationMask;
+                            report.clientBufferBytes = primary.bufferCapacity;
+                            report.ea3Finalizers = uint32_t(ea3->finalizerCount());
+                            report.trace.push_back("Primary EA3 client allocated: " + std::to_string(primary.machineCount) +
+                                " machines, two " + std::to_string(primary.bufferCapacity) + "-byte buffers; XRPC task idle");
+                            enter(Stage::ea3OptionalModules);
+                            ea3->registerOptionalModules();
+                            for (size_t i = report.ea3Modules; i < xrpc.moduleCount(); ++i)
+                                report.ea3Methods += uint32_t(xrpc.module(i).count);
+                            report.ea3Modules = uint32_t(xrpc.moduleCount());
+                            report.privateUsedBytes = heap.usage().usedBytes;
+                            report.trace.push_back("Configured XRPC tables: " + std::to_string(report.ea3Modules) +
+                                " modules, " + std::to_string(report.ea3Methods) + " methods; no service invocation");
+                            enter(Stage::ea3Pos);
+                            report.message = "EA3 POS startup is incomplete. No server was contacted.";
                         }
                     }
                 }
@@ -449,6 +477,7 @@ struct AvsNativeRuntime::Impl {
         report.ea3Finalizers = report.ea3FilterCount = 0;
         report.ea3Modules = report.ea3Methods = 0;
         report.serviceListCount = report.serviceRetryMs = report.ea3Routes = 0;
+        report.clientMachines = report.clientOperationMask = report.clientBufferBytes = 0;
         report.keepalivePeers = 0;
         report.keepaliveRestored = false;
         report.descriptorGroup = 0;
@@ -555,6 +584,10 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::ea3Facility: return "libavs-win32-ea3.dll:0x10026A80";
     case Stage::ea3ClientInput: return "libavs-win32-ea3.dll:0x1000BCBC";
     case Stage::ea3Client: return "libavs-win32-ea3.dll:0x1000BE98";
+    case Stage::ea3ClientWorker: return "libavs-win32-ea3.dll:0x1000E470";
+    case Stage::ea3CoreMachines: return "libavs-win32-ea3.dll:0x10025D40";
+    case Stage::ea3OptionalModules: return "libavs-win32-ea3.dll:0x1000AFFF";
+    case Stage::ea3Pos: return "libavs-win32-ea3.dll:0x10025330";
     }
     return "Unknown AVS stage";
 }
