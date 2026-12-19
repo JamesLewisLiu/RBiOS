@@ -22,6 +22,8 @@ class IfsArchive {
 };
 Bytes decodeAvsLz(const Bytes &, size_t expected, size_t limit = 64 * 1024 * 1024);
 Bytes decodeTextureBytes(const Bytes &, size_t expected);
+// Original-format compatibility only: IFS names and offline correlation tags.
+std::array<uint8_t,16> legacyMd5Bytes(const Bytes &);
 std::string assetMD5(const Bytes &);
 struct TextureInfo {
     std::string nameCP932, member;

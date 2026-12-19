@@ -114,3 +114,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [AVS boot finish](AVS_BOOT_FINISH.md): optional cabinet interface, default logger, group switch and launcher boundary.
 - [Post-AVS launcher](ORIGINAL_LAUNCHER.md): TLS provider, cabinet defaults, EA3/app properties and MBR game entry.
 - [EA3 startup](EA3_BOOTSTRAP.md): AVS finalizers, configuration, debug filters, environment and service arguments through XRPC call entry.
+- [EA3 local XRPC](EA3_XRPC.md): local registry, startup method definitions, per-method filters and service-list arguments.

@@ -118,4 +118,19 @@ const Ea3Bootstrap::XrpcInput &Ea3Bootstrap::xrpcInput() const {
     require(Phase::endpoint);
     return xrpc_;
 }
+Ea3Xrpc &Ea3Bootstrap::startXrpc(AvsDescriptors &descriptors, AvsMutexes &mutexes,
+                                 const Ea3Xrpc::Clock &clock,
+                                 const std::vector<Ea3Xrpc::Interface> &interfaces) {
+    require(Phase::endpoint);
+    auto registry =
+        std::make_unique<Ea3Xrpc>(descriptors, mutexes, heap_, *this, clock, interfaces);
+    if (!finalizers_.push(releaseXrpc, this))
+        throw Error("EA3 finalizer full at XRPC");
+    registry_ = std::move(registry);
+    phase_ = Phase::xrpc;
+    return *registry_;
+}
+void Ea3Bootstrap::releaseXrpc(void *context) noexcept {
+    static_cast<Ea3Bootstrap *>(context)->registry_.reset();
+}
 } // namespace rb

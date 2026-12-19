@@ -86,7 +86,7 @@ Bytes decodeTextureBytes(const Bytes &b, size_t expected) {
     raw.insert(raw.end(), b.begin(), b.begin() + 8);
     return raw;
 }
-std::string assetMD5(const Bytes &bytes) {
+std::array<uint8_t,16> legacyMd5Bytes(const Bytes &bytes) {
     Bytes input = bytes;
     uint64_t bits = uint64_t(input.size()) * 8;
     input.push_back(0x80);
@@ -130,14 +130,18 @@ std::string assetMD5(const Bytes &bytes) {
         h[2] += c;
         h[3] += d;
     }
+    std::array<uint8_t,16> digest{};
+    for (size_t i = 0; i < digest.size(); ++i)
+        digest[i] = uint8_t(h[i/4] >> (8 * (i%4)));
+    return digest;
+}
+std::string assetMD5(const Bytes &bytes) {
     std::string out;
     constexpr char hex[] = "0123456789abcdef";
-    for (auto hword : h)
-        for (unsigned i = 0; i < 4; ++i) {
-            auto v = uint8_t(hword >> (8 * i));
-            out += hex[v >> 4];
-            out += hex[v & 15];
-        }
+    for (auto v : legacyMd5Bytes(bytes)) {
+        out += hex[v >> 4];
+        out += hex[v & 15];
+    }
     return out;
 }
 std::vector<TextureInfo> textureList(const IfsArchive &a) {

@@ -1,6 +1,7 @@
 #pragma once
 #include "rb/AvsFinalizer.hpp"
 #include "rb/Ea3Config.hpp"
+#include "rb/Ea3Xrpc.hpp"
 #include <array>
 #include <string_view>
 
@@ -34,6 +35,8 @@ class Ea3Bootstrap {
     size_t filterCount(size_t list) const;
     std::string_view filter(size_t list, size_t index) const;
     const XrpcInput &xrpcInput() const;
+    Ea3Xrpc &startXrpc(AvsDescriptors &, AvsMutexes &, const Ea3Xrpc::Clock &,
+                       const std::vector<Ea3Xrpc::Interface> &interfaces = {});
     const Ea3ConfigImage &image() const {
         return image_;
     }
@@ -46,14 +49,16 @@ class Ea3Bootstrap {
         AvsBlockHeap::Lease text, offsets;
         size_t count = 0;
     };
-    enum class Phase { created, configured, filters, profile, endpoint, stopped };
+    enum class Phase { created, configured, filters, profile, endpoint, xrpc, stopped };
     void require(Phase) const;
     static void releaseConfiguration(void *) noexcept;
     static void releaseFilters(void *) noexcept;
+    static void releaseXrpc(void *) noexcept;
     AvsBlockHeap &heap_;
     Ea3ConfigImage image_{};
     std::array<FilterList, 3> lists_;
     XrpcInput xrpc_;
+    std::unique_ptr<Ea3Xrpc> registry_;
     Phase phase_ = Phase::created;
     alignas(4) std::array<uint8_t, 272> records_{};
     // Destroyed first: callbacks still have all their records and owners.

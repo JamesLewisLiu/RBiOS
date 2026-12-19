@@ -88,14 +88,37 @@ def main():
     cleanups = [ea + 0xC230, ea + 0xC180]
     debug_node = arena + 7000
     temporary = arena + 8192
+    local_time = 0
+    stop_at = end
+    mutex_calls = []
+    high_sizes = []
+    xrpc_order = [
+        ea + i for i in (0x10FE0, 0xDA80, 0x29820, 0x299E0, 0x29C50, 0x29E60, 0x2A060, 0x2A150, 0x2A1D0)
+    ]
+    xrpc_cleanup = ea + 0x10F60
 
     def hook(uc, address, size, unused):
+        # Re-entering a cached translation block with a different stop address
+        # must never advance into the discovery worker, including on retries.
+        if address == stop_at or address == ea + 0x120F0:
+            uc.emu_stop()
+            return
         sp = uc.reg_read(UC_X86_REG_ESP)
         value = 0
-        if address in prefix_order or address in cleanups:
+        if address in prefix_order or address in cleanups or address in xrpc_order or address == xrpc_cleanup:
             visited.append(address)
             return
-        if address == 0x1000BF70:  # name of the fixture root
+        if address == 0x100194C0:
+            assert get(sp + 4) == 0
+            value = local_time & 0xFFFFFFFF
+            uc.reg_write(UC_X86_REG_EDX, local_time >> 32)
+        elif address == 0x10022AB0:
+            mutex_calls.append('create')
+            value = 0x60004
+        elif address in (0x10022940, 0x100228B0, 0x10022A20):
+            assert get(sp + 4) == 0x60004
+            mutex_calls.append({0x10022940: 'lock', 0x100228B0: 'unlock', 0x10022A20: 'close'}[address])
+        elif address == 0x1000BF70:  # name of the fixture root
             assert get(sp + 4) == 0x1234 and get(sp + 12) >= 4
             uc.mem_write(get(sp + 8), b'ea3\0')
             value = 4
@@ -122,8 +145,10 @@ def main():
         elif address == 0x1002AE30:
             allocated.append(get(sp + 4))
             value = temporary
+            uc.mem_write(value, bytes(get(sp + 4)))
         elif address == 0x1002AFD0:  # simulated high-end private allocations
-            assert get(sp + 8) == 0 and 0 < get(sp + 4) <= 1024 and len(private) < 6
+            assert get(sp + 8) == 0 and 0 < get(sp + 4) <= 1024 and len(private) < 13
+            high_sizes.append(get(sp + 4))
             value = arena + 32768 + 1024 * len(private)
             uc.mem_write(value, bytes(1024))
             private.append(value)
@@ -151,6 +176,8 @@ def main():
     u.hook_add(UC_HOOK_CODE, hook)
 
     def call(address, *args, eax=0, edx=0, ecx=0, stop=end, sp=stack + 60000):
+        nonlocal stop_at
+        stop_at = stop
         u.mem_write(sp, struct.pack('<' + 'I' * (len(args) + 1), end, *args))
         for reg, value in (
             (UC_X86_REG_ESP, sp),
@@ -160,7 +187,7 @@ def main():
         ):
             u.reg_write(reg, value)
         try:
-            u.emu_start(address, stop, count=200000)
+            u.emu_start(address, end, count=200000)
         except Exception as error:
             raise RuntimeError(f'Error at {u.reg_read(UC_X86_REG_EIP):08X} in {address:08X}') from error
         if stop != end and u.reg_read(UC_X86_REG_EIP) == 0x1000A780:
@@ -304,8 +331,8 @@ def main():
             expected.append(f'{active} {status} {heap_bytes} {callbacks.hex() or "-"}')
     counts['finalizer_cases'] = len(commands) - sum(counts.values())
 
-    # Execute the same paired modules across the EA3 owner boundary. Stop
-    # before the very first instruction of XRPC; never call out to a host.
+    # Execute the same paired modules across the EA3 owner boundary. The
+    # extended cases stop at service-list entry, before any discovery task.
     def text(value):
         return 11, value + b'\0'
 
@@ -325,8 +352,24 @@ def main():
         )
     ]
 
-    def prefix(product, account, case):
-        parts = ['P', str(product), account.hex() or '-']
+    def prefix(product, account, case, *, now=None, interfaces=b''):
+        nonlocal local_time, stop_at
+        parts = ['P' if now is None else 'X', str(product), account.hex() or '-']
+        if now is not None:
+            assert len(interfaces) % 10 == 0 and len(interfaces) <= 40
+            local_time = now
+            parts.extend([str(now), interfaces.hex() or '-'])
+            mutex_calls.clear()
+            high_sizes.clear()
+            # Populate the existing AVS interface cache using only synthetic
+            # records. An unavailable adapter takes the original negative path.
+            put(avs + 0x7C9A0, arena + 4096 if interfaces else 0)
+            put(avs + 0x7CF78, len(interfaces) // 10)
+            for i in range(len(interfaces) // 10):
+                item = interfaces[i * 10 : (i + 1) * 10]
+                record = avs + 0x7CF00 + i * 28
+                u.mem_write(record + 2, item[4:])
+                u.mem_write(record + 8, item[:4])
         install(case, parts)
         commands.append(' '.join(parts))
         if any(k.startswith('debug/') for k in case):
@@ -373,12 +416,70 @@ def main():
                     tokens.append(cstr(get(vector)).hex())
                     vector += 4
                 row.extend([str(len(tokens)), *tokens])
+            if now is not None:
+                allocated.clear()
+                stop_at = ea + 0x120F0
+                try:
+                    u.emu_start(ea + 0x10FE0, end, count=300000)
+                except Exception as error:
+                    raise RuntimeError(
+                        f'XRPC stopped at {u.reg_read(UC_X86_REG_EIP):08X}, trace={visited}'
+                    ) from error
+                assert u.reg_read(UC_X86_REG_EIP) == ea + 0x120F0
+                assert visited == prefix_order + xrpc_order and allocated == [88]
+                assert mutex_calls == ['create'] + ['lock', 'unlock'] * 8
+                assert get(f) == f + 12 + 3 * 8 and get(f + 28) == xrpc_cleanup
+                assert get(ea + 0x562C8) == ea + 0x56324 and get(ea + 0x56328) == ea + 0x56184
+                assert get(ea + 0x56184) == 1 and get(ea + 0x5618C) == ea + 0x52F60
+                assert high_sizes[-7:] == [31] * 6 + [43]
+                sp = u.reg_read(UC_X86_REG_ESP)
+                row.extend(
+                    [
+                        '3',
+                        cstr(ea + 0x5631B).hex(),
+                        cstr(ea + 0x562CC).hex() or '-',
+                        ''.join(str(v) for v in u.mem_read(ea + 0x56318, 3)),
+                        str(get(sp + 4)),
+                        cstr(get(sp + 8)).hex(),
+                        str(get(sp + 12)),
+                        str(get(sp + 16) & 255),
+                        str(sum((n + 63) & ~63 for n in high_sizes[-7:])),
+                    ]
+                )
+                module = get(ea + 0x562C4)
+                for block in private[-7:]:
+                    assert module == block and get(module + 24) == module + 28
+                    name = cstr(get(module))
+                    assert name == cstr(get(module + 4)) and not get(module + 8)
+                    row.extend([name.decode(), ''.join(str(v) for v in u.mem_read(module + 20, 2))])
+                    method = get(module + 16)
+                    j = 0
+                    while get(method):
+                        assert j < 63
+                        row.extend(
+                            [
+                                cstr(get(method)).decode(),
+                                str(get(method + 16)) + ''.join(str(v) for v in u.mem_read(method + 20, 4)),
+                                ''.join(str(v) for v in u.mem_read(module + 28 + 3 * j, 3)),
+                            ]
+                        )
+                        j += 1
+                        method += 28
+                    module = get(module + 12)
+                assert not module
             expected.append(' '.join(row))
         # Keep the owner's stack-backed finalizer records alive below the
         # caller frame. Explicit cancellation is a native port control path.
         visited.clear()
         call(avs + 0x24610, f, sp=stack + 50000)
-        assert visited == cleanups[2 - count :]
+        if now is not None:
+            assert visited == [xrpc_cleanup] + cleanups and mutex_calls[-1] == 'close'
+            assert not get(ea + 0x562C0) and not get(ea + 0x562C4)
+            assert released[:7] == private[-7:]
+            del released[:7]
+            del private[-7:]
+        else:
+            assert visited == cleanups[2 - count :]
         assert released == [p for pair in zip(private[1::2], private[::2]) for p in pair]
 
     for product, bits, service in itertools.product(
@@ -410,6 +511,26 @@ def main():
             {**baseline, 'debug/verbose': text(bytes(rng.randrange(1, 256) for _ in range(128)))},
         )
     counts['boot_prefix_cases'] = len(commands) - sum(counts.values())
+    for product, n, service, tag in itertools.product(
+        (0, 1),
+        range(5),
+        [b'site.invalid', b'https://site.invalid:8443/service/'],
+        [b'', b'x', b'12345678', b'123456789012345'],
+    ):
+        case = {
+            **baseline,
+            'network/services': text(service),
+            'network/tag': text(tag),
+            'option/service': (3, bytes([n])),
+            'servurl/nr_notifier': (3, bytes([n + 1])),
+            'debug/verbose': text(b'message.get, sidmgr pcbtracker.Alive'),
+            'debug/text_xml': text(b'pcbevent|sidmgr.open,other'),
+            'debug/plain': text(b'facility.get'),
+        }
+        for bit, key in enumerate(('url_slash', 'ssl', 'http11')):
+            case['network/' + key] = (52, bytes([rng.randrange(2)]))
+        prefix(product, b'fixture', case, now=rng.getrandbits(64), interfaces=rng.randbytes(n * 10))
+    counts['xrpc_registry_cases'] = len(commands) - sum(counts.values())
     actual = subprocess.check_output(
         [str(args.executable), '--batch'], input='\n'.join(commands) + '\n', text=True
     ).splitlines()
@@ -435,8 +556,8 @@ def main():
                 'status': 'passed',
                 'source_sha256': hashes,
                 **counts,
-                'limits': 'Original EA3 boot through XRPC call entry or fatal branch. Synthetic nodes, name/search/removal, '
-                'environment, clock-ready flag, log and allocator fixtures. No network or cabinet data.',
+                'limits': 'Original EA3 boot through XRPC or service-list call entry or fatal branch. Synthetic nodes, name/search/removal, '
+                'environment, clock, adapter cache, mutex, log and allocator fixtures. No network or cabinet data.',
             },
             indent=2,
         )

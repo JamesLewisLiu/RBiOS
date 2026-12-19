@@ -89,16 +89,21 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Xrpc);
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3ServiceList);
             XCTAssertTrue(result.ea3ConfigReady && result.ea3TimeReady);
             XCTAssertTrue(result.launcher.usedOfflineCabinetDefaults);
-            XCTAssertEqual(result.ea3Finalizers,2u);
+            XCTAssertEqual(result.ea3Finalizers,3u);
+            XCTAssertNotEqual(result.handles.xrpcMutex,0u);
+            XCTAssertEqual(result.ea3Modules,7u);
+            XCTAssertEqual(result.ea3Methods,11u);
             XCTAssertEqual(result.launcher.installedDefaults,i ? 0u : 2u);
             XCTAssertEqual(result.launcher.rebuiltFiles,0u);
             runtime.stop();
             mark("joined");
             NSLog(@"RBiOS launcher run %d milestones (ms):%s",i+1,timing.str().c_str());
             XCTAssertFalse(runtime.report().tlsRegistered);
+            XCTAssertEqual(runtime.report().handles.xrpcMutex,0u);
+            XCTAssertEqual(runtime.report().ea3Modules,0u);
         }
         NSData *installed = [NSData dataWithContentsOfURL:[root URLByAppendingPathComponent:@"dev/nvram/ea3-config.xml"]];
         XCTAssertEqualObjects(installed,[nvram dataUsingEncoding:NSUTF8StringEncoding]);

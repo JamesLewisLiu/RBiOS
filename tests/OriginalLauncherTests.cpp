@@ -122,6 +122,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     const auto result = runtime.start(image,3,std::move(context),std::move(before));
     runtime.stop();
     CHECK(!runtime.report().tlsRegistered && !runtime.report().threadPrefixReady);
+    CHECK(!runtime.report().handles.xrpcMutex && !runtime.report().ea3Modules && !runtime.report().ea3Methods);
     CHECK(!runtime.report().ea3ConfigReady && !runtime.report().ea3TimeReady && !runtime.report().ea3Finalizers);
     return result;
 }
@@ -141,11 +142,12 @@ void startup(const Fixture &f) {
     });
     CHECK(observed == std::vector<Stage>({Stage::gameAps, Stage::ea3Policy, Stage::ea3Boot,
           Stage::ea3Import, Stage::ea3Debug, Stage::ea3Profile, Stage::ea3Time,
-          Stage::ea3Services, Stage::ea3Xrpc}));
+          Stage::ea3Services, Stage::ea3Xrpc, Stage::ea3Protocol, Stage::ea3Modules, Stage::ea3ServiceList}));
     if (r.failed) throw Error(r.message);
-    CHECK(r.stage == Stage::ea3Xrpc && r.gameInitRan && r.tlsRegistered && r.bootComplete());
+    CHECK(r.stage == Stage::ea3ServiceList && r.gameInitRan && r.tlsRegistered && r.bootComplete());
     CHECK(r.launcher.appFallback && !r.launcher.identFallback && r.launcher.accountFound);
-    CHECK(r.ea3ConfigReady && r.ea3TimeReady && r.ea3Finalizers == 2 && !r.ea3FilterCount);
+    CHECK(r.ea3ConfigReady && r.ea3TimeReady && r.ea3Finalizers == 3 && !r.ea3FilterCount);
+    CHECK(r.handles.xrpcMutex && r.ea3Modules == 7 && r.ea3Methods == 11);
     CHECK(r.launcher.installedDefaults == 4 && !r.launcher.rebuiltFiles && r.launcher.apsMatched);
     CHECK(readFile((f.root/"dev/nvram/ea3-config.xml").string()) == machine);
     CHECK(readFile((f.root/"dev/nvram/eacoin.xml").string()) == coin);
@@ -194,7 +196,8 @@ void startup(const Fixture &f) {
     CHECK(!r.failed && r.ea3ConfigReady && r.launcher.identFallback && r.launcher.usedOfflineCabinetDefaults);
     for (Stage stage : {Stage::launcher,Stage::cabinetDefaults,Stage::ea3Configuration,
                         Stage::gameIdentity,Stage::gameNvram,Stage::gameAps,Stage::ea3Policy,Stage::ea3Boot,
-                        Stage::ea3Import,Stage::ea3Debug,Stage::ea3Profile,Stage::ea3Time,Stage::ea3Services,Stage::ea3Xrpc}) {
+                        Stage::ea3Import,Stage::ea3Debug,Stage::ea3Profile,Stage::ea3Time,Stage::ea3Services,Stage::ea3Xrpc,
+                        Stage::ea3Protocol,Stage::ea3Modules,Stage::ea3ServiceList}) {
         r = launch(f.root,{},platform(),nullptr,[=](Stage current) {
             if (stage == current) throw Error("Cancelled launcher stage");
         });
@@ -262,7 +265,7 @@ void original(const fs::path &root) {
     const auto r = launch(root,{},std::move(host),&avs.root);
     for (const auto &line : r.trace) std::cout << line << '\n';
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
-    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3Xrpc && r.ea3ConfigReady && r.ea3TimeReady);
+    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3ServiceList && r.ea3ConfigReady && r.ea3TimeReady);
     CHECK(!r.launcher.installedDefaults && !r.launcher.rebuiltFiles && !r.clockCreated);
 }
 } // namespace

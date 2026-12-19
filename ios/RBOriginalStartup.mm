@@ -287,6 +287,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"tlsRegistered": @(state.tlsRegistered), @"gameInitRan": @(state.gameInitRan),
             @"ea3ConfigReady": @(state.ea3ConfigReady), @"ea3TimeReady": @(state.ea3TimeReady),
             @"ea3Finalizers": @(state.ea3Finalizers), @"ea3FilterCount": @(state.ea3FilterCount),
+            @"ea3Modules": @(state.ea3Modules), @"ea3Methods": @(state.ea3Methods),
             @"installedDefaults": @(state.launcher.installedDefaults), @"rebuiltFiles": @(state.launcher.rebuiltFiles),
             @"registeredFilesystems": @(state.registeredFilesystems), @"mountedFilesystems": @(state.mountedFilesystems),
             @"netsciRegistration": @(state.netsciRegistration), @"avsLog": @(state.bootLog.c_str()),

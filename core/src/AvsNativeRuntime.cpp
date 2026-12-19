@@ -339,7 +339,23 @@ struct AvsNativeRuntime::Impl {
                             report.privateUsedBytes = heap.usage().usedBytes;
                             report.trace.push_back("EA3 service address parsed locally");
                             enter(Stage::ea3Xrpc);
-                            report.message = "EA3 XRPC initialization is incomplete. No server was contacted.";
+                            // No cabinet network interfaces are authorized in the offline profile.
+                            // Do not read identifiers from unrelated host adapters.
+                            auto &xrpc = ea3->startXrpc(descriptors,mutexes,[&clock]{return clock.milliseconds(0);});
+                            handles.xrpcMutex = xrpc.mutexToken();
+                            report.ea3Finalizers = uint32_t(ea3->finalizerCount());
+                            enter(Stage::ea3Protocol);
+                            xrpc.registerProtocol();
+                            enter(Stage::ea3Modules);
+                            xrpc.registerModules();
+                            report.ea3Modules = uint32_t(xrpc.moduleCount());
+                            for (size_t i = 0; i < xrpc.moduleCount(); ++i)
+                                report.ea3Methods += uint32_t(xrpc.module(i).count);
+                            report.privateUsedBytes = heap.usage().usedBytes;
+                            report.trace.push_back("Local XRPC tables registered: " + std::to_string(report.ea3Modules) +
+                                                   " modules, " + std::to_string(report.ea3Methods) + " methods");
+                            enter(Stage::ea3ServiceList);
+                            report.message = "EA3 service-list initialization is incomplete. No server was contacted.";
                         }
                     }
                 }
@@ -373,6 +389,7 @@ struct AvsNativeRuntime::Impl {
         report.tlsRegistered = false;
         report.ea3ConfigReady = report.ea3TimeReady = false;
         report.ea3Finalizers = report.ea3FilterCount = 0;
+        report.ea3Modules = report.ea3Methods = 0;
         report.descriptorGroup = 0;
         report.threadPrefixReady = false;
         report.mainDescriptor = report.descriptorMutex = report.initialWorkers = 0;
@@ -465,6 +482,9 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::ea3Time: return "libavs-win32.dll:0x10012D70";
     case Stage::ea3Services: return "libavs-win32-ea3.dll:0x1000CCD0";
     case Stage::ea3Xrpc: return "libavs-win32-ea3.dll:0x10010FE0";
+    case Stage::ea3Protocol: return "libavs-win32-ea3.dll:0x1000DA80";
+    case Stage::ea3Modules: return "libavs-win32-ea3.dll:0x10029820";
+    case Stage::ea3ServiceList: return "libavs-win32-ea3.dll:0x100120F0";
     }
     return "Unknown AVS stage";
 }

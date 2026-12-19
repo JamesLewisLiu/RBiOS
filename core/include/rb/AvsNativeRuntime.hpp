@@ -19,7 +19,8 @@ public:
         synchronization, alarms, descriptorService, mainThread, filesystem,
         privateNetwork, privateHeap, standardStreams, standardHeap, environment, clock, mounts, clockFile, network, sntp, netsci, logger, finish,
         launcher, cabinetDefaults, ea3Configuration, gameIdentity, gameNvram, gameAps, ea3Policy,
-        ea3Boot, ea3Import, ea3Debug, ea3Profile, ea3Time, ea3Services, ea3Xrpc };
+        ea3Boot, ea3Import, ea3Debug, ea3Profile, ea3Time, ea3Services, ea3Xrpc,
+        ea3Protocol, ea3Modules, ea3ServiceList };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -35,7 +36,7 @@ public:
         uint32_t filesystemMutex = 0;
         std::array<uint32_t, 4> filesystemPools{};
         uint32_t tableMutex = 0, socketMutex = 0, socketPool = 0;
-        uint32_t cacheCondition = 0;
+        uint32_t cacheCondition = 0, xrpcMutex = 0;
         uint32_t loggerTask = 0, loggerAlarm = 0, loggerMutex = 0;
         uint32_t sntpSocket = 0, sntpTask = 0, sntpMutex = 0, sntpWriteMutex = 0;
         uint32_t privateMutex = 0, standardMutex = 0, clockMutex = 0, clockAlarm = 0;
@@ -61,7 +62,7 @@ public:
         std::string bootLog;
         bool tlsRegistered = false, gameInitRan = false;
         bool ea3ConfigReady = false, ea3TimeReady = false;
-        uint32_t ea3Finalizers = 0, ea3FilterCount = 0;
+        uint32_t ea3Finalizers = 0, ea3FilterCount = 0, ea3Modules = 0, ea3Methods = 0;
         OriginalLauncher::Results launcher;
         bool failed = false;
         std::string message;
