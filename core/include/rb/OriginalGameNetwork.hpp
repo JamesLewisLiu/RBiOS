@@ -1,0 +1,87 @@
+#pragma once
+#include "rb/AvsNetworkBootstrap.hpp"
+#include "rb/Binary.hpp"
+#include <functional>
+#include <memory>
+
+namespace rb {
+// Local startup of the game's own network system, distinct from the EA3
+// service client. The offline driver has no transfer or peer-accept API.
+class OriginalGameNetwork {
+  public:
+    enum class Kind : uint32_t { stream, datagram };
+    enum class Part {
+        construct,
+        reset,
+        receive,
+        datagram,
+        stream,
+        address,
+        streamTable,
+        datagramTable,
+        publish,
+        endpoint,
+        forwarding
+    };
+    enum class Failure {
+        none,
+        udpOpen,
+        udpBind,
+        udpOption,
+        tcpOpen,
+        tcpOption,
+        tcpBind,
+        tcpListen,
+        localAddress,
+        broadcastAddress
+    };
+    struct Driver {
+        virtual ~Driver() = default;
+        virtual int32_t open(Kind) = 0;
+        virtual int32_t bind(int32_t socket, uint16_t port) = 0;
+        virtual int32_t enable(int32_t socket, unsigned option) = 0;
+        virtual int32_t listen(int32_t socket, unsigned backlog) = 0;
+        virtual void close(int32_t socket) noexcept = 0;
+    };
+    static std::unique_ptr<Driver> loopback(AvsDescriptors &, AvsPrivateNetwork &,
+                                            AvsNetworkBootstrap &, AvsBlockHeap &);
+    using Query = std::function<int32_t(unsigned, AvsArenaSpan)>;
+    using Facility = std::function<std::optional<uint32_t>(unsigned, const char *)>;
+    using Clock = std::function<uint32_t()>;
+    using Before = std::function<void(Part)>;
+    struct Inputs {
+        std::unique_ptr<Driver> driver;
+        Query interfaces;
+        Facility facility;
+        Clock ticks;
+    };
+    struct State {
+        uint32_t allocations = 0, bytes = 0, receiveLists = 0, connectionSlots = 0;
+        uint32_t streamBindings = 0, datagramBindings = 0;
+        int32_t udp = 0, tcp = 0;
+        Failure pairFailure = Failure::none;
+        bool pairReady = false, endpointAllocated = false, forwardingReady = false;
+        // Return from 1007DC80; not evidence of any connection or login.
+        bool attempted = false, initialized = false;
+    };
+    static constexpr uint16_t port = 5700;
+    OriginalGameNetwork();
+    ~OriginalGameNetwork();
+    OriginalGameNetwork(const OriginalGameNetwork &) = delete;
+    OriginalGameNetwork &operator=(const OriginalGameNetwork &) = delete;
+    bool start(Inputs, const Before & = {});
+    void stop() noexcept;
+    State state() const;
+    uint32_t binding(Kind, uint32_t key) const;
+    std::vector<uint32_t> allocationSizes() const;
+    const Bytes &record() const;
+    const Bytes &publication() const;
+    const Bytes &endpoint() const;
+    const std::array<uint8_t, 1064> &connection(size_t) const;
+    std::array<uint8_t, 4> broadcast() const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+} // namespace rb

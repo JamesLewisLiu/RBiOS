@@ -2,6 +2,7 @@
 #include "rb/CPU.hpp"
 #include "rb/OriginalEntryIdentity.hpp"
 #include "rb/OriginalGameData.hpp"
+#include "rb/OriginalGameNetwork.hpp"
 #include <array>
 #include <functional>
 #include <memory>
@@ -72,7 +73,13 @@ class OriginalGameMain {
         gameBoot,
         data
     };
-    enum class Outcome { missingDisplay, returned, awaitingGameData, awaitingNetwork };
+    enum class Outcome {
+        missingDisplay,
+        returned,
+        awaitingGameData,
+        awaitingNetwork,
+        awaitingBM2D
+    };
     enum class StorageStep { fileCache, mount, network };
     using BeforeStorage = std::function<void(StorageStep)>;
     using BeforePart = std::function<void(Part)>;
@@ -89,6 +96,7 @@ class OriginalGameMain {
         OriginalGameData::Progress data;
         int32_t fileCacheResult = 0, driveResult = 0;
         bool networkAllocated = false;
+        OriginalGameNetwork::State network;
         uint32_t region = 0, regionSetting = 3, deviceAttempts = 0, error = 0;
         bool timerActive = false, allocatorPublished = false, constructed = false, seeded = false;
         bool windowOpen = false, deviceReady = false, presented = false, targetsReady = false;
@@ -106,6 +114,7 @@ class OriginalGameMain {
                          const OriginalCabinet::Services * = nullptr,
                          const OriginalGameData::BeforeAuxiliary & = {});
     Outcome startStorage(AvsFilesystemBackend &, const BeforeStorage & = {});
+    Outcome startNetwork(OriginalGameNetwork::Inputs, const OriginalGameNetwork::Before & = {});
     void stop() noexcept;
     const State &state() const;
     const OriginalRandom &random() const;

@@ -21,6 +21,20 @@ void setReferences(uint8_t *entry, int32_t count) {
 }
 } // namespace
 
+int32_t AvsInterfaceTable::read(unsigned selector, AvsArenaSpan out) const {
+    // 1003AB50 -> 1003ACC0 projects a single field from every cached
+    // 28-byte interface. The destination is not partially filled on overflow.
+    struct Slice {size_t offset, width;};
+    static constexpr Slice slices[]={{8,4},{2,6},{12,4},{16,4},{20,4},{24,4},{1,1},{0,28}};
+    constexpr int32_t invalid = -2146959338;
+    if (selector>=std::size(slices) || !out.data || count>records.size()) return invalid;
+    const auto field=slices[selector];
+    if (out.size<field.width*count) return invalid;
+    for(size_t i=0; i<count; ++i)
+        std::memcpy(out.data+i*field.width,records[i].data()+field.offset,field.width);
+    return int32_t(count*field.width);
+}
+
 struct AvsNetworkBootstrap::Cache {
     AvsConditionState condition;
     CacheSettings settings{};

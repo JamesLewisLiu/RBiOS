@@ -160,9 +160,10 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         const auto state=runtime.report();
         CHECK(state.serviceBootPhase==1 && state.serviceBootCode==2002 && state.statusPending==-1);
-        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gameNetwork:Stage::gameWindow));
+        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gameBmAllocator:Stage::gameWindow));
     }
     runtime.stop();
+    CHECK(!runtime.report().game.network.attempted && !runtime.report().game.network.allocations);
     CHECK(!runtime.report().handles.gameDrive && !runtime.report().handles.gameRamfs && !runtime.report().game.networkAllocated);
     CHECK(!runtime.report().game.data.allocations && !runtime.report().game.data.owners);
     if (display) CHECK(display->closes==1 && display->order=="WGDPTBX");
@@ -320,8 +321,12 @@ void startup(const Fixture &f) {
             f.write("dev/nvram/rb_tax.xml",encode(node("cabinet",{tax})));}
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
         auto data=launch(f.root,f.backup,writable,nullptr,{},false,recorder);
-        CHECK(!data.failed && data.stage==Stage::gameNetwork && data.game.data.initialized==33);
+        CHECK(!data.failed && data.stage==Stage::gameBmAllocator && data.game.data.initialized==33);
         CHECK(data.registeredFilesystems==7 && data.mountedFilesystems==4);
+        const auto &gameNet=data.game.network;
+        CHECK(gameNet.attempted && !gameNet.initialized && !gameNet.pairReady && !gameNet.endpointAllocated);
+        CHECK(gameNet.receiveLists==4 && gameNet.streamBindings==12 && gameNet.datagramBindings==8);
+        CHECK(!gameNet.tcp && !gameNet.udp && !data.game.returnCode);
         CHECK(data.game.data.cabinet.loaded==(pass?16u:0u) && data.game.data.cabinet.written);
         CHECK(data.game.data.cabinet.playLogWriteDeclined && !fs::exists(f.root/"dev/nvram/rb_clog.xml"));
         CHECK(data.game.data.cabinet.reloadResult==0 && data.eacoinOptions && data.eacoinRules==1);
@@ -330,7 +335,9 @@ void startup(const Fixture &f) {
     }
     CHECK(parses>=4);
     for (auto stop:{Stage::gameHitChart,Stage::gameShopDaily,Stage::gameGeneralEvent,
-                   Stage::gameAuxTree,Stage::gameFileCache,Stage::gameMount,Stage::gameNetwork}) {
+                   Stage::gameAuxTree,Stage::gameFileCache,Stage::gameMount,Stage::gameNetwork,
+                   Stage::gameNetworkConstruct,Stage::gameNetworkReset,Stage::gameReceive,Stage::gameDatagram,
+                   Stage::gameStreamTable,Stage::gameDatagramTable,Stage::gamePublish,Stage::gameBmAllocator}) {
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
         const auto interrupted=launch(f.root,f.backup,writable,nullptr,[&](Stage k){
             if(k==stop)throw Error("Cancel during late game initialization");
@@ -512,9 +519,13 @@ void original(const fs::path &root,bool record) {
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
     CHECK(r.bootComplete() && r.gameInitRan && r.ea3ConfigReady && r.ea3TimeReady);
     if (record) {
-        CHECK(r.stage==Stage::gameNetwork && r.game.data.owners==33 && r.game.data.initialized==33);
+        CHECK(r.stage==Stage::gameBmAllocator && r.game.data.owners==33 && r.game.data.initialized==33);
         CHECK(r.game.data.hitChartRows==768 && r.game.data.auxiliaries==4 && r.game.data.shopBound);
         CHECK(r.game.networkAllocated && r.handles.gameDrive && r.handles.gameRamfs);
+        const auto &gameNet=r.game.network;
+        CHECK(gameNet.attempted && !gameNet.initialized && !gameNet.pairReady && !gameNet.endpointAllocated);
+        CHECK(gameNet.receiveLists==4 && gameNet.streamBindings==12 && gameNet.datagramBindings==8);
+        CHECK(!gameNet.udp && !gameNet.tcp && !r.game.returnCode);
         CHECK(r.registeredFilesystems==7 && r.mountedFilesystems==4);
         const auto &cabinet=r.game.data.cabinet;
         CHECK(cabinet.loaded==325 && !cabinet.invalid && !cabinet.written && cabinet.writeAttempted);

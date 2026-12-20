@@ -40,7 +40,9 @@ public:
         gameContinue, gameTopRanker, gameRivalScore, gameLoginBonus, gameMyList, gameShareBox,
         gameRivalRanking, gameRankPoints, gameJustCollection, gameCharaCard, gameQuest, gamePickUpFriend,
         gameGhost, gameGeneralEvent, gameAuxFirst, gameAuxTree, gameAuxThird, gameAuxFourth,
-        gameFileCache, gameMount, gameNetwork };
+        gameFileCache, gameMount, gameNetwork, gameNetworkConstruct, gameNetworkReset,
+        gameReceive, gameDatagram, gameStream, gameLocalAddress, gameStreamTable, gameDatagramTable,
+        gamePublish, gameEndpoint, gameForward, gameBmAllocator };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -52,6 +54,7 @@ public:
         std::optional<std::array<uint8_t, 6>> cabinetInterface = {};
         std::optional<LauncherPlatform> launcher = {};
         OriginalGameMain::Input game{};
+        AvsInterfaceTable gameInterfaces{};
         // Read the verified module only once the application binds its allocator.
         std::function<OriginalGameTables()> gameTables = {};
     };

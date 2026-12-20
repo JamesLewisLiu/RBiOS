@@ -1,0 +1,260 @@
+#include "rb/AvsConfigImport.hpp"
+#include "rb/AvsThreadLocal.hpp"
+#include "rb/OriginalGameNetwork.hpp"
+#include <algorithm>
+#include <cstring>
+#include <iostream>
+#include <set>
+#include <sstream>
+namespace {
+using namespace rb;
+using Net = OriginalGameNetwork;
+void check(bool value, int line) {
+    if (!value)
+        throw std::logic_error("Game network assertion at " + std::to_string(line));
+}
+#define CHECK(x) check(bool(x), __LINE__)
+struct Fixture {
+    int fail = 0, calls = 0;
+    unsigned ticks = 0, facility = 0, miss = 0;
+    AvsInterfaceTable interfaces;
+    std::string trace;
+    std::set<int32_t> owned;
+    Fixture(unsigned count, unsigned mode) {
+        interfaces.count = count;
+        for (unsigned i = 0; i < count; ++i) {
+            const uint8_t address[] = {192, 0, 2,  uint8_t(i + 10), 255, 255, 255, 0, 192,
+                                       0,   2, 255};
+            std::copy_n(address, 12, interfaces.records[i].begin() + 8);
+            if ((mode == 1 && !i) || mode == 3)
+                std::fill_n(interfaces.records[i].begin() + 8, 4, 0);
+            if ((mode == 2 && !i) || (mode == 4 && i)) {
+                interfaces.records[i][8] = 169;
+                interfaces.records[i][9] = 254;
+            }
+        }
+    }
+    struct Socket final : Net::Driver {
+        Fixture &f;
+        explicit Socket(Fixture &owner) : f(owner) {}
+        int32_t event(std::string name) {
+            f.trace += " " + name;
+            return ++f.calls == f.fail ? -1 : 0;
+        }
+        int32_t open(Net::Kind k) override {
+            if (event("O" + std::to_string(int(k))))
+                return -1;
+            const auto token = 10 + int(k);
+            CHECK(f.owned.insert(token).second);
+            return token;
+        }
+        int32_t bind(int32_t id, uint16_t port) override {
+            CHECK(port == 5700 && f.owned.count(id));
+            return event("B" + std::to_string(id));
+        }
+        int32_t enable(int32_t id, unsigned flag) override {
+            CHECK(f.owned.count(id));
+            return event("P" + std::to_string(id) + ":" + std::to_string(flag));
+        }
+        int32_t listen(int32_t id, unsigned backlog) override {
+            CHECK(id == 10 && f.owned.count(id) && backlog == 16);
+            return event("L10");
+        }
+        void close(int32_t id) noexcept override {
+            if (!f.owned.erase(id))
+                std::terminate();
+            f.trace += " C" + std::to_string(id);
+        }
+    };
+    Net::Inputs inputs() {
+        Net::Inputs in;
+        in.driver = std::make_unique<Socket>(*this);
+        in.interfaces = [this](unsigned selector, AvsArenaSpan target) {
+            trace += " A" + std::to_string(selector) + ":" + std::to_string(target.size);
+            if (miss == selector + 1)
+                return 0;
+            return interfaces.read(selector, target);
+        };
+        in.facility = [this](unsigned cmd, const char *path) -> std::optional<uint32_t> {
+            const std::string key = path;
+            const unsigned i = key == "portfw/privateport" ? 0 : key == "portfw/globalip" ? 1 : 2;
+            CHECK((i != 2 || key == "portfw/globalport") && cmd == (i == 1 ? 9u : 6u));
+            trace += " F" + std::to_string(i);
+            if (!(facility & (1u << i)))
+                return std::nullopt;
+            return i == 0 ? 1255u : i == 1 ? 0x630200c0u : 4221u;
+        };
+        in.ticks = [this] { return 0x1234abcdu + 0x102 * ticks++; };
+        return in;
+    }
+};
+template <class Data> void sparse(std::ostringstream &out, const Data &v) {
+    out << ' ' << v.size();
+    for (size_t j = 0; j < v.size(); ++j)
+        if (v[j])
+            out << ',' << j << ':' << unsigned(v[j]);
+}
+std::string run(unsigned number, unsigned mode, unsigned facility, int fail, unsigned miss) {
+    Fixture f(number, mode);
+    f.fail = fail;
+    f.facility = facility;
+    f.miss = miss;
+    Net net;
+    auto result = net.start(f.inputs(), [&](Net::Part part) {
+        if (part == Net::Part::forwarding)
+            f.trace += " E";
+    });
+    auto state = net.state();
+    CHECK(state.attempted && state.initialized == result && state.receiveLists == 4);
+    CHECK(state.streamBindings == 12 && state.datagramBindings == 8);
+    CHECK(state.pairReady == (state.tcp > 0 && state.udp > 0));
+    CHECK(f.owned.size() == (state.pairReady ? 2 : 0));
+    CHECK(state.endpointAllocated == result && state.forwardingReady == (f.ticks == 4));
+    CHECK(!net.start(f.inputs()));
+    std::ostringstream out;
+    out << result << ' ' << f.ticks << ' ' << state.receiveLists << ' ' << state.connectionSlots
+        << ' ' << state.allocations << ' ' << state.bytes;
+    for (auto n : net.allocationSizes())
+        out << ' ' << n;
+    for (unsigned j = 0; j < 20; ++j) {
+        auto k = j < 12 ? Net::Kind::stream : Net::Kind::datagram;
+        out << ' ' << net.binding(k, 0x0052424du | ((j < 12 ? j : j - 12) << 24));
+    }
+    CHECK(!net.binding(Net::Kind::stream, 0x0c52424d) &&
+          !net.binding(Net::Kind::datagram, 0x0852424d));
+    sparse(out, net.record());
+    sparse(out, net.publication());
+    sparse(out, net.broadcast());
+    for (unsigned i = 0; i < state.connectionSlots; ++i)
+        sparse(out, net.connection(i));
+    if (state.endpointAllocated)
+        sparse(out, net.endpoint());
+    net.stop();
+    net.stop();
+    CHECK(f.owned.empty() && !net.state().attempted && !net.state().allocations);
+    return out.str() + f.trace;
+}
+struct Thread {
+    AvsDescriptors descriptors{128};
+    AvsMutexes mutexes{descriptors, 16};
+    Thread() {
+        auto id = reinterpret_cast<uintptr_t>(this);
+        AvsThreadLocal::bind(id);
+        mutexes.registerCurrentThread(id);
+    }
+    ~Thread() {
+        mutexes.unregisterCurrentThread();
+        AvsThreadLocal::unbind(reinterpret_cast<uintptr_t>(this));
+    }
+};
+void local() {
+    Thread thread;
+    auto image = importAvsBootConfig();
+    AvsArena arena(0x80000);
+    AvsSynchronizationPools sync(thread.descriptors, image);
+    AvsPrivateNetwork network(thread.descriptors, thread.mutexes, image, arena);
+    AvsNetworkBootstrap boot(thread.descriptors, sync, network, 3);
+    AvsBlockHeap heap(thread.descriptors, thread.mutexes, arena.tail(),
+                      AvsBlockHeap::Kind::privateHeap);
+    for (unsigned n : {0, 1, 0}) {
+        Net net;
+        Fixture f(n, 0);
+        auto inputs = f.inputs();
+        inputs.driver = Net::loopback(thread.descriptors, network, boot, heap);
+        CHECK(net.start(std::move(inputs)) == (n == 1));
+        const auto state = net.state();
+        CHECK(state.pairFailure == (n ? Net::Failure::none : Net::Failure::localAddress));
+        CHECK(network.sockets()->statistics().active == 2 * n && !state.forwardingReady);
+        if (n) {
+            CHECK(thread.descriptors.lookup(state.udp) && thread.descriptors.lookup(state.tcp));
+            CHECK(state.pairReady && state.connectionSlots == 16 && state.allocations == 69);
+        } else
+            CHECK(!state.udp && !state.tcp && state.allocations == 67);
+        net.stop();
+        CHECK(!network.sockets()->statistics().active && !heap.usage().usedBytes);
+        if (n)
+            CHECK(!thread.descriptors.lookup(state.udp) && !thread.descriptors.lookup(state.tcp));
+    }
+}
+void controls() {
+    AvsInterfaceTable table;
+    table.count = 2;
+    for (size_t row = 0; row < 2; ++row)
+        for (size_t j = 0; j < 28; ++j)
+            table.records[row][j] = uint8_t(row * 28 + j);
+    const unsigned widths[] = {4, 6, 4, 4, 4, 4, 1, 28};
+    const unsigned offsets[] = {8, 2, 12, 16, 20, 24, 1, 0};
+    for (unsigned i = 0; i < 8; ++i) {
+        std::array<uint8_t, 56> out{};
+        out.fill(0xff);
+        CHECK(table.read(i, {out.data(), 2 * widths[i] - 1}) < 0 && out[0] == 0xff);
+        CHECK(table.read(i, {out.data(), out.size()}) == int32_t(2 * widths[i]));
+        for (unsigned j = 0; j < 2 * widths[i]; ++j)
+            CHECK(out[j] == offsets[i] + j % widths[i] + 28 * (j / widths[i]));
+    }
+    CHECK(table.read(0, {}) < 0);
+    Fixture f(3, 0);
+    Net bad;
+    bool rejected = false;
+    try {
+        bad.start(f.inputs());
+    } catch (const Error &) {
+        rejected = true;
+    }
+    CHECK(rejected && f.owned.empty());
+    for (unsigned i = 0; i <= unsigned(Net::Part::forwarding); ++i) {
+        Fixture test(1, 0);
+        Net net;
+        bool stopped = false;
+        try {
+            net.start(test.inputs(), [&](auto part) {
+                if (unsigned(part) == i)
+                    throw Error("interrupted");
+            });
+        } catch (const Error &e) {
+            stopped = std::string(e.what()) == "interrupted";
+        }
+        CHECK(stopped && !net.state().allocations && test.owned.empty());
+    }
+}
+} // namespace
+int main(int argc, char **argv) {
+    try {
+        if (argc == 2 && std::string(argv[1]) == "--selectors") {
+            unsigned n, selector, cap;
+            while (std::cin >> n >> selector >> cap) {
+                AvsInterfaceTable table;
+                table.count = n;
+                for (unsigned i = 0; i < n; ++i)
+                    for (unsigned j = 0; j < 28; ++j)
+                        table.records.at(i)[j] = uint8_t(28 * i + j + 1);
+                Bytes output(112, 0x5a);
+                CHECK(cap <= output.size());
+                std::ostringstream out;
+                out << table.read(selector, {output.data(), cap});
+                sparse(out, output);
+                std::cout << out.str() << '\n';
+            }
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--batch") {
+            unsigned n, mode, mask, fail, miss;
+            while (std::cin >> n >> mode >> mask >> fail >> miss)
+                std::cout << run(n, mode, mask, int(fail), miss) << '\n';
+            return 0;
+        }
+        for (int fail = 0; fail <= 8; ++fail)
+            for (unsigned n = 0; n < 3; ++n)
+                run(n, 0, 7, fail, 0);
+        for (unsigned m = 0; m < 5; ++m)
+            for (unsigned flags = 0; flags < 8; ++flags)
+                run(2, m, flags, 0, 0);
+        controls();
+        local();
+        std::cout << "PASS game network: receive queues, dispatch tables, real loopback pair, "
+                     "interface rejection and teardown\n";
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

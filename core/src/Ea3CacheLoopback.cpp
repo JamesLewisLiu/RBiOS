@@ -140,6 +140,7 @@ class LocalDriver final : public Ea3CacheListener::Driver {
         return int32_t(listener.token);
     }
     bool option(unsigned option, uint32_t value) override {
+        if (option==9 && value==1) return nonblocking(listener.handle);
         if (option == 4) {
 #ifdef _WIN32
             // Windows SO_REUSEADDR can take a live listener's address. A

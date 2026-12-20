@@ -1,6 +1,6 @@
 # Late game data, rankings and game storage
 
-The cold start now completes all 33 first-slot calls in the [game-data registry](ORIGINAL_GAME_DATA.md) and the four following constructors. The AVS owner reaches `reflecbeat.dll:1007DC80` with a four-byte network owner allocated. That function has not run. Neither the startup game data nor the offline EA3 failure is a live facility, ranking response or logged-in player.
+The cold start now completes all 33 first-slot calls in the [game-data registry](ORIGINAL_GAME_DATA.md) and the four following constructors. The AVS owner reaches `reflecbeat.dll:1007DC80` with a four-byte network owner allocated. The [network initializer](ORIGINAL_GAME_NETWORK.md) runs with the offline platform. Neither the startup game data nor the offline EA3 failure is a live facility, ranking response or logged-in player.
 
 ## Hit chart
 

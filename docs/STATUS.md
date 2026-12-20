@@ -4,7 +4,7 @@ Updated 2026-12-20. Implementation, host validation, Apple builds and device pla
 
 | Area | Implemented or verified | Remaining work |
 | --- | --- | --- |
-| Default boot | Offline AVS finish, matching MBR init and [EA3 boot return](EA3_EVENT_LOOP.md) with service code 2002, then [game main and Apple display setup](ORIGINAL_GAME_MAIN.md) and [game data](ORIGINAL_GAME_DATA.md) (33 initialized), [file cache and drive](ORIGINAL_GAME_STORAGE.md) | Next: game network system `1007DC80`; no original scenes, TEST or live XRPC session |
+| Default boot | Offline AVS finish, matching MBR init and [EA3 boot return](EA3_EVENT_LOOP.md) with service code 2002, then [game main and Apple display setup](ORIGINAL_GAME_MAIN.md) and [game data](ORIGINAL_GAME_DATA.md) (33 initialized), [file cache and drive](ORIGINAL_GAME_STORAGE.md), [offline game network](ORIGINAL_GAME_NETWORK.md) | Next: BM2D allocator `10024490`; no original scenes, TEST or live XRPC session |
 | Scope | Historical plans preserved; score/profile persistence removed | Future account data will come from a server |
 | Restored core | Chart preparation, destinations, routes, states, pool ordering, touch, CPU, judgment, scoring and stage initialization | Full original page state machines, account eligibility and some presentation side effects |
 | Complete-song audit | 2,309 catalog charts x both sides x auto/no-contact: 9,236 runs passed | No full original-game trace or device replay comparison |
@@ -19,8 +19,8 @@ Updated 2026-12-20. Implementation, host validation, Apple builds and device pla
 | Scores and profiles | Memory only; no database, history or upload queue | Persistence intentionally excluded |
 | Networking | Original fields, selected callbacks, protocol/transport isolation, mocks and configuration | Full EA3 envelope, discovery/card/profile/score flow and URLSession bridge |
 | Embedded server | Not part of the accepted client-only plan | No embedded server planned |
-| Windows build | Zig C++17 and 79 test programs passed, including native AVS services and configuration backup/replacement | Not ARM64/iOS compilation evidence |
-| macos-15 Actions | [Cabinet build](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50582504475) at 8a0d7c2 passed the arm64 archive, minimum-OS validation and 50 simulator tests; see Actions for subsequent revisions | Simulator tests do not establish iPadOS 14.6 hardware behavior |
+| Windows build | Zig C++17 and 80 test programs passed, including native AVS services and configuration backup/replacement | Not ARM64/iOS compilation evidence |
+| macos-15 Actions | [Game data and drive build](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50585758617) at bcefda6 passed the arm64 archive, minimum-OS validation and 50 simulator tests; see Actions for subsequent revisions | Simulator tests do not establish iPadOS 14.6 hardware behavior |
 | M1 / iPadOS 14.6 | User reports installation and provides stage-completion screenshots with corrected field framing | New frame graphics, performance, synchronization and instrumented touch testing |
 | Live server | No probe, login or upload | Offline tests do not establish live compatibility |
 

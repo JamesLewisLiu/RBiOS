@@ -160,7 +160,7 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameNetwork, @"%s", result.message.c_str());
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameBmAllocator, @"%s", result.message.c_str());
             XCTAssertEqual(result.game.data.owners,33u);
             XCTAssertEqual(result.game.data.initialized,33u);
             XCTAssertEqual(result.game.data.allocations,89u);
@@ -170,6 +170,16 @@
             XCTAssertEqual(result.game.data.hitChartRows,3u);
             XCTAssertEqual(result.game.data.auxiliaries,4u);
             XCTAssertTrue(result.game.networkAllocated && result.game.data.shopBound);
+            const auto &gameNet=result.game.network;
+            XCTAssertTrue(gameNet.attempted && !gameNet.initialized && !gameNet.pairReady);
+            XCTAssertFalse(gameNet.udp || gameNet.tcp || gameNet.endpointAllocated || gameNet.forwardingReady);
+            XCTAssertEqual(gameNet.receiveLists,4u);
+            XCTAssertEqual(gameNet.streamBindings,12u);
+            XCTAssertEqual(gameNet.datagramBindings,8u);
+            XCTAssertTrue(gameNet.pairFailure==rb::OriginalGameNetwork::Failure::localAddress);
+            XCTAssertEqual(gameNet.connectionSlots,16u);
+            XCTAssertEqual(gameNet.allocations,67u);
+            XCTAssertEqual(gameNet.bytes,17436u);
             XCTAssertTrue(result.handles.gameDrive && result.handles.gameRamfs);
             XCTAssertEqual(result.registeredFilesystems,7u);
             XCTAssertEqual(result.mountedFilesystems,4u);
@@ -287,6 +297,7 @@
                 XCTAssertFalse(display.applicationBound);
                 XCTAssertEqual(display.subviews.count,0u);
             });
+            XCTAssertFalse(runtime.report().game.network.attempted || runtime.report().game.network.allocations);
             XCTAssertFalse(runtime.report().game.networkAllocated || runtime.report().handles.gameRamfs || runtime.report().handles.gameDrive);
             XCTAssertEqual(runtime.report().game.data.allocations,0u);
             XCTAssertEqual(runtime.report().game.data.owners,0u);

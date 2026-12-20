@@ -7,6 +7,14 @@
 #include <vector>
 
 namespace rb {
+// AVS ordinal 98, selectors 0..7. Only cabinet-supplied adapter records
+// belong here. An offline boot has no physical interface to publish.
+struct AvsInterfaceTable {
+    using Record = std::array<uint8_t,28>;
+    std::array<Record,4> records{};
+    uint32_t count=0;
+    int32_t read(unsigned selector, AvsArenaSpan out) const;
+};
 // Local startup of the fixed system protocol set. No resolver or remote
 // transport is activated by registration, including for raw protocol ID 2.
 class AvsNetworkBootstrap {

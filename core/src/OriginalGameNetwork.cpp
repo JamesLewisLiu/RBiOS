@@ -1,0 +1,432 @@
+#include "rb/OriginalGameNetwork.hpp"
+#include "rb/AvsOfflineDatagram.hpp"
+#include "rb/Ea3CachePeers.hpp"
+#include <algorithm>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <utility>
+
+namespace rb {
+namespace {
+using Network = OriginalGameNetwork;
+using Kind = Network::Kind;
+// Driver lifetime belongs to the registered AVS thread. Both sockets bind
+// to 127.0.0.1 even though the Windows request specifies INADDR_ANY.
+class LocalDriver final : public Network::Driver {
+    AvsDescriptors &descriptors;
+    AvsPrivateNetwork &network;
+    AvsNetworkBootstrap &protocols;
+    AvsBlockHeap &heap;
+    std::unique_ptr<AvsOfflineDatagram> udp;
+    std::unique_ptr<Ea3CacheListener::Driver> tcp;
+    int32_t stream = -1;
+    bool datagram(int32_t id) const {
+        return udp && id > 0 && udp->token() == uint32_t(id);
+    }
+
+  public:
+    LocalDriver(AvsDescriptors &d, AvsPrivateNetwork &n, AvsNetworkBootstrap &p, AvsBlockHeap &h)
+        : descriptors(d), network(n), protocols(p), heap(h) {}
+    int32_t open(Kind kind) override {
+        try {
+            if (kind == Kind::datagram) {
+                if (udp)
+                    return -1;
+                auto next = std::make_unique<AvsOfflineDatagram>(descriptors, network, protocols);
+                auto token = next->open(heap, AvsOfflineDatagram::Kind::udp);
+                udp = std::move(next);
+                return int32_t(token);
+            }
+            if (tcp)
+                return -1;
+            auto next = Ea3CacheListener::loopback(descriptors, network, protocols, heap);
+            stream = next->open();
+            if (stream > 0)
+                tcp = std::move(next);
+            return stream;
+        } catch (const Error &) {
+            return -1;
+        }
+    }
+    int32_t bind(int32_t id, uint16_t port) override {
+        if (datagram(id))
+            return udp->bindLoopback(port) ? 0 : -1;
+        return tcp && stream == id && tcp->bind(port) ? 0 : -1;
+    }
+    int32_t enable(int32_t id, unsigned option) override {
+        if (datagram(id))
+            return udp->enableOption(option) ? 0 : -1;
+        return tcp && stream == id && tcp->option(option, 1) ? 0 : -1;
+    }
+    int32_t listen(int32_t id, unsigned backlog) override {
+        return tcp && stream == id && tcp->listen(backlog) ? 0 : -1;
+    }
+    void close(int32_t id) noexcept override {
+        if (datagram(id))
+            udp.reset();
+        if (tcp && stream == id) {
+            tcp.reset();
+            stream = -1;
+        }
+    }
+};
+void put(uint8_t *p, uint32_t n) {
+    std::memcpy(p, &n, 4);
+}
+void half(uint8_t *p, uint16_t n) {
+    std::memcpy(p, &n, 2);
+}
+uint32_t word(const uint8_t *p) {
+    uint32_t n;
+    std::memcpy(&n, p, 4);
+    return n;
+}
+// Original handler identities are metadata only. No address is converted
+// into a host code pointer. Packet execution is not part of registration.
+constexpr uint32_t streamMethods[] = {0x1007b9a0, 0x1007b970, 0x1007c980, 0x1007aaf0,
+                                      0x1007bd00, 0x1007b920, 0x1007b8b0, 0x1007b820,
+                                      0x1007b7d0, 0x1007b790, 0x1007b730, 0x10028b90};
+constexpr uint32_t datagramMethods[] = {0x1007bba0, 0x1007ba80, 0x1007c900, 0x1007c880,
+                                        0x1007c7f0, 0x1007c780, 0x1007c710, 0x1007b460};
+constexpr uint32_t model = uint32_t('M') | (uint32_t('B') << 8) | (uint32_t('R') << 16);
+} // namespace
+
+struct OriginalGameNetwork::Impl {
+    // A block ID is one-based. The first twelve bytes of a list/tree node
+    // contain local links, never truncated native or module addresses.
+    struct Collection {
+        uint32_t owner = 0, head = 0;
+    };
+    struct Receive {
+        uint32_t record = 0;
+        Collection queue;
+        std::recursive_mutex mutex;
+    };
+    struct Dispatch {
+        Collection tree;
+        std::map<uint32_t, uint32_t> byKey;
+    };
+    State info;
+    std::deque<Bytes> blocks;
+    std::array<Collection, 3> lists{};
+    Collection peers, sessionMap, addressMap;
+    std::array<Dispatch, 2> callbacks;
+    std::array<std::unique_ptr<Receive>, 4> receives;
+    std::array<std::array<uint8_t, 1064>, 16> connections{};
+    std::array<uint8_t, 4> broadcastAddress{};
+    std::unique_ptr<Driver> driver;
+    uint32_t global = 0, main = 0, manager = 0, forward = 0, forwardProxy = 0;
+    bool closed = false;
+    uint32_t create(uint32_t bytes) {
+        blocks.emplace_back(bytes, 0);
+        info.bytes += bytes;
+        return ++info.allocations;
+    }
+    Bytes &block(uint32_t id) {
+        return blocks.at(id - 1);
+    }
+    uint8_t *data(uint32_t id) {
+        return block(id).data();
+    }
+    Collection collection(uint32_t size) {
+        Collection c{create(4), create(size)};
+        auto *head = data(c.head);
+        put(head, c.head);
+        put(head + 4, c.head);
+        if (size != 12) {
+            put(head + 8, c.head);
+            head[size - 4] = head[size - 3] = 1;
+        }
+        put(data(c.owner), c.head);
+        return c;
+    }
+    Impl() {
+        // CRT entries 10187BC0, 10188430, 10188450, 10188470. The MBR
+        // model tag is the same in both separately owned dispatch trees.
+        global = create(2768);
+        for (auto &list : lists)
+            list = collection(12);
+        peers = collection(24);
+        for (auto &table : callbacks)
+            table.tree = collection(24);
+    }
+    void construct(const Before &before) {
+        main = create(0x3440);
+        auto *p = data(main);
+        put(p + 36, 600);
+        sessionMap = collection(144);
+        addressMap = collection(28);
+        if (before)
+            before(Part::reset);
+        p[12857] = p[12864] = p[12865] = 1;
+        manager = create(20);
+        if (before)
+            before(Part::receive);
+        // CRecvDataList for Just Reflec, judgment, message and score, in order.
+        for (size_t i = 0; i < receives.size(); ++i) {
+            auto &r = receives[i];
+            r = std::make_unique<Receive>();
+            r->record = create(56);
+            r->queue = collection(12);
+            put(data(manager) + 4 + 4 * i, r->record);
+            put(data(r->record) + 4, r->queue.owner);
+            put(data(r->record) + 24, r->queue.head);
+            ++info.receiveLists;
+        }
+        p[13360] = 'E';
+        put(p + 13364, UINT32_MAX);
+    }
+    void slots() {
+        // 10059C00 appends sixteen numbered records to the free list before
+        // the first stream socket attempt. Retain the list on bind failure.
+        auto *head = data(lists[0].head);
+        for (uint32_t i = 0; i < connections.size(); ++i) {
+            auto *slot = connections[i].data();
+            put(slot, i + 1);
+            put(slot + 24, 2);
+            const uint32_t node = create(12), tail = word(head + 4);
+            put(data(node), lists[0].head);
+            put(data(node) + 4, tail);
+            put(data(node) + 8, i + 1);
+            put(data(tail), node);
+            put(head + 4, node);
+            ++info.connectionSlots;
+        }
+    }
+    void closeSocket(int32_t &id) noexcept {
+        if (id > 0)
+            driver->close(id);
+        id = 0;
+    }
+    Failure openPair(const Inputs &in, const Before &before) {
+        if (before)
+            before(Part::datagram);
+        auto udp = driver->open(Kind::datagram);
+        if (udp < 0)
+            return Failure::udpOpen;
+        info.udp = udp;
+        if (driver->bind(udp, port) < 0)
+            return Failure::udpBind;
+        if (driver->enable(udp, 9) < 0 || driver->enable(udp, 0) < 0)
+            return Failure::udpOption;
+        if (before)
+            before(Part::stream);
+        slots();
+        auto tcp = driver->open(Kind::stream);
+        if (tcp < 0)
+            return Failure::tcpOpen;
+        info.tcp = tcp;
+        if (driver->enable(tcp, 9) != 0)
+            return Failure::tcpOption;
+        if (driver->bind(tcp, port) < 0)
+            return Failure::tcpBind;
+        if (driver->listen(tcp, 16) < 0)
+            return Failure::tcpListen;
+        if (before)
+            before(Part::address);
+        std::array<uint8_t, 8> temp{};
+        if (query(in, 0, {temp.data(), temp.size()}) < 4)
+            return Failure::localAddress;
+        std::copy_n(temp.data(), 4, data(main) + 13288);
+        if (query(in, 3, {temp.data(), temp.size()}) < 4)
+            return Failure::broadcastAddress;
+        std::copy_n(temp.data(), 4, broadcastAddress.begin());
+        half(data(main) + 13292, port);
+        return Failure::none;
+    }
+    static uint32_t query(const Inputs &in, unsigned selector, AvsArenaSpan span) {
+        const auto n = in.interfaces(selector, span);
+        // The x86 code uses unsigned length tests. Do not treat a negative
+        // AVS error as a valid byte count and publish uninitialized bytes.
+        if (n < 0 || size_t(n) > span.size || n % 4)
+            throw Error("Invalid game interface result length");
+        return uint32_t(n);
+    }
+    template <size_t N> void registerMethods(Kind kind, const uint32_t (&methods)[N]) {
+        auto &table = callbacks[size_t(kind)];
+        for (unsigned i = 0; i < N; ++i) {
+            const uint32_t key = model | (uint32_t(i) << 24);
+            if (table.byKey.count(key))
+                continue;
+            auto node = create(24);
+            put(data(node) + 12, key);
+            put(data(node) + 16, methods[i]);
+            table.byKey.emplace(key, node);
+        }
+        (kind == Kind::stream ? info.streamBindings : info.datagramBindings) =
+            uint32_t(table.byKey.size());
+    }
+    void endpoints(const Inputs &in, const Before &before) {
+        if (before)
+            before(Part::endpoint);
+        forward = create(0x1058);
+        forwardProxy = create(4);
+        auto *out = data(forward);
+        put(data(forwardProxy), forward);
+        // +4152 identifies the later endpoint callback. This is a source
+        // method tag, never an executable host address.
+        put(out + 4152, 0x1007b400);
+        info.endpointAllocated = true;
+        if (before)
+            before(Part::forwarding);
+        std::array<uint8_t, 64> entries{};
+        const auto n = query(in, 0, {entries.data(), entries.size()}) / 4;
+        // 1007A1D0 uses the count of zero and link-local entries as the
+        // chosen index, not a first-nonzero search.
+        unsigned index = 0;
+        for (unsigned i = 0; i < n; ++i) {
+            const auto ip = word(entries.data() + 4 * i);
+            if (!ip || (ip & 0xffff) == 0xfea9)
+                ++index;
+        }
+        const auto local = word(entries.data() + 4 * (index < n ? index : 0));
+        const auto localPort = in.facility(6, "portfw/privateport");
+        const auto remote = in.facility(9, "portfw/globalip");
+        const auto remotePort = in.facility(6, "portfw/globalport");
+        if (!local || !localPort || !remote || !remotePort)
+            return;
+        const auto encode = [&](uint8_t *p, uint32_t ip, uint32_t number) {
+            p[7] = uint8_t(in.ticks());
+            p[6] = uint8_t(in.ticks() >> 8);
+            p[0] = uint8_t(number >> 8);
+            put(p + 1, ip);
+            p[5] = uint8_t(number);
+        };
+        encode(out + 8, *remote, *remotePort);
+        encode(out, local, *localPort);
+        put(out + 4160, *remote);
+        half(out + 4164, uint16_t(*remotePort));
+        put(out + 4168, local);
+        half(out + 4172, uint16_t(*localPort));
+        info.forwardingReady = true;
+    }
+    bool start(Inputs in, const Before &before) {
+        if (!in.driver || !in.interfaces || !in.facility || !in.ticks)
+            throw Error("Missing game network service");
+        driver = std::move(in.driver);
+        info.attempted = true;
+        if (before)
+            before(Part::construct);
+        construct(before);
+        const auto failure = info.pairFailure = openPair(in, before);
+        if (failure != Failure::none) {
+            // The stream helper closes its own descriptor first. An address
+            // query failure instead closes UDP then TCP in the parent.
+            if (failure == Failure::tcpOption || failure == Failure::tcpBind ||
+                failure == Failure::tcpListen)
+                closeSocket(info.tcp);
+            closeSocket(info.udp);
+            closeSocket(info.tcp);
+        } else
+            info.pairReady = true;
+        if (before)
+            before(Part::streamTable);
+        registerMethods(Kind::stream, streamMethods);
+        if (before)
+            before(Part::datagramTable);
+        registerMethods(Kind::datagram, datagramMethods);
+        if (before)
+            before(Part::publish);
+        std::array<uint8_t, 16> masks{};
+        if (query(in, 2, {masks.data(), masks.size()}) < 4)
+            return false;
+        auto *p = data(main);
+        std::copy_n(masks.data(), 4, p + 13294);
+        std::copy_n(p + 13292, 2, p + 13298);
+        auto *published = data(global);
+        std::copy_n(p + 13288, 4, published + 2761);
+        std::copy_n(p + 13292, 2, published + 2766);
+        endpoints(in, before);
+        info.initialized = true;
+        return true;
+    }
+    void stop() noexcept {
+        if (closed)
+            return;
+        closed = true;
+        // 10079CF0 retires score, message, judgment, then Just Reflec.
+        // 1001CFD0 enters each queue lock even when the queue is empty.
+        for (auto i = receives.rbegin(); i != receives.rend(); ++i) {
+            if (!*i)
+                continue;
+            if ((*i)->queue.head) {
+                std::lock_guard<std::recursive_mutex> lock((*i)->mutex);
+                const auto id = (*i)->queue.head;
+                auto *head = data(id);
+                put(head, id);
+                put(head + 4, id);
+                put(data((*i)->record) + 28, 0);
+            }
+            i->reset();
+        }
+        closeSocket(info.udp);
+        closeSocket(info.tcp);
+        driver.reset();
+        for (auto &c : callbacks)
+            c.byKey.clear();
+        blocks.clear();
+        broadcastAddress = {};
+        info = {};
+        main = global = forward = 0;
+    }
+    ~Impl() {
+        stop();
+    }
+};
+OriginalGameNetwork::OriginalGameNetwork() : impl_(std::make_unique<Impl>()) {}
+OriginalGameNetwork::~OriginalGameNetwork() = default;
+std::unique_ptr<Network::Driver> OriginalGameNetwork::loopback(AvsDescriptors &d,
+                                                               AvsPrivateNetwork &net,
+                                                               AvsNetworkBootstrap &protocols,
+                                                               AvsBlockHeap &heap) {
+    return std::make_unique<LocalDriver>(d, net, protocols, heap);
+}
+bool OriginalGameNetwork::start(Inputs in, const Before &before) {
+    if (impl_->closed)
+        throw Error("Game network owner is retired");
+    if (impl_->main)
+        return false;
+    try {
+        return impl_->start(std::move(in), before);
+    } catch (...) {
+        impl_->stop();
+        throw;
+    }
+}
+void OriginalGameNetwork::stop() noexcept {
+    impl_->stop();
+}
+Network::State OriginalGameNetwork::state() const {
+    return impl_->info;
+}
+uint32_t OriginalGameNetwork::binding(Kind k, uint32_t key) const {
+    const auto &table = impl_->callbacks.at(size_t(k)).byKey;
+    auto found = table.find(key);
+    return found == table.end() ? 0 : word(impl_->data(found->second) + 16);
+}
+std::vector<uint32_t> OriginalGameNetwork::allocationSizes() const {
+    std::vector<uint32_t> sizes;
+    for (const auto &b : impl_->blocks)
+        sizes.push_back(uint32_t(b.size()));
+    return sizes;
+}
+const Bytes &OriginalGameNetwork::record() const {
+    return impl_->block(impl_->main);
+}
+const Bytes &OriginalGameNetwork::publication() const {
+    return impl_->block(impl_->global);
+}
+const Bytes &OriginalGameNetwork::endpoint() const {
+    return impl_->block(impl_->forward);
+}
+const std::array<uint8_t, 1064> &OriginalGameNetwork::connection(size_t i) const {
+    if (i >= impl_->info.connectionSlots)
+        throw Error("No connection slot");
+    return impl_->connections.at(i);
+}
+std::array<uint8_t, 4> OriginalGameNetwork::broadcast() const {
+    return impl_->broadcastAddress;
+}
+} // namespace rb

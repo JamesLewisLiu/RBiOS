@@ -208,6 +208,17 @@ void metadata(Rig &r) {
           args.words[13] == 60000);
     CHECK(!s.facilityString("location/id", 9));
     CHECK(!s.facilityCalendar());
+    CHECK(!s.facilityNumber(6, "portfw/privateport"));
+    auto port = node("privateport");
+    port.type = 5;
+    port.value = {0x12, 0x34};
+    auto ip = node("globalip");
+    ip.type = 12;
+    ip.value = {192, 0, 2, 99};
+    s.publishFacility(node("facility", {node("portfw", {port, ip})}));
+    CHECK(s.facilityNumber(6, "portfw/privateport") == 0x1234);
+    CHECK(s.facilityNumber(9, "portfw/globalip") == 0x630200c0u);
+    CHECK(!s.facilityNumber(6, "portfw/globalip") && !s.facilityNumber(9, "portfw/globalport"));
     const Ea3ClientSetup::Calendar dates{{2026, 2, 0, 7}};
     s.publishFacility(node("facility", {node("example", {str("label", "test"), word("count", 1)})}),
                       dates);

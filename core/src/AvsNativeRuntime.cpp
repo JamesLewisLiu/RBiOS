@@ -299,6 +299,9 @@ struct AvsNativeRuntime::Impl {
                         enter(Stage::ea3Configuration);
                         launcher->loadConfiguration();
                         report.trace.push_back("EA3 and application configuration loaded; software identity verified");
+                        // Construct the native counterparts of the module's CRT
+                        // globals before the game initializer, not in the scene loop.
+                        game = std::make_unique<OriginalGameMain>();
                         enter(Stage::gameIdentity);
                         launcher->initializeIdentity();
                         report.trace.push_back("Original game entry identity applied");
@@ -702,7 +705,6 @@ struct AvsNativeRuntime::Impl {
                                 report.trace.push_back("Offline EA3 boot returned; no service connection established");
                                 launcher->releaseBootDocuments();
                                 enter(Stage::gameMain);
-                                game = std::make_unique<OriginalGameMain>();
                                 if (!context.game.delay) context.game.delay = [this](uint32_t ms) {
                                     std::unique_lock<std::mutex> guard(mutex);
                                     return !wake.wait_for(guard,std::chrono::milliseconds(ms),[&]{return stopping;});
@@ -833,7 +835,42 @@ struct AvsNativeRuntime::Impl {
                                     if(report.game.fileCacheResult<=0)
                                         report.trace.push_back("Game ramfs registration failed: " + std::to_string(report.game.fileCacheResult));
                                     report.trace.push_back("Game drive mounted at /e_drive");
-                                    report.message="Game network system initialization is incomplete.";
+                                    OriginalGameNetwork::Inputs gameInputs;
+                                    gameInputs.driver=OriginalGameNetwork::loopback(descriptors,network,*systemNetwork,heap);
+                                    gameInputs.interfaces=[&](unsigned selector,AvsArenaSpan span){
+                                        return context.gameInterfaces.read(selector,span);
+                                    };
+                                    gameInputs.facility=[&](unsigned selector,const char *path){
+                                        return ea3->clientSetup().facilityNumber(selector,path);
+                                    };
+                                    const auto networkResult=game->startNetwork(std::move(gameInputs),[&](OriginalGameNetwork::Part part){
+                                        static constexpr Stage stages[]={Stage::gameNetworkConstruct,Stage::gameNetworkReset,
+                                            Stage::gameReceive,Stage::gameDatagram,Stage::gameStream,Stage::gameLocalAddress,
+                                            Stage::gameStreamTable,Stage::gameDatagramTable,Stage::gamePublish,
+                                            Stage::gameEndpoint,Stage::gameForward};
+                                        static_assert(std::size(stages)==size_t(OriginalGameNetwork::Part::forwarding)+1);
+                                        enter(stages[size_t(part)]);
+                                    });
+                                    report.game=game->state();
+                                    if(networkResult==OriginalGameMain::Outcome::returned)
+                                        throw Error("Game network owner allocation failed; original return 1104");
+                                    const auto &gameNet=report.game.network;
+                                    report.trace.push_back("Game network: " + std::to_string(gameNet.receiveLists) +
+                                        " receive lists, " + std::to_string(gameNet.streamBindings) + " stream and " +
+                                        std::to_string(gameNet.datagramBindings) + " datagram bindings");
+                                    if(!gameNet.pairReady){
+                                        static constexpr const char *failures[]={"none","UDP creation","UDP bind",
+                                            "UDP option","TCP creation","TCP option","TCP bind","TCP listen",
+                                            "local interface query","broadcast interface query"};
+                                        static_assert(std::size(failures)==size_t(OriginalGameNetwork::Failure::broadcastAddress)+1);
+                                        report.trace.push_back(std::string("Game socket pair stopped at ")+
+                                            failures[size_t(gameNet.pairFailure)]+"; sockets released");
+                                    }
+                                    report.trace.push_back(gameNet.initialized ? "Game interface selected; no session established" :
+                                        "No game interface available; network initializer returned false");
+                                    report.trace.push_back("[03]Boot/NetworkSystem");
+                                    enter(Stage::gameBmAllocator);
+                                    report.message="BM2D allocator initialization is incomplete.";
                                 }
                             }
                         }
@@ -896,6 +933,7 @@ struct AvsNativeRuntime::Impl {
         report.secondaryClients = 0;
         report.game.data = {};
         report.game.networkAllocated = false;
+        report.game.network = {};
         if(report.game.driveResult>0)report.game.driveResult=0;
         if(report.game.fileCacheResult>0)report.game.fileCacheResult=0;
         report.game.timerActive = report.game.allocatorPublished = report.game.allocatorBound = false;
@@ -1121,6 +1159,18 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::gameFileCache: return "libavs-win32.dll:0x10027FF0";
     case Stage::gameMount: return "libavs-win32.dll:0x1001B2D0";
     case Stage::gameNetwork: return "reflecbeat.dll:0x1007DC80";
+    case Stage::gameNetworkConstruct: return "reflecbeat.dll:0x1001AF40";
+    case Stage::gameNetworkReset: return "reflecbeat.dll:0x1007B1E0";
+    case Stage::gameReceive: return "reflecbeat.dll:0x10079D70";
+    case Stage::gameDatagram: return "reflecbeat.dll:0x10058FF0";
+    case Stage::gameStream: return "reflecbeat.dll:0x10059C00";
+    case Stage::gameLocalAddress: return "reflecbeat.dll:0x1005A9A9";
+    case Stage::gameStreamTable: return "reflecbeat.dll:0x100598F0";
+    case Stage::gameDatagramTable: return "reflecbeat.dll:0x10059300";
+    case Stage::gamePublish: return "reflecbeat.dll:0x1007DD37";
+    case Stage::gameEndpoint: return "reflecbeat.dll:0x1007A8A0";
+    case Stage::gameForward: return "reflecbeat.dll:0x1007A1D0";
+    case Stage::gameBmAllocator: return "reflecbeat.dll:0x10024490";
     }
     return "Unknown AVS stage";
 }

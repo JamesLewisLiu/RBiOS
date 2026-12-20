@@ -25,6 +25,8 @@ class Ea3ClientSetup {
     void publishFacility(Property, std::optional<Calendar> = {});
     std::optional<Calendar> facilityCalendar() const;
     std::optional<std::string> facilityString(const std::string &path, size_t capacity) const;
+    // Selectors 6 (u16) and 9 (ip4); preserve the four address bytes verbatim.
+    std::optional<uint32_t> facilityNumber(unsigned selector, const std::string &path) const;
     void releaseFacility() noexcept;
     void releaseServices() noexcept;
     void clearLocalTag() noexcept {

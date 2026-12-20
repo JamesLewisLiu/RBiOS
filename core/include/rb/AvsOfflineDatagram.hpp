@@ -13,6 +13,8 @@ class AvsOfflineDatagram {
     AvsOfflineDatagram &operator=(const AvsOfflineDatagram &) = delete;
     uint32_t open(AvsBlockHeap &, Kind);
     bool bindClock(uint32_t milliseconds);
+    bool bindLoopback(uint16_t port);
+    bool enableOption(unsigned option);
     uint32_t token() const;
 
   private:

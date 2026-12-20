@@ -11,6 +11,7 @@
 #include <icmpapi.h>
 // clang-format on
 #else
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -134,18 +135,48 @@ struct AvsOfflineDatagram::Impl {
         timeout(SO_SNDTIMEO, 0);
         timeout(SO_RCVTIMEO, 0);
     }
-    bool bindClock(uint32_t ms) {
+    bool enableOption(unsigned option) {
         if (!token_ || kind_ != Kind::udp)
-            throw Error("SNTP requires a UDP socket");
+            return false;
+        if (option == 9) {
+#ifdef _WIN32
+            u_long on = 1;
+            return ioctlsocket(fd_, FIONBIO, &on) == 0;
+#else
+            const auto flags = fcntl(fd_, F_GETFL, 0);
+            return flags >= 0 && fcntl(fd_, F_SETFL, flags | O_NONBLOCK) == 0;
+#endif
+        }
+        if (option != 0)
+            return false;
+        // Option 0 enables the socket flag only. There is no send API.
+        const int on = 1;
+        return setsockopt(fd_, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char *>(&on),
+                          sizeof(on)) == 0;
+    }
+    bool bindLoopback(uint16_t port) {
+        if (!token_ || kind_ != Kind::udp)
+            return false;
         sockaddr_in addr{};
 #ifdef __APPLE__
         addr.sin_len = sizeof(addr);
 #endif
         addr.sin_family = AF_INET;
-        // The source binds an ephemeral wildcard address. Restrict this to
-        // loopback until a live network mode is explicitly selected.
+        addr.sin_port = htons(port);
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         if (::bind(fd_, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) != 0)
+            return false;
+#ifdef _WIN32
+        int size = sizeof(addr);
+#else
+        socklen_t size = sizeof(addr);
+#endif
+        return getsockname(fd_, reinterpret_cast<sockaddr *>(&addr), &size) == 0 &&
+               addr.sin_family == AF_INET && addr.sin_addr.s_addr == htonl(INADDR_LOOPBACK) &&
+               (!port || ntohs(addr.sin_port) == port);
+    }
+    bool bindClock(uint32_t ms) {
+        if (!bindLoopback(0))
             throw Error("SNTP cannot bind local UDP socket");
         const bool send = timeout(SO_SNDTIMEO, ms);
         const bool receive = timeout(SO_RCVTIMEO, ms);
@@ -171,6 +202,12 @@ uint32_t AvsOfflineDatagram::open(AvsBlockHeap &heap, Kind kind) {
 }
 uint32_t AvsOfflineDatagram::token() const {
     return impl_->token_;
+}
+bool AvsOfflineDatagram::enableOption(unsigned n) {
+    return impl_->enableOption(n);
+}
+bool AvsOfflineDatagram::bindLoopback(uint16_t port) {
+    return impl_->bindLoopback(port);
 }
 bool AvsOfflineDatagram::bindClock(uint32_t ms) {
     return impl_->bindClock(ms);

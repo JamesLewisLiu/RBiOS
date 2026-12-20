@@ -1408,5 +1408,28 @@
       "Zeroed isolated heap, synthetic clock, missing cabinet files, isolated bookkeeping, price and schedule operations, no facility response. Original game qsort, comparators, RNG and AVS string copy. Stops after four auxiliary constructors. No login, remote service or scene execution.",
       "Separate caller checks validate ramfs registration and game drive decisions. No RAM file operations, initialized game network system, scenes or physical device checks."
     ]
+  },
+  "original_game_network": {
+    "date": "2026-12-20",
+    "host_test_programs": 80,
+    "python_tests": 9,
+    "external_suites": 24,
+    "startup_programs": 18,
+    "runs_per_program": 12,
+    "selectors": 400,
+    "cases": 472,
+    "initialized": 336,
+    "unavailable": 136,
+    "endpoint_fields": 28,
+    "bindings": 20,
+    "unchanged_cabinet_files": 24,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "offline_game_network_result": false,
+    "next_call_after_display": "BM2D allocator 10024490",
+    "limits": [
+      "Original game initialization through shutdown and AVS interface selectors on synthetic cached rows. Allocation, critical sections, sockets, ticks and EA3 facility are isolated. No live data, packet handling, credentials, session or external connection.",
+      "Native loopback lifecycle and recording-display startup are separate. No packets, BM2D, game loop or physical device checks."
+    ]
   }
 }

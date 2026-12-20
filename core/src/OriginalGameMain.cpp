@@ -79,11 +79,13 @@ struct OriginalGameMain::Impl {
         OriginalDeviceSetup setup;
         std::unique_ptr<OriginalGameData> gameData;
         OriginalRandom stream{};
+        Tick ticks;
         uint32_t crt = 0;
         std::string modulePath;
         std::array<std::string, 3> diagnosticPaths;
     };
     State info;
+    OriginalGameNetwork localNetwork;
     std::unique_ptr<Application> app;
     std::shared_ptr<OriginalDisplay> display;
     DefaultMemory *published = nullptr;
@@ -133,6 +135,8 @@ struct OriginalGameMain::Impl {
         info.targetsReady = true;
     }
     void close() noexcept {
+        localNetwork.stop();
+        info.network = {};
         if (app) {
             app->network.reset();
             app->gameData.reset();
@@ -188,6 +192,7 @@ struct OriginalGameMain::Impl {
         enter(Part::initialize);
         enter(Part::seed);
         seed(identity, in.tick);
+        app->ticks = std::move(in.tick);
         info.window = OriginalWindow::forMode(in.windowMode);
         enter(Part::delay);
         if (!in.delay(3000))
@@ -276,7 +281,7 @@ OriginalGameMain::Outcome OriginalGameMain::startStorage(AvsFilesystemBackend &f
     auto &d = *impl_;
     if (!d.app || !d.app->activeMemory || d.info.data.initialized != OriginalGameData::count ||
         d.info.data.auxiliaries != size_t(OriginalGameData::Auxiliary::count) ||
-        d.info.networkAllocated)
+        d.info.driveResult > 0)
         throw Error("Game storage is out of order");
     try {
         // 1016A214: the game does not branch on addfs. It does require a
@@ -290,11 +295,38 @@ OriginalGameMain::Outcome OriginalGameMain::startStorage(AvsFilesystemBackend &f
         d.info.driveResult = files.mount({"/e_drive", "e:/", "fs", ""});
         if (d.info.driveResult <= 0)
             return d.fail(3);
-        d.app->network = d.app->activeMemory->allocate(4);
-        d.info.networkAllocated = true;
+        // 1016A29F: even the null branch still invokes 1007DC80 before
+        // testing the outer owner at 1016A2BF.
+        try {
+            d.app->network = d.app->activeMemory->allocate(4);
+        } catch (const std::bad_alloc &) {
+            d.app->network.reset();
+        }
+        d.info.networkAllocated = bool(d.app->network);
         if (before)
             before(StorageStep::network);
         return Outcome::awaitingNetwork;
+    } catch (...) {
+        d.close();
+        throw;
+    }
+}
+OriginalGameMain::Outcome
+OriginalGameMain::startNetwork(OriginalGameNetwork::Inputs inputs,
+                               const OriginalGameNetwork::Before &before) {
+    auto &d = *impl_;
+    if (!d.app || !d.app->activeMemory || d.info.driveResult <= 0 || d.info.network.attempted)
+        throw Error("Game network initialization is out of order");
+    try {
+        if (!inputs.ticks)
+            inputs.ticks = d.app->ticks;
+        d.localNetwork.start(std::move(inputs), before);
+        d.info.network = d.localNetwork.state();
+        // The caller checks 12477E80, NOT the return in AL. In particular,
+        // offline interface absence must remain observable past this point.
+        if (!d.app->network)
+            return d.fail(4);
+        return Outcome::awaitingBM2D;
     } catch (...) {
         d.close();
         throw;

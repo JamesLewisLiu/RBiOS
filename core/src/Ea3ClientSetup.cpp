@@ -120,6 +120,26 @@ std::optional<std::string> Ea3ClientSetup::facilityString(const std::string &pat
         return std::nullopt;
     return value;
 }
+std::optional<uint32_t> Ea3ClientSetup::facilityNumber(unsigned selector,
+                                                       const std::string &path) const {
+    if (!facilityLock_ || (selector != 6 && selector != 9))
+        return std::nullopt;
+    std::lock_guard<AvsServiceMutex> lock(*facilityLock_);
+    if (!facility_)
+        return std::nullopt;
+    const auto ref = referAvsProperty(*facility_, path);
+    if (!ref.node || ref.attribute || ref.node->array)
+        return std::nullopt;
+    const auto &v = ref.node->value;
+    if (selector == 6 && ref.node->type == 5 && v.size() == 2)
+        return uint32_t(v[0]) << 8 | v[1];
+    if (selector == 9 && ref.node->type == 12 && v.size() == 4) {
+        uint32_t word;
+        std::memcpy(&word, v.data(), 4);
+        return word;
+    }
+    return std::nullopt;
+}
 void Ea3ClientSetup::releaseFacility() noexcept {
     facility_.reset();
     calendar_.reset();

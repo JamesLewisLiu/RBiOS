@@ -1,6 +1,6 @@
 # Game data construction and first initialization pass
 
-`CApp` enters `reflecbeat.dll:100907A0` from `1016A1D8` after [display setup](ORIGINAL_GAME_MAIN.md). Construction publishes all 33 owners before any first-slot virtual call. The dispatch loop at `10090DE3`..`10090DF9` visits the pointer table `[10A71050,10A710D4)` in ascending order. The [cabinet callbacks](ORIGINAL_CABINET.md) now run at `10095240` and `10095B50`. The [remaining callbacks](ORIGINAL_GAME_STORAGE.md) continue from `1008F520` through the auxiliary owners and the `/e_drive` mount. Game network initialization, BM2D and scenes are still pending.
+`CApp` enters `reflecbeat.dll:100907A0` from `1016A1D8` after [display setup](ORIGINAL_GAME_MAIN.md). Construction publishes all 33 owners before any first-slot virtual call. The dispatch loop at `10090DE3`..`10090DF9` visits the pointer table `[10A71050,10A710D4)` in ascending order. The [cabinet callbacks](ORIGINAL_CABINET.md) now run at `10095240` and `10095B50`. The [remaining callbacks](ORIGINAL_GAME_STORAGE.md) continue from `1008F520` through the auxiliary owners and the `/e_drive` mount. The [offline game network call](ORIGINAL_GAME_NETWORK.md) follows the mount. BM2D and scenes are still pending.
 
 ## Native storage
 

@@ -336,6 +336,8 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"cabinetLoadedMask": @(state.game.data.cabinet.loaded), @"cabinetInvalidMask": @(state.game.data.cabinet.invalid),
             @"cabinetOptionsWritten": @(state.game.data.cabinet.written), @"cabinetLogLoaded": @(state.game.data.cabinet.playLogLoaded),
             @"hitChartRows": @(state.game.data.hitChartRows), @"gameAuxiliaries": @(state.game.data.auxiliaries),
+            @"gameNetworkReturned": @(state.game.network.initialized), @"gameSocketPair": @(state.game.network.pairReady),
+            @"gameReceiveLists": @(state.game.network.receiveLists), @"gameEndpointReady": @(state.game.network.forwardingReady),
             @"gameRamfs": @(state.handles.gameRamfs), @"gameDrive": @(state.handles.gameDrive),
             @"gameNetworkAllocated": @(state.game.networkAllocated),
             @"gameDataOwners": @(state.game.data.owners), @"gameDataInitialized": @(state.game.data.initialized),

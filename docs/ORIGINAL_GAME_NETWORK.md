@@ -1,0 +1,31 @@
+# Game network-system initialization
+
+The [storage caller](ORIGINAL_GAME_STORAGE.md) allocates the outer four-byte owner (`12477E80`). It then calls `reflecbeat.dll:1007DC80` at `1016A2BA`. **The original condition at `1016A2BF` checks the outer pointer, not the function's boolean return.** A missing outer owner produces application error 4 (return 1104). On the selected offline profile the inner initializer returns false because there is no cabinet interface. The outer pointer exists, so the caller emits `[03]Boot/NetworkSystem` and reaches the BM2D allocator at `10024490`.
+
+This result is independent of [EA3 service status](EA3_EVENT_LOOP.md). It is not a successful session. No DNS lookup, external listener, packet transmission, authentication, player identity, match or result submission is part of this startup step.
+
+## Native lifetime and decisions
+
+| Source | Recovered cold path |
+| --- | --- |
+| `10187BC0`, `10188430`, `10188450` -> `10021160`, `10188470` -> `10022090` | Set up the 2,768-byte publication block, cold address state, three lists and three tree owners before the game entry checks. The native object belongs to the launch, not the process. |
+| `1001AF40`, `1007B1E0` | Create the 13,376-byte inner record, set +36 to 600, clear the 12,800-byte area from +52 and initialize both maps. Retain the reset flags at +12857, +12864, +12865 and the end-state fields. The application allocation is separate from the AVS private heap for sockets. |
+| `10079D70` -> `1001D340` | Construct the 20-byte receive manager, then four 56-byte list records for Just Reflec, judgment, message and score. Each owns a proxy, head and real recursive lock. No packet is placed in a queue during this phase. |
+| `1005A960` -> `10058FF0`, `10059C00`, `10059560` | Open UDP, bind port 5700 and set AVS options 9 and 0. Prepare sixteen 1,064-byte connection records with indices 1-16 and state 2. Open TCP, set option 9, bind 5700 and listen with backlog 16. Failed stream setup closes the stream before releasing the datagram; a failed interface lookup releases UDP then TCP. |
+| `100598F0`, `10059300` | Registration continues even on local socket failure. Bind twelve stream and eight datagram entries from `102938B4` and `102938E4`, using the three model bytes and an index. Tables are separate. The original entry addresses identify methods; no host pointer is derived from them. Packet consumers are not implemented by registration. |
+| `1007DD37`, `1007A8A0`, `1007A1D0` | Copy the local address and effective port at +13288 and +13292. Request selector 2 independently, even when setup failed. Fewer than four bytes returns false. With a valid row, publish the mask and local endpoint and allocate the 4,184-byte forwarding record with the `1007B400` callback identity. |
+| `1007C650`, `10079CF0`, `1001CFD0`, `10058F90`, `100599C0` | Retire receive queues in reverse order under their locks, release the socket owners and drop the launch-local storage. Partial startup never runs a successful game exit. |
+
+The offline platform reuses the AVS type-15 datagram owner and loopback stream driver. Both are restricted to `127.0.0.1`, not the Windows wildcard. AVS `100168A0` -> `1003A3B0` -> `100276B0` maps option 9 to nonblocking mode and option 0 to the broadcast flag. Setting a socket option does not transmit anything. This adapter exposes no send, connect or accept operation. A bind failure is an observed local failure, not a reason to start on another port.
+
+## Address and facility boundaries
+
+AVS ordinal 98 (`10011CC0` -> `1003AB50` -> `1003ACC0`) projects each of up to four cached 28-byte records. Selectors 0, 2 and 3 return four bytes per row at offsets 8, 12 and 16. The cold profile supplies no cabinet records. Loopback handles do not count as a cabinet interface. Capacity errors reject the entire projection. The original length checks use unsigned branches; the native caller explicitly stops on negative or inconsistent sizes rather than publishing undefined memory.
+
+When selector 2 succeeds, the original counts zero and link-local entries to compute an index, falling back to zero when the count reaches the number of addresses. It asks EA3 for `portfw/privateport`, `portfw/globalip` and `portfw/globalport` in order, even after a missing field. Selector 6 reads u16 ports; selector 9 preserves the IP bytes. A nonzero local address and all three fields are required before sampling four ticks and writing the endpoint records. Those fields are not a connection result. Actual facility responses, network I/O and callback dispatch remain unverified.
+
+## Evidence
+
+Run `python -B tools/verify_original_game_network.py --game-root <root> --dependencies <pefile-and-unicorn-directory> --executable <rboriginalgamenetwork> --report <fresh-json>`. The test executes the original CRT owners, initializer, table registration, address selection and teardown in isolated memory. The matching AVS selectors and memory operations run against a separately relocated AVS image. Socket calls, external APIs, allocation, locks, clocks and EA3 field reads are controlled fixtures. No PE code is executed by Release.
+
+The 472 cases compare socket call and cleanup order, allocation sizes, handler keys and bindings, connection slots, normalized owner/endpoint bytes, four receive-list lifetimes and final return. Of these synthetic cases, 336 reached the forwarding owner, 136 returned false and 28 populated both endpoint fields. Another 400 checks compare selector lengths and destination bytes, including insufficient capacities. Portable tests separately exercise real loopback creation and teardown, partial cancellation and service lifetimes. The mounted comparison uses a recording display and real cabinet input. The simulator uses Metal and generated inputs. Neither is physical iPad or live-server validation.
