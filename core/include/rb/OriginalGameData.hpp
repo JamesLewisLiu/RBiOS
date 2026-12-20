@@ -60,6 +60,7 @@ struct OriginalGameTables {
     std::vector<Value> values;
     std::vector<std::pair<uint16_t, uint16_t>> aliases;
     std::vector<Chart> charts;
+    std::vector<std::pair<uint32_t, uint32_t>> sessionItems;
     static OriginalGameTables read(const Bytes &module);
 };
 
@@ -138,6 +139,9 @@ class OriginalGameData {
     // application's stream, not an independently seeded chart RNG, advances.
     void finish(const OriginalGameTables &, OriginalRandom &, const Before & = {},
                 const BeforeAuxiliary & = {});
+    // 10090650: dispatch +40, not the cold +0 table. No cabinet or log reload.
+    void resetSession(const OriginalGameTables &, const Clock &, const Location &,
+                      const Before & = {});
     const Rankings &rankings() const;
     const OriginalGameTables::Shop &shop() const;
     size_t auxiliary(Auxiliary) const;

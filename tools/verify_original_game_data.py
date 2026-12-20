@@ -133,9 +133,9 @@ def main():
             uc.mem_write(arg(1), text.ljust(n, b'\0'))
             res = arg(1)
         elif op == 'copy':
-            assert arg(3) == 16
+            assert arg(3) in (16, 32)
             res = arg(1)
-            uc.mem_write(res, bytes(uc.mem_read(arg(2), 16)))
+            uc.mem_write(res, bytes(uc.mem_read(arg(2), arg(3))))
         elif op == 'facility':
             assert arg(1) == 4 and bytes(uc.mem_read(arg(2), 12)) == b'location/id\0' and arg(4) == 9
             facility.append(4)
@@ -239,6 +239,16 @@ def main():
                 )
         assert refs == {0: 36, 10: 66, 33: 75718}[completed], refs
 
+    # Record each original virtual +40 call at its caller, not by matching
+    # the callee: some classes delegate to +0 or share a no-op.
+    reset_order = []
+
+    def watch_reset(uc, addr, size, unused):
+        if bytes(uc.mem_read(addr, size))[:1] == b'\xff' and size >= 2:
+            if (uc.mem_read(addr + 1, 1)[0] & 0x38) == 0x10:
+                reset_order.append(owner_index(uc.reg_read(UC_X86_REG_ECX)))
+
+    u.hook_add(UC_HOOK_CODE, watch_reset, begin=0x10090650, end=0x1009079F)
     cases = 0
     for region in range(4):
         for start in (1234999, 0xFFFFFFFF * 1000 - 501, 0):
@@ -292,6 +302,17 @@ def main():
             assert native.read(take()) == label
             placed = take()
             assert placed == sum(get(owners[12] + 12 + 732 * i) for i in range(21))
+            for turn in range(2):
+                reset_order.clear()
+                previous = len(ticks)
+                put(stack, end)
+                u.reg_write(UC_X86_REG_ESP, stack)
+                u.emu_start(0x10090650, end, count=50000000)
+                assert u.reg_read(UC_X86_REG_EIP) == end
+                assert len(reset_order) == 25 and reset_order == [take() for _ in range(25)], reset_order
+                assert len(ticks) - previous == take() == 47 and facility == [4] * (turn + 2)
+                assert len(blocks) == 89
+                compare_snapshot(33)
             assert not native.read(1)
             charts = sum(get(owners[9] + 144 + 148 * n) == 2 for n in range(3780))
             cases += 1
@@ -307,12 +328,14 @@ def main():
         sorts_per_run=len(sorts),
         chart_slots=3780,
         initial_state_two=charts,
+        session_resets=2 * cases,
+        reset_callbacks=len(reset_order),
     )
     report = dict(
         status='passed',
         dll_sha256=digest,
         **counts,
-        limits='Zeroed isolated heap, synthetic clock, missing cabinet files, isolated bookkeeping, price and schedule operations, no facility response. Original game qsort, comparators, RNG and AVS string copy. Stops after four auxiliary constructors. No login, remote service or scene execution.',
+        limits='Zeroed isolated heap, synthetic clock, missing cabinet files, isolated bookkeeping, price and schedule operations, no facility response. Original game qsort, comparators, RNG, AVS string copy and two pre-play session resets. No login, remote service or scene execution.',
     )
     with args.report.open('x', encoding='utf8') as f:
         json.dump(report, f, indent=2)

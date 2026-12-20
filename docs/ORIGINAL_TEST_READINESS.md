@@ -87,7 +87,7 @@ python tools/verify_original_test_readiness.py `
 
 The [main TEST owner](ORIGINAL_TEST_MAIN.md) now binds these two EA3 exports
 to the existing eacoin worker, implements the delayed handler change and
-submits the active buttons. The parent flow and hardware subscenes remain open. It does not execute AVS2 boot,
+submits the active buttons. The [parent flow](ORIGINAL_TEST_FLOW.md) now dispatches this page. Hardware subscenes remain open. This decision oracle does not execute AVS2 boot,
 open a network connection, touch NVRAM, or expose a fabricated TEST menu.
 The oracle validates the recovered decision against the original instruction
 stream; it does not establish complete game startup or device behavior.

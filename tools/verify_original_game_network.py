@@ -296,6 +296,10 @@ def main():
                 late = get(0x12477E88)
                 u.reg_write(EBX, late)
                 call(0x1007A630)
+                if frame == 3:
+                    # TEST's local session reset: no active connection to release.
+                    assert not get(main_record + 12888)
+                    call(0x1007C100)
                 assert len(packets) == 1 and get(main_record + 13356) == 36000 - frame
                 assert results == [-2146959351]
                 retained = [size for ptr, size in blocks if ptr not in released]

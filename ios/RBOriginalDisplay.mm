@@ -321,15 +321,18 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
     void presentGameFrame(const rb::BootFrame &frame) override {
         @autoreleasepool {
             const auto &vertices=frame.glyphs;
-            if (!bm_ || cancelled_->load() || vertices.empty() || vertices.size()%6)
+            if (!bm_ || cancelled_->load() || vertices.empty()!=frame.clearOnly ||
+                (frame.clearOnly && !frame.sprites.empty()) || vertices.size()%6)
                 throw rb::Error("Invalid or cancelled boot frame");
             auto atlas=bm_->sheet(rb::OriginalFonts::textureId);
             for(const auto &sprite:frame.sprites)
                 if (!bm_->sheet(sprite.sheet)) throw rb::Error("BM2D sprite texture is not resident");
-            auto buffer=[device_ newBufferWithBytes:vertices.data() length:vertices.size()*sizeof(rb::FontVertex)
-                                            options:MTLResourceStorageModeShared];
+            id<MTLBuffer> buffer=nil;
+            if (!frame.clearOnly)
+                buffer=[device_ newBufferWithBytes:vertices.data() length:vertices.size()*sizeof(rb::FontVertex)
+                                           options:MTLResourceStorageModeShared];
             id<CAMetalDrawable> drawable=[surface_ nextDrawable];
-            if (!buffer || !atlas || drawable.texture.width!=Setup::width || drawable.texture.height!=Setup::height)
+            if ((!frame.clearOnly && (!buffer || !atlas)) || drawable.texture.width!=Setup::width || drawable.texture.height!=Setup::height)
                 throw rb::Error("Boot frame resources unavailable");
             auto command=[queue_ commandBuffer];
             const auto draw=[&](id<MTLTexture> target,id<MTLTexture> depth,id<MTLTexture> source,
@@ -337,13 +340,21 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                 auto pass=[MTLRenderPassDescriptor renderPassDescriptor];
                 auto color=pass.colorAttachments[0];
                 color.texture=target; color.loadAction=MTLLoadActionClear; color.storeAction=MTLStoreActionStore;
-                color.clearColor=MTLClearColorMake(0,0,0,1);
+                const uint32_t argb=screen?0xff000000u:frame.clearColor;
+                color.clearColor=MTLClearColorMake(((argb>>16)&255)/255.0,((argb>>8)&255)/255.0,
+                                                   (argb&255)/255.0,(argb>>24)/255.0);
                 pass.depthAttachment.texture=depth; pass.depthAttachment.loadAction=MTLLoadActionClear;
                 pass.depthAttachment.storeAction=MTLStoreActionDontCare;
                 pass.stencilAttachment.texture=depth; pass.stencilAttachment.loadAction=MTLLoadActionDontCare;
                 pass.stencilAttachment.storeAction=MTLStoreActionDontCare;
                 auto encoder=[command renderCommandEncoderWithDescriptor:pass];
                 if (!encoder) throw rb::Error("Cannot encode boot frame");
+                if (!screen && frame.clearOnly) {
+                    // CTestModeFlow has an empty +64 callback. Keep the real
+                    // clear and presentation passes without a dummy glyph.
+                    [encoder endEncoding];
+                    return;
+                }
                 [encoder setRenderPipelineState:pipeline];
                 [encoder setCullMode:MTLCullModeNone];
                 [encoder setDepthStencilState:depthState_];

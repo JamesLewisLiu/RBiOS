@@ -15,6 +15,8 @@ struct BootFrame {
     };
     std::vector<FontVertex> glyphs;
     std::vector<Sprite> sprites;
+    uint32_t clearColor = 0xff000000u;
+    bool clearOnly = false;
 };
 // The original owner asks its existing graphics device for the viewport,
 // shaders, white texture and write-mask capability. No second UI or device.

@@ -380,6 +380,8 @@ void startup(const Fixture &f) {
         CHECK(data.game.mainTestBound && !fs::exists(f.root/"dev/nvram/rb_book.xml"));
         CHECK(data.game.initializationComplete && data.game.loopEntered && !data.game.returnCode);
         CHECK(data.game.processes.tableValid && data.game.processes.admitted && data.game.processes.active==1);
+        CHECK(!data.game.processes.testRequested && !data.game.processes.testActive &&
+              !data.game.processes.testUpdates && !data.game.processes.routed && !data.game.processes.currentScene);
         CHECK(data.game.processes.bootLayer==4 && data.game.processes.bootSlot==0 && data.game.processes.bootFlags==3);
         const auto &frames=data.game.frames;
         CHECK(data.game.frameClock.samples==frames.presented && data.game.frameClock.index==frames.presented%30);

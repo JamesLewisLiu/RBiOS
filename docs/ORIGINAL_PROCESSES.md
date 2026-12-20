@@ -17,7 +17,7 @@
 
 `10001120` -> `100EAEC0` creates CBootScene (776 bytes). `100685C0` constructs its sequence and 20-byte sequence memory, including the `5345514D` tag and three sentinels. The scene owns a boot-error panel at +60 (`100A5BF0`, three `10075BC0` children) and update progress at +684 (`10136F10`, two BM2D primitives). Resource and process-info links bind to the native dispatcher, memory and mail owners. The 39 allocations total 3,620 bytes, excluding the static status image. Normalized references carry an allocation number and a checked byte offset. No raw ARM pointer is truncated and no imported address is invoked as code.
 
-The dispatcher distinguishes list validation, allocation, admission and the scene's later callback. If validation fails the caller skips admission, not the subsequent boot operations. Only the ID-zero factory is implemented at this boundary. Unrestored factories are not silently replaced by ID zero. Native interruption drops the scene before its dependencies and does not claim an original normal exit.
+The dispatcher distinguishes list validation, allocation, admission and the scene's later callback. If validation fails the caller skips admission, not the subsequent boot operations. Only ID zero is admitted at this boundary. [Process mail and TEST](ORIGINAL_TEST_FLOW.md) cover the subsequent dispatcher walks and the factories for IDs 3 and 38. Unrestored factories are not silently replaced by ID zero. Native interruption drops the scene before its dependencies and does not claim an original normal exit.
 
 ## Boot tail and timing
 

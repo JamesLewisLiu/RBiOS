@@ -35,4 +35,4 @@ The main page uses three level-17 sprites in the original resident sheet. BM2D n
 - `verify_ea3_eacoin.py` additionally checks 256 abort/reset sequences and 2,688 complete synthetic slot images against the EA3 image. No operational accounting or payment data is read by these cases.
 - `RBLauncherTests.testMainTestOwnerOnMetal` is an isolated adapter test with generated inputs. It is not normal TEST entry. The separate boot test verifies the real USB error still runs and does not create `rb_book.xml` merely by binding process 38.
 
-The production dispatcher still needs the parent flow and original child/return messages. The current error row does not provide a legal route to that flow. TEST navigation, settings persistence on the original iPad and a complete game session remain unverified.
+The [parent flow and process mail](ORIGINAL_TEST_FLOW.md) now dispatch 38 and its return in an isolated full lifecycle. The current error row does not provide a legal route to that flow. TEST navigation, settings persistence on the original iPad and a complete game session remain unverified.

@@ -262,6 +262,7 @@ struct OriginalGameData::Impl {
     }
     void musicRecord(const Tables &t) {
         auto *p = bytes(Kind::musicRecord);
+        info.availableCharts = 0;
         for (size_t song = 0; song < songCount; ++song) {
             const auto &row = t.catalog[song];
             const auto *rule =
@@ -308,12 +309,14 @@ struct OriginalGameData::Impl {
         }
         put(p + 4 + stride * groups, 0);
     }
-    void resetRemaining(Kind k, const Tables &t, OriginalRandom &stream) {
+    void resetRemaining(Kind k, const Tables &t, OriginalRandom *stream) {
         auto *p = bytes(k);
         const auto size = sizes[size_t(k)];
         switch (k) {
         case Kind::hitChart:
-            info.hitChartRows = populateHitChart({p, size}, work, t, stream);
+            if (!stream)
+                throw Error("Missing hit chart random stream");
+            info.hitChartRows = populateHitChart({p, size}, work, t, *stream);
             break;
         case Kind::shopScores:
         case Kind::shopDaily:
@@ -419,7 +422,6 @@ struct OriginalGameData::Impl {
         default:
             throw Error("Unexpected late game data owner");
         }
-        ++info.initialized;
     }
     void extra(Auxiliary kind) {
         const bool tree = kind == Auxiliary::tree;
@@ -456,6 +458,7 @@ struct OriginalGameData::Impl {
                 stage(v, t, clock);
                 put(v + 1776, i);
             }
+            fields(p + 10684, {0, 0});
             // 100A4C90: stage bounds, followed by the three derived values.
             bounds = {0, 768, 80, 1222, 204, 1098, 128, 640, 431, 871, 0, 0, 0, 0, 0, 0};
             bounds[13] = bounds[5] - bounds[4];
@@ -463,6 +466,11 @@ struct OriginalGameData::Impl {
             bounds[15] = (bounds[4] + bounds[5]) / 2;
             break;
         case Kind::account:
+            std::memset(p + 8, 0, 22);
+            std::memset(p + 32, 0, 79);
+            std::memset(p + 112, 0, 13);
+            std::memset(p + 128, 0, 40);
+            info.locationRead = false;
             for (size_t i = 0; i < 5; ++i)
                 put(p + 32 + i * 4, 1);
             if (const auto id = location()) {
@@ -502,7 +510,50 @@ struct OriginalGameData::Impl {
         default:
             throw Error("Unrecovered game data initializer");
         }
-        ++info.initialized;
+    }
+    // The two cold item owners allocate the arrays. Their +40 methods
+    // clear fields in place, keeping the category, serial and native links.
+    Byte *itemArray(Kind k, uint32_t group, const Tables &t) {
+        const auto &ref = storage[index(k)].links.at(group);
+        auto &array = storage.at(ref.target);
+        const auto stride = k == Kind::item ? 24u : 16u;
+        if (ref.field != 4 + group * 4 || array.size / stride != t.itemCounts.at(group))
+            throw Error("Changed game item category");
+        return array.memory.get();
+    }
+    void resetItems(Kind k, const Tables &t) {
+        const auto stride = k == Kind::item ? 24u : 16u;
+        for (uint32_t group = 0; group < t.itemCounts.size(); ++group) {
+            auto *p = itemArray(k, group, t);
+            for (uint32_t i = 0; i < t.itemCounts[group]; ++i)
+                std::memset(p + stride * i + 8, 0, stride - 10);
+        }
+    }
+    void initialItems(const Tables &t, const Clock &clock) {
+        // 100A7320 -> 100B0BF0 -> 10085F70. Do not combine the clock
+        // samples: a newly equipped item writes its time twice.
+        auto assign = [&](uint32_t group, uint32_t serial, bool equip) {
+            if (group >= t.itemCounts.size() || serial >= t.itemCounts[group])
+                return;
+            auto *p = itemArray(Kind::item, group, t) + 24 * serial;
+            if (!p[21] && !word(p + 12)) {
+                put(p + 12, 1);
+                put(p + 16, uint32_t(clock() / 1000) + 32400u);
+            }
+            if (equip) {
+                put(p + 8, word(p + 8) | 1);
+                put(p + 12, 2);
+                p[20] = 1;
+                put(p + 16, uint32_t(clock() / 1000) + 32400u);
+            }
+        };
+        assign(6, 0, false);
+        assign(7, 0, false);
+        assign(7, 1, false);
+        for (uint32_t group = 9; group <= 12; ++group)
+            assign(group, 0, true);
+        for (auto [group, serial] : t.sessionItems)
+            assign(group, serial, false);
     }
 };
 OriginalGameData::OriginalGameData(Allocate alloc)
@@ -529,6 +580,7 @@ void OriginalGameData::initialize(const Tables &t, const Clock &clock, const Loc
             before(k);
         if (k < Kind::cabinet) {
             d.resetOne(k, t, clock, location);
+            ++d.info.initialized;
             continue;
         }
         if (!cabinet)
@@ -552,7 +604,8 @@ void OriginalGameData::finish(const Tables &t, OriginalRandom &stream, const Bef
     for (size_t i = size_t(Kind::hitChart); i < count; ++i) {
         if (before)
             before(Kind(i));
-        d.resetRemaining(Kind(i), t, stream);
+        d.resetRemaining(Kind(i), t, &stream);
+        ++d.info.initialized;
     }
     // The selected cold start has none of the four preexisting owner flags.
     for (size_t i = 0; i < size_t(Auxiliary::count); ++i) {
@@ -560,6 +613,50 @@ void OriginalGameData::finish(const Tables &t, OriginalRandom &stream, const Bef
             beforeAux(Auxiliary(i));
         d.extra(Auxiliary(i));
     }
+}
+void OriginalGameData::resetSession(const Tables &t, const Clock &clock, const Location &location,
+                                    const Before &before) {
+    auto &d = *impl_;
+    if (!clock || !location || d.info.initialized != count ||
+        d.info.auxiliaries != size_t(Auxiliary::count))
+        throw Error("Session reset requires initialized game data");
+    if (d.bytes(Kind::account)[24] || d.bytes(Kind::common)[4])
+        throw Error("Active account or alternate music state is not bound for TEST");
+    // 10090650 intentionally excludes cabinet, play log, rankings and
+    // continuation. The music record reset reads the previous music rules.
+    constexpr Kind order[] = {
+        Kind::stageResult,  Kind::account,      Kind::musicRecord,  Kind::item,
+        Kind::announcement, Kind::playerInfo,   Kind::playerConfig, Kind::playerParam,
+        Kind::episode,      Kind::common,       Kind::phase,        Kind::musicInfo,
+        Kind::itemShop,     Kind::classCheck,   Kind::rivalScore,   Kind::myList,
+        Kind::shareBox,     Kind::rivalRanking, Kind::rankPoints,   Kind::justCollection,
+        Kind::charaCard,    Kind::quest,        Kind::pickUpFriend, Kind::ghost,
+        Kind::generalEvent};
+    for (const auto k : order) {
+        if (before)
+            before(k);
+        switch (k) {
+        case Kind::item:
+        case Kind::announcement:
+            d.resetItems(k, t);
+            break;
+        case Kind::common:
+            put(d.bytes(k) + 12, 1);
+            break;
+        case Kind::phase:
+            break; // 10090E70 is empty.
+        case Kind::musicInfo:
+            for (size_t i = 0; i < songCount; ++i)
+                fields(d.bytes(k) + ruleBase + 144 * i, {UINT32_MAX, 0});
+            break;
+        default:
+            if (k < Kind::cabinet)
+                d.resetOne(k, t, clock, location);
+            else
+                d.resetRemaining(k, t, nullptr);
+        }
+    }
+    d.initialItems(t, clock);
 }
 OriginalCabinet::TestAccess OriginalGameData::testCabinet() {
     auto &s = *impl_;

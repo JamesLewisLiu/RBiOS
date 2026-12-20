@@ -54,6 +54,15 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     Reader sizes(pe, table(0x10293870, 60));
     for (auto &n : tables.itemCounts)
         n = sizes.u32();
+    // 100B0BF0 reads a byte at +20 from each of 66 24-byte records.
+    Reader initial(pe, table(0x1024f778, 66 * 24));
+    for (unsigned i = 0; i < 66; ++i) {
+        const auto group = initial.u32(), index = initial.u32();
+        initial.skip(12);
+        if (initial.u8() && group < tables.itemCounts.size() && index < tables.itemCounts[group])
+            tables.sessionItems.emplace_back(group, index);
+        initial.skip(3);
+    }
     Reader catalog(pe, table(0x101b4198, 556 * songs));
     for (auto &row : tables.catalog) {
         row.id = catalog.u32();

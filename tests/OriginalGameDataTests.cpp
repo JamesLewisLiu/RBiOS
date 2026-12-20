@@ -83,6 +83,7 @@ void compare(const char *module, uint32_t region, uint64_t start) {
     CHECK(samples == 6);
     snapshot(data);
     auto services = offline();
+    services.clock = clock;
     data.initialize(
         tables, clock, [] { return std::nullopt; },
         [&](Kind k) {
@@ -98,6 +99,7 @@ void compare(const char *module, uint32_t region, uint64_t start) {
     for (auto n : stream.words)
         emit(n);
     data.finish(tables, stream);
+    CHECK(samples == 14);
     snapshot(data);
     for (unsigned i = 0; i < 4; ++i)
         emit(uint32_t(data.auxiliary(Data::Auxiliary(i))));
@@ -115,6 +117,13 @@ void compare(const char *module, uint32_t region, uint64_t start) {
     std::cout << data.shop().label;
     CHECK(data.progress().itemCount == 3040 && data.progress().bytes == 7689676);
     emit(data.progress().hitChartRows);
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto begin = samples;
+        data.resetSession(
+            tables, clock, [] { return std::nullopt; }, [](auto kind) { emit(uint32_t(kind)); });
+        emit(uint32_t(samples - begin));
+        snapshot(data);
+    }
 }
 OriginalGameTables inputs() {
     OriginalGameTables t;
@@ -132,7 +141,7 @@ OriginalGameTables inputs() {
     t.charts = {{945, 0, {}, {}}, {0, 4, {}, {}}, {944, 3, {-3, 1, 2}, {'X'}}};
     return t;
 }
-void test(uint32_t region) {
+void regionDefaults(uint32_t region) {
     auto t = inputs();
     Data d(alloc);
     unsigned ticks = 0;
@@ -343,6 +352,7 @@ void rankings() {
     rejects([&] { d.finish(tables, rng); });
     rejects([&] { d.rankings(); });
     rejects([&] { d.shop(); });
+    rejects([&] { d.resetSession(tables, clock, [] { return std::nullopt; }); });
     initialize(d);
     d.finish(
         tables, rng, [&](auto k) { CHECK(d.progress().initialized == unsigned(k)); },
@@ -360,6 +370,27 @@ void rankings() {
     CHECK(field(d, Kind::classCheck, 64 + 14 * 36) == 14 && field(d, Kind::classCheck, 656) == 1);
     CHECK(field(d, Kind::topRanker, 28 + 3779 * 36) == UINT32_MAX &&
           field(d, Kind::loginBonus, 20) == INT32_MAX);
+    const auto items = d.block(d.owner(Kind::item));
+    const auto initialCharts = d.progress().availableCharts;
+    tables.sessionItems = {{0, 0}, {0, 0}, {9, 0}, {100, 0}};
+    for (unsigned pass = 1; pass <= 2; ++pass) {
+        unsigned count = 0;
+        d.resetSession(
+            tables, [=] { return pass * 1000ull; }, [] { return std::nullopt; },
+            [&](Kind k) {
+                CHECK(k != Kind::cabinet && k != Kind::playLog && k != Kind::hitChart);
+                ++count;
+            });
+        CHECK(count == 25 && d.progress().allocations == 89 && d.progress().initialized == 33);
+        CHECK(d.progress().availableCharts == initialCharts &&
+              field(d, Kind::stageResult, 28) == pass);
+        CHECK(d.block(d.owner(Kind::item)).bytes == items.bytes);
+        const auto regular = d.block(items.links.at(0).target);
+        const auto equipped = d.block(items.links.at(9).target);
+        CHECK(regular.bytes[12] == 1 && !regular.bytes[20]);
+        CHECK(equipped.bytes[8] == 1 && equipped.bytes[12] == 2 && equipped.bytes[20] == 1);
+        CHECK(Reader(Bytes(equipped.bytes + 16, equipped.bytes + 20)).u32() == 32400 + pass);
+    }
     for (unsigned i = 0; i < 4; ++i) {
         auto v = d.block(d.auxiliary(Data::Auxiliary(i)));
         CHECK(v.size == (i == 1 ? 32 : 24));
@@ -430,7 +461,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         for (uint32_t i = 0; i < 4; ++i)
-            test(i);
+            regionDefaults(i);
         tableBounds();
         rankings();
         faults();

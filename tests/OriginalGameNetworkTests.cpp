@@ -193,6 +193,8 @@ void offline(bool output = false) {
         for (unsigned i = 0; i < 6; ++i) {
             if (i)
                 net.pollOffline(queries);
+            if (i == 3)
+                net.resetSession();
             s = net.state();
             std::ostringstream out;
             out << s.allocations << ' ' << s.bytes << ' ' << s.heartbeatResult;
@@ -210,6 +212,9 @@ void offline(bool output = false) {
     net.pollOffline(queries);
     CHECK(net.state().heartbeatAttempts == 2 && net.state().heartbeat == packet &&
           f.calls == calls);
+    const auto prior = net.record();
+    net.resetSession();
+    CHECK(net.record() == prior && f.calls == calls && net.state().offlineTicks == 36001);
     CHECK(f.owned.empty() && net.state().allocations == 69);
 }
 void controls() {

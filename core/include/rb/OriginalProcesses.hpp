@@ -9,6 +9,10 @@
 #include <string_view>
 
 namespace rb {
+struct OriginalTestBindings;
+namespace test {
+struct ProcessRig;
+}
 struct OriginalBootText {
     struct Dialog {
         std::array<std::string, 2> title, description;
@@ -41,7 +45,7 @@ struct BootCheck {
 static_assert(sizeof(BootCheck) == 268);
 struct OriginalProcessTable {
     static constexpr uint32_t end = 0x7fffffff, bootFactory = 0x10001120;
-    static constexpr uint32_t mainTestFactory = 0x10002280;
+    static constexpr uint32_t testFlowFactory = 0x10001400, mainTestFactory = 0x10002280;
     struct Row {
         uint32_t id, level, factory;
     };
@@ -104,6 +108,10 @@ class OriginalProcesses {
         uint32_t registrations = 0, layers = 0, slots = 0, mailboxes = 0, messages = 0;
         uint32_t allocations = 0, bytes = 0, active = 0;
         uint32_t bootLayer = UINT32_MAX, bootSlot = UINT32_MAX, bootFlags = 0;
+        uint32_t currentScene = OriginalProcessTable::end,
+                 previousScene = OriginalProcessTable::end;
+        uint32_t routed = 0, testUpdates = 0, testDraws = 0, testReturns = 0;
+        bool testRequested = false, testActive = false;
         uint32_t sceneUpdates = 0, sceneDraws = 0, step = 0, stepTicks = 0, progressTicks = 0;
         bool callbackBound = false, deviceTaskRequested = false;
         bool errorHandler = false, waitingForInput = false;
@@ -116,11 +124,18 @@ class OriginalProcesses {
         const uint8_t *data;
         uint32_t size;
     };
+    struct Draw {
+        std::vector<BootLabel> labels;
+        std::vector<BootPanel> sprites;
+        BootPanel dialog;
+        bool boot = false;
+    };
     OriginalProcesses();
     ~OriginalProcesses();
     OriginalProcesses(const OriginalProcesses &) = delete;
     OriginalProcesses &operator=(const OriginalProcesses &) = delete;
     void start(const OriginalProcessTable &, Allocate, const Before &before = {});
+    void bindTest(OriginalTestBindings);
     void stop() noexcept;
     const State &state() const;
     const OriginalErrorStatus &errors() const;
@@ -128,13 +143,16 @@ class OriginalProcesses {
     View bootScene() const;
     View sequence() const;
     bool contains(uint32_t id) const;
-    bool updateBoot(const BootServices &);
-    std::vector<BootLabel> drawBoot(const OriginalBootText &, const OriginalEntryIdentity &);
+    bool update(const BootServices &, const OriginalCabinetInput::Frame & = {});
+    Draw draw(const OriginalBootText &, const OriginalEntryIdentity &);
     BootPanel panel() const;
-    void finishBootFrame();
+    void finishFrame();
     const std::array<BootCheck, 7> &checks() const;
 
   private:
+    friend struct test::ProcessRig;
+    void prepare(const OriginalProcessTable &, Allocate, const Before &);
+    bool admit(uint32_t id, const Before &);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

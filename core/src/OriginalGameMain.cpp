@@ -1,8 +1,9 @@
 #include "rb/OriginalGameMain.hpp"
+#include "rb/AvsBootClock.hpp"
 #include "rb/AvsMount.hpp"
 #include "rb/AvsNativeFilesystem.hpp"
 #include "rb/Binary.hpp"
-#include "rb/OriginalTestMain.hpp"
+#include "rb/OriginalTestFlow.hpp"
 #include <chrono>
 #include <cstring>
 #include <thread>
@@ -90,7 +91,8 @@ struct OriginalGameMain::Impl {
         OriginalDeviceBoot::OpenPort cabinetPort;
         OriginalControlTable controlTable;
         OriginalCabinetInput input;
-        OriginalTestMain::Factory mainTest;
+        OriginalGameData::Location location;
+        OriginalTestMain::Gates testGates;
         std::array<uint32_t, 256> keyCounters{};
         std::array<uint32_t, 10> frameFlags{};
         uint32_t crt = 0;
@@ -162,7 +164,6 @@ struct OriginalGameMain::Impl {
         queries = {};
         if (app) {
             app->initialized = false;
-            app->mainTest = {};
             app->processes.reset();
         }
         info.mainTestBound = false;
@@ -313,6 +314,7 @@ void OriginalGameMain::prepareGameData(const OriginalGameTables &tables,
             [memory = app->activeMemory](size_t n) { return memory->allocate(n); });
         app->gameData->construct(tables, impl_->info.region, clock);
         app->controlTable = tables.controls;
+        app->location = location;
         app->gameData->initialize(tables, clock, location, before, cabinet);
         if (cabinet)
             app->gameData->finish(tables, app->stream, before, beforeAux);
@@ -512,11 +514,25 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     auto &app = *s.app;
     auto &frames = s.info.frames;
     const auto &text = tables.bootText;
-    // Bind process 38 for the lifetime of the game-loop services. The
-    // factory is deliberately not a route around the current boot owner.
-    app.mainTest = OriginalTestMain::bind(tables, s.info.region, *app.gameData, avsClock, books,
-                                          coin, launcher, s.graphics);
-    s.info.mainTestBound = bool(app.mainTest);
+    // Bind the parent and page without running either initializer. The
+    // dispatcher admits scenes only from original transition messages.
+    auto mainTest = OriginalTestMain::bind(tables, s.info.region, *app.gameData, avsClock, books,
+                                           coin, launcher, s.graphics);
+    if (mainTest) {
+        app.processes->bindTest({std::move(mainTest),
+                                 [&] {
+                                     app.gameData->resetSession(
+                                         tables, [&] { return avsClock.milliseconds(1); },
+                                         app.location);
+                                     s.info.data = app.gameData->progress();
+                                 },
+                                 [&] { s.localNetwork.resetSession(); },
+                                 app.ticks,
+                                 [&] { return app.testGates; },
+                                 [&] { return s.update && s.update->state().transferRequested; },
+                                 {app.textures.get(), 0x2f8}});
+        s.info.mainTestBound = true;
+    }
     auto &clock = s.info.frameClock;
     const auto enter = [&](FramePart part) {
         if (before)
@@ -599,7 +615,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                 enter(FramePart::processes);
             if (first)
                 enter(FramePart::boot);
-            if (!app.processes->updateBoot(services))
+            if (!app.processes->update(services, frames.input))
                 throw Error("Missing device boot service");
             frames.dispatched = true;
             std::this_thread::yield();
@@ -610,12 +626,15 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             const auto &process = app.processes->state();
             if (process.errorNumber && !process.dialogDraws)
                 enter(FramePart::devicePanel);
-            const auto lines = app.processes->drawBoot(text, app.identity);
-            const auto frame = s.graphics.composeBootFrame(lines, app.processes->panel());
-            frames.labels = uint32_t(lines.size());
+            const auto commands = app.processes->draw(text, app.identity);
+            auto frame = commands.boot
+                             ? s.graphics.composeBootFrame(commands.labels, commands.dialog)
+                             : s.graphics.composeTestFrame(commands.labels, commands.sprites);
+            std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);
+            frames.labels = uint32_t(commands.labels.size());
             frames.vertices = uint32_t(frame.glyphs.size());
             std::this_thread::yield();
-            app.processes->finishBootFrame();
+            app.processes->finishFrame();
             // 10169670: signed, wrapping timeGetTime delta; allow two ms
             // for presentation and never sleep more than ten ms here.
             const auto left = int32_t(clock.deadline - app.ticks());
@@ -645,7 +664,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                 s.info.graphics = s.graphics.state();
                 s.info.network = s.localNetwork.state();
                 if (!publish(s.info)) {
-                    app.mainTest = {};
+                    app.processes->stop();
                     s.info.mainTestBound = false;
                     return;
                 }

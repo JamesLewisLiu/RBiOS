@@ -74,6 +74,7 @@ class OriginalGameNetwork {
     OriginalGameNetwork &operator=(const OriginalGameNetwork &) = delete;
     bool start(Inputs, const Before & = {});
     void pollOffline(const Inputs &);
+    void resetSession();
     void stop() noexcept;
     State state() const;
     uint32_t binding(Kind, uint32_t key) const;

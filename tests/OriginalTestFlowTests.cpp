@@ -1,0 +1,399 @@
+#include "OriginalDisplayRecorder.hpp"
+#include "TestMainRig.hpp"
+#include "WindowsFontDevice.hpp"
+#include "rb/Assets.hpp"
+#include <algorithm>
+#include <iostream>
+
+namespace {
+using namespace rb;
+using Mail = OriginalProcessMail;
+using Page = OriginalTestMain;
+using Table = OriginalProcessTable;
+void check(bool value, int line) {
+    if (!value)
+        throw Error("TEST dispatcher assertion at line " + std::to_string(line));
+}
+#define CHECK(x) check(bool(x), __LINE__)
+template <class F> void rejects(F f) {
+    try {
+        f();
+    } catch (const Error &) {
+        return;
+    }
+    CHECK(false);
+}
+uint32_t word(const uint8_t *p) {
+    uint32_t n;
+    std::memcpy(&n, p, 4);
+    return n;
+}
+void words(const uint8_t *p, size_t count) {
+    for (size_t i = 0; i < count; ++i)
+        std::cout << ' ' << word(p + 4 * i);
+}
+struct Owner : OriginalTestReadinessSource {
+    const OriginalGameTables &tables;
+    unsigned region;
+    std::array<uint8_t, OriginalCabinet::size> cabinet{};
+    std::array<uint8_t, 760> render{};
+    uint32_t timer = 0, factories = 0, writes = 0, resets = 0, begins = 0, polls = 0;
+    int32_t status = 0;
+    bool declined = false, progress = false, busy = false, fail = false;
+    Page::Gates gates;
+    std::string calls;
+    std::vector<uint8_t *> memory;
+    OriginalProcesses d;
+    explicit Owner(const OriginalGameTables &t, unsigned r = 0) : tables(t), region(r) {
+        render.fill(0x71);
+        cabinet[60] = 1;
+    }
+    void beginTestWait() override {
+        ++begins;
+    }
+    int32_t readTestWaitStatus() override {
+        ++polls;
+        return status;
+    }
+    OriginalTestBindings bindings() {
+        return {[this] {
+                    ++factories;
+                    OriginalCabinet::TestAccess access{
+                        {cabinet.data(), cabinet.size()}, timer, declined};
+                    Page::Services services{*this,
+                                            [] { return 5000ull; },
+                                            [](auto, uint32_t, uint32_t) { return 0u; },
+                                            [this](const auto &) {
+                                                ++writes;
+                                                return false;
+                                            },
+                                            [] { return -15; },
+                                            [this](bool value) { progress = value; }};
+                    return std::make_unique<Page>(tables, region, access, std::move(services));
+                },
+                [this] {
+                    calls += 'D';
+                    if (fail)
+                        throw Error("No game data");
+                },
+                [this] {
+                    calls += 'N';
+                    ++resets;
+                },
+                [this] {
+                    calls += 'T';
+                    return 73u;
+                },
+                [this] { return gates; },
+                [this] { return busy; },
+                {render.data(), render.size()}};
+    }
+    void start(uint32_t failAt = UINT32_MAX) {
+        test::ProcessRig::start(d, tables.processes, bindings(), [this, failAt](size_t n) {
+            auto block = memory.size() == failAt ? nullptr : std::make_unique<uint8_t[]>(n);
+            memory.push_back(block.get());
+            return block;
+        });
+    }
+    Mail::Queue outgoing() {
+        return Mail::Queue(memory.at(32));
+    }
+    const uint8_t *row(unsigned n) const {
+        return d.block(17).data + 16 * n;
+    }
+    const uint8_t *link(const uint8_t *p) const {
+        const auto value = word(p);
+        CHECK(value && !(value & 65535));
+        return d.block((value >> 16) - 1).data;
+    }
+    void snapshot() const {
+        const auto &s = d.state();
+        std::cout << s.currentScene << ' ' << s.previousScene << ' ' << s.active << ' '
+                  << unsigned(cabinet[4]) << ' ' << writes << ' ' << begins << ' ' << polls;
+        words(render.data() + 736, 6);
+        for (unsigned j = 0; j < 16; ++j) {
+            const auto *r = row(j);
+            if (!word(r + 4))
+                continue;
+            const auto *owner = link(r + 12), *seq = link(owner + 40);
+            std::cout << ' ' << j << ' ' << word(r) << ' ' << word(r + 4) << ' ' << unsigned(r[8])
+                      << ' ' << word(owner) << ' ' << word(owner + 12) << ' ' << unsigned(owner[16])
+                      << ' ' << word(owner + 20) << ' ' << word(seq) << ' ' << unsigned(seq[4]);
+            words(seq + 8, 3);
+            if (word(r) == 3)
+                words(owner + 44, 3);
+        }
+        for (auto i : {32u, 36u})
+            words(d.block(i).data, 48);
+        std::cout << '\n';
+    }
+    void frame(unsigned bits = 0, bool output = false) {
+        OriginalCabinetInput::Frame input;
+        input.touch = {bits, bits, bits};
+        CHECK(d.update({}, input));
+        if (output)
+            snapshot();
+        const auto commands = d.draw({}, {});
+        CHECK(!commands.boot);
+        if (output) {
+            int32_t y = -1;
+            for (const auto &l : commands.labels)
+                if (l.color == 0xffff0000u)
+                    y = l.y;
+            std::cout << commands.labels.size() << ' ' << commands.sprites.size() << ' ' << y
+                      << '\n';
+            snapshot();
+        }
+        d.finishFrame();
+        if (output)
+            snapshot();
+    }
+};
+void packets() {
+    std::array<uint8_t, 192> out{}, in{};
+    Mail m(out.data(), in.data());
+    m.outgoing.clear();
+    m.incoming.clear();
+    CHECK(!m.outgoing.append({0, 1, 0}) && !m.outgoing.append({2, Mail::empty, 1}));
+    for (uint32_t i = 0; i < 16; ++i)
+        CHECK(m.outgoing.append({i + 1, i % 3, i}));
+    CHECK(!m.outgoing.append({1, 1, 0}));
+    CHECK(m.outgoing.take(2)->value == 2 && m.outgoing.take(2)->value == 5);
+    m.outgoing.discard(1);
+    for (uint32_t i : {0, 3, 6, 8, 9, 11, 12, 14, 15})
+        CHECK(m.outgoing.next()->value == i);
+    CHECK(!m.outgoing.next());
+    CHECK(m.incoming.append({1, 8, 0x1234}));
+    rejects([&] { m.receive(8); });
+    std::array<uint32_t, 5> seq{0x5345514d, 1, 3, 0, 7};
+    auto *p = reinterpret_cast<uint8_t *>(seq.data());
+    CHECK(m.push(38, p, 44, 67, true) && seq[3] == 44);
+    CHECK(m.outgoing.next()->kind == 4 && m.outgoing.next()->kind == 7 &&
+          m.outgoing.next()->id == 44);
+    const auto request = m.outgoing.next();
+    CHECK(request && request->value == Mail::payload && m.incoming.append(*request));
+    CHECK(m.pop(38, p, 99));
+    CHECK(m.receive(44)->argument == 99); // Shared transition, not a copy per recipient.
+    CHECK(m.unwind(38, p, 3, 17) && m.transition().mode == 3);
+    CHECK(m.unwind(38, p, 4, 17) && m.transition().mode == 4);
+}
+void parent(const OriginalGameTables &tables, uint32_t phase, uint32_t last, uint32_t result,
+            uint32_t argument, bool output) {
+    Owner owner(tables);
+    OriginalTestFlow flow(owner.bindings());
+    std::array<uint8_t, 192> out{}, in{};
+    Mail m(out.data(), in.data());
+    m.outgoing.clear();
+    m.incoming.clear();
+    std::array<uint32_t, 14> scene{};
+    std::array<uint32_t, 5> seq{0x5345514d, 1, 2, 0, Mail::empty};
+    auto *record = reinterpret_cast<uint8_t *>(scene.data());
+    auto *sequence = reinterpret_cast<uint8_t *>(seq.data());
+    flow.enter(record);
+    const auto &display = flow.display();
+    CHECK(display.active && display.enabled && display.mode == 20 && display.started == 73 &&
+          display.previous == 73 && display.speed == 1.0);
+    scene[11] = phase;
+    scene[12] = last;
+    scene[13] = argument;
+    flow.step(record, sequence, m, result);
+    if (output) {
+        std::cout << scene[11] << ' ' << scene[12] << ' ' << scene[13] << ' ' << seq[3];
+        words(out.data(), 48);
+        std::cout << '\n';
+    } else if (last == 67) {
+        CHECK(scene[12] == 38 && !scene[13] && seq[3] == 38);
+        CHECK(m.transition().mode == 2 && m.transition().argument == argument);
+    } else {
+        CHECK(scene[12] == Mail::empty && m.transition().mode == 3);
+    }
+    flow.leave();
+    CHECK(!display.active && display.clearColor == UINT32_MAX);
+}
+void local(const OriginalGameTables &tables) {
+    parent(tables, 2, 67, 0, 7, false);
+    parent(tables, 2, 38, 0, 7, false);
+    Owner o(tables);
+    o.start();
+    const auto &s = o.d.state();
+    CHECK(o.calls.empty() && !o.factories && !o.writes && !s.admitted && o.d.contains(3));
+    o.frame();
+    CHECK(o.calls == "DNT" && !o.factories && s.testActive && s.active == 1);
+    o.frame();
+    CHECK(s.active == 2 && o.factories == 1 && !o.writes && o.d.contains(38));
+    CHECK(word(o.row(0) + 4) == 3 && !o.row(0)[8] && word(o.row(1) + 4) == 1 && o.row(1)[8] == 3);
+    o.status = 1;
+    o.frame();
+    o.frame();
+    CHECK(o.writes == 1 && o.progress && o.declined && o.begins == 1 && o.polls == 2);
+    o.status = -15;
+    o.frame();
+    CHECK(o.polls == 3);
+    o.frame(1);
+    o.frame(16);
+    CHECK(!o.d.contains(38) && s.active == 1 && !o.progress && word(o.row(0) + 4) == 4 &&
+          o.row(0)[8] == 3);
+    o.frame();
+    CHECK(!s.active && !s.testActive && s.currentScene == 38 && s.previousScene == 3 &&
+          s.routed == 7);
+    CHECK(word(o.render.data() + 736) == UINT32_MAX && s.allocations == 37);
+    rejects([&] { o.frame(); });
+    for (uint32_t i = 37; i < 41; ++i) {
+        Owner bad(tables);
+        rejects([&] {
+            bad.start(i);
+            bad.frame();
+            bad.frame();
+        });
+        CHECK(!bad.d.state().allocations && !bad.writes && !bad.progress);
+    }
+    Owner cancel(tables);
+    cancel.start();
+    cancel.frame();
+    cancel.frame();
+    cancel.frame();
+    CHECK(cancel.progress);
+    cancel.d.stop();
+    CHECK(!cancel.progress && !cancel.d.state().active);
+    Owner failure(tables);
+    failure.start();
+    failure.fail = true;
+    rejects([&] { failure.frame(); });
+    CHECK(failure.calls == "D" && !failure.factories && !failure.writes);
+    Owner child(tables);
+    child.start();
+    child.frame();
+    child.frame();
+    child.frame();
+    child.frame(2);
+    rejects(
+        [&] { child.frame(16); }); // Registered but not yet bound: never acknowledge SCREEN CHECK.
+    CHECK(!child.d.state().active && !child.progress);
+    Owner flags(tables);
+    flags.start();
+    flags.frame();
+    flags.frame();
+    flags.frame();
+    auto send = [&](uint32_t kind, uint32_t id) { CHECK(flags.outgoing().append({kind, id, 0})); };
+    send(8, 38);
+    flags.frame();
+    flags.frame();
+    CHECK(flags.d.state().testUpdates == 2 && flags.d.state().testDraws == 3);
+    send(6, 38);
+    send(9, 38);
+    flags.frame();
+    flags.frame();
+    CHECK(flags.d.state().testUpdates == 3 && flags.d.state().testDraws == 4);
+    send(4, 38);
+    send(7, 38);
+    flags.frame();
+    CHECK(flags.row(1)[8] == 2);
+    send(5, 38);
+    flags.frame();
+    flags.frame();
+    CHECK(flags.d.state().testReturns == 0 && word(flags.row(1) + 4) == 2);
+    send(10, UINT32_MAX);
+    send(2, 38);
+    flags.frame();
+    CHECK(!flags.d.state().active && !flags.progress && !flags.d.state().testActive);
+}
+void reference(const OriginalGameTables &tables) {
+    std::string op;
+    while (std::cin >> op) {
+        if (op == "life") {
+            unsigned region, n;
+            CHECK(std::cin >> region >> n && region < 4 && n <= 128);
+            Owner o(tables, region);
+            o.start();
+            for (unsigned i = 0; i < n; ++i) {
+                unsigned input;
+                CHECK(std::cin >> o.status >> input);
+                o.frame(input, true);
+            }
+            CHECK(!o.d.state().active && o.calls == "DNT" && o.writes == 1 && !o.progress);
+        } else if (op == "route") {
+            unsigned n;
+            CHECK(std::cin >> n && n <= 48);
+            Owner o(tables);
+            o.start();
+            CHECK(o.d.update({}));
+            o.d.draw({}, {});
+            for (unsigned i = 0; i < n; ++i) {
+                Mail::Message m;
+                CHECK(std::cin >> m.kind >> m.id >> m.value);
+                std::cout << o.outgoing().append(m);
+            }
+            std::cout << '\n';
+            o.d.finishFrame();
+            o.snapshot();
+        } else if (op == "parent") {
+            unsigned phase, last, result, argument;
+            CHECK(std::cin >> phase >> last >> result >> argument);
+            parent(tables, phase, last, result, argument, true);
+        } else if (op == "packet") {
+            uint32_t mode, target, arg, flags, fill, parent;
+            CHECK(std::cin >> mode >> target >> arg >> flags >> fill >> parent && fill <= 16);
+            std::array<uint8_t, 192> out{}, in{};
+            Mail m(out.data(), in.data());
+            m.outgoing.clear();
+            m.incoming.clear();
+            for (uint32_t i = 0; i < fill; ++i)
+                CHECK(m.outgoing.append({6, 9, i}));
+            std::array<uint32_t, 5> seq{0x5345514d, 1, parent, 47, 36};
+            auto *p = reinterpret_cast<uint8_t *>(seq.data());
+            bool ok = false;
+            if (mode == 1)
+                ok = m.replace(3, p, 3, target, arg);
+            else if (mode == 2)
+                ok = m.push(3, p, target, arg, flags != 0);
+            else if (mode == 3)
+                ok = m.pop(3, p, arg);
+            else if (mode == 4)
+                ok = m.unwind(3, p, target, arg);
+            else
+                CHECK(false);
+            std::cout << ok;
+            words(p + 8, 3);
+            words(reinterpret_cast<const uint8_t *>(&m.transition()), 6);
+            words(out.data(), 48);
+            std::cout << '\n';
+        } else
+            CHECK(false);
+    }
+}
+} // namespace
+int main(int argc, char **argv) {
+    try {
+        if (argc == 3 && std::string(argv[1]) == "--reference") {
+            reference(OriginalGameTables::read(readFile(argv[2])));
+            return 0;
+        }
+        test::DisplayRecorder gpu(3);
+        gpu.order = "WGDPTB";
+        gpu.data = OriginalDeviceSetup::prepare(true, 0);
+        if (argc == 3 && std::string(argv[1]) == "--mounted") {
+            auto result = test::TestMainRig::readOnly(std::filesystem::canonical(argv[2]), gpu,
+                                                      test::windowsFonts(), {}, true);
+            CHECK(gpu.sheets.empty() && gpu.released == 7);
+            std::cout << result.frames << ' ' << result.emptyFrames << ' ' << result.buttons << ' '
+                      << result.glyphs << '\n';
+            return 0;
+        }
+        CHECK(argc == 1);
+        packets();
+        OriginalGameTables tables;
+        test::TestMainRig::populate(tables);
+        tables.processes.rows.push_back({44, 4, 0x10001});
+        local(tables);
+        const auto result = test::TestMainRig::temporary(
+            std::filesystem::absolute(argv[0]).parent_path() / "test-flow-rig", gpu,
+            std::make_shared<test::RecordingFonts>(), {}, true);
+        CHECK(result.frames == 12 && result.emptyFrames == 6 && result.buttons == 18 &&
+              result.glyphs && gpu.sheets.empty());
+        std::cout << "PASS TEST parent, dispatch queues, scene flags, deferred returns, mounted "
+                     "rendering and cleanup\n";
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

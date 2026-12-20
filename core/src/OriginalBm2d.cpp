@@ -370,7 +370,8 @@ struct OriginalBm2d::Impl {
     }
     BootFrame compose(const std::vector<BootLabel> &lines, const BootPanel *panels, size_t count,
                       bool dialog) {
-        if (info.advances != info.submissions + 1 || !layerTable)
+        const bool clearOnly = !dialog && lines.empty() && !count;
+        if (info.advances != info.submissions + 1 || (!layerTable && !clearOnly))
             throw Error("Missing BM2D layer list");
         // An idle progress component emits empty spans. A child dispatch
         // can relinquish both primitives while its parent is dormant.
@@ -383,6 +384,7 @@ struct OriginalBm2d::Impl {
             layer.params = {0, i + 1};
         }
         BootFrame frame;
+        frame.clearOnly = clearOnly;
         for (size_t i = 0; i < count; ++i)
             submitPanel(panels[i], frame, dialog);
         frame.glyphs = fonts->compose(lines, blocks[1].get());

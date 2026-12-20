@@ -117,18 +117,18 @@ void frames(const Table &table, const OriginalBootText &text, bool output) {
     OriginalEntryIdentity identity;
     identity.apply(
         {'M', 'B', 'R', 'J', 'A', 'A', '2', '0', '1', '9', '1', '2', '1', '1', '0', '0'});
-    rejects([&] { d.drawBoot(text, identity); });
+    rejects([&] { d.draw(text, identity); });
     for (uint32_t frame = 1; frame <= 6; ++frame) {
-        const bool ready = d.updateBoot(services);
+        const bool ready = d.update(services);
         const auto &state = d.state();
         CHECK(order == "U34P" && state.progressTicks == frame && ready == (frame <= 5));
         CHECK(state.callbackBound && state.allocations == 40 && state.bytes == 3692);
         CHECK(state.sceneUpdates == std::min(5u, frame) && state.stepTicks == (ready ? frame : 0));
         CHECK(state.step == unsigned(!ready) && state.deviceTaskRequested == !ready);
         if (ready) {
-            rejects([&] { d.updateBoot(services); });
-            rejects([&] { d.finishBootFrame(); });
-            auto labels = d.drawBoot(text, identity);
+            rejects([&] { d.update(services); });
+            rejects([&] { d.finishFrame(); });
+            auto labels = d.draw(text, identity).labels;
             CHECK(labels.size() == 30 && labels[0].text == "MBR:J:A:A:2019121100" &&
                   labels[1].text == text.title);
             CHECK(labels[2].x == 56 && labels[2].y == 85 && labels[29].x == 339 &&
@@ -146,8 +146,8 @@ void frames(const Table &table, const OriginalBootText &text, bool output) {
                 }
                 emit(packet.data(), packet.size());
             }
-            rejects([&] { d.drawBoot(text, identity); });
-            d.finishBootFrame();
+            rejects([&] { d.draw(text, identity); });
+            d.finishFrame();
         }
         if (output) {
             for (unsigned k : {2, 17, 28, 37, 38, 39})
@@ -155,8 +155,8 @@ void frames(const Table &table, const OriginalBootText &text, bool output) {
             emit(reinterpret_cast<const uint8_t *>(d.checks().data()), sizeof(d.checks()));
         }
     }
-    rejects([&] { d.updateBoot(services); });
-    rejects([&] { d.drawBoot(text, identity); });
+    rejects([&] { d.update(services); });
+    rejects([&] { d.draw(text, identity); });
     d.stop();
     CHECK(!d.state().callbackBound && !d.state().deviceTaskRequested);
 }
@@ -225,9 +225,9 @@ void deviceFrames(const Table &table, const OriginalBootText &text, bool output,
         {'M', 'B', 'R', 'J', 'A', 'A', '2', '0', '1', '9', '1', '2', '1', '1', '0', '0'});
     const unsigned firstError = refused ? 7 : finishAt + 65;
     for (tick = 1; tick <= firstError + 2; ++tick) {
-        CHECK(d.updateBoot(services));
-        const auto lines = d.drawBoot(text, identity);
-        d.finishBootFrame();
+        CHECK(d.update(services));
+        const auto lines = d.draw(text, identity).labels;
+        d.finishFrame();
         const auto &s = d.state();
         CHECK(s.sceneDraws == tick && s.sceneUpdates == tick && s.progressTicks == tick);
         CHECK(s.errorHandler == (tick >= firstError) && s.waitingForInput == (tick > firstError));

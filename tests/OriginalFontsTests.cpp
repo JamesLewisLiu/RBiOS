@@ -131,17 +131,17 @@ void inspect(const fs::path &root) {
         OriginalProcesses::BootServices services{[] {}, [](unsigned) {},
                                                  [] { return std::array<uint32_t, 2>{1, 2}; }};
         const auto text = OriginalBootText::read(module);
-        CHECK(processes.updateBoot(services));
+        CHECK(processes.update(services));
         OriginalEntryIdentity id;
         id.apply({'M', 'B', 'R', 'J', 'A', 'A', '2', '0', '1', '9', '1', '2', '1', '1', '0', '0'});
-        const auto lines = processes.drawBoot(text, id);
+        const auto lines = processes.draw(text, id).labels;
         std::array<uint8_t, 202> flags{};
         f.beginFrame();
         const auto vertices = f.compose(lines, flags.data());
         CHECK(vertices.size() == 960 && flags[0] == 160 && !flags[1]);
         std::cout << "geometry "
                   << fingerprint(vertices.data(), vertices.size() * sizeof(FontVertex)) << '\n';
-        processes.finishBootFrame();
+        processes.finishFrame();
         // Join the deterministic unavailable-device fixture on the first
         // polling pass. The independent worker test uses actual AVS tasks.
         services.startDevice = [] { return true; };
@@ -156,9 +156,9 @@ void inspect(const fs::path &root) {
         };
         std::vector<BootLabel> errorLines;
         for (unsigned tick = 1; tick < 80 && !processes.state().waitingForInput; ++tick) {
-            CHECK(processes.updateBoot(services));
-            errorLines = processes.drawBoot(text, id);
-            processes.finishBootFrame();
+            CHECK(processes.update(services));
+            errorLines = processes.draw(text, id).labels;
+            processes.finishFrame();
         }
         CHECK(errorLines.size() == 33 && processes.state().waitingForInput);
         f.beginFrame();

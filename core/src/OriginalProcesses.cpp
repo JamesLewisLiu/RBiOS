@@ -1,8 +1,10 @@
 #include "rb/OriginalProcesses.hpp"
 #include "rb/Assets.hpp"
+#include "rb/OriginalTestFlow.hpp"
 #include <algorithm>
 #include <cstring>
 #include <deque>
+#include <iterator>
 
 namespace rb {
 namespace {
@@ -210,8 +212,11 @@ struct OriginalProcesses::Impl {
     OriginalErrorStatus errors;
     std::array<BootCheck, 7> checks{};
     BootPanel panel;
-    uint32_t callback = 0, currentScene = emptyId, previousScene = emptyId;
-    bool drawing = false;
+    std::unique_ptr<OriginalProcessMail> router;
+    std::unique_ptr<OriginalTestFlow> testFlow;
+    std::unique_ptr<OriginalTestMain> testPage;
+    uint32_t callback = 0;
+    enum class Pass { update, draw, complete } pass = Pass::update;
     State info;
     uint32_t dispatcher = 0, access = 0, memory = 0, mail = 0, boot = 0, sequence = 0;
     std::array<uint32_t, 8> layers{};
@@ -222,9 +227,23 @@ struct OriginalProcesses::Impl {
         if (!data)
             throw Error("Game process allocation failed");
         std::memset(data.get(), 0, n);
-        blocks.push_back({std::move(data), n});
+        uint32_t id = 0;
+        while (id < blocks.size() && blocks[id].data)
+            ++id;
+        if (id == blocks.size())
+            blocks.emplace_back();
+        blocks[id] = {std::move(data), n};
         info.bytes += n;
-        return info.allocations++;
+        ++info.allocations;
+        return id;
+    }
+    void release(uint32_t id) {
+        auto &b = blocks.at(id);
+        if (!b.data)
+            throw Error("Retired game process allocation");
+        info.bytes -= b.size;
+        --info.allocations;
+        b = {};
     }
     uint8_t *at(uint32_t id, uint32_t offset = 0) const {
         const auto &b = blocks.at(id);
@@ -291,31 +310,52 @@ struct OriginalProcesses::Impl {
             ++info.mailboxes;
             info.messages += 16;
         }
+        router = std::make_unique<OriginalProcessMail>(at(messages[0]), at(messages[1]));
     }
-    uint8_t *find(uint32_t id) const {
+    uint8_t *find(uint32_t id, bool select = false) const {
         for (uint32_t i = 0; i < info.layers; ++i)
             for (uint32_t j = 0; j < 16; ++j) {
                 auto *row = at(layers[i], 16 * j);
-                if (word(row + 4) && word(row) == id)
+                if (word(row + 4) && word(row) == id) {
+                    if (select) {
+                        put(at(access, 40), j);
+                        *at(access, 44) = uint8_t(i);
+                    }
                     return row;
+                }
             }
+        if (select) {
+            put(at(access, 40), 16);
+            *at(access, 44) = 8;
+        }
         return nullptr;
     }
-    void createBoot() {
-        // 10001120 -> 100EAEC0 -> 100685C0. Resource and info vtables
-        // select native methods on the boot scene, they are not DLL calls.
-        boot = create(0x308);
-        auto *p = at(boot);
-        put(p, 0x10290824);
+    uint32_t createScene(uint32_t size, uint32_t tag) {
+        // 100685C0: the original tags are data, never callable pointers.
+        const auto owner = create(size);
+        auto *p = at(owner);
+        put(p, tag);
         put(p + 4, 0x10293e40);
         put(p + 8, 0x10293e20);
-        sequence = create(20);
-        link(boot, 40, sequence);
-        auto *seq = at(sequence);
+        const auto sequenceId = create(20);
+        link(owner, 40, sequenceId);
+        auto *seq = at(sequenceId);
         put(seq, 0x5345514d);
         seq[4] = 1;
         for (int j : {8, 12, 16})
             put(seq + j, emptyId);
+        return owner;
+    }
+    static uint32_t target(const uint8_t *field) {
+        const auto token = word(field);
+        if (!token || (token & 65535))
+            throw Error("Invalid game process reference");
+        return (token >> 16) - 1;
+    }
+    void createBoot() {
+        boot = createScene(0x308, 0x10290824);
+        auto *p = at(boot);
+        sequence = target(p + 40);
         auto *panel = p + 60;
         component(panel, 0x102926b4);
         for (unsigned i = 0; i < 3; ++i) {
@@ -336,63 +376,66 @@ struct OriginalProcesses::Impl {
     bool admit(uint32_t id, const Before &before) {
         auto row = std::find_if(table.rows.begin(), table.rows.end(),
                                 [&](const auto &r) { return r.id == id || r.id == emptyId; });
-        if (row == table.rows.end() || row->id == emptyId || find(id))
+        if (row == table.rows.end() || row->id == emptyId || find(id, true))
             return false;
         const auto level = uint8_t(row->level);
         if (level >= layers.size())
             throw Error("Process layer outside native access table");
-        if (id != 0 || row->factory != OriginalProcessTable::bootFactory)
-            throw Error("Unrestored game process factory");
-        if (before)
-            before(Part::bootScene);
-        createBoot();
+        uint32_t scene;
+        if (!id && row->factory == OriginalProcessTable::bootFactory) {
+            if (before)
+                before(Part::bootScene);
+            createBoot();
+            scene = boot;
+        } else if (id == OriginalTestFlow::id && level == 4 && testFlow &&
+                   row->factory == OriginalProcessTable::testFlowFactory) {
+            scene = createScene(56, 0x1028ce34);
+        } else if (id == OriginalTestMain::processId && level == 4 && testFlow &&
+                   row->factory == OriginalProcessTable::mainTestFactory) {
+            scene = createScene(304, 0x10291204);
+            testPage = testFlow->createMain();
+        } else {
+            throw Error("Unbound game process factory for ID " + std::to_string(id));
+        }
         if (before)
             before(Part::bind);
         // 1006A1A0 binds memory, mail, dispatcher, then inserts into the first
         // free entry. 10069340 sets state 1, 10069220 writes the flag byte.
-        link(boot, 28, memory);
-        link(boot, 32, mail);
-        link(boot, 36, dispatcher);
+        link(scene, 28, memory);
+        link(scene, 32, mail);
+        link(scene, 36, dispatcher);
         const auto layer = layers[level];
         uint32_t slot = 0;
         while (slot < 16 && word(at(layer, 16 * slot + 4)))
             ++slot;
-        if (slot == 16)
+        if (slot == 16) {
+            if (id == OriginalTestMain::processId)
+                testPage.reset();
+            release(target(at(scene, 40)));
+            release(scene);
             return false;
+        }
         auto *entry = at(layer, 16 * slot);
         put(entry, id);
         put(entry + 4, 1);
-        link(layer, 16 * slot + 12, boot);
+        link(layer, 16 * slot + 12, scene);
         if (find(id) != entry)
             throw Error("Lost game process registration");
         put(at(access, 40), slot);
         *at(access, 44) = level;
         entry[8] = 3;
-        put(at(boot, 12), id);
-        *at(boot, 16) = level;
-        put(at(boot, 20), word(entry + 4));
-        link(boot, 24, dispatcher);
-        info.bootLayer = level;
-        info.bootSlot = slot;
-        info.bootFlags = entry[8];
+        put(at(scene, 12), id);
+        *at(scene, 16) = level;
+        put(at(scene, 20), word(entry + 4));
+        link(scene, 24, dispatcher);
+        if (!id) {
+            info.bootLayer = level;
+            info.bootSlot = slot;
+            info.bootFlags = entry[8];
+            info.admitted = true;
+        }
         ++info.active;
         return true;
-    }
-    // 10069090 and the three dispatcher passes walk layers in ascending
-    // order. Only CBootScene has been admitted on this cold path.
-    uint8_t *selectBoot() {
-        if (!info.admitted)
-            throw Error("No active boot process");
-        auto *row = find(0);
-        if (!row || word(row + 12) != ((boot + 1) << 16))
-            throw Error("Invalid active boot process");
-        put(at(access, 40), info.bootSlot);
-        *at(access, 44) = uint8_t(info.bootLayer);
-        put(at(boot, 12), word(row));
-        *at(boot, 16) = uint8_t(info.bootLayer);
-        put(at(boot, 20), word(row + 4));
-        put(at(mail, 12), word(row));
-        return row;
     }
     void endPass() {
         put(at(access, 40), 0);
@@ -401,11 +444,6 @@ struct OriginalProcesses::Impl {
     void initializeBoot(const BootServices &services) {
         if (!services.startUpdate || !services.resetDeadline || !services.createPrimitives)
             throw Error("Boot scene services unavailable");
-        // 100684A0: the cold mailbox has no transition payload.
-        if (word(at(messages[1])))
-            throw Error("Pending transition on initial boot entry");
-        previousScene = currentScene;
-        currentScene = word(at(boot, 12));
         callback = create(72);
         link(boot, 44, callback);
         link(callback, 0, boot);
@@ -432,13 +470,8 @@ struct OriginalProcesses::Impl {
         put(progress + 8, 400);
         progress[12] = 0;
     }
-    bool update(const BootServices &services) {
-        if (drawing || (info.deviceTaskRequested && !services.startDevice))
-            throw Error("Boot scene callback already pending");
-        auto *entry = selectBoot();
-        if (word(entry + 4) == 1)
-            initializeBoot(services);
-        if (!info.callbackBound || !(entry[8] & 1))
+    bool stepBoot(const BootServices &services) {
+        if (!info.callbackBound || (info.deviceTaskRequested && !services.startDevice))
             throw Error("Boot scene callback disabled");
         auto *progress = at(boot, 684);
         put(progress + 20, ++info.progressTicks);
@@ -534,9 +567,12 @@ struct OriginalProcesses::Impl {
                 if (services.controlTable)
                     info.errorRoute = services.controlTable->errorRoute(
                         info.errorNumber, services.regionSetting, info.errorPressed);
-                if (info.errorRoute != OriginalControlTable::Route::none)
-                    throw Error("Original boot error transition requires the scene mailbox");
-                info.waitingForInput = true;
+                if (info.errorRoute != OriginalControlTable::Route::none) {
+                    router->replace(0, at(sequence), info.currentScene, 2, 0);
+                    if (info.errorRoute == OriginalControlTable::Route::test)
+                        info.testRequested = true;
+                }
+                info.waitingForInput = info.errorRoute == OriginalControlTable::Route::none;
             } else
                 throw Error("Unexpected boot error substate");
         } else
@@ -545,15 +581,10 @@ struct OriginalProcesses::Impl {
         info.handlerTicks = word(cb + 52) + 1;
         put(cb + 52, info.handlerTicks);
         put(cb + 56, ++info.stepTicks);
-        endPass();
-        drawing = true;
         return true;
     }
-    std::vector<BootLabel> draw(const OriginalBootText &text,
-                                const OriginalEntryIdentity &identity) {
-        if (!drawing || info.sceneDraws == info.sceneUpdates || !(selectBoot()[8] & 2) ||
-            !*at(sequence, 4))
-            throw Error("Boot scene not drawable");
+    std::vector<BootLabel> drawBoot(const OriginalBootText &text,
+                                    const OriginalEntryIdentity &identity) {
         const auto &id = identity.bytes;
         std::string version;
         for (unsigned pos : {0, 4, 6, 8, 10}) {
@@ -596,20 +627,239 @@ struct OriginalProcesses::Impl {
             throw Error("Update progress rendering not bound");
         for (unsigned offset : {28, 60})
             std::memcpy(progress + offset + 24, progress + offset + 16, 8);
-        endPass();
         return lines;
     }
-    void complete() {
-        if (!drawing || info.sceneDraws != info.sceneUpdates)
-            throw Error("Incomplete boot scene update");
-        auto *entry = selectBoot();
-        if (word(entry + 4) == 1 || word(entry + 4) == 4)
-            put(entry + 4, 2);
+    // 10069090: selection is in layer/slot order. Admission and removal
+    // happen only after the third walk, never in a running scene callback.
+    template <typename F> bool walk(bool publish, F visit) {
+        for (uint32_t layer = 0; layer < info.layers; ++layer) {
+            for (uint32_t slot = 0; slot < 16; ++slot) {
+                auto *row = at(layers[layer], slot * 16);
+                const auto state = word(row + 4);
+                if (!state)
+                    continue;
+                put(at(access, 40), slot);
+                *at(access, 44) = uint8_t(layer);
+                auto *scene = at(target(row + 12));
+                if (publish) {
+                    put(scene + 12, word(row));
+                    scene[16] = uint8_t(layer);
+                    put(scene + 20, state);
+                    put(at(mail, 12), word(row));
+                }
+                if (!visit(row, scene, state))
+                    return false;
+            }
+        }
         endPass();
-        // 1006A340 only swaps mailboxes when the source mailbox is nonempty.
-        if (word(at(messages[0])))
-            throw Error("Unrestored game process message");
-        drawing = false;
+        return true;
+    }
+    void initialize(uint32_t id, uint8_t *scene, uint8_t *seq, const BootServices &services) {
+        // 100684A0 consumes exactly one addressed message. Only replacement
+        // and push payloads establish the three sequence links.
+        if (auto *m = router->receive(id); m && (m->mode == 1 || m->mode == 2)) {
+            put(seq + 8, m->parent);
+            put(seq + 12, m->child);
+            put(seq + 16, m->previous);
+        }
+        info.previousScene = info.currentScene;
+        info.currentScene = id;
+        switch (id) {
+        case 0:
+            initializeBoot(services);
+            break;
+        case OriginalTestFlow::id:
+            testFlow->enter(scene);
+            info.testActive = true;
+            break;
+        case OriginalTestMain::processId:
+            testPage->initialize(testFlow->gates());
+            break;
+        default:
+            throw Error("Missing game initialization callback");
+        }
+    }
+    bool step(uint32_t id, uint8_t *scene, uint8_t *seq, bool returning,
+              const BootServices &services, const OriginalCabinetInput::Frame &frame) {
+        // 10068000: state 4 alone is not a resume signal. A matching
+        // message is also needed. Mode 4 propagates without invoking +60.
+        const auto *m = returning ? router->receive(id) : nullptr;
+        uint32_t argument = 0;
+        if (m) {
+            if (m->mode == 4) {
+                router->unwind(id, seq, m->parent, m->argument);
+                return true;
+            }
+            if (m->mode == 3) {
+                put(seq + 12, 0);
+                argument = m->argument;
+            }
+        }
+        switch (id) {
+        case 0:
+            if (!stepBoot(services))
+                return false;
+            break;
+        case OriginalTestFlow::id:
+            testFlow->step(scene, seq, *router, argument);
+            break;
+        case OriginalTestMain::processId: {
+            const auto request = testPage->update(frame, testFlow->gates(), m != nullptr);
+            ++info.testUpdates;
+            if (m)
+                ++info.testReturns;
+            if (request.action == OriginalTestAction::enterScene)
+                router->push(id, seq, uint32_t(request.scene), 0, false);
+            else if (request.action == OriginalTestAction::exit)
+                router->pop(id, seq, 0);
+            break;
+        }
+        default:
+            throw Error("Missing game update callback");
+        }
+        router->incoming.discard(id); // 10067FA0
+        return true;
+    }
+    bool update(const BootServices &services, const OriginalCabinetInput::Frame &frame) {
+        if (closed || !router || pass != Pass::update || !info.active)
+            throw Error("Invalid game update pass");
+        const bool ok = walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
+            auto *seq = at(target(scene + 40));
+            if (state == 1)
+                initialize(word(row), scene, seq, services);
+            return state > 4 || !(row[8] & 1) ||
+                   step(word(row), scene, seq, state == 4, services, frame);
+        });
+        if (ok)
+            pass = Pass::draw;
+        return ok;
+    }
+    Draw draw(const OriginalBootText &text, const OriginalEntryIdentity &identity) {
+        if (pass != Pass::draw)
+            throw Error("Invalid game draw pass");
+        Draw out;
+        panel = {};
+        walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
+            if (state > 4 || !(row[8] & 2) || !*at(target(scene + 40), 4))
+                return true;
+            switch (word(row)) {
+            case 0:
+                out.labels = drawBoot(text, identity);
+                out.boot = true;
+                out.dialog = panel;
+                break;
+            case OriginalTestFlow::id:
+                break; // 1006ABE0 draws nothing.
+            case OriginalTestMain::processId: {
+                auto page = testPage->draw(testFlow->gates(), testFlow->transferring());
+                out.labels.insert(out.labels.end(), std::make_move_iterator(page.labels.begin()),
+                                  std::make_move_iterator(page.labels.end()));
+                out.sprites = std::move(page.sprites);
+                ++info.testDraws;
+                break;
+            }
+            default:
+                throw Error("Missing game draw callback");
+            }
+            return true;
+        });
+        pass = Pass::complete;
+        return out;
+    }
+    void retire(uint8_t *row) {
+        // 1006A150: +4 first, then unregister, then the deleting destructor.
+        const auto id = word(row), owner = target(row + 12);
+        if (id == 0) {
+            if (callback)
+                release(callback);
+            callback = 0;
+            info.admitted = info.callbackBound = info.waitingForInput = false;
+            info.bootFlags = 0;
+        } else if (id == OriginalTestFlow::id) {
+            testFlow->leave();
+            info.testActive = false;
+        } else if (id == OriginalTestMain::processId && testPage->state().started &&
+                   !testPage->state().closed) {
+            testPage->exit();
+        }
+        std::memset(row, 0, 16);
+        put(row, emptyId);
+        if (id == OriginalTestMain::processId)
+            testPage.reset();
+        release(target(at(owner, 40)));
+        release(owner);
+        --info.active;
+    }
+    void route() {
+        // 1006A340 dispatches from the live queue. Removing a process also
+        // purges later messages to that ID from *both* mailboxes.
+        while (auto message = router->outgoing.next()) {
+            const auto [kind, id, value] = *message;
+            ++info.routed;
+            if (kind == 10) {
+                walk(false, [&](uint8_t *row, uint8_t *, uint32_t) {
+                    retire(row);
+                    return true;
+                });
+                router->outgoing.clear();
+                router->incoming.clear();
+                return;
+            }
+            if (id == emptyId || id == UINT32_MAX || id == UINT32_MAX - 1)
+                continue;
+            if (kind == 1) {
+                router->incoming.append({kind, id, value});
+            } else if (kind == 2) {
+                admit(id, {});
+            } else if (kind == 3) {
+                if (auto *row = find(id, true))
+                    retire(row);
+                router->outgoing.discard(id);
+                router->incoming.discard(id);
+            } else if (kind >= 4 && kind <= 9) {
+                auto *row = find(id, true);
+                if (!row)
+                    continue;
+                auto &flags = row[8];
+                switch (kind) {
+                case 4:
+                    put(row + 4, 3);
+                    flags &= ~3u;
+                    break;
+                case 5:
+                    if (word(row + 4) == 3) {
+                        put(row + 4, 4);
+                        flags |= 3;
+                    }
+                    break;
+                case 6:
+                    flags |= 1;
+                    break;
+                case 7:
+                    flags |= 2;
+                    break;
+                case 8:
+                    flags &= ~1u;
+                    break;
+                case 9:
+                    flags &= ~2u;
+                    break;
+                }
+                if (!id)
+                    info.bootFlags = flags;
+            }
+        }
+    }
+    void complete() {
+        if (pass != Pass::complete)
+            throw Error("Incomplete game process pass");
+        walk(false, [](uint8_t *row, uint8_t *, uint32_t state) {
+            if (state == 1 || state == 4)
+                put(row + 4, 2);
+            return true;
+        });
+        route();
+        pass = Pass::update;
     }
     void close() noexcept {
         if (closed)
@@ -617,6 +867,9 @@ struct OriginalProcesses::Impl {
         closed = true;
         // Native interruption releases the dependent scene before its mailbox
         // and allocator. It does not synthesize a normal game exit callback.
+        testPage.reset();
+        testFlow.reset();
+        router.reset();
         while (!blocks.empty())
             blocks.pop_back();
         allocate = {};
@@ -624,7 +877,7 @@ struct OriginalProcesses::Impl {
         errors = OriginalErrorStatus{};
         checks = {};
         panel = {};
-        drawing = false;
+        pass = Pass::update;
         callback = 0;
         info = {};
     }
@@ -634,8 +887,8 @@ struct OriginalProcesses::Impl {
 };
 OriginalProcesses::OriginalProcesses() : impl_(std::make_unique<Impl>()) {}
 OriginalProcesses::~OriginalProcesses() = default;
-void OriginalProcesses::start(const OriginalProcessTable &table, Allocate allocate,
-                              const Before &before) {
+void OriginalProcesses::prepare(const OriginalProcessTable &table, Allocate allocate,
+                                const Before &before) {
     auto &s = *impl_;
     if (s.closed || s.info.errorReady || !allocate)
         throw Error("Invalid game dispatcher lifetime");
@@ -657,25 +910,49 @@ void OriginalProcesses::start(const OriginalProcessTable &table, Allocate alloca
             before(Part::validate);
         s.info.registrations = uint32_t(table.rows.size());
         s.info.tableValid = table.valid();
-        if (s.info.tableValid) {
-            if (before)
-                before(Part::admit);
-            s.info.admitted = s.admit(0, before);
-        }
     } catch (...) {
         s.close();
         throw;
     }
 }
-bool OriginalProcesses::updateBoot(const BootServices &services) {
-    return impl_->update(services);
+bool OriginalProcesses::admit(uint32_t id, const Before &before) {
+    if (!impl_->info.tableValid)
+        return false;
+    try {
+        if (before)
+            before(Part::admit);
+        return impl_->admit(id, before);
+    } catch (...) {
+        impl_->close();
+        throw;
+    }
 }
-std::vector<BootLabel> OriginalProcesses::drawBoot(const OriginalBootText &text,
-                                                   const OriginalEntryIdentity &id) {
+void OriginalProcesses::start(const OriginalProcessTable &table, Allocate allocate,
+                              const Before &before) {
+    prepare(table, std::move(allocate), before);
+    admit(0, before);
+}
+void OriginalProcesses::bindTest(OriginalTestBindings bindings) {
+    if (!impl_->info.tableValid || impl_->testFlow || impl_->pass != Impl::Pass::update)
+        throw Error("Invalid TEST registration lifetime");
+    impl_->testFlow = std::make_unique<OriginalTestFlow>(std::move(bindings));
+}
+bool OriginalProcesses::update(const BootServices &services,
+                               const OriginalCabinetInput::Frame &frame) {
+    return impl_->update(services, frame);
+}
+OriginalProcesses::Draw OriginalProcesses::draw(const OriginalBootText &text,
+                                                const OriginalEntryIdentity &id) {
     return impl_->draw(text, id);
 }
-void OriginalProcesses::finishBootFrame() {
-    impl_->complete();
+void OriginalProcesses::finishFrame() {
+    try {
+        impl_->complete();
+    } catch (...) {
+        if (impl_->pass == Impl::Pass::complete)
+            impl_->close();
+        throw;
+    }
 }
 BootPanel OriginalProcesses::panel() const {
     return impl_->panel;

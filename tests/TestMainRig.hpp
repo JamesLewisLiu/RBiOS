@@ -1,5 +1,6 @@
 #pragma once
 #include "FontFixture.hpp"
+#include "OriginalProcessRig.hpp"
 #include "ResidentFixture.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsThreadLocal.hpp"
@@ -10,7 +11,7 @@
 #include <filesystem>
 
 namespace rb::test {
-// A service-level test of process 38 only. Not an alternate application route.
+// A service-level fixture for process 38 or the 3 -> 38 -> 3 chain.
 // Only the generated fixture gets a backup root and therefore a writer.
 class TestMainRig {
     using Path = std::filesystem::path;
@@ -56,6 +57,7 @@ class TestMainRig {
   public:
     static void populate(OriginalGameTables &t) {
         t.processes.rows = {{0, 4, OriginalProcessTable::bootFactory},
+                            {3, 4, OriginalProcessTable::testFlowFactory},
                             {38, 4, OriginalProcessTable::mainTestFactory}};
         t.test.menus = {originalTestEntries(0), originalTestEntries(1)};
         t.test.title = t.test.resumedTitle = "AB";
@@ -69,15 +71,17 @@ class TestMainRig {
             t.controls.buttons[n] = {"tile", int32_t(120 + 64 * n), 700};
     }
     struct Result {
-        uint32_t frames = 0, glyphs = 0, buttons = 0;
+        uint32_t frames = 0, glyphs = 0, buttons = 0, emptyFrames = 0;
     };
     using Inspect = std::function<void(const BootFrame &)>;
     static Result readOnly(const Path &root, OriginalDisplay &display,
-                           std::shared_ptr<OriginalFontDevice> fonts, Inspect inspect) {
-        return exercise(root, {}, display, std::move(fonts), std::move(inspect));
+                           std::shared_ptr<OriginalFontDevice> fonts, Inspect inspect,
+                           bool flow = false) {
+        return exercise(root, {}, display, std::move(fonts), std::move(inspect), flow);
     }
     static Result temporary(const Path &base, OriginalDisplay &display,
-                            std::shared_ptr<OriginalFontDevice> fonts, Inspect inspect) {
+                            std::shared_ptr<OriginalFontDevice> fonts, Inspect inspect,
+                            bool flow = false) {
         namespace fs = std::filesystem;
         check(fs::create_directory(base), __LINE__);
         const auto root = base / "game", backup = base / "backup";
@@ -103,7 +107,7 @@ class TestMainRig {
             f.write(reinterpret_cast<const char *>(original.data()), original.size());
             check(f.good(), __LINE__);
         }
-        auto result = exercise(root, backup, display, std::move(fonts), std::move(inspect));
+        auto result = exercise(root, backup, display, std::move(fonts), std::move(inspect), flow);
         check(readFile((backup / "dev/nvram/rb_book.xml").string()) == original, __LINE__);
         check(readFile((root / "dev/nvram/rb_book.xml").string()) ==
                   OriginalCabinet::encodeBook({9, 0, 0, 0}),
@@ -114,7 +118,7 @@ class TestMainRig {
 
   private:
     static Result exercise(const Path &root, const Path &backup, OriginalDisplay &display,
-                           std::shared_ptr<OriginalFontDevice> fonts, Inspect inspect) {
+                           std::shared_ptr<OriginalFontDevice> fonts, Inspect inspect, bool flow) {
         const bool original = backup.empty();
         Thread thread;
         auto &d = thread.d;
@@ -209,6 +213,69 @@ class TestMainRig {
             if (!original) {
                 std::fill_n(access.record.data + 244, 4, 0);
                 access.record.data[244] = uint8_t(8 + run);
+            }
+            if (flow) {
+                std::array<uint8_t, 760> render{};
+                std::fill(render.begin() + 736, render.end(), 0x71);
+                unsigned dataResets = 0, networkCalls = 0;
+                OriginalCabinetInput input;
+                OriginalProcesses processes;
+                ProcessRig::start(processes, tables.processes,
+                                  {create,
+                                   [&] {
+                                       data.resetSession(tables, now, [] { return std::nullopt; });
+                                       ++dataResets;
+                                   },
+                                   [&] { ++networkCalls; },
+                                   [&] { return uint32_t(now()); },
+                                   [] { return OriginalTestMain::Gates{}; },
+                                   [] { return false; },
+                                   {render.data(), render.size()}});
+                check(!dataResets && !networkCalls && !bm.state().primitiveBytes, __LINE__);
+                const auto prior = readFile(path);
+                for (uint32_t i = 0; i < 6; ++i) {
+                    bm.advanceBootFrame(0.016676668f);
+                    const auto key =
+                        i == 3 ? CabinetControls::Key::up : CabinetControls::Key::enter;
+                    const auto bits = uint8_t(i == 3 || i == 4 ? 1u << unsigned(key) : 0u);
+                    check(processes.update({}, input.advance({bits, false, false})), __LINE__);
+                    const auto commands = processes.draw({}, {});
+                    auto batch = bm.composeTestFrame(commands.labels, commands.sprites);
+                    std::memcpy(&batch.clearColor, render.data() + 736, 4);
+                    check(dataResets == 1 && networkCalls == 1 && !commands.boot &&
+                              batch.clearColor == 0xff000000u && render[740] == 0x71 &&
+                              std::all_of(render.begin() + 744, render.end(),
+                                          [](auto b) { return b == 0; }),
+                          __LINE__);
+                    if (i < 2)
+                        check(readFile(path) == prior && !bm.state().primitiveBytes, __LINE__);
+                    if (i == 2)
+                        check(bm.state().primitiveBytes == 286720 && access.logWriteDeclined &&
+                                  coin.state().test.lastAdmission == -15,
+                              __LINE__);
+                    processes.finishFrame();
+                    if (i < 2 || i == 5) {
+                        check(batch.clearOnly && batch.sprites.empty() && batch.glyphs.empty(),
+                              __LINE__);
+                        ++result.emptyFrames;
+                    } else {
+                        check(!batch.clearOnly && batch.sprites.size() == 3 &&
+                                  !batch.glyphs.empty(),
+                              __LINE__);
+                    }
+                    if (inspect)
+                        inspect(batch);
+                    ++result.frames;
+                    result.glyphs += uint32_t(batch.glyphs.size());
+                    result.buttons += uint32_t(batch.sprites.size());
+                }
+                const auto &status = processes.state();
+                check(!status.active && !status.testActive && !status.admitted &&
+                          status.testUpdates == 3 && status.testDraws == 3 && status.routed == 7 &&
+                          status.allocations == 37 && !bm.state().primitiveBytes &&
+                          render[736] == 255,
+                      __LINE__);
+                continue;
             }
             auto owner = create();
             auto &page = *owner;

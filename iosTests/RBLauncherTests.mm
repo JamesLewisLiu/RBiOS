@@ -54,8 +54,16 @@
 }
 
 - (void)testMainTestOwnerOnMetal {
-    // This fixture instantiates process 38 independently. It does not change
-    // the startup path or deliver a successful USB result to the game.
+    [self exerciseTestDisplay:NO];
+}
+
+- (void)testTestFlowOnMetal {
+    [self exerciseTestDisplay:YES];
+}
+
+- (void)exerciseTestDisplay:(BOOL)flow {
+    // Isolate either the page or a TEST parent and its dispatcher. Neither
+    // fixture changes startup or delivers a successful USB result.
     XCTestExpectation *done=[self expectationWithDescription:@"Main TEST service and rendering fixture"];
     dispatch_async(dispatch_queue_create("rb.tests.test-owner",DISPATCH_QUEUE_SERIAL), ^{
         @autoreleasepool {
@@ -77,6 +85,13 @@
                 unsigned passes=0;
                 auto gpu=rb::appleGameDisplay(display,std::make_shared<std::atomic<bool>>(false),
                     [&](const uint32_t *pixels){
+                        const unsigned phase=passes%6;
+                        if(flow && (phase<2 || phase==5)) {
+                            if(!std::all_of(pixels,pixels+768*1360,[](uint32_t pixel){return pixel==0xff000000u;}))
+                                throw rb::Error("Unexpected content in a TEST parent clear pass");
+                            ++passes;
+                            return;
+                        }
                         auto hasInk=[&](int left,int top,int width,bool red){
                             for(int y=top;y<top+18;++y)for(int x=left;x<left+width;++x){
                                 const auto p=pixels[y*768+x];
@@ -84,8 +99,9 @@
                             }
                             return false;
                         };
+                        const int selectedY=flow?(phase==2?70:376):(passes%4==0?70:88);
                         if(!hasInk(364,16,40,false) || !hasInk(364,1218,40,false) ||
-                           !hasInk(70,passes%4==0?70:88,32,true))
+                           !hasInk(70,selectedY,32,true))
                             throw rb::Error("Main TEST text layout or selection color did not reach Metal");
                         for(unsigned i=0;i<5;++i){
                             const uint32_t sample=pixels[700*768+120+i*64];
@@ -100,10 +116,11 @@
                 gpu->clearAndPresent(setup);gpu->createTargets(setup);gpu->bindApplication();
                 const auto path=std::filesystem::path(NSTemporaryDirectory().fileSystemRepresentation)/NSUUID.UUID.UUIDString.UTF8String;
                 const auto result=rb::test::TestMainRig::temporary(path,*gpu,rb::appleGameFonts(),
-                    [&](const rb::BootFrame &frame){gpu->presentGameFrame(frame);});
-                XCTAssertEqual(result.frames,8u);
-                XCTAssertEqual(result.buttons,24u);
-                XCTAssertEqual(passes,8u);
+                    [&](const rb::BootFrame &frame){gpu->presentGameFrame(frame);},flow);
+                XCTAssertEqual(result.frames,flow?12u:8u);
+                XCTAssertEqual(result.emptyFrames,flow?6u:0u);
+                XCTAssertEqual(result.buttons,flow?18u:24u);
+                XCTAssertEqual(passes,result.frames);
                 gpu->close();
             } catch(const std::exception &e){XCTFail(@"Isolated TEST display: %s",e.what());}
             dispatch_sync(dispatch_get_main_queue(), ^{
@@ -439,6 +456,11 @@
             XCTAssertTrue(result.game.applicationBound && result.game.allocatorBound && result.game.pathsReady);
             XCTAssertTrue(result.game.initializationComplete && result.game.loopEntered);
             XCTAssertTrue(result.game.mainTestBound);
+            XCTAssertFalse(result.game.processes.testRequested);
+            XCTAssertFalse(result.game.processes.testActive);
+            XCTAssertEqual(result.game.processes.testUpdates,0u);
+            XCTAssertEqual(result.game.processes.routed,0u);
+            XCTAssertEqual(result.game.processes.currentScene,0u);
             XCTAssertFalse([files fileExistsAtPath:[root URLByAppendingPathComponent:@"dev/nvram/rb_book.xml"].path]);
             XCTAssertFalse(result.game.returnCode.has_value());
             XCTAssertEqual(result.game.deviceAttempts,1u);

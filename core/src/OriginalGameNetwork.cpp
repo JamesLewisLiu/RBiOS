@@ -153,6 +153,19 @@ struct OriginalGameNetwork::Impl {
         for (auto &table : callbacks)
             table.tree = collection(24);
     }
+    void resetSession() {
+        // 1007C100 also runs on TEST entry. The offline path has no
+        // pending owner to release via 10059B70. Never drop a live handle.
+        if (closed || !main)
+            throw Error("No game network session");
+        auto *p = data(main);
+        if (word(p + 12888))
+            throw Error("Active game network session release is not bound");
+        p[12864] = p[12865] = 1;
+        p[12868] = p[12869] = 0;
+        std::memset(p + 12892, 0, 7);
+        put(p + 12900, 0);
+    }
     void construct(const Before &before) {
         main = create(0x3440);
         auto *p = data(main);
@@ -161,7 +174,8 @@ struct OriginalGameNetwork::Impl {
         addressMap = collection(28);
         if (before)
             before(Part::reset);
-        p[12857] = p[12864] = p[12865] = 1;
+        p[12857] = 1;
+        resetSession();
         manager = create(20);
         if (before)
             before(Part::receive);
@@ -444,6 +458,9 @@ bool OriginalGameNetwork::start(Inputs in, const Before &before) {
 }
 void OriginalGameNetwork::pollOffline(const Inputs &in) {
     impl_->pollOffline(in);
+}
+void OriginalGameNetwork::resetSession() {
+    impl_->resetSession();
 }
 void OriginalGameNetwork::stop() noexcept {
     impl_->stop();
