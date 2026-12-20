@@ -1,6 +1,7 @@
 #import "RBBridge.h"
 #import "RBBm2d.hpp"
 #import <MetalKit/MetalKit.h>
+#import <TargetConditionals.h>
 #import <QuartzCore/CAMetalLayer.h>
 #include "RBLauncherPlatform.hpp"
 #include "rb/Binary.hpp"
@@ -302,7 +303,13 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
             }
             draw(drawable.texture,initialDepth_,colors_[0],quads_[0],pipeline_,true);
             if (cancelled_->load()) throw rb::Error("Game frame cancelled");
+#if TARGET_OS_SIMULATOR
+            // The simulator SDK omits the minimum-duration selector. The
+            // CApp clock and both rendering passes are shared with the device.
+            [command presentDrawable:drawable];
+#else
             [command presentDrawable:drawable afterMinimumDuration:1.0/60.0];
+#endif
             [command commit];
             [command waitUntilCompleted];
             if (command.status!=MTLCommandBufferStatusCompleted) throw rb::Error("Metal boot frame failed");
