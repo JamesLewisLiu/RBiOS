@@ -909,9 +909,30 @@ struct AvsNativeRuntime::Impl {
                                     if(res.error) report.trace.push_back("Resident file error at table row "+
                                         std::to_string(res.firstFailedIndex)+"; status: "+std::to_string(res.status));
                                     report.trace.push_back("[07]Boot/ResidentFile");
-                                    enter(Stage::gameSound);
-                                    report.message=res.error ? "Resident file error retained. The sound system is not initialized." :
-                                        "The game sound system is not initialized.";
+                                    game->startSound(tables.sounds,filesystem.registry(),tasks,std::move(context.sound),
+                                        [&](OriginalSystemSound::Part part){
+                                            static constexpr Stage stages[]={Stage::gameSound, Stage::gameSoundConstruct,
+                                                Stage::gameSoundDevice, Stage::gameSoundMixer, Stage::gameSoundMaster,
+                                                Stage::gameSoundTask, Stage::gameSoundSelection, Stage::gameSoundPath,
+                                                Stage::gameSoundTable, Stage::gameSoundFirst, Stage::gameSoundBank,
+                                                Stage::gameSoundReset};
+                                            static_assert(std::size(stages)==size_t(OriginalSystemSound::Part::reset)+1);
+                                            enter(stages[size_t(part)]);
+                                        },checkCancellation);
+                                    report.game=game->state();
+                                    const auto &audio=report.game.sound;
+                                    report.trace.push_back("System sound: "+std::to_string(audio.loaded)+" SD9 clips, "+
+                                        std::to_string(audio.voicePairs)+" voice pairs, "+std::to_string(audio.decodedFrames)+" frames");
+                                    report.trace.push_back("Cabinet hardware mixer unavailable; device volume unchanged");
+                                    if(!audio.returned) report.trace.push_back("System sound task admission failed");
+                                    else if(audio.tableResult) report.trace.push_back("System sound table unavailable");
+                                    else if(audio.firstResult || audio.bankResult) report.trace.push_back(
+                                        "System sound load failed at slot "+std::to_string(audio.firstFailed));
+                                    // 1016A3FF does not branch on AL. Record a failed inner operation
+                                    // separately from reaching the caller's next boot milestone.
+                                    report.trace.push_back("[08]Boot/SystemSound");
+                                    enter(Stage::gameTaboo);
+                                    report.message="The game word filter is not initialized.";
                                 }
                             }
                         }
@@ -977,6 +998,7 @@ struct AvsNativeRuntime::Impl {
         report.game.network = {};
         report.game.graphics = {};
         report.game.resident = {};
+        report.game.sound = {};
         if(report.game.driveResult>0)report.game.driveResult=0;
         if(report.game.fileCacheResult>0)report.game.fileCacheResult=0;
         report.game.timerActive = report.game.allocatorPublished = report.game.allocatorBound = false;
@@ -1236,6 +1258,18 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::gameResidentFirst: return "reflecbeat.dll:0x1016A3C6";
     case Stage::gameResidentSecond: return "reflecbeat.dll:0x1016A3CD";
     case Stage::gameSound: return "reflecbeat.dll:0x1006BFE0";
+    case Stage::gameSoundConstruct: return "reflecbeat.dll:0x10052750";
+    case Stage::gameSoundDevice: return "reflecbeat.dll:0x100524E0";
+    case Stage::gameSoundMixer: return "reflecbeat.dll:0x10051450";
+    case Stage::gameSoundMaster: return "reflecbeat.dll:0x100523C0";
+    case Stage::gameSoundTask: return "reflecbeat.dll:0x1006C091";
+    case Stage::gameSoundSelection: return "reflecbeat.dll:0x1006AF80";
+    case Stage::gameSoundPath: return "reflecbeat.dll:0x10051D80";
+    case Stage::gameSoundTable: return "reflecbeat.dll:0x10053100";
+    case Stage::gameSoundFirst: return "reflecbeat.dll:0x10053560";
+    case Stage::gameSoundBank: return "reflecbeat.dll:0x100534C0";
+    case Stage::gameSoundReset: return "reflecbeat.dll:0x1006C0C8";
+    case Stage::gameTaboo: return "reflecbeat.dll:0x10169980";
     }
     return "Unknown AVS stage";
 }

@@ -87,6 +87,7 @@ struct OriginalGameMain::Impl {
     State info;
     OriginalGameNetwork localNetwork;
     OriginalBm2d graphics;
+    std::unique_ptr<OriginalSystemSound> sound;
     std::unique_ptr<Application> app;
     std::shared_ptr<OriginalDisplay> display;
     DefaultMemory *published = nullptr;
@@ -136,6 +137,8 @@ struct OriginalGameMain::Impl {
         info.targetsReady = true;
     }
     void close() noexcept {
+        sound.reset();
+        info.sound = {};
         graphics.stop();
         info.resident = {};
         info.graphics = {};
@@ -363,6 +366,22 @@ void OriginalGameMain::startResidents(const OriginalGameTables &tables, AvsNativ
     try {
         s.graphics.startResidents(tables, files, tasks, before, cancel);
         s.info.resident = s.graphics.residents().state();
+    } catch (...) {
+        s.close();
+        throw;
+    }
+}
+void OriginalGameMain::startSound(const OriginalSoundTable &table, AvsMountRegistry &files,
+                                  AvsTasks &tasks, std::shared_ptr<OriginalSoundOutput> output,
+                                  const OriginalSystemSound::Before &before,
+                                  const OriginalSystemSound::Cancel &cancel) {
+    auto &s = *impl_;
+    if (!s.app || !s.info.resident.listReady || s.sound)
+        throw Error("System sound initialization is out of order");
+    try {
+        s.sound = std::make_unique<OriginalSystemSound>();
+        s.sound->start(table, files, tasks, std::move(output), before, cancel);
+        s.info.sound = s.sound->state();
     } catch (...) {
         s.close();
         throw;

@@ -1,5 +1,6 @@
 #include "OriginalDisplayRecorder.hpp"
 #include "ResidentFixture.hpp"
+#include "SoundFixture.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsNativeRuntime.hpp"
 #include "rb/AvsNetworkBootstrap.hpp"
@@ -95,6 +96,7 @@ struct Fixture {
         fs::create_directories(root/"prop/defaults"); fs::create_directories(root/"dev/nvram");
         fs::create_directories(root/"dev/raw"); fs::create_directories(root/"dev/vfs/drive_e");
         rb::test::ResidentFixture::install(root);
+        rb::test::SoundFixture::install(root);
     }
     void write(const fs::path &name,const Bytes &bytes) const {
         std::ofstream file(root/name,std::ios::binary|std::ios::trunc);
@@ -104,6 +106,7 @@ struct Fixture {
     ~Fixture() {
         std::error_code ec;
         rb::test::ResidentFixture::remove(root);
+        rb::test::SoundFixture::remove(root);
         for (const auto &dir : {root/"prop/defaults",root/"dev/nvram",backup/"dev/nvram",root/"prop"}) {
             for (auto name : {"clock.xml","coin.xml","ea3-config.xml","ea3-cfg.xml","eacoin.xml","testmode-v.xml",
                               "app-config.xml","ea3-ident.xml","bootstrap.xml","share-config.xml","rb_tax.xml"}) fs::remove(dir/name,ec);
@@ -128,13 +131,16 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     applyAvsProductMode(image,image[0] != 0);
     Runtime::Context context{AvsArena(0x1000000),AvsArena(0x1000000),28800,root.string(),backup.string()};
     context.launcher = std::move(platform);
+    auto audio=std::make_shared<rb::test::RecordingAudio>();
     if (display) {
+        context.sound=audio;
         context.game.display = display;
         context.gameTables = [&root,config] {
             if (config) return OriginalGameTables::read(readFile((root/"modules/reflecbeat.dll").string()));
             OriginalGameTables tables;
             tables.itemCounts.fill(2);
             rb::test::ResidentFixture::tables(tables);
+            tables.sounds=rb::test::SoundFixture::table();
             return tables;
         };
     }
@@ -164,11 +170,13 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         const auto state=runtime.report();
         CHECK(state.serviceBootPhase==1 && state.serviceBootCode==2002 && state.statusPending==-1);
-        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gameSound:Stage::gameWindow));
+        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gameTaboo:Stage::gameWindow));
     }
     runtime.stop();
     CHECK(!runtime.report().game.graphics.initialized && !runtime.report().game.graphics.allocatorMutex);
     CHECK(!runtime.report().game.resident.listReady && runtime.report().game.resident.streamIds.empty());
+    CHECK(!runtime.report().game.sound.task && !runtime.report().game.sound.device);
+    CHECK(!audio->source && audio->starts==audio->closes);
     if (display) CHECK(display->sheets.empty() && display->uploaded==display->released);
     CHECK(!runtime.report().game.network.attempted && !runtime.report().game.network.allocations);
     CHECK(!runtime.report().handles.gameDrive && !runtime.report().handles.gameRamfs && !runtime.report().game.networkAllocated);
@@ -328,7 +336,11 @@ void startup(const Fixture &f) {
             f.write("dev/nvram/rb_tax.xml",encode(node("cabinet",{tax})));}
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
         auto data=launch(f.root,f.backup,writable,nullptr,{},false,recorder);
-        CHECK(!data.failed && data.stage==Stage::gameSound && data.game.data.initialized==33);
+        CHECK(!data.failed && data.stage==Stage::gameTaboo && data.game.data.initialized==33);
+        const auto &sound=data.game.sound;
+        CHECK(sound.device && !sound.cabinetMixer && sound.taskRunning && sound.task && sound.returned);
+        CHECK(sound.loaded==234 && sound.adpcm==1 && sound.pcm==233 && sound.decodedFrames==8475);
+        CHECK(sound.effects==468 && sound.streams==6 && sound.extraBuffers==1 && sound.controlRows==234);
         const auto &res=data.game.resident;
         CHECK(res.listReady && res.firstGroup && res.secondGroup && !res.error);
         CHECK(res.rows==std::vector<uint32_t>({5,102,1}) && res.reused==1);
@@ -353,7 +365,8 @@ void startup(const Fixture &f) {
                    Stage::gameAuxTree,Stage::gameFileCache,Stage::gameMount,Stage::gameNetwork,
                    Stage::gameNetworkConstruct,Stage::gameNetworkReset,Stage::gameReceive,Stage::gameDatagram,
                    Stage::gameStreamTable,Stage::gameDatagramTable,Stage::gamePublish,Stage::gameBmAllocator,
-                   Stage::gamePostBm,Stage::gameResidentFirst,Stage::gameResidentSecond,Stage::gameSound}) {
+                   Stage::gamePostBm,Stage::gameResidentFirst,Stage::gameResidentSecond,Stage::gameSound,
+                   Stage::gameSoundDevice,Stage::gameSoundTask,Stage::gameSoundBank,Stage::gameTaboo}) {
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
         const auto interrupted=launch(f.root,f.backup,writable,nullptr,[&](Stage k){
             if(k==stop)throw Error("Cancel during late game initialization");
@@ -535,7 +548,12 @@ void original(const fs::path &root,bool record) {
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
     CHECK(r.bootComplete() && r.gameInitRan && r.ea3ConfigReady && r.ea3TimeReady);
     if (record) {
-        CHECK(r.stage==Stage::gameSound && r.game.data.owners==33 && r.game.data.initialized==33);
+        CHECK(r.stage==Stage::gameTaboo && r.game.data.owners==33 && r.game.data.initialized==33);
+        const auto &sound=r.game.sound;
+        CHECK(sound.allocated && sound.device && !sound.cabinetMixer && sound.returned && sound.reset);
+        CHECK(sound.taskRunning && sound.task && sound.headerBytes==128072 && sound.opened==235);
+        CHECK(sound.loaded==234 && sound.pcm==47 && sound.adpcm==187 && sound.voicePairs==676);
+        CHECK(sound.decodedFrames==24876029 && sound.firstFailed==UINT32_MAX && sound.controlRows==234);
         const auto &res=r.game.resident;
         CHECK(res.listReady && res.firstGroup && res.secondGroup && !res.error);
         CHECK(res.rows==std::vector<uint32_t>({0,6,9,12,63,1}) && res.reused==0);

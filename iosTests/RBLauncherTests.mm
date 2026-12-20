@@ -2,6 +2,8 @@
 #import "../ios/RBBridge.h"
 #include "../ios/RBLauncherPlatform.hpp"
 #include "../tests/ResidentFixture.hpp"
+#include "../tests/SoundFixture.hpp"
+#include "../ios/RBSystemSound.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsNativeRuntime.hpp"
 #include "rb/Ea3Bookkeeping.hpp"
@@ -104,6 +106,7 @@
     });
     try {
         rb::test::ResidentFixture::install(root.fileSystemRepresentation);
+        rb::test::SoundFixture::install(root.fileSystemRepresentation);
         const auto bank = rb::Ea3BookkeepingData{}.document(2).encode();
         NSData *originalBank = [NSData dataWithBytes:bank.data() length:bank.size()];
         NSURL *bankURL = [root URLByAppendingPathComponent:@"dev/nvram/bookkeep2.xml"];
@@ -135,11 +138,18 @@
             context.launcher = platform;
             dispatch_sync(dispatch_get_main_queue(), ^{ display.displayFraction = i ? 0.5 : 1.0; });
             context.game.display = rb::appleGameDisplay(display,std::make_shared<std::atomic<bool>>(false));
+            AVAudioEngine *audio = [AVAudioEngine new];
+            AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100 channels:2];
+            NSError *audioError = nil;
+            XCTAssertTrue([audio enableManualRenderingMode:AVAudioEngineManualRenderingModeOffline
+                                                    format:format maximumFrameCount:512 error:&audioError], @"%@", audioError);
+            context.sound = rb::appleGameAudio(audio);
             // Generated tables exercise initialization without bundling the original module.
             context.gameTables = [] {
                 rb::OriginalGameTables tables;
                 tables.itemCounts.fill(2);
                 rb::test::ResidentFixture::tables(tables);
+                tables.sounds = rb::test::SoundFixture::table();
                 tables.catalog[41] = {41,3,{1,2,3,4},false,1,41};
                 return tables;
             };
@@ -163,7 +173,17 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameSound, @"%s", result.message.c_str());
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameTaboo, @"%s", result.message.c_str());
+            const auto &sound=result.game.sound;
+            XCTAssertTrue(audio.running && sound.device && sound.taskRunning && sound.task);
+            XCTAssertFalse(sound.cabinetMixer);
+            XCTAssertTrue(sound.headerReady && sound.returned && sound.reset);
+            XCTAssertEqual(sound.loaded,234u);
+            XCTAssertEqual(sound.effects,468u);
+            XCTAssertEqual(sound.controlRows,234u);
+            XCTAssertEqual(sound.pcm,233u);
+            XCTAssertEqual(sound.adpcm,1u);
+            XCTAssertEqual(sound.decodedFrames,8475ull);
             const auto &resident=result.game.resident;
             XCTAssertTrue(resident.listReady && resident.firstGroup && resident.secondGroup && !resident.error);
             XCTAssertEqual(resident.tasks,3u);
@@ -328,6 +348,7 @@
             });
             XCTAssertFalse(runtime.report().game.graphics.initialized || runtime.report().game.graphics.allocatorMutex || runtime.report().game.graphics.resourceMutex);
             XCTAssertFalse(runtime.report().game.resident.listReady);
+            XCTAssertFalse(audio.running || runtime.report().game.sound.device || runtime.report().game.sound.task);
             XCTAssertTrue(runtime.report().game.resident.streamIds.empty());
             XCTAssertFalse(runtime.report().game.network.attempted || runtime.report().game.network.allocations);
             XCTAssertFalse(runtime.report().game.networkAllocated || runtime.report().handles.gameRamfs || runtime.report().handles.gameDrive);

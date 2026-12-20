@@ -3,6 +3,26 @@
 #include <algorithm>
 
 namespace rb {
+OriginalSoundTable OriginalSoundTable::read(const Bytes &pe) {
+    OriginalSoundTable table;
+    constexpr size_t stride = 81;
+    Reader source(pe, gameTableOffset(pe, 0x1907fc, (effects * stride - 1) * 4));
+    Reader flags(pe, gameTableOffset(pe, 0x1a3020, effects));
+    for (uint32_t slot = 0; slot < effects; ++slot) {
+        table.large[slot] = flags.u8();
+        for (uint32_t v = 0; v < variations; ++v) {
+            const auto ptr = source.u32();
+            if (ptr < 0x10000000) throw Error("Invalid system sound name pointer");
+            auto name = cstring(pe, gameTableOffset(pe, ptr - 0x10000000, 64), 64);
+            if (name.empty() && v) continue;
+            if (name.empty() || name == "." || name == ".." || name.find_first_of("/:\\") != std::string::npos)
+                throw Error("Invalid system sound name");
+            table.names.emplace(slot * variations + v, std::move(name));
+        }
+        if (slot + 1 < effects) source.skip(4);
+    }
+    return table;
+}
 OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     OriginalGameTables tables;
     // The caller checks the exact module digest. Section bounds and every
@@ -20,6 +40,7 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
             throw Error("Invalid resident file name");
         tables.residents.push_back({std::move(name), files.u32(), files.u32(), files.u32()});
     }
+    tables.sounds = OriginalSoundTable::read(pe);
     const uint32_t names[] = {0x10240704, 0x10240714, 0x10240724, 0x1024073c, 0x1024075c};
     const size_t capacities[] = {17, 25, 33, 33, 33};
     for (size_t i = 0; i < tables.names.size(); ++i)

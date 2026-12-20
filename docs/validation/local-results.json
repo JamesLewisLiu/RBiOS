@@ -1485,5 +1485,43 @@
       "Native read-only AVS task loads and all member bytes compared with the independent archive reader. Original instructions for list startup, dispatch, resource record branches, imagefs path/stat/seek and AFPU/AFP handles. Cold counts feed isolated entry calls; allocation, string formatting, task, mount and rendering boundaries are intercepted. No full Windows process, global script execution, audio, network or device comparison.",
       "The mounted host uses a recording display. Native utility usage excludes CPU-side C++ objects and platform textures."
     ]
+  },
+  "original_system_sound": {
+    "date": "2026-12-20",
+    "host_test_programs": 83,
+    "python_tests": 9,
+    "external_suites": 28,
+    "startup_programs": 22,
+    "runs_per_program": 12,
+    "isolated_bookkeeping_repeats": 500,
+    "effects": 234,
+    "pcm": 47,
+    "adpcm": 187,
+    "volume_calls": 1352,
+    "channel_masks": 468,
+    "voice_pairs": 676,
+    "pan_and_gain_cases": 60,
+    "play_calls": 234,
+    "normalized_owner_bytes": 10815280,
+    "control_bytes": 2808,
+    "pcm_bytes_checked": 146129588,
+    "sd9_files_checked": 244,
+    "default_frames": 24876029,
+    "music_files": 28,
+    "full_music_audit": {
+      "files": 1375,
+      "frames": 3493242592,
+      "pcm_bytes": 13972970368,
+      "sample_rate": 44100,
+      "limits": "AVS mounted files, native synchronous 2DX loader and centered music play through the C++ render source. The sample digest reverses the nominal 50/127 gain; every last frame and following silent pull checked. No driver latency, physical speaker, original process or scene comparison."
+    },
+    "unchanged_cabinet_files": 24,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "next_call_after_display": "Word filter 10169980",
+    "limits": [
+      "Isolated game instructions. Original AVS file calls read immutable bytes, with fixture task admission, allocator, mixer, DirectSound device and ACM sizing. Native PCM digests checked separately against FFmpeg. System 2DX files checked by the native loader and play dispatcher only. No physical audio, latency, scene loop or original process comparison.",
+      "The separate full music audit uses the native callback, not a physical output device."
+    ]
   }
 }

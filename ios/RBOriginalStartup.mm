@@ -2,6 +2,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <Network/Network.h>
 #include "RBLauncherPlatform.hpp"
+#include "RBSystemSound.hpp"
 #include "rb/AvsXmlProperty.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsDefaultFile.hpp"
@@ -294,6 +295,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
         if (RBOriginalDisplay *display = self.display) {
             if (NSThread.isMainThread) throw rb::Error("Game display startup requires the launcher queue");
             context.game.display = rb::appleGameDisplay(display,cancel);
+            context.sound = rb::appleGameAudio();
             context.gameTables = [module = std::move(dll)] { return rb::OriginalGameTables::read(module); };
         }
         if (const auto *node = document.root.child("sntp")) context.sntp = *node;

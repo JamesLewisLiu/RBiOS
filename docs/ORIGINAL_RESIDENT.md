@@ -1,6 +1,6 @@
 # Cold resident files and AVS image mounts
 
-After [BM2D reset](ORIGINAL_BM2D.md), the boot owner now dispatches the two original resident groups. The next unrecovered call is the sound owner at `reflecbeat.dll:1006BFE0`. Loading an animation stream does not run its movie-global code or advance a scene.
+After [BM2D reset](ORIGINAL_BM2D.md), the boot owner now dispatches the two original resident groups. The [sound owner](ORIGINAL_SYSTEM_SOUND.md) follows at `reflecbeat.dll:1006BFE0`. Loading an animation stream does not run its movie-global code or advance a scene.
 
 ## Game call sequence
 

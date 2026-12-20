@@ -2,6 +2,7 @@
 #include "rb/Binary.hpp"
 #include "rb/CPU.hpp"
 #include "rb/OriginalCabinet.hpp"
+#include "rb/OriginalSystemSound.hpp"
 #include <array>
 #include <functional>
 #include <memory>
@@ -16,6 +17,7 @@ struct OriginalGameTables {
         uint32_t regional, group, storage;
     };
     std::vector<Resident> residents;
+    OriginalSoundTable sounds;
     struct SongRule {
         uint32_t id = 0, category = 0;
         std::array<uint8_t, 4> levels{};

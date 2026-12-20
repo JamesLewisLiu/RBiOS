@@ -185,7 +185,7 @@ void test(uint32_t region) {
 }
 void tableBounds() {
     // Synthetic, file-backed PE32 section. Use a nonzero RVA/raw delta.
-    constexpr uint32_t delta = 0x100000, base = 0x1b0000, limit = 0x364e60;
+    constexpr uint32_t delta = 0x100000, base = 0x190000, limit = 0x364e60;
     Bytes bytes(limit - delta);
     auto set = [&](size_t off, uint32_t n) { std::memcpy(bytes.data() + off, &n, 4); };
     set(0x3c, 0x80);
@@ -207,8 +207,16 @@ void tableBounds() {
     for (size_t index = 0; index < 103; ++index)
         set(0x3647f0 - delta + 16 * index, 0x101b0010);
     bytes[0x1b0010 - delta] = 'a';
+    for (size_t index = 0; index < 234; ++index)
+        for (size_t variation = 0; variation < 80; ++variation)
+            set(0x1907fc - delta + 4 * (81 * index + variation), variation ? 0x101b0020 : 0x101b0010);
+    bytes[0x1a3020 - delta + 189] = 1;
     set(0x364e58 - delta, 2);
     auto tables = OriginalGameTables::read(bytes);
+    CHECK(tables.sounds.names.size() == 234 && tables.sounds.large[189] == 1);
+    set(0x1907fc - delta, UINT32_MAX);
+    rejects([&] { OriginalGameTables::read(bytes); });
+    set(0x1907fc - delta, 0x101b0010);
     CHECK(tables.residents.size() == 103 && tables.residents.back().group == 2);
     set(0x3647f0 - delta, UINT32_MAX);
     rejects([&] { OriginalGameTables::read(bytes); });

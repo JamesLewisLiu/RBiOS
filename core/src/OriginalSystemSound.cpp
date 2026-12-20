@@ -1,0 +1,732 @@
+#include "rb/OriginalSystemSound.hpp"
+#include "rb/Assets.hpp"
+#include "rb/AvsMountRegistry.hpp"
+#include "rb/AvsTasks.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstring>
+#include <mutex>
+#include <thread>
+
+namespace rb {
+namespace {
+using Table = OriginalSoundTable;
+constexpr uint32_t voices = Table::effects + Table::music;
+constexpr uint32_t controlBase = 133132, selectionBase = 132664, pathBase = 329204,
+                   scratchBase = 329520;
+constexpr uint32_t streamBase = 329460, headerFlag = 329200, headerCapacity = 0x1fee0;
+constexpr char soundPath[] = "/data/sound/sys_sd_rb6/";
+constexpr int32_t noMemory = int32_t(0x8007000eu);
+constexpr uint32_t stopped = UINT32_MAX;
+static_assert(scratchBase + 0xa00000 == 0xa50730 && 8 + headerCapacity == 130792);
+static_assert(std::atomic<uint64_t>::is_always_lock_free &&
+              std::atomic<float>::is_always_lock_free);
+template <typename T> void put(uint8_t *p, T value) {
+    std::memcpy(p, &value, sizeof(T));
+}
+template <typename T> T get(const uint8_t *p) {
+    T v;
+    std::memcpy(&v, p, sizeof(T));
+    return v;
+}
+uint32_t word(const uint8_t *p) {
+    return get<uint32_t>(p);
+}
+int16_t half(const uint8_t *p) {
+    return get<int16_t>(p);
+}
+float gain(int32_t value) {
+    return value <= -10000 ? 0.f : float(std::pow(10., std::min(0, value) / 2000.));
+}
+// Both 100504D0 and 10050EE0 use the ACM destination size calculated from
+// the complete data blocks. The streaming harness instead uses RIFF fact.
+std::vector<int16_t> decode(Wave wave, uint32_t limit) {
+    if (wave.sampleRate != OriginalSoundSource::rate || wave.channels != 2)
+        throw Error("Unexpected system sound format");
+    if (wave.format == 2)
+        wave.frames = uint64_t(wave.blockCount()) * wave.samplesPerBlock;
+    if (!wave.frames || wave.frames > limit / 4)
+        throw Error("System sound exceeds decoded buffer");
+    std::vector<int16_t> pcm;
+    pcm.reserve(size_t(wave.frames) * 2);
+    if (wave.format == 1) {
+        pcm.resize(size_t(wave.frames) * 2);
+        std::memcpy(pcm.data(), wave.encoded.data(), wave.encoded.size());
+    } else {
+        for (size_t i = 0; i < wave.blockCount(); ++i) {
+            const auto block = wave.decodeBlock(i);
+            pcm.insert(pcm.end(), block.begin(), block.end());
+        }
+    }
+    if (pcm.size() != wave.frames * 2)
+        throw Error("Short system sound decode");
+    return pcm;
+}
+struct Record {
+    std::array<uint8_t, 112> bytes{};
+    Record() {
+        // 10050460, device linkage and independent front/rear volume factors.
+        put(bytes.data() + 32, 1u);
+        put(bytes.data() + 72, 1.0);
+        put(bytes.data() + 80, 1.0);
+    }
+};
+struct Stream {
+    std::array<uint8_t, 104> bytes{};
+    Stream() {
+        put(bytes.data(), 1u);
+        put(bytes.data() + 88, 1.0);
+        put(bytes.data() + 96, 1.0);
+    }
+};
+static_assert(sizeof(Record) == 112 && sizeof(Stream) == 104);
+} // namespace
+
+struct OriginalSoundSource::Sample {
+    std::vector<int16_t> pcm;
+    const uint32_t frames, copies;
+    const int16_t group;
+    // A control write increments the high word, so completion of an earlier
+    // render can never consume or rewind a newly retriggered voice.
+    std::array<std::atomic<uint64_t>, 5> cursor;
+    std::atomic<float> front{1}, rear{1}, left{1}, right{1};
+    uint32_t next = 0;
+    int32_t attenuation = 0;
+    explicit Sample(std::vector<int16_t> samples, int16_t group)
+        : pcm(std::move(samples)), frames(uint32_t(pcm.size() / 2)),
+          copies((group >= 0 && group != 255) || frames * 4 > 0x400000
+                     ? 1u
+                     : 4u + (uint64_t(frames) * 1000 / rate >= 150)),
+          group(group) {
+        for (auto &v : cursor)
+            v.store(stopped);
+    }
+    bool active() const {
+        for (uint32_t i = 0; i < copies; ++i)
+            if (uint32_t(cursor[i].load()) != stopped)
+                return true;
+        return false;
+    }
+    void position(uint32_t index, uint32_t frame) {
+        const auto generation = (cursor[index].load() >> 32) + 1;
+        cursor[index].store((generation << 32) | frame);
+    }
+    void halt() {
+        for (uint32_t i = 0; i < copies; ++i)
+            position(i, stopped);
+    }
+    void trigger() {
+        // 1004FD00 then 100500C0: rewind this duplicate pair, not the bank.
+        position(next, 0);
+        next = (next + 1) % copies;
+    }
+    void volume(int32_t a, int32_t b) {
+        attenuation = a;
+        front.store(gain(a));
+        rear.store(gain(b));
+    }
+    void pan(int32_t p) {
+        left.store(gain(-std::max(0, p)));
+        right.store(gain(std::min(0, p)));
+    }
+};
+OriginalSoundSource::OriginalSoundSource() {
+    for (auto &entry : slots_)
+        entry.store(nullptr);
+}
+void OriginalSoundSource::publish(size_t slot, Sample *sample) {
+    // Exactly one serialized publisher and one non-reentrant render consumer.
+    // Retire an old buffer on the publisher, after the in-flight pull finishes.
+    if (slots_[slot].exchange(sample))
+        while (reading_.load())
+            std::this_thread::yield();
+}
+bool OriginalSoundSource::render(float *left, float *right, uint32_t count, float *rearLeft,
+                                 float *rearRight) noexcept {
+    if (!left || !right || bool(rearLeft) != bool(rearRight))
+        return false;
+    for (auto *p : {left, right, rearLeft, rearRight})
+        if (p)
+            std::fill_n(p, count, 0.f);
+    if (reading_.exchange(true))
+        return false;
+    bool playing = false;
+    for (auto &entry : slots_) {
+        auto *s = entry.load();
+        if (!s)
+            continue;
+        for (uint32_t i = 0; i < s->copies; ++i) {
+            auto &voice = s->cursor[i];
+            auto pos = voice.load();
+            const uint32_t start = uint32_t(pos);
+            if (start >= s->frames)
+                continue;
+            playing = true;
+            const auto n = std::min(count, s->frames - start);
+            const float l = s->left.load() / 32768.f, r = s->right.load() / 32768.f;
+            const float a = s->front.load(), b = s->rear.load();
+            for (uint32_t j = 0; j < n; ++j) {
+                const auto offset = 2 * (start + j);
+                const float x = l * s->pcm[offset], y = r * s->pcm[offset + 1];
+                left[j] += a * x;
+                right[j] += a * y;
+                if (rearLeft) {
+                    rearLeft[j] += b * x;
+                    rearRight[j] += b * y;
+                }
+            }
+            const uint32_t next = start + n == s->frames ? stopped : start + n;
+            voice.compare_exchange_strong(pos, (pos & 0xffffffff00000000ull) | next);
+        }
+    }
+    if (playing)
+        for (auto *p : {left, right, rearLeft, rearRight})
+            if (p)
+                for (uint32_t i = 0; i < count; ++i)
+                    p[i] = std::clamp(p[i], -1.f, 1.f);
+    clock_.fetch_add(count);
+    reading_.store(false);
+    return playing;
+}
+
+// 10051DD0: compose the source pan with the percentage passed by the caller.
+int32_t OriginalSystemSound::musicPan(float shift, float setting, float header) {
+    const int p = 2 * int(header * 100.f / 128.f) - 100;
+    int center = int(std::log10(std::max(2, 100 - std::abs(p)) / 100.) * 2000.);
+    if (p > 0)
+        center = -center;
+    if (!p)
+        center = 0;
+    const int x = 2 * int(std::clamp((setting >= 0 ? setting : 50.f) + shift, 0.f, 100.f)) - 100;
+    return std::clamp(center + x * (x > 0 ? 10000 - center : 10000 + center) / 100, -10000, 10000);
+}
+int32_t OriginalSystemSound::musicVolume(float master, float channel, float level) {
+    // 10051F10: the original saturation at master 127 precedes header trim.
+    const double v = double(master) * channel / 127.;
+    auto db = (master <= 0 || v <= 0) ? -10000. : std::log10(v / 127.) * 2000.;
+    if (master >= 127 || v >= 127)
+        db = 0;
+    return std::max(-10000, int((127 - int(level)) * -37.5 + db));
+}
+
+struct OriginalSystemSound::Impl {
+    using Sample = OriginalSoundSource::Sample;
+    State info;
+    Table names;
+    Bytes image;
+    std::array<uint8_t, 234 * 12> rows{};
+    std::array<uint16_t, Table::effects> selections{};
+    std::unique_ptr<std::array<uint32_t, 2>> manager;
+    std::array<std::unique_ptr<Stream>, Table::music> streams;
+    std::array<std::unique_ptr<Record>, Table::effects> primary, secondary;
+    std::array<std::unique_ptr<uint8_t[]>, Table::effects> extra;
+    std::array<std::unique_ptr<Sample>, voices> sounds;
+    std::shared_ptr<OriginalSoundSource> source;
+    std::shared_ptr<OriginalSoundOutput> output;
+    AvsMountRegistry *files = nullptr;
+    AvsTasks *tasks = nullptr;
+    mutable std::mutex gate;
+    std::condition_variable wake;
+    std::string musicPath;
+    bool entered = false, closing = false;
+    uint8_t *at(size_t offset) {
+        return image.data() + offset;
+    }
+    uint8_t *control(uint32_t n) {
+        return at(controlBase + 6 * n);
+    }
+    Record &record(uint16_t index) {
+        return *(index ? secondary[index] : primary[0]);
+    }
+    void replace(size_t slot, std::unique_ptr<Sample> sample) {
+        source->publish(slot, sample.get());
+        sounds[slot] = std::move(sample);
+    }
+    void construct() {
+        // 10052750: normalized owner links, no native address in a 32-bit row.
+        put(at(0), 0x10296fd8u);
+        for (uint32_t n = 0; n < 32678; ++n) {
+            put(control(n), int16_t(127));
+            put(control(n) + 2, int16_t(64));
+        }
+        put(at(329488), 50.f);
+        for (uint32_t i = 0; i < Table::music; ++i)
+            put(at(329492 + 4 * i), 127.f);
+        at(329517)[0] = 10;
+        put(at(329518), uint16_t(0x1e1e));
+    }
+    void device() {
+        manager = std::make_unique<std::array<uint32_t, 2>>();
+        put(at(4), 1u);
+        source = std::make_shared<OriginalSoundSource>();
+        if (!output || !output->open(source))
+            throw Error("System audio output unavailable");
+        (*manager)[1] = 1;
+        info.device = true;
+        for (uint32_t i = 0; i < Table::music; ++i) {
+            streams[i] = std::make_unique<Stream>();
+            put(at(streamBase + 4 * i), i + 1);
+            ++info.streams;
+        }
+        for (uint32_t i = 0; i < Table::effects; ++i) {
+            primary[i] = std::make_unique<Record>();
+            secondary[i] = std::make_unique<Record>();
+            put(at(130792 + 4 * i), 2 * i + 1);
+            put(at(131728 + 4 * i), 2 * i + 2);
+            info.effects += 2;
+        }
+        for (uint32_t i = 0; i < Table::effects; ++i)
+            if (names.large[i] == 1) {
+                extra[i].reset(new uint8_t[0x800000]);
+                ++info.extraBuffers;
+            }
+    }
+    void mirror() {
+        std::memcpy(selections.data(), at(selectionBase), Table::effects * 2);
+    }
+    std::unique_ptr<AvsMountedFile> open(const std::string &path) {
+        for (unsigned tryIndex = 0; tryIndex < 3; ++tryIndex) {
+            std::unique_ptr<AvsMountedFile> file;
+            ++info.attempts;
+            if (files->open(path, file, 1, 0644) == 0) {
+                ++info.opened;
+                return file;
+            }
+        }
+        return {};
+    }
+    int32_t header() {
+        // 100531CA..10053209: success is based on opening the file. The
+        // original requests more bytes than the supplied SSH actually holds.
+        auto file = open(std::string(soundPath) + "sys_sound.ssh");
+        if (!file)
+            return 1;
+        if (file->seek(0, 0) < 0)
+            throw Error("System sound table seek failed");
+        const auto n = file->read(at(8), headerCapacity);
+        if (n < 0)
+            throw Error("System sound table read failed");
+        info.headerBytes = uint32_t(n);
+        put(at(headerFlag), 1u);
+        info.headerReady = true;
+        return 0;
+    }
+    int32_t volume(uint16_t index, int16_t value) {
+        if (index >= Table::effects || !info.device)
+            return 0;
+        value = std::clamp<int16_t>(value, 0, 127);
+        put(control(index), value);
+        auto *sample = sounds[index].get();
+        if (!sample)
+            return 1;
+        const auto *r = record(index).bytes.data();
+        const double requested =
+            value ? std::log10(double(value) / 127. * (112. / 127.)) * 4000. : -10000.;
+        const double base = requested + get<double>(r + 64) + 10000.;
+        const auto scaled = [&](size_t offset) {
+            return std::max(-10000, int(base * get<double>(r + offset) - 10000.));
+        };
+        sample->volume(scaled(72), scaled(80));
+        return 0;
+    }
+    bool loadEffect(uint16_t index, uint32_t key) {
+        const auto found = names.names.find(key);
+        if (found == names.names.end())
+            return false;
+        auto file = open(std::string(soundPath) + found->second + ".sd9");
+        if (!file)
+            return false;
+        std::array<uint8_t, 32> head{};
+        if (file->seek(0, 0) < 0 || file->read(head.data(), 32) != 32 ||
+            half(head.data() + 30) != index)
+            return false;
+        const uint64_t total = uint64_t(word(head.data() + 4)) + word(head.data() + 8);
+        if (total < 32 || total > 0x400000 || word(head.data()) != 0x00394453 ||
+            word(head.data() + 4) < 32)
+            return false;
+        Bytes data(static_cast<size_t>(total));
+        if (file->seek(0, 0) < 0 || file->read(data.data(), uint32_t(total)) != int32_t(total))
+            return false;
+        try {
+            auto wave = Wave::parse(data);
+            const auto format = wave.format;
+            if ((data[13] == '3' && format != 1) || (data[13] != '3' && format != 2))
+                return false;
+            auto clip =
+                std::make_unique<Sample>(decode(std::move(wave), 0x800000), half(data.data() + 14));
+            auto *r = record(index).bytes.data();
+            const int level = 128 - half(data.data() + 18);
+            if (level <= 0)
+                return false;
+            std::memcpy(r, data.data(), 32);
+            put(r + 52, clip->copies);
+            put(r + 56, 0u);
+            put(r + 64, std::log10(level / 127.) * 4000.);
+            put(r + 88, 0x00020001u);
+            put(r + 92, 44100u);
+            put(r + 96, 176400u);
+            put(r + 100, 0x00100004u);
+            if (!info.reset) {
+                ++info.loaded;
+                if (format == 1)
+                    ++info.pcm;
+                else
+                    ++info.adpcm;
+                info.decodedFrames += clip->frames;
+                info.voicePairs += clip->copies;
+            }
+            replace(index, std::move(clip));
+            return true;
+        } catch (const Error &) {
+            return false;
+        }
+    }
+    bool selectEffect(uint16_t index, bool reload) {
+        const uint32_t base = index * Table::variations;
+        const auto requested = base + get<uint16_t>(at(selectionBase + index * 2));
+        const auto key = word(at(80 + 4 * requested)) ? requested : base;
+        if (!loadEffect(index, key)) {
+            if (info.firstFailed == UINT32_MAX)
+                info.firstFailed = index;
+            return false;
+        }
+        if (reload)
+            for (size_t j = 0; j < Table::variations; ++j)
+                control(base + uint32_t(j))[4] = 0;
+        control(key)[4] = 1;
+        return volume(index, index ? half(control(key)) : 127) == 0;
+    }
+    int32_t bank(const Cancel &cancel) {
+        // 100520C0 resets the secondary bank only; slot zero survives.
+        for (uint32_t i = 80; i < 32678; ++i)
+            control(i)[4] = 0;
+        if (!info.headerReady)
+            return 1;
+        for (uint16_t index = 1; index < Table::effects; ++index) {
+            if (cancel)
+                cancel();
+            if (!selectEffect(index, false))
+                return 1;
+        }
+        return 0;
+    }
+    bool streamsBusy() const {
+        // 10052010 deliberately excludes slot zero, the preview channel.
+        for (size_t k = Table::effects + 1; k < voices; ++k)
+            if (sounds[k] && sounds[k]->active())
+                return true;
+        return false;
+    }
+    int32_t loadMusic() {
+        // 1006B900 -> 10053260. Only the AVS path goes to the file service.
+        std::unique_ptr<AvsMountedFile> file;
+        AvsFileStat stat;
+        if (files->open(musicPath, file, 1, 0644) < 0 || !file->stat(stat) ||
+            stat.size > 0x1a00000 || file->seek(0, 0) < 0)
+            return 1;
+        Bytes bank(size_t(stat.size));
+        if (file->read(bank.data(), uint32_t(bank.size())) != int32_t(bank.size()))
+            return 1;
+        file.reset();
+        for (size_t i = 0; i < Table::music && streams[i]->bytes[80]; ++i) {
+            replace(Table::effects + i, nullptr);
+            *streams[i] = Stream{};
+        }
+        info.musicEntries = 0;
+        put(at(329484), 0u);
+        std::memset(at(scratchBase), 0, 0xa00000);
+        try {
+            const auto count = Reader(bank, 20).u32();
+            if (count > Table::music)
+                return 1;
+            Reader offsets(bank, 72);
+            for (uint32_t i = 0; i < count; ++i) {
+                const auto offset = offsets.u32();
+                Reader entry(bank, offset);
+                if (entry.u32() != 0x39584432)
+                    return 1;
+                const auto start = entry.u32(), length = entry.u32();
+                if (start < 24 || uint64_t(start) + length > 0xa00000 ||
+                    uint64_t(offset) + start + length > bank.size())
+                    return 1;
+                auto *scratch = at(scratchBase);
+                std::memcpy(scratch, bank.data() + offset, start + length);
+                auto wave = Wave::parse(Bytes(scratch + start, scratch + start + length));
+                if (wave.format != 2)
+                    return 1;
+                auto sample = std::make_unique<Sample>(decode(std::move(wave), 0x2800000),
+                                                       half(scratch + 14));
+                auto *stream = streams[i]->bytes.data();
+                std::memcpy(stream + 28, scratch, 24);
+                put(stream + 20, sample->copies);
+                put(stream + 52, 0x00020001u);
+                put(stream + 56, 44100u);
+                put(stream + 60, 176400u);
+                put(stream + 64, 0x00100004u);
+                stream[80] = 1;
+                const auto db = musicVolume(get<float>(at(329488)), get<float>(at(329492 + 4 * i)),
+                                            float(128 - half(stream + 46)));
+                sample->volume(db, db);
+                replace(Table::effects + i, std::move(sample));
+                put(at(329484), ++info.musicEntries);
+            }
+        } catch (const Error &) {
+            return 1;
+        }
+        return 0;
+    }
+    int32_t tryMusic() noexcept {
+        try {
+            return loadMusic();
+        } catch (const std::bad_alloc &) {
+            return noMemory;
+        } catch (...) {
+            return 1;
+        }
+    }
+    static int32_t run(uintptr_t arg) {
+        auto &s = *reinterpret_cast<Impl *>(arg);
+        std::unique_lock<std::mutex> lock(s.gate);
+        s.info.taskRunning = true;
+        s.wake.notify_all();
+        // 1006BEB0: dormant when no change is requested. On a request the
+        // original tests active streams at 16 ms intervals and waits 1 ms
+        // between arming and dispatch. Cancellation wakes either wait.
+        while (!s.closing) {
+            s.wake.wait(lock, [&] { return s.closing || s.info.musicPending; });
+            if (s.wake.wait_for(lock, std::chrono::milliseconds(16), [&] { return s.closing; }))
+                break;
+            if (!s.info.musicPending || s.streamsBusy())
+                continue;
+            if (s.wake.wait_for(lock, std::chrono::milliseconds(1), [&] { return s.closing; }))
+                break;
+            s.info.musicResult = s.tryMusic();
+            s.info.musicPending = false;
+        }
+        s.info.taskRunning = false;
+        return 0;
+    }
+    void start(const Before &before, const Cancel &cancel) {
+        const auto enter = [&](Part part) {
+            if (before)
+                before(part);
+        };
+        enter(Part::owner);
+        image.resize(0xa50730);
+        enter(Part::construct);
+        construct();
+        info.allocated = true;
+        enter(Part::device);
+        device();
+        enter(Part::mixer);
+        // WinMM has no iPad cabinet mixer. Keep its unavailable result, never
+        // change the user's device volume or abort the independent voice path.
+        info.cabinetMixer = false;
+        enter(Part::master);
+        put(at(329488), 50.f);
+        info.master = 50;
+        enter(Part::task);
+        const int32_t token = tasks->create(run, reinterpret_cast<uintptr_t>(this), 4096, 2);
+        if (token <= 0)
+            return;
+        info.task = uint32_t(token);
+        {
+            std::unique_lock<std::mutex> lock(gate);
+            wake.wait(lock, [&] { return info.taskRunning; });
+        }
+        enter(Part::selection);
+        mirror();
+        enter(Part::path);
+        std::memcpy(at(pathBase), soundPath, sizeof(soundPath));
+        enter(Part::table);
+        info.tableResult = header();
+        enter(Part::first);
+        info.firstResult = info.headerReady && selectEffect(0, false) ? 0 : 1;
+        enter(Part::bank);
+        info.bankResult = bank(cancel);
+        // These three results are not the return value of 1006BFE0.
+        enter(Part::reset);
+        for (uint32_t i = 0; i < Table::effects; ++i) {
+            auto *row = rows.data() + 12 * i;
+            put(row, 0.f);
+            put(row + 4, 0.f);
+            put(row + 8, int16_t(-1));
+            put(row + 10, uint16_t(0));
+            ++info.controlRows;
+        }
+        info.reset = true;
+        info.returned = true;
+    }
+    int32_t playEffect(uint16_t index, uint16_t variant) {
+        if (index >= Table::effects)
+            return 1;
+        if (index && variant != get<uint16_t>(at(selectionBase + 2 * index))) {
+            put(at(selectionBase + 2 * index), variant);
+            replace(index, nullptr);
+            record(index) = Record{};
+            if (!info.headerReady || !selectEffect(index, true))
+                return 1;
+        }
+        auto *s = sounds[index].get();
+        if (!s)
+            return 1;
+        // 100539B0 stops all secondary duplicates with the same exclusive
+        // group, including the selected row. Ungrouped voices overlap.
+        if (index && uint16_t(s->group) <= 15) {
+            for (size_t i = 1; i < Table::effects; ++i) {
+                if (half(secondary[i]->bytes.data() + 14) != s->group)
+                    continue;
+                if (!sounds[i])
+                    return 1;
+                sounds[i]->halt();
+            }
+        }
+        s->trigger();
+        put(record(index).bytes.data() + 56, s->next);
+        mirror();
+        return Table::effects;
+    }
+    int32_t playStream(uint32_t slot, int32_t setting) {
+        auto *s = sounds[Table::effects + slot].get();
+        if (!s)
+            return 1;
+        if (uint16_t(s->group) <= 15)
+            for (size_t i = Table::effects; i < voices; ++i)
+                if (sounds[i] && sounds[i]->group == s->group)
+                    sounds[i]->halt();
+        auto *row = streams[slot]->bytes.data();
+        s->pan(musicPan(0, float(setting), float(half(row + 44))));
+        s->trigger();
+        put(row + 24, s->next);
+        return 0;
+    }
+    void close() noexcept {
+        {
+            std::lock_guard<std::mutex> lock(gate);
+            if (closing)
+                return;
+            closing = true;
+        }
+        wake.notify_all();
+        if (info.task) {
+            tasks->wait(info.task);
+            tasks->destroy(info.task);
+        }
+        if (output)
+            output->close();
+        if (source)
+            for (size_t i = 0; i < voices; ++i)
+                if (sounds[i])
+                    replace(i, nullptr);
+        output.reset();
+        source.reset();
+        manager.reset();
+        streams = {};
+        primary = {};
+        secondary = {};
+        extra = {};
+        names = {};
+        rows = {};
+        selections = {};
+        Bytes{}.swap(image);
+        tasks = nullptr;
+        files = nullptr;
+        info = {};
+    }
+    ~Impl() {
+        close();
+    }
+};
+OriginalSystemSound::OriginalSystemSound() : impl_(std::make_unique<Impl>()) {}
+OriginalSystemSound::~OriginalSystemSound() = default;
+void OriginalSystemSound::start(const OriginalSoundTable &table, AvsMountRegistry &files,
+                                AvsTasks &tasks, std::shared_ptr<OriginalSoundOutput> output,
+                                const Before &before, const Cancel &cancel) {
+    auto &s = *impl_;
+    if (s.entered || s.closing)
+        throw Error("System sound already entered or stopped");
+    s.entered = true;
+    s.names = table;
+    s.files = &files;
+    s.tasks = &tasks;
+    s.output = std::move(output);
+    try {
+        s.start(before, cancel);
+    } catch (...) {
+        s.close();
+        throw;
+    }
+}
+void OriginalSystemSound::stop() noexcept {
+    impl_->close();
+}
+OriginalSystemSound::State OriginalSystemSound::state() const {
+    std::lock_guard<std::mutex> lock(impl_->gate);
+    return impl_->info;
+}
+int32_t OriginalSystemSound::play(int32_t id, int32_t pan) {
+    auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(s.gate);
+    if (!s.info.reset || s.closing)
+        return 1;
+    if (id >= 0x2000) {
+        const auto key = uint32_t(id - 0x2000);
+        if (key >= Table::effects * Table::variations)
+            return 1;
+        return s.playEffect(uint16_t(key / Table::variations), uint16_t(key % Table::variations));
+    }
+    if (id >= 1 && id <= 5)
+        return s.playStream(uint32_t(id - 1), pan);
+    return id;
+}
+int32_t OriginalSystemSound::requestMusic(const std::string &path, bool asynchronous) {
+    auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(s.gate);
+    if (!s.info.reset || s.closing || path.empty() || path.front() != '/' || path.size() >= 256 ||
+        path.find('\0') != std::string::npos)
+        return 1;
+    if (s.musicPath == path)
+        return 0;
+    s.musicPath = path;
+    std::unique_ptr<AvsMountedFile> probe;
+    if (s.files->open(path, probe, 1, 0644) < 0)
+        return 1;
+    probe.reset();
+    if (asynchronous) {
+        s.info.musicPending = true;
+        s.wake.notify_all();
+    } else {
+        s.info.musicPending = false;
+        s.info.musicResult = s.tryMusic();
+    }
+    return 0;
+}
+int32_t OriginalSystemSound::setEffectVolume(uint16_t index, int16_t value) {
+    auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(s.gate);
+    if (s.closing || !s.info.device)
+        return 1;
+    return s.volume(index, value);
+}
+OriginalSystemSound::Effect OriginalSystemSound::effect(uint16_t index) const {
+    auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(s.gate);
+    if (index >= Table::effects || !s.sounds[index])
+        throw Error("Unbound system sound");
+    const auto &a = *s.sounds[index];
+    return {a.frames, a.copies, a.next, s.selections[index], a.group, a.attenuation};
+}
+const Bytes &OriginalSystemSound::library() const {
+    return impl_->image;
+}
+const std::array<uint8_t, 234 * 12> &OriginalSystemSound::controls() const {
+    return impl_->rows;
+}
+const std::vector<int16_t> &OriginalSystemSound::effectSamples(uint16_t index) const {
+    if (index >= Table::effects || !impl_->sounds[index])
+        throw Error("Unbound system sound");
+    return impl_->sounds[index]->pcm;
+}
+} // namespace rb

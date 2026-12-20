@@ -134,3 +134,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Game network initialization](ORIGINAL_GAME_NETWORK.md): local socket and receive-list lifetime, AVS interface selectors, dispatch keys and the caller condition before BM2D.
 - [BM2D cold start](ORIGINAL_BM2D.md): animation heaps and stream slots, first package, seven Metal effects and the original pool resets.
 - [Resident graphics](ORIGINAL_RESIDENT.md): imagefs, two AVS task scans, six AFPU packages, Metal sheets, geometry and 15 AFP streams.
+- [System sound](ORIGINAL_SYSTEM_SOUND.md): 234 SD9 slots, the AVS music task, 2DX playback, AVAudioEngine and full-bank sample checks.

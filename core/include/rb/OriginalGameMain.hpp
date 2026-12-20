@@ -100,6 +100,7 @@ class OriginalGameMain {
         OriginalGameNetwork::State network;
         OriginalBm2d::State graphics;
         OriginalResident::State resident;
+        OriginalSystemSound::State sound;
         uint32_t region = 0, regionSetting = 3, deviceAttempts = 0, error = 0;
         bool timerActive = false, allocatorPublished = false, constructed = false, seeded = false;
         bool windowOpen = false, deviceReady = false, presented = false, targetsReady = false;
@@ -122,6 +123,9 @@ class OriginalGameMain {
                    const OriginalBm2d::Before & = {});
     void startResidents(const OriginalGameTables &, AvsNativeFilesystem &, AvsTasks &,
                         const OriginalResident::Before &, const std::function<void()> &cancel);
+    void startSound(const OriginalSoundTable &, AvsMountRegistry &, AvsTasks &,
+                    std::shared_ptr<OriginalSoundOutput>, const OriginalSystemSound::Before &,
+                    const OriginalSystemSound::Cancel &);
     void stop() noexcept;
     const State &state() const;
     const OriginalRandom &random() const;
