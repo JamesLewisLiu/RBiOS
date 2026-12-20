@@ -24,7 +24,12 @@ def main():
         raise ValueError('Use a fresh report outside the cabinet')
     sys.path.insert(0, str(args.dependencies.resolve()))
     from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
-    from unicorn.x86_const import UC_X86_REG_EIP as EIP, UC_X86_REG_EAX as EAX, UC_X86_REG_ESP as ESP
+    from unicorn.x86_const import (
+        UC_X86_REG_EIP as EIP,
+        UC_X86_REG_EAX as EAX,
+        UC_X86_REG_ESP as ESP,
+        UC_X86_REG_EBX as EBX,
+    )
     import pefile
 
     u = Uc(UC_ARCH_X86, UC_MODE_32)
@@ -67,8 +72,8 @@ def main():
     for mod in pefile.PE(str(args.game_root / 'modules/reflecbeat.dll')).DIRECTORY_ENTRY_IMPORT:
         if mod.dll == b'libavs-win32.dll':
             for imp in mod.imports:
-                if imp.ordinal == 230:
-                    put(imp.address, export[230])
+                if imp.ordinal in (230, 260, 114):
+                    put(imp.address, export[imp.ordinal])
     for iat, k in [(0x101896EC, 98), (0x101896F8, 228), (0x10189724, 232)]:
         put(iat, export[k])
     for i, (iat, op) in enumerate(
@@ -84,6 +89,7 @@ def main():
             (0x10189640, 'option'),
             (0x10189650, 'listen'),
             (0x10189648, 'close'),
+            (0x10189200, 'compare_exchange'),
         ]
     ):
         ptr = end + 16 * i + 16
@@ -107,6 +113,13 @@ def main():
             uc.mem_write(v, bytes(n))
         elif op == 'free':
             assert not arg(1) or arg(1) in {b for b, n in blocks}
+            released.add(arg(1))
+        elif op == 'compare_exchange':
+            assert arg(1) == get(0x12477E88) + 4176 and (arg(2), arg(3)) == (1, 0)
+            v = get(arg(1))
+            if v == arg(3):
+                put(arg(1), arg(2))
+            pop = 12
         elif op == 'memset':
             assert arg(2) == 0 and arg(3) <= 16384
             v = arg(1)
@@ -204,6 +217,21 @@ def main():
             data[off : off + 4] = bytes(4)
         return sparse(data)
 
+    # Observe AVS sendto only with a null socket descriptor. Run its real
+    # descriptor error path; no host transport or receive path is provided.
+    packets, results, ticks_expected = [], [], []
+
+    def packet(uc, pc, size, ctx):
+        sp = uc.reg_read(ESP)
+        assert get(sp + 4) == 0 and get(sp + 12) == 10 and get(sp + 16) == get(sp + 20) == 0
+        packets.append(bytes(uc.mem_read(get(sp + 8), 10)))
+
+    u.hook_add(UC_HOOK_CODE, packet, begin=export[114], end=export[114])
+
+    def send_result(uc, pc, size, ctx):
+        results.append(struct.unpack('<i', struct.pack('<I', uc.reg_read(EAX)))[0])
+
+    u.hook_add(UC_HOOK_CODE, send_result, begin=0x100592CD, end=0x100592CD)
     total = returned = forwarded = 0
     expected = []
     commands = []
@@ -214,6 +242,7 @@ def main():
     for number, mode, facility, fail, miss in samples:
         cursor = heap
         blocks = []
+        released = set()
         held = []
         calls = locks = ticks = unlocks = 0
         trace = []
@@ -253,6 +282,40 @@ def main():
         if result:
             line.append(payload(endpoints, 4184, [4120]))
         assert not call(0x1007DC80) and len(blocks) == len(sizes)
+        if not (number or mode or facility or fail or miss):
+            startup_trace = trace.copy()
+            for frame in range(6):
+                call(0x100A1FA0, 0x1249841C)
+                call(0x1007B480)
+                previous = len(blocks)
+                call(0x1005A130)
+                assert [n for _, n in blocks[previous:]] == [4, 12]
+                assert all(ptr in released for ptr, n in blocks[previous:])
+                call(0x100590A0)
+                call(0x1007A8A0)
+                late = get(0x12477E88)
+                u.reg_write(EBX, late)
+                call(0x1007A630)
+                assert len(packets) == 1 and get(main_record + 13356) == 36000 - frame
+                assert results == [-2146959351]
+                retained = [size for ptr, size in blocks if ptr not in released]
+                ticks_expected.append(
+                    ' '.join(
+                        map(
+                            str,
+                            [
+                                len(retained),
+                                sum(retained),
+                                results[0],
+                                sparse(packets[0]),
+                                payload(main_record, 13376, [12944, 12968, 13276, 13324, 13348]),
+                                payload(get(0x12477E60), 2768),
+                                payload(late, 4184, [4120]),
+                            ],
+                        )
+                    )
+                )
+            trace = startup_trace
         call(0x1007C650)
         assert not get(0x12477E84) and unlocks == 4 and not held
         commands.append(f'{number} {mode} {facility} {fail} {miss}')
@@ -277,6 +340,12 @@ def main():
                 if a != b:
                     raise AssertionError(f'Network case {commands[i]} field {col}: {a[:350]} != {b[:350]}')
             raise AssertionError(f'case {i} field count {len(ref.split())} versus {len(native.split())}')
+    ticks_actual = subprocess.check_output(
+        [str(args.executable), '--offline'], text=True, timeout=15
+    ).splitlines()
+    assert len(ticks_expected) == 6
+    for k, (actual, expected) in enumerate(zip(ticks_actual, ticks_expected, strict=True)):
+        assert actual == expected, (k, actual[:300], expected[:300])
     checks = []
     selector_expected = []
     miss = 0
@@ -310,12 +379,14 @@ def main():
         unavailable=total - returned,
         endpoint_fields=forwarded,
         bindings=20,
+        offline_ticks=len(ticks_expected),
+        rejected_heartbeats=len(packets),
     )
     report = dict(
         status='passed',
         hashes=hashes,
         **counts,
-        limits='Original game initialization through shutdown and AVS interface selectors on synthetic cached rows. Allocation, critical sections, sockets, ticks and EA3 facility are isolated. No live data, packet handling, credentials, session or external connection.',
+        limits='Initialization, offline heartbeat framing, inactive queues, endpoint refresh and AVS interface selectors. Allocation, critical sections, socket setup, ticks and EA3 facility are isolated. No live data, credentials, session or external connection.',
     )
     with args.report.open('x', encoding='utf8') as file:
         json.dump(report, file, indent=2)

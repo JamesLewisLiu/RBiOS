@@ -1,5 +1,6 @@
 #pragma once
 #include "rb/OriginalFonts.hpp"
+#include "rb/OriginalProcesses.hpp"
 #include <filesystem>
 #include <map>
 
@@ -179,6 +180,16 @@ struct FontFixture {
             bytes.insert(bytes.end(), ttf.begin(), ttf.end());
         }
         return bytes;
+    }
+    static OriginalBootText labels() {
+        OriginalBootText text;
+        text.title = "AB";
+        text.separator = "A";
+        text.captions.fill("AB");
+        text.status.fill("B");
+        text.volumeIds = {23318, 9472, 9472, 23318};
+        text.maximumVolume = 127;
+        return text;
     }
     static OriginalFontTables table() {
         OriginalFontTables t;

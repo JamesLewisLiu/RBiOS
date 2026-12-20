@@ -103,6 +103,62 @@ void cold(const Table &table, bool output) {
     CHECK(!d.contains(0) && !s.admitted && !s.allocations && !s.errorReady);
     rejects([&] { d.sequence(); });
 }
+void frames(const Table &table, const OriginalBootText &text, bool output) {
+    Dispatch d;
+    d.start(table, memory);
+    std::string order;
+    Dispatch::BootServices services{[&] { order += 'U'; },
+                                    [&](unsigned n) { order += std::to_string(n); },
+                                    [&] {
+                                        order += 'P';
+                                        return std::array<uint32_t, 2>{0x10000001, 0x10000002};
+                                    }};
+    OriginalEntryIdentity identity;
+    identity.apply(
+        {'M', 'B', 'R', 'J', 'A', 'A', '2', '0', '1', '9', '1', '2', '1', '1', '0', '0'});
+    rejects([&] { d.drawBoot(text, identity); });
+    for (uint32_t frame = 1; frame <= 6; ++frame) {
+        const bool ready = d.updateBoot(services);
+        const auto &state = d.state();
+        CHECK(order == "U34P" && state.progressTicks == frame && ready == (frame <= 5));
+        CHECK(state.callbackBound && state.allocations == 40 && state.bytes == 3692);
+        CHECK(state.sceneUpdates == std::min(5u, frame) && state.stepTicks == (ready ? frame : 0));
+        CHECK(state.step == unsigned(!ready) && state.deviceTaskRequested == !ready);
+        if (ready) {
+            rejects([&] { d.updateBoot(services); });
+            rejects([&] { d.finishBootFrame(); });
+            auto labels = d.drawBoot(text, identity);
+            CHECK(labels.size() == 30 && labels[0].text == "MBR:J:A:A:2019121100" &&
+                  labels[1].text == text.title);
+            CHECK(labels[2].x == 56 && labels[2].y == 85 && labels[29].x == 339 &&
+                  labels[29].y == 211);
+            CHECK(labels[29].text.empty() && state.sceneDraws == frame);
+            if (output) {
+                Bytes packet;
+                for (const auto &line : labels) {
+                    for (uint32_t value : {uint32_t(line.x), uint32_t(line.y), line.color,
+                                           uint32_t(line.text.size())}) {
+                        for (uint32_t shift = 0; shift < 32; shift += 8)
+                            packet.push_back(uint8_t(value >> shift));
+                    }
+                    packet.insert(packet.end(), line.text.begin(), line.text.end());
+                }
+                emit(packet.data(), packet.size());
+            }
+            rejects([&] { d.drawBoot(text, identity); });
+            d.finishBootFrame();
+        }
+        if (output) {
+            for (unsigned k : {2, 17, 28, 37, 38, 39})
+                emit(d.block(k).data, d.block(k).size);
+            emit(reinterpret_cast<const uint8_t *>(d.checks().data()), sizeof(d.checks()));
+        }
+    }
+    rejects([&] { d.updateBoot(services); });
+    rejects([&] { d.drawBoot(text, identity); });
+    d.stop();
+    CHECK(!d.state().callbackBound && !d.state().deviceTaskRequested);
+}
 void failures() {
     for (uint32_t i = 0; i < 39; ++i) {
         Dispatch d;
@@ -204,6 +260,11 @@ int main(int argc, char **argv) {
             cold(Table::read(readFile(argv[2])), true);
             return 0;
         }
+        if (argc == 3 && std::string(argv[1]) == "--frames") {
+            const auto data = readFile(argv[2]);
+            frames(Table::read(data), OriginalBootText::read(data), true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--batch") {
             batch();
             return 0;
@@ -211,6 +272,7 @@ int main(int argc, char **argv) {
         CHECK(argc == 1);
         labels(false);
         cold(fixture(), false);
+        frames(fixture(), {}, false);
         failures();
         clockChecks();
         std::cout << "PASS error labels, process registration, boot scene, allocation rollback and "

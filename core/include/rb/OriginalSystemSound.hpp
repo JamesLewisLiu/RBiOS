@@ -98,6 +98,7 @@ class OriginalSystemSound {
     int32_t play(int32_t id, int32_t pan = 50);
     int32_t requestMusic(const std::string &virtualPath, bool asynchronous);
     int32_t setEffectVolume(uint16_t index, int16_t value);
+    void updateBootFrame(const std::array<uint32_t, 4> &ids, uint8_t volume);
     static int32_t musicPan(float shift, float setting, float header);
     static int32_t musicVolume(float master, float channel, float level);
     Effect effect(uint16_t index) const;

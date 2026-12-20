@@ -74,6 +74,9 @@ class OriginalBm2d {
         uint32_t streams = 0, policy = 0, attributes = 0, utilityAttributes = 0, packageId = 0;
         uint32_t renderCapacity = 0, secondaryCapacity = 0, resources = 0, slots = 0;
         uint32_t sprites = 0, layers = 0, names = 0, drawBuffers = 0;
+        uint32_t advances = 0, submissions = 0, primitiveBytes = 0;
+        std::array<uint32_t, 2> progressLayers{};
+        float elapsed = 0;
         AfpHeap::Stats afp, utility;
         std::array<uint32_t, 6> counters{};
         bool colorWrite = false, initialized = false, reset = false;
@@ -89,6 +92,10 @@ class OriginalBm2d {
     void startFonts(const OriginalFontTables &, AvsMountRegistry &, std::shared_ptr<OriginalFontDevice>,
                     const OriginalFonts::Before &before = {}, const OriginalFonts::Cancel &cancel = {});
     const OriginalFonts &fonts() const;
+    OriginalFonts &fonts();
+    void advanceBootFrame(float seconds);
+    std::array<uint32_t, 2> createProgressLayers();
+    std::vector<FontVertex> composeBootFrame(const std::vector<BootLabel> &);
     void stop() noexcept;
     const State &state() const;
     const AfpHeap &heap(bool utility) const;

@@ -1,4 +1,4 @@
-"""Isolate the CApp tail, game process registration and clock instructions. No device or OS calls."""
+"""Isolate CApp boot, process registration, cold scene passes and timing. No device or OS calls."""
 
 import argparse
 import hashlib
@@ -17,6 +17,7 @@ def compare(args, module, raw):
     from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
     from unicorn.x86_const import (
         UC_X86_REG_EAX as AX,
+        UC_X86_REG_EBX as BX,
         UC_X86_REG_ECX as CX,
         UC_X86_REG_ESP as SP,
         UC_X86_REG_EIP as IP,
@@ -95,7 +96,7 @@ def compare(args, module, raw):
         n = a(1)
         p = pool
         pool += (n + 15) & ~15
-        assert 0 < n < 0x10000 and pool < 0x40200000
+        assert 0 < n <= 163840 and pool < 0x40200000
         allocations.append((p, n))
         return p
 
@@ -209,6 +210,116 @@ def compare(args, module, raw):
     for i, (a, b) in enumerate(zip(source, native, strict=True)):
         if a != b:
             raise AssertionError(f'Process image mismatch at index {i}: {a} != {b}')
+    # Continue with the same admission and original slot. The task hook only
+    # records the requested entry/stack/priority. It does not run a worker.
+    native_frames = subprocess.check_output(
+        [args.executable, '--frames', module], text=True, timeout=30
+    ).splitlines()
+    source.clear()
+    proc, scene = allocations[0][0], allocations[37][0]
+    font = 0x40096000
+    tasks, commands_seen, layers, parameters, directory, prints = [], [], [], [], [], []
+
+    def copy_path(a):
+        path = text(a(3))
+        assert a(2) == 512 and path == b'/e_drive/up'
+        u.mem_write(a(1), path + b'\0')
+
+    def version(a):
+        s = text(a(3)) % tuple(text(a(k)) for k in range(4, 9))
+        assert len(s) == 20 and a(2) == 21
+        u.mem_write(a(1), s + b'\0')
+        return len(s)
+
+    def submit(a):
+        fmt = text(a(3))
+        s = fmt % tuple(text(a(k + 4)) for k in range(fmt.count(b'%s')))
+        assert get(font) == 2
+        rgba = struct.unpack('<4f', u.mem_read(font + 12, 16))
+        color = sum(
+            round(channel * 255) << shift for channel, shift in zip(rgba, [16, 8, 0, 24], strict=True)
+        )
+        prints.append(struct.pack('<4I', a(1), a(2), color, len(s)) + s)
+
+    hook(0x100307FE, copy_path)
+    hook(0x10189704, lambda a: directory.append(('remove', text(a(1)))) or -1, iat=True)
+    hook(0x10189700, lambda a: directory.append(('open', text(a(1)))) or 55, iat=True)
+    hook(0x101896FC, lambda a: directory.append(('close', a(1))), iat=True)
+    hook(0x101896A8, lambda a: tasks.append(tuple(a(k) for k in range(1, 5))) or 121, iat=True)
+    hook(0x10189544, lambda a: commands_seen.append((a(1), a(2))), iat=True)
+    hook(0x10189430, lambda a: layers.append(a(1)) or 0x10000000 + len(layers), iat=True)
+    hook(0x1018944C, lambda a: 0, iat=True)
+    hook(0x10189460, lambda a: parameters.append((a(1), get(a(2)), a(3))), iat=True)
+    for pc in (0x1002D8C0, 0x1002B360, 0x1002D990):
+        hook(pc, lambda a: 0, 4)
+    hook(0x10024520, allocate)
+    hook(0x1002F823, version)
+    for pc in (0x10076810, 0x10076870):
+        hook(pc, submit)
+    for pc in (0x10184D70, 0x10187940, 0x10187910, 0x101878E0, 0x101878B0):
+        call(pc)
+    put(0x12477E90, font)
+    u.mem_write(font + 12, struct.pack('<4f', 1, 1, 1, 1))
+    # Only the isolated data image gets the selected launcher version.
+    u.mem_write(0x102AEDD6, b'2019121100\0')
+    for frame in range(6):
+        prints.clear()
+        u.reg_write(BX, proc)
+        if frame < 5:
+            call(0x10069CB0)
+            call(0x100699F0, proc)
+            u.reg_write(BX, proc)
+            call(0x10069920)
+            u.reg_write(AX, proc)
+            call(0x1006A340)
+            assert len(prints) == 30 and sum(len(line) - 16 for line in prints) == 169
+            record(b''.join(prints))
+        else:
+            u.reg_write(SP, stack)
+            put(stack, end)
+            segment(0x10069CB0, 0x1005CD40)
+        assert [n for _, n in allocations[39:]] == [72, 1076, 4, 122880, 163840]
+        assert get(scene + 44) == allocations[39][0] and get(allocations[39][0]) == scene
+        assert get(scene + 704) == frame + 1
+        # Compare all mutable owner fields, including cursor, dispatch flags,
+        # mailbox sender, hidden primitive data, callback and seven checks.
+        for k in (2, 17, 28, 37, 38, 39):
+            addr, n = allocations[k]
+            data = bytearray(u.mem_read(addr, n))
+
+            def normalized(at, target):
+                assert get(addr + at) == allocations[target][0], (k, at, target)
+                struct.pack_into('<I', data, at, (target + 1) << 16)
+
+            if k == 2:
+                for i in range(8):
+                    normalized(4 + i * 4, 3 + i * 3)
+            if k == 17:
+                normalized(12, 37)
+                for j in range(16):
+                    data[j * 16 + 9 : j * 16 + 12] = bytes(3)
+            if k == 28:
+                normalized(4, 29)
+                normalized(8, 33)
+            if k == 37:
+                for i, target in enumerate([0, 27, 28, 0, 38, 39]):
+                    normalized(24 + 4 * i, target)
+                for i in range(2):
+                    for offset in (48, 56):
+                        at = 684 + offset + 32 * i
+                        assert get(addr + at) == allocations[42 + i][0]
+                        struct.pack_into('<I', data, at, i + 1)
+            if k == 39:
+                normalized(0, 37)
+            record(data)
+        record(u.mem_read(0x12497AF8, 7 * 268))
+    assert tasks == [(0x100A0140, allocations[40][0], 8192, 2)]
+    assert commands_seen == [(3, 0), (4, 0)] and layers == [3, 1], (commands_seen, layers)
+    assert directory == [('remove', b'/e_drive/up'), ('open', b'/e_drive/up'), ('close', 55)]
+    assert parameters == [(0x10000001, 0, 8), (0x10000002, 0, 8)] * 5, parameters
+    for i, (original, actual) in enumerate(zip(source, native_frames, strict=True)):
+        if original != actual:
+            raise AssertionError(f'Boot frame record mismatch at {i}: {original} != {actual}')
     # Run the original list validator on synthetic, bounded data. Never call
     # any fixture factory. The supplied image was not modified on disk.
     rng = random.Random(0x1016A46F)
@@ -272,6 +383,13 @@ def compare(args, module, raw):
         registrations=74,
         allocations=len(blocks),
         allocated_bytes=sum(map(len, blocks)),
+        boot_passes=6,
+        boot_displays=5,
+        frame_records=len(source),
+        print_calls=150,
+        primitive_submissions=len(parameters),
+        task_requests=len(tasks),
+        deadline_commands=len(commands_seen),
         validator_cases=len(validations),
         valid=sum(validations),
         counter_cases=len(samples),
@@ -303,7 +421,7 @@ def main():
         status='passed',
         game_sha256=GAME,
         **counts,
-        limits='Original instruction checks for status, the dispatcher, CBootScene construction, caller flags and the clock through the first message poll. Isolated CRT/heap, diagnostic log, clock and unavailable I/O calls. No physical cabinet or complete scene tick.',
+        limits='Original status, admission, clock and five CBootScene passes through the next device-task call. Isolated CRT, heap, logging, directory, task, EA3 command, font submission and AFP primitive boundaries. No platform or physical cabinet execution.',
     )
     with args.report.open('x', encoding='utf8') as f:
         json.dump(report, f, indent=2)

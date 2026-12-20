@@ -1609,5 +1609,32 @@
       "Original instruction checks for status, the dispatcher, CBootScene construction, caller flags and the clock through the first message poll. Isolated CRT/heap, diagnostic log, clock and unavailable I/O calls. No physical cabinet or complete scene tick.",
       "CApp initialization returned but the first scene update has not run."
     ]
+  },
+  "original_boot_frames": {
+    "date": "2026-12-20",
+    "host_test_programs": 86,
+    "python_tests": 9,
+    "external_suites": 31,
+    "startup_programs": 25,
+    "runs_per_program": 12,
+    "boot_passes": 6,
+    "boot_displays": 5,
+    "frame_records": 47,
+    "print_calls": 150,
+    "primitive_submissions": 10,
+    "task_requests": 1,
+    "deadline_commands": 2,
+    "boot_vertices": 960,
+    "boot_vertex_bytes": 26880,
+    "offline_ticks": 6,
+    "rejected_heartbeats": 1,
+    "unchanged_cabinet_files": 24,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "next_call_after_display": "Boot device task 1005CD40",
+    "limits": [
+      "Original process, GDI-metric geometry and offline network checks are separate isolated comparisons. The platform calls and real device are not part of the CPU oracle.",
+      "The update path declines directory mutation and cannot transfer packages. No hardware, interactive scene, complete loop or live service acceptance."
+    ]
   }
 }

@@ -999,7 +999,22 @@ struct AvsNativeRuntime::Impl {
                                     report.trace.push_back("CApp initialized; main loop entered and first performance counter sampled");
                                     report.bootLog=logger->flush();
                                     enter(Stage::gamePump);
-                                    report.message="The first main-loop event and device update is not implemented.";
+                                    game->runBootFrames(tables.bootText,filesystem.registry(),tasks,packages,
+                                        [&](unsigned n){ea3->clearGameDeadline(n);},[&](OriginalGameMain::FramePart part){
+                                            static constexpr Stage stages[]={Stage::gameFrameErrors,Stage::gameFrameNetwork,
+                                                Stage::gameFrameGraphics,Stage::gameFrameProcesses,Stage::gameSceneEnter,
+                                                Stage::gameUpdate,Stage::gameProgress,Stage::gameFrameDisplay,Stage::gameBootLabels,
+                                                Stage::gameFramePresent,Stage::gameFrameSound,Stage::gameDeviceTask};
+                                            static_assert(std::size(stages)==size_t(OriginalGameMain::FramePart::deviceTask)+1);
+                                            enter(stages[size_t(part)]);
+                                        },checkCancellation);
+                                    report.game=game->state();
+                                    const auto &frames=report.game.frames;
+                                    if(frames.update.removalDeclined)
+                                        report.trace.push_back("Update directory: removal declined (read-only); opened existing /e_drive/up");
+                                    report.trace.push_back("Boot scene: "+std::to_string(frames.presented)+" frames presented, "+
+                                        std::to_string(frames.labels)+" labels and "+std::to_string(frames.vertices)+" vertices on last frame");
+                                    report.message="The boot scene has requested the device task. Its worker is not implemented.";
                                 }
                             }
                         }
@@ -1017,7 +1032,9 @@ struct AvsNativeRuntime::Impl {
                 while (!stopping && !wake.wait_for(lock,std::chrono::milliseconds(100),[&]{return stopping;})) {
                     lock.unlock();
                     const auto snapshot = ea3->statusSnapshot();
+                    const auto update = game ? game->updateState() : OriginalUpdate::State{};
                     lock.lock();
+                    state.game.frames.update = update;
                     state.statusPending = snapshot.pending;
                     state.serviceBootPhase = snapshot.boot.phase;
                     state.serviceBootCode = snapshot.boot.code;
@@ -1070,6 +1087,7 @@ struct AvsNativeRuntime::Impl {
         report.game.fonts = {};
         report.game.processes = {};
         report.game.frameClock = {};
+        report.game.frames = {};
         report.game.cabinetIo = OriginalGameMain::CabinetIo::notRequested;
         report.game.loopEntered = report.game.initializationComplete = false;
         if(report.game.driveResult>0)report.game.driveResult=0;
@@ -1369,6 +1387,18 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::gameLoop: return "reflecbeat.dll:0x10169D00";
     case Stage::gameFrameCounter: return "reflecbeat.dll:0x10067CB0";
     case Stage::gamePump: return "reflecbeat.dll:0x10169D53";
+    case Stage::gameFrameErrors: return "reflecbeat.dll:0x100B3B70";
+    case Stage::gameFrameNetwork: return "reflecbeat.dll:0x100A1FA0";
+    case Stage::gameFrameGraphics: return "reflecbeat.dll:0x10024600";
+    case Stage::gameFrameProcesses: return "reflecbeat.dll:0x10069CB0";
+    case Stage::gameSceneEnter: return "reflecbeat.dll:0x100EB400";
+    case Stage::gameUpdate: return "reflecbeat.dll:0x100A0250";
+    case Stage::gameProgress: return "reflecbeat.dll:0x10136E40";
+    case Stage::gameFrameDisplay: return "reflecbeat.dll:0x10169670";
+    case Stage::gameBootLabels: return "reflecbeat.dll:0x100EAA80";
+    case Stage::gameFramePresent: return "reflecbeat.dll:0x10169891";
+    case Stage::gameFrameSound: return "reflecbeat.dll:0x1006BCE0";
+    case Stage::gameDeviceTask: return "reflecbeat.dll:0x1005CD40";
     }
     return "Unknown AVS stage";
 }

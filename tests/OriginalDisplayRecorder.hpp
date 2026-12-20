@@ -48,6 +48,26 @@ struct DisplayRecorder final : OriginalDisplay {
         order += 'B';
     }
     bool bmBound = false;
+    unsigned polls = 0, frames = 0;
+    bool closeAtPoll = false, failFrame = false;
+    std::vector<FontVertex> lastFrame;
+    bool pollGameEvents() override {
+        require(bmBound && order == "WGDPTB" && polls == frames);
+        ++polls;
+        return !closeAtPoll;
+    }
+    void presentGameFrame(const std::vector<FontVertex> &vertices) override {
+        require(bmBound && polls == frames + 1 && !vertices.empty() && vertices.size() % 6 == 0);
+        require(sheets.count(OriginalFonts::textureId) == 1);
+        if (failFrame)
+            throw Error("Boot display failed");
+        if (frames)
+            require(vertices.size() == lastFrame.size() &&
+                    !std::memcmp(vertices.data(), lastFrame.data(),
+                                 vertices.size() * sizeof(FontVertex)));
+        lastFrame = vertices;
+        ++frames;
+    }
     std::map<uint32_t, Bytes> sheets;
     uint32_t uploaded = 0, released = 0;
     bool bmUploadSheet(uint32_t id, uint32_t w, uint32_t h, const uint8_t *src) override {

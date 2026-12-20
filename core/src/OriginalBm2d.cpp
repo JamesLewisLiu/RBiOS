@@ -84,6 +84,13 @@ struct OriginalBm2d::Impl {
     uint32_t table = 0, utilitySystem = 0, packages = 0, package = 0, font = 0, primary = 0,
              secondary = 0;
     std::unique_ptr<Bm2dMemory::Block[]> blocks;
+    struct UserLayer {
+        uint32_t id = 0, record = 0, helper = 0;
+        std::array<uint32_t, 2> params{};
+        Bm2dMemory::Block vertices;
+    };
+    std::array<UserLayer, 2> progress{};
+    uint32_t layerTable = 0;
     enum class Binding { none, direct, utilities };
     Binding renderBinding = Binding::none;
     // 101885B0..10188690: CRT construction precedes the indexed reset calls.
@@ -287,6 +294,15 @@ struct OriginalBm2d::Impl {
         if (closed)
             return;
         closed = true;
+        for (auto i = progress.rbegin(); i != progress.rend(); ++i) {
+            i->vertices.reset();
+            if (i->helper)
+                afp->release(i->helper);
+            if (i->record)
+                afp->release(i->record);
+        }
+        if (layerTable)
+            afp->release(layerTable);
         fonts.reset();
         residents.reset();
         blocks.reset();
@@ -350,6 +366,87 @@ void OriginalBm2d::startFonts(const OriginalFontTables &tables, AvsMountRegistry
 const OriginalFonts &OriginalBm2d::fonts() const {
     if (!impl_->fonts) throw Error("BM2D font manager is not bound");
     return *impl_->fonts;
+}
+OriginalFonts &OriginalBm2d::fonts() {
+    if (!impl_->fonts)
+        throw Error("BM2D font manager is not bound");
+    return *impl_->fonts;
+}
+void OriginalBm2d::advanceBootFrame(float seconds) {
+    auto &s = *impl_;
+    if (!s.info.reset || !s.residents || !s.fonts || s.info.advances != s.info.submissions ||
+        !(seconds > 0))
+        throw Error("Invalid BM2D boot frame");
+    // 10024600: registered resident streams have no playing movie layers yet.
+    // The only live layers here are non-script user primitives.
+    for (size_t i = 0; i < 4096; ++i)
+        if (word(s.spritesB.data() + 548 * i + 4))
+            throw Error("Active temporary boot sprite is not bound");
+    s.info.elapsed += seconds;
+    s.resetNames();
+    std::memset(s.blocks[1].get(), 0, 202);
+    s.fonts->beginFrame();
+    s.residents->updateBootList();
+    ++s.info.advances;
+}
+std::array<uint32_t, 2> OriginalBm2d::createProgressLayers() {
+    auto &s = *impl_;
+    if (!s.afp || s.layerTable || s.info.advances != 1)
+        throw Error("Invalid progress layer creation");
+    // 10136E40 -> 100290F0 / 100294E0. The second storage is four
+    // line entries per rectangle. AFP handles share the stream generation.
+    for (uint32_t i = 0; i < 2; ++i) {
+        auto &layer = s.progress[i];
+        const uint32_t n = i ? 4096 * 40 : 1024 * 120;
+        layer.vertices = s.memory->allocate(n);
+        s.info.primitiveBytes += n;
+        if (!s.layerTable) {
+            s.layerTable = s.afp->allocate(8 * 4);
+            std::memset(s.afp->view(s.layerTable).data, 0, 32);
+            put(s.system.data() + 24, s.layerTable);
+            s.system[8] = 8;
+        }
+        layer.record = s.afp->allocate(264);
+        put(s.afp->view(s.layerTable).data + 4 * i, layer.record);
+        auto *p = s.afp->view(layer.record).data;
+        std::memset(p, 0, 264);
+        layer.helper = s.afp->allocate(188);
+        std::memset(s.afp->view(layer.helper).data, 0, 188);
+        const uint16_t gen = uint16_t(word(s.system.data() + 4));
+        const auto next = uint16_t(gen + 1);
+        std::memcpy(s.system.data() + 4, &next, 2);
+        const auto handle = 0x10000000u | ((gen & 2047u) << 16) | i;
+        layer.id = i ? 1 : 3;
+        put(p + 16, 0x28000000);
+        put(p + 20, handle);
+        put(p + 24, 0x1208);
+        put(p + 28, 1);
+        put(p + 36, 99 + i);
+        put(p + 48, 0x3f800000);
+        put(p + 68, 1807);
+        put(p + 72, 575);
+        put(p + 100, 1487872781);
+        put(p + 164, layer.helper);
+        s.info.progressLayers[i] = handle;
+    }
+    s.info.afp = s.afp->stats();
+    s.info.counters = s.memory->counters();
+    return s.info.progressLayers;
+}
+std::vector<FontVertex> OriginalBm2d::composeBootFrame(const std::vector<BootLabel> &lines) {
+    auto &s = *impl_;
+    if (s.info.advances != s.info.submissions + 1 || !s.layerTable)
+        throw Error("Missing boot layer list");
+    // Both hidden layers publish a zero length and a native storage index.
+    for (uint32_t i = 0; i < s.progress.size(); ++i) {
+        auto &layer = s.progress[i];
+        if (!layer.vertices || !layer.id)
+            throw Error("Unbound progress primitive");
+        layer.params = {0, i + 1};
+    }
+    auto result = s.fonts->compose(lines, s.blocks[1].get());
+    ++s.info.submissions;
+    return result;
 }
 void OriginalBm2d::stop() noexcept {
     impl_->stop();

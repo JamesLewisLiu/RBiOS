@@ -185,7 +185,7 @@ void test(uint32_t region) {
 }
 void tableBounds() {
     // Synthetic, file-backed PE32 section. Use a nonzero RVA/raw delta.
-    constexpr uint32_t delta = 0x100000, base = 0x190000, limit = 0x37386c;
+    constexpr uint32_t delta = 0x100000, base = 0x190000, limit = 0x376600;
     Bytes bytes(limit - delta);
     auto set = [&](size_t off, uint32_t n) { std::memcpy(bytes.data() + off, &n, 4); };
     set(0x3c, 0x80);
@@ -220,6 +220,11 @@ void tableBounds() {
         set(row,i); set(row+4,4); set(row+8,OriginalProcessTable::bootFactory);
     }
     set(0x36c438-delta+74*12,OriginalProcessTable::end);
+    std::memcpy(bytes.data()+0x26fa7c-delta,"%s demo",8);
+    std::memcpy(bytes.data()+0x1a9498-delta,"%s:%s:%s:%s:%s",15);
+    bytes[0x26fa6c-delta]='A'; bytes[0x26fab0-delta]=':';
+    for(unsigned i=0;i<15;++i)set(0x3764bc-delta+i*4,0x101b0010);
+    for(unsigned i=0;i<6;++i)set(0x3758d4-delta+i*4,0x101b0010);
     // The synthetic PE supplies bounded analogues for all font pointers.
     std::memcpy(bytes.data()+0x1b00c0-delta,"/data/test.ttf",15);
     for(size_t i=0;i<4;++i) set(0x2aee8c+4*i-delta,0x101b00c0);
@@ -232,6 +237,13 @@ void tableBounds() {
     for(size_t i=0;i<178;++i)set(0x24cf44+8*i-delta,0x101b0010);
     auto tables = OriginalGameTables::read(bytes);
     CHECK(tables.processes.rows.size()==74 && tables.processes.valid());
+    CHECK(tables.bootText.title=="A demo" && tables.bootText.separator==":" && tables.bootText.captions[6]=="a");
+    set(0x3764bc-delta,UINT32_MAX);
+    rejects([&] { OriginalGameTables::read(bytes); });
+    set(0x3764bc-delta,0x101b0010);
+    bytes[0x26fa7c-delta+3]='%';
+    rejects([&] { OriginalGameTables::read(bytes); });
+    bytes[0x26fa7c-delta+3]='d';
     set(0x36c438-delta+74*12,0);
     rejects([&] { OriginalGameTables::read(bytes); });
     set(0x36c438-delta+74*12,OriginalProcessTable::end);

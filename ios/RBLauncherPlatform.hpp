@@ -11,6 +11,7 @@ namespace rb {
 LauncherPlatform appleLauncherPlatform();
 #ifdef __OBJC__
 std::shared_ptr<OriginalDisplay> appleGameDisplay(RBOriginalDisplay *display,
-                                                 std::shared_ptr<std::atomic<bool>> cancelled);
+                                                 std::shared_ptr<std::atomic<bool>> cancelled,
+                                                 std::function<void(const uint32_t *)> inspectTarget={});
 #endif
 }

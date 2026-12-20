@@ -13,7 +13,7 @@
 @interface RBOriginalDisplay ()
 - (BOOL)openWindow:(NSObject *)token;
 - (BOOL)installDevice:(id<MTLDevice>)device token:(NSObject *)token;
-- (nullable id<CAMetalDrawable>)firstDrawable:(NSObject *)token;
+- (nullable CAMetalLayer *)surface:(NSObject *)token;
 - (BOOL)bindApplication:(NSObject *)token;
 - (void)closeWindow:(NSObject *)token;
 @end
@@ -72,9 +72,9 @@
     [self layoutIfNeeded];
     return YES;
 }
-- (id<CAMetalDrawable>)firstDrawable:(NSObject *)token {
+- (CAMetalLayer *)surface:(NSObject *)token {
     if (_owner != token || !self.window || !_metal) return nil;
-    return _metal.currentDrawable;
+    return (CAMetalLayer *)_metal.layer;
 }
 - (BOOL)bindApplication:(NSObject *)token {
     if (_owner != token || !_metal) return NO;
@@ -98,6 +98,7 @@
 namespace {
 using Setup=rb::OriginalDeviceSetup;
 using Cancel=std::shared_ptr<std::atomic<bool>>;
+using Inspect=std::function<void(const uint32_t *)>;
 class AppleGameDisplay final:public rb::OriginalDisplay {
     __weak RBOriginalDisplay *host_;
     NSObject *token_;
@@ -105,14 +106,18 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
     id<MTLDevice> device_;
     id<MTLCommandQueue> queue_;
     id<MTLRenderPipelineState> pipeline_;
+    id<MTLRenderPipelineState> glyphPipeline_;
+    CAMetalLayer *surface_;
     id<MTLDepthStencilState> depthState_;
     id<MTLTexture> initialDepth_;
     id<MTLTexture> colors_[2]{};
     id<MTLTexture> depths_[2]{};
     id<MTLBuffer> quads_[3]{};
+    id<MTLBuffer> indices_;
     id<MTLBuffer> readback_;
     std::unique_ptr<rb::AppleBm2d> bm_;
     bool closed_=false;
+    Inspect inspect_;
 
     bool onMain(BOOL (^work)(RBOriginalDisplay *,NSObject *)) {
         if (cancelled_->load()) throw rb::Error("Game display startup cancelled");
@@ -141,7 +146,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
         return [device_ newTextureWithDescriptor:desc];
     }
   public:
-    AppleGameDisplay(RBOriginalDisplay *display,Cancel cancel):host_(display),token_([NSObject new]),cancelled_(std::move(cancel)) {}
+    AppleGameDisplay(RBOriginalDisplay *display,Cancel cancel,Inspect inspect):host_(display),token_([NSObject new]),cancelled_(std::move(cancel)),inspect_(std::move(inspect)) {}
     bool openWindow(const rb::OriginalWindow &) override {
         @autoreleasepool {
             return onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){return [host openWindow:token];});
@@ -170,6 +175,9 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
             desc.depthAttachmentPixelFormat=desc.stencilAttachmentPixelFormat=MTLPixelFormatDepth32Float_Stencil8;
             NSError *error=nil;
             pipeline_=[device_ newRenderPipelineStateWithDescriptor:desc error:&error];
+            desc.fragmentFunction=[library newFunctionWithName:@"rbOriginalGlyphFragment"];
+            if (!desc.fragmentFunction) return false;
+            glyphPipeline_=[device_ newRenderPipelineStateWithDescriptor:desc error:&error];
             MTLDepthStencilDescriptor *depth=[MTLDepthStencilDescriptor new];
             depth.depthCompareFunction=MTLCompareFunctionAlways;
             depth.depthWriteEnabled=NO;
@@ -177,17 +185,19 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
             depth.backFaceStencil=[MTLStencilDescriptor new];
             depthState_=[device_ newDepthStencilStateWithDescriptor:depth];
             initialDepth_=makeTarget(true);
-            if (!pipeline_ || !depthState_ || !initialDepth_) return false;
+            if (!pipeline_ || !glyphPipeline_ || !depthState_ || !initialDepth_) return false;
             id<MTLDevice> device=device_;
             return onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){return [host installDevice:device token:token];});
         }
     }
     void clearAndPresent(const Setup &) override {
         @autoreleasepool {
-            __block id<CAMetalDrawable> drawable=nil;
+            __block CAMetalLayer *surface=nil;
             const bool acquired=onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){
-                drawable=[host firstDrawable:token];return drawable!=nil;
+                surface=[host surface:token];return surface!=nil;
             });
+            surface_=surface;
+            id<CAMetalDrawable> drawable=[surface_ nextDrawable];
             if (!acquired || drawable.texture.width!=Setup::width || drawable.texture.height!=Setup::height)
                 throw rb::Error("Initial Metal drawable unavailable or wrong size");
             auto pass=[MTLRenderPassDescriptor renderPassDescriptor];
@@ -224,6 +234,9 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                 quads_[i]=[device_ newBufferWithBytes:quad.data() length:sizeof(quad) options:MTLResourceStorageModeShared];
                 if (!quads_[i]) throw rb::Error("Game screen vertex buffer allocation failed");
             }
+            constexpr uint16_t indices[]={0,1,2,0,2,3};
+            indices_=[device_ newBufferWithBytes:indices length:sizeof(indices) options:MTLResourceStorageModeShared];
+            if (!indices_) throw rb::Error("Game screen index allocation failed");
             readback_=[device_ newBufferWithLength:Setup::width*Setup::height*4 options:MTLResourceStorageModeShared];
             if (!readback_) throw rb::Error("Game readback buffer allocation failed");
         }
@@ -232,6 +245,68 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
         @autoreleasepool {
             if (!onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){return [host bindApplication:token];}))
                 throw rb::Error("Game window owner binding failed");
+        }
+    }
+    bool pollGameEvents() override {
+        // UIKit dispatches events on the main run loop. Check the window
+        // after that queue has had a chance to process a close or cancellation.
+        @autoreleasepool {
+            return onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){
+                return host.applicationBound && [host surface:token]!=nil;
+            });
+        }
+    }
+    void presentGameFrame(const std::vector<rb::FontVertex> &vertices) override {
+        @autoreleasepool {
+            if (!bm_ || cancelled_->load() || vertices.empty() || vertices.size()%6)
+                throw rb::Error("Invalid or cancelled boot frame");
+            auto atlas=bm_->sheet(rb::OriginalFonts::textureId);
+            auto buffer=[device_ newBufferWithBytes:vertices.data() length:vertices.size()*sizeof(rb::FontVertex)
+                                            options:MTLResourceStorageModeShared];
+            id<CAMetalDrawable> drawable=[surface_ nextDrawable];
+            if (!buffer || !atlas || drawable.texture.width!=Setup::width || drawable.texture.height!=Setup::height)
+                throw rb::Error("Boot frame resources unavailable");
+            auto command=[queue_ commandBuffer];
+            const auto draw=[&](id<MTLTexture> target,id<MTLTexture> depth,id<MTLTexture> source,
+                                id<MTLBuffer> data,id<MTLRenderPipelineState> pipeline,bool screen) {
+                auto pass=[MTLRenderPassDescriptor renderPassDescriptor];
+                auto color=pass.colorAttachments[0];
+                color.texture=target; color.loadAction=MTLLoadActionClear; color.storeAction=MTLStoreActionStore;
+                color.clearColor=MTLClearColorMake(0,0,0,1);
+                pass.depthAttachment.texture=depth; pass.depthAttachment.loadAction=MTLLoadActionClear;
+                pass.depthAttachment.storeAction=MTLStoreActionDontCare;
+                pass.stencilAttachment.texture=depth; pass.stencilAttachment.loadAction=MTLLoadActionDontCare;
+                pass.stencilAttachment.storeAction=MTLStoreActionDontCare;
+                auto encoder=[command renderCommandEncoderWithDescriptor:pass];
+                if (!encoder) throw rb::Error("Cannot encode boot frame");
+                [encoder setRenderPipelineState:pipeline];
+                [encoder setCullMode:MTLCullModeNone];
+                [encoder setDepthStencilState:depthState_];
+                [encoder setVertexBuffer:data offset:0 atIndex:0];
+                [encoder setFragmentTexture:source atIndex:0];
+                if (screen) {
+                    // The original quad is stored clockwise, not in strip order.
+                    [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:6 indexType:MTLIndexTypeUInt16
+                                     indexBuffer:indices_ indexBufferOffset:0];
+                } else [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertices.size()];
+                [encoder endEncoding];
+            };
+            draw(colors_[0],depths_[0],atlas,buffer,glyphPipeline_,false);
+            if (inspect_) {
+                auto copy=[command blitCommandEncoder];
+                if (!copy) throw rb::Error("Cannot inspect Metal boot target");
+                [copy copyFromTexture:colors_[0] sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
+                           sourceSize:MTLSizeMake(Setup::width,Setup::height,1) toBuffer:readback_ destinationOffset:0
+                  destinationBytesPerRow:Setup::width*4 destinationBytesPerImage:Setup::width*Setup::height*4];
+                [copy endEncoding];
+            }
+            draw(drawable.texture,initialDepth_,colors_[0],quads_[0],pipeline_,true);
+            if (cancelled_->load()) throw rb::Error("Game frame cancelled");
+            [command presentDrawable:drawable afterMinimumDuration:1.0/60.0];
+            [command commit];
+            [command waitUntilCompleted];
+            if (command.status!=MTLCommandBufferStatusCompleted) throw rb::Error("Metal boot frame failed");
+            if (inspect_) inspect_(static_cast<const uint32_t *>(readback_.contents));
         }
     }
     std::array<uint32_t,2> bmViewport() const override {
@@ -268,16 +343,16 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
         NSObject *token=token_;
         if(NSThread.isMainThread) [host closeWindow:token];
         else dispatch_async(dispatch_get_main_queue(), ^{[host closeWindow:token];});
-        readback_=nil;
+        readback_=nil;indices_=nil;
         for(auto &b:quads_) b=nil;
         for(auto &t:colors_) t=nil;
         for(auto &t:depths_) t=nil;
-        initialDepth_=nil;depthState_=nil;pipeline_=nil;queue_=nil;device_=nil;
+        surface_=nil;glyphPipeline_=nil;initialDepth_=nil;depthState_=nil;pipeline_=nil;queue_=nil;device_=nil;
     }
     ~AppleGameDisplay() override {close();}
 };
 } // namespace
-std::shared_ptr<rb::OriginalDisplay> rb::appleGameDisplay(RBOriginalDisplay *display,Cancel cancelled) {
+std::shared_ptr<rb::OriginalDisplay> rb::appleGameDisplay(RBOriginalDisplay *display,Cancel cancelled,Inspect inspect) {
     if (!display || !cancelled) throw rb::Error("Missing native game display or cancellation state");
-    return std::make_shared<AppleGameDisplay>(display,std::move(cancelled));
+    return std::make_shared<AppleGameDisplay>(display,std::move(cancelled),std::move(inspect));
 }

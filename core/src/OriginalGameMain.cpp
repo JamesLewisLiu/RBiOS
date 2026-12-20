@@ -3,6 +3,7 @@
 #include "rb/Binary.hpp"
 #include <chrono>
 #include <cstring>
+#include <thread>
 #include <utility>
 
 namespace rb {
@@ -83,12 +84,17 @@ struct OriginalGameMain::Impl {
         std::array<uint8_t, 2> flags{};
         OriginalRandom stream{};
         Tick ticks;
+        OriginalEntryIdentity identity;
+        std::array<uint32_t, 256> keyCounters{};
+        std::array<uint32_t, 10> frameFlags{};
         uint32_t crt = 0;
         std::string modulePath;
         std::array<std::string, 3> diagnosticPaths;
     };
     State info;
     OriginalGameNetwork localNetwork;
+    OriginalGameNetwork::Inputs queries;
+    std::unique_ptr<OriginalUpdate> update;
     OriginalBm2d graphics;
     std::unique_ptr<OriginalSystemSound> sound;
     OriginalWordFilter filter;
@@ -141,6 +147,9 @@ struct OriginalGameMain::Impl {
         info.targetsReady = true;
     }
     void close() noexcept {
+        update.reset();
+        info.frames = {};
+        queries = {};
         if (app) {
             app->initialized = false;
             app->processes.reset();
@@ -214,6 +223,7 @@ struct OriginalGameMain::Impl {
         enter(Part::initialize);
         enter(Part::seed);
         seed(identity, in.tick);
+        app->identity = identity;
         app->ticks = std::move(in.tick);
         info.window = OriginalWindow::forMode(in.windowMode);
         enter(Part::delay);
@@ -342,6 +352,9 @@ OriginalGameMain::startNetwork(OriginalGameNetwork::Inputs inputs,
     try {
         if (!inputs.ticks)
             inputs.ticks = d.app->ticks;
+        d.queries.interfaces = inputs.interfaces;
+        d.queries.facility = inputs.facility;
+        d.queries.ticks = inputs.ticks;
         d.localNetwork.start(std::move(inputs), before);
         d.info.network = d.localNetwork.state();
         // The caller checks 12477E80, NOT the return in AL. In particular,
@@ -471,11 +484,113 @@ void OriginalGameMain::finishBoot(const OriginalProcessTable &table, const Write
         throw;
     }
 }
+void OriginalGameMain::runBootFrames(const OriginalBootText &text, AvsMountRegistry &files,
+                                     AvsTasks &tasks, Ea3Packages &packages,
+                                     const std::function<void(unsigned)> &resetDeadline,
+                                     const BeforeFrame &before,
+                                     const std::function<void()> &cancel) {
+    auto &s = *impl_;
+    if (!s.info.loopEntered || !s.app || !s.app->initialized || s.info.frames.polls || !s.sound)
+        throw Error("Invalid boot frame lifetime");
+    auto &app = *s.app;
+    auto &frames = s.info.frames;
+    auto &clock = s.info.frameClock;
+    const auto enter = [&](FramePart part) {
+        if (before)
+            before(part);
+    };
+    const OriginalProcesses::BootServices services{[&] {
+                                                       enter(FramePart::update);
+                                                       s.update = std::make_unique<OriginalUpdate>(
+                                                           files, tasks, packages);
+                                                   },
+                                                   resetDeadline,
+                                                   [&] {
+                                                       enter(FramePart::progress);
+                                                       return s.graphics.createProgressLayers();
+                                                   }};
+    try {
+        for (;;) {
+            if (cancel)
+                cancel();
+            const bool first = frames.polls == 0;
+            if (!s.display->pollGameEvents())
+                throw Error("Game window closed during startup");
+            ++frames.polls;
+            if (first)
+                enter(FramePart::errors);
+            if (s.info.resident.error)
+                throw Error("Game resident failure requires the original error loop");
+            if (first)
+                enter(FramePart::network);
+            s.localNetwork.pollOffline(s.queries);
+            if (first)
+                enter(FramePart::graphics);
+            s.graphics.advanceBootFrame(0.016676668f);
+            // 10067E80: no cabinet input is latched until the device task runs.
+            for (auto &ticks : app.keyCounters)
+                if (ticks && ticks <= INT32_MAX)
+                    ++ticks;
+            if (first)
+                enter(FramePart::processes);
+            if (first)
+                enter(FramePart::boot);
+            if (!app.processes->updateBoot(services)) {
+                s.info.processes = app.processes->state();
+                s.info.graphics = s.graphics.state();
+                s.info.network = s.localNetwork.state();
+                frames.update = s.update->state();
+                if (frames.update.failed || frames.update.transferRequested)
+                    throw Error("Game package watcher cannot continue on this mount");
+                enter(FramePart::deviceTask);
+                return;
+            }
+            frames.dispatched = true;
+            std::this_thread::yield();
+            if (first)
+                enter(FramePart::display);
+            if (first)
+                enter(FramePart::labels);
+            const auto lines = app.processes->drawBoot(text, app.identity);
+            auto vertices = s.graphics.composeBootFrame(lines);
+            frames.labels = uint32_t(lines.size());
+            frames.vertices = uint32_t(vertices.size());
+            std::this_thread::yield();
+            app.processes->finishBootFrame();
+            // 10169670: signed, wrapping timeGetTime delta; allow two ms
+            // for presentation and never sleep more than ten ms here.
+            const auto left = int32_t(clock.deadline - app.ticks());
+            if (left > 2)
+                std::this_thread::sleep_for(std::chrono::milliseconds(std::min(left, 12) - 2));
+            if (cancel)
+                cancel();
+            if (first)
+                enter(FramePart::present);
+            s.display->presentGameFrame(vertices);
+            ++frames.presented;
+            clock.arm(app.ticks());
+            if (first)
+                enter(FramePart::sound);
+            s.sound->updateBootFrame(text.volumeIds, text.maximumVolume);
+            ++frames.soundTicks;
+            app.frameFlags.fill(0);
+            const auto now = std::chrono::steady_clock::now().time_since_epoch();
+            clock.sample(
+                uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count()));
+        }
+    } catch (...) {
+        s.close();
+        throw;
+    }
+}
 void OriginalGameMain::stop() noexcept {
     impl_->close();
 }
 const OriginalGameMain::State &OriginalGameMain::state() const {
     return impl_->info;
+}
+OriginalUpdate::State OriginalGameMain::updateState() const {
+    return impl_->update ? impl_->update->state() : OriginalUpdate::State{};
 }
 const OriginalRandom &OriginalGameMain::random() const {
     if (!impl_->info.seeded)

@@ -9,6 +9,8 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     private var scoped = false
     private let display = RBOriginalDisplay(frame: .zero)
     private let output = UITextView()
+    private lazy var retryButton = UIBarButtonItem(title: "Retry", style: .plain, target: self, action: #selector(retry))
+    private lazy var diagnosticsButton = UIBarButtonItem(title: "Diagnostics", style: .plain, target: self, action: #selector(toggleDiagnostics))
     private var cancelling = false
     private var running = false
 
@@ -35,8 +37,8 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
             output.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16)
         ])
         navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Game directory", style: .plain, target: self, action: #selector(selectDirectory))
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Retry", style: .plain, target: self, action: #selector(retry))
-        navigationItem.rightBarButtonItem?.isEnabled = false
+        navigationItem.rightBarButtonItems = [retryButton]
+        retryButton.isEnabled = false
         if let bookmark = UserDefaults.standard.data(forKey: "resourceBookmark") {
             var stale = false
             if let url = try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) { begin(url) }
@@ -55,10 +57,14 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         if let url = urls.first { begin(url) }
     }
+    @objc private func toggleDiagnostics() {
+        output.isHidden.toggle()
+        diagnosticsButton.title = output.isHidden ? "Diagnostics" : "Game"
+    }
     @objc private func retry() {
         if running {
             cancelling = true
-            navigationItem.rightBarButtonItem?.isEnabled = false
+            retryButton.isEnabled = false
             output.text = "Stopping startup…"
             startup.requestStop()
         } else if let resource = resource { begin(resource) }
@@ -67,13 +73,16 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         guard !running else { return }
         running = true
         cancelling = false
+        output.isHidden = false
+        title = "Original startup"
+        navigationItem.rightBarButtonItems = [retryButton]
         startup.stop()
         let accessed = url.startAccessingSecurityScopedResource()
         if scoped { resource?.stopAccessingSecurityScopedResource() }
         resource = url; scoped = accessed
         navigationItem.leftBarButtonItem?.isEnabled = false
-        navigationItem.rightBarButtonItem?.title = "Cancel"
-        navigationItem.rightBarButtonItem?.isEnabled = true
+        retryButton.title = "Cancel"
+        retryButton.isEnabled = true
         output.text = "Starting AVS, EA3 and the original game display…"
         // Strong ownership keeps security-scoped access alive until the worker
         // finishes. The bridge owns a dedicated native runtime thread: a serial
@@ -85,9 +94,9 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
             let bookmark = try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
             DispatchQueue.main.async { [self] in
                 running = false
-                navigationItem.rightBarButtonItem?.title = "Retry"
+                retryButton.title = "Retry"
                 navigationItem.leftBarButtonItem?.isEnabled = true
-                navigationItem.rightBarButtonItem?.isEnabled = true
+                retryButton.isEnabled = true
                 if cancelling {
                     startup.stop()
                     output.text = "Startup cancelled. Select a directory or retry."
@@ -105,6 +114,11 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
                         (ea3Returned ? "Game entry stopped" : (avsReady ? "Launcher stopped" : "AVS startup stopped"))
                     output.text = "\(status) at \(address)\n\n\(reason)\n\n\(trace)"
                     output.setContentOffset(.zero, animated: false)
+                    if state["failed"] as? Bool != true, (state["gameFramesPresented"] as? NSNumber)?.intValue ?? 0 > 0 {
+                        title = "Startup paused"
+                        navigationItem.rightBarButtonItems = [retryButton, diagnosticsButton]
+                        toggleDiagnostics()
+                    }
                 case .failure(let error): output.text = "Startup failed\n\n\(error.localizedDescription)"
                 }
             }

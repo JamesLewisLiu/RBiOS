@@ -1,6 +1,7 @@
 #include "rb/OriginalFonts.hpp"
 #include "rb/AvsMountRegistry.hpp"
 #include "rb/OriginalBm2d.hpp"
+#include "rb/OriginalProcesses.hpp"
 #include <algorithm>
 #include <new>
 #include <tuple>
@@ -122,7 +123,7 @@ struct OriginalFonts::Impl {
     Rect *rects = nullptr;
     std::array<std::unique_ptr<uint32_t[]>, 2> lookupWork;
     std::unique_ptr<uint32_t[]> ids, heads, next, prev;
-    uint32_t cursor = 1;
+    uint32_t cursor = 1, drawCursor = 0;
     ~Impl() {
         if (info.atlas) {
             gpu->bmReleaseSheet(textureId);
@@ -400,5 +401,83 @@ const OriginalFonts::Rect &OriginalFonts::rectangle(uint32_t index) const {
 }
 const std::vector<uint32_t> &OriginalFonts::pixels() const {
     return impl_->pixels;
+}
+void OriginalFonts::beginFrame() {
+    auto &s = *impl_;
+    if (!s.info.uploaded)
+        throw Error("Cannot draw before the font atlas upload");
+    std::memset(s.blocks[0].get(), 0, 168 * 3000);
+    for (auto &links : s.lookupWork)
+        std::fill_n(links.get(), 101, 0u);
+    s.drawCursor = 1;
+}
+std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &labels,
+                                               uint8_t *flags) {
+    auto &s = *impl_;
+    if (s.drawCursor != 1 || !flags)
+        throw Error("Missing font frame reset");
+    // 10075ED0 -> 10027BF0 -> 10026E30, cold CTxt defaults: style 2,
+    // unit scale, left/top anchor, no gradient, level 0, no clip rectangle.
+    put(s.owner.data(), 2u);
+    put(s.owner.data() + 4, 0u);
+    put(s.owner.data() + 8, 0u);
+    auto &first = s.lookupWork[0][0], &last = s.lookupWork[1][0];
+    for (const auto &label : labels) {
+        if (label.text.empty())
+            continue;
+        const auto codes = s.device->decode932(label.text);
+        if (codes.empty())
+            throw Error("Invalid game label encoding");
+        rgba(s.owner.data() + 12, label.color);
+        float pen = float(label.x);
+        for (const auto c : codes) {
+            const auto *g = s.lookup(2, c);
+            if (!g)
+                continue;
+            if (g->width > 0 && g->height > 0) {
+                if (s.drawCursor >= 3000)
+                    throw Error("Boot font display buffer overflow");
+                const auto k = s.drawCursor++;
+                const float x = float(int(double(pen) + g->originX + 0.5));
+                const float y = float(int(double(label.y) + g->top + 0.5));
+                // 10026390. Pixel centers are already encoded in UVs, not XY.
+                auto vertex = [&](int dx, int dy) {
+                    return FontVertex{x + dx,
+                                      y + dy,
+                                      0.f,
+                                      1.f,
+                                      label.color,
+                                      (g->x + dx + 0.5f) / side,
+                                      (g->y + dy + 0.5f) / side};
+                };
+                const auto tl = vertex(0, 0), tr = vertex(g->width, 0), bl = vertex(0, g->height);
+                const FontVertex quad[] = {tl, tr, bl, tr, bl, vertex(g->width, g->height)};
+                static_assert(sizeof(quad) == 168);
+                std::memcpy(s.blocks[0].get() + 168 * k, quad, sizeof(quad));
+                auto *draw = s.blocks[1].get() + 24 * k;
+                std::memset(draw, 0, 24);
+                put(draw + 8, 768u);
+                put(draw + 12, 1360u);
+                if (last)
+                    s.ids[last] = k;
+                else
+                    first = k;
+                s.ids[k] = 0;
+                last = k;
+            }
+            pen += float(g->advance);
+        }
+    }
+    // 10025C80 uses the linked draw order. All boot labels share one state.
+    uint32_t count = 0;
+    for (auto k = first; k; k = s.ids[k]) {
+        std::memcpy(s.blocks[4].get() + 168 * count++, s.blocks[0].get() + 168 * k, 168);
+    }
+    put(flags, uint16_t(count));
+    std::vector<FontVertex> result(6 * count);
+    if (count)
+        std::memcpy(result.data(), s.blocks[4].get(), count * 168);
+    s.drawCursor = 0;
+    return result;
 }
 } // namespace rb

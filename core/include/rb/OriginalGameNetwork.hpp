@@ -63,6 +63,9 @@ class OriginalGameNetwork {
         bool pairReady = false, endpointAllocated = false, forwardingReady = false;
         // Return from 1007DC80; not evidence of any connection or login.
         bool attempted = false, initialized = false;
+        uint32_t offlineTicks = 0, heartbeatAttempts = 0, serviceState = 0;
+        int32_t heartbeatResult = 0;
+        std::array<uint8_t, 10> heartbeat{};
     };
     static constexpr uint16_t port = 5700;
     OriginalGameNetwork();
@@ -70,6 +73,7 @@ class OriginalGameNetwork {
     OriginalGameNetwork(const OriginalGameNetwork &) = delete;
     OriginalGameNetwork &operator=(const OriginalGameNetwork &) = delete;
     bool start(Inputs, const Before & = {});
+    void pollOffline(const Inputs &);
     void stop() noexcept;
     State state() const;
     uint32_t binding(Kind, uint32_t key) const;

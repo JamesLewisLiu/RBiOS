@@ -666,6 +666,45 @@ OriginalSystemSound::State OriginalSystemSound::state() const {
     std::lock_guard<std::mutex> lock(impl_->gate);
     return impl_->info;
 }
+void OriginalSystemSound::updateBootFrame(const std::array<uint32_t, 4> &ids, uint8_t volume) {
+    auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(s.gate);
+    if (!s.info.reset || s.closing || !s.musicPath.empty())
+        throw Error("Invalid boot sound update");
+    // 1006BCE0 and 1006B3A0 have no queued stream changes yet. 1006B4A0
+    // marks four table-selected controls dirty, which may alias one another.
+    auto row = [&](uint32_t id) {
+        const auto slot = (id - 0x2000u) / Table::variations;
+        if (slot >= Table::effects)
+            throw Error("Invalid boot sound control");
+        return s.rows.data() + 12 * slot;
+    };
+    if (half(row(ids[0]) + 8) != 127) {
+        for (const auto id : ids) {
+            auto *r = row(id);
+            put(r + 8, int16_t(127));
+            put(r + 10, uint16_t(1));
+        }
+    }
+    // 1006B220: publish all 80 variation values, not just the active voice.
+    for (uint16_t i = 0; i < Table::effects; ++i) {
+        auto *r = s.rows.data() + 12 * i;
+        if (get<float>(r + 4) != 0.f)
+            throw Error("Boot sound fade is not bound");
+        if (!half(r + 10))
+            continue;
+        put(r + 10, uint16_t(0));
+        if (half(r + 8) != 127)
+            throw Error("Unexpected boot sound level");
+        const auto level = int16_t(std::min<unsigned>(127, volume));
+        for (unsigned j = 0; j < Table::variations; ++j) {
+            auto *control = s.control(i * Table::variations + j);
+            put(control, level);
+            if (control[4])
+                s.volume(i, level);
+        }
+    }
+}
 int32_t OriginalSystemSound::play(int32_t id, int32_t pan) {
     auto &s = *impl_;
     std::lock_guard<std::mutex> lock(s.gate);

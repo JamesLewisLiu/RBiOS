@@ -4,6 +4,7 @@
 #include "rb/OriginalEntryIdentity.hpp"
 #include "rb/OriginalGameData.hpp"
 #include "rb/OriginalGameNetwork.hpp"
+#include "rb/OriginalUpdate.hpp"
 #include <array>
 #include <functional>
 #include <memory>
@@ -53,6 +54,8 @@ class OriginalDisplay : public Bm2dDevice {
     virtual void clearAndPresent(const OriginalDeviceSetup &) = 0;
     virtual void createTargets(const OriginalDeviceSetup &) = 0;
     virtual void bindApplication() = 0;
+    virtual bool pollGameEvents() = 0;
+    virtual void presentGameFrame(const std::vector<FontVertex> &) = 0;
     virtual void close() noexcept = 0;
 };
 
@@ -83,6 +86,26 @@ class OriginalGameMain {
     };
     enum class StorageStep { fileCache, mount, network };
     enum class FinalStep { flags, log, frequency, hardware, initialized, loop, counter };
+    enum class FramePart {
+        errors,
+        network,
+        graphics,
+        processes,
+        boot,
+        update,
+        progress,
+        display,
+        labels,
+        present,
+        sound,
+        deviceTask
+    };
+    using BeforeFrame = std::function<void(FramePart)>;
+    struct Frames {
+        uint32_t polls = 0, presented = 0, labels = 0, vertices = 0, soundTicks = 0;
+        bool dispatched = false;
+        OriginalUpdate::State update;
+    };
     using BeforeFinal = std::function<void(FinalStep)>;
     using WriteLog = std::function<void(uint32_t, std::string_view)>;
     enum class CabinetIo { notRequested, unavailable };
@@ -109,6 +132,7 @@ class OriginalGameMain {
         OriginalFonts::State fonts;
         OriginalProcesses::State processes;
         OriginalFrameClock frameClock;
+        Frames frames;
         CabinetIo cabinetIo = CabinetIo::notRequested;
         bool loopEntered = false;
         uint32_t region = 0, regionSetting = 3, deviceAttempts = 0, error = 0;
@@ -143,8 +167,12 @@ class OriginalGameMain {
                     const OriginalFonts::Before &, const OriginalFonts::Cancel &);
     void finishBoot(const OriginalProcessTable &, const WriteLog &, const OriginalProcesses::Before &,
                     const BeforeFinal &);
+    void runBootFrames(const OriginalBootText &, AvsMountRegistry &, AvsTasks &, Ea3Packages &,
+                       const std::function<void(unsigned)> &resetDeadline, const BeforeFrame &,
+                       const std::function<void()> &cancel);
     void stop() noexcept;
     const State &state() const;
+    OriginalUpdate::State updateState() const;
     const OriginalRandom &random() const;
     uint32_t crtState() const;
     const std::string &moduleSearchPath() const;

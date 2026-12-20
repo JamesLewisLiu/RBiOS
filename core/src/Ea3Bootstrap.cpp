@@ -423,6 +423,14 @@ void Ea3Bootstrap::finishBoot() {
 bool Ea3Bootstrap::bootReturned() const {
     return phase_==Phase::booted && finalizers_.state()==AvsFinalizer::State::fixed;
 }
+void Ea3Bootstrap::clearGameDeadline(unsigned command) {
+    if (!bootReturned())
+        throw Error("EA3 deadline command before boot");
+    // 1001FF90 -> 100201D0 / 10020180. Not an accounting operation.
+    if (command != 3 && command != 4)
+        throw Error("Unknown EA3 deadline command");
+    gameDeadlines_[command - 3] = 0;
+}
 Ea3ServiceStatus::State Ea3Bootstrap::statusSnapshot() const {
     if (!status_) throw Error("EA3 status owner unavailable");
     return status_->state();

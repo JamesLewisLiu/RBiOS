@@ -74,7 +74,7 @@
     NSURL *backup = [base URLByAppendingPathComponent:@"backup" isDirectory:YES];
     NSFileManager *files = NSFileManager.defaultManager;
     NSError *error = nil;
-    for (NSString *dir in @[@"prop/defaults", @"dev/nvram", @"dev/raw", @"dev/vfs/drive_e"]) {
+    for (NSString *dir in @[@"prop/defaults", @"dev/nvram", @"dev/raw", @"dev/vfs/drive_e/up"]) {
         BOOL created = [files createDirectoryAtURL:[root URLByAppendingPathComponent:dir isDirectory:YES]
                        withIntermediateDirectories:YES attributes:nil error:&error];
         XCTAssertTrue(created, @"%@", error);
@@ -163,7 +163,20 @@
                                                   root.fileSystemRepresentation, backup.fileSystemRepresentation};
             context.launcher = platform;
             dispatch_sync(dispatch_get_main_queue(), ^{ display.displayFraction = i ? 0.5 : 1.0; });
-            context.game.display = rb::appleGameDisplay(display,std::make_shared<std::atomic<bool>>(false));
+            unsigned inspected=0;
+            context.game.display = rb::appleGameDisplay(display,std::make_shared<std::atomic<bool>>(false),
+                [&](const uint32_t *pixels) {
+                    // Read back the actual BM2D render target, not the CPU atlas.
+                    const auto lit=[&](unsigned x,unsigned y) {
+                        for (unsigned dy=0;dy<20;++dy)
+                            for (unsigned dx=0;dx<32;++dx)
+                                if (pixels[(y+dy)*768+x+dx]&0xffffffu) return true;
+                        return false;
+                    };
+                    if (!lit(49,57) || !lit(56,85) || !lit(276,211) || lit(500,900))
+                        throw rb::Error("Unexpected glyph pixels on the Metal target");
+                    ++inspected;
+                });
             AVAudioEngine *audio = [AVAudioEngine new];
             AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100 channels:2];
             NSError *audioError = nil;
@@ -179,6 +192,7 @@
                 tables.sounds = rb::test::SoundFixture::table();
                 tables.wordRemovals = rb::test::WordFilterFixture::removals();
                 tables.fonts = rb::test::FontFixture::table();
+                tables.bootText = rb::test::FontFixture::labels();
                 tables.processes.rows = {{0,4,rb::OriginalProcessTable::bootFactory}};
                 tables.catalog[41] = {41,3,{1,2,3,4},false,1,41};
                 return tables;
@@ -204,19 +218,35 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gamePump, @"%s", result.message.c_str());
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameDeviceTask, @"%s", result.message.c_str());
+            const auto &frames=result.game.frames;
+            XCTAssertEqual(inspected,5u);
+            XCTAssertEqual(frames.polls,6u);
+            XCTAssertEqual(frames.presented,5u);
+            XCTAssertEqual(frames.soundTicks,5u);
+            XCTAssertEqual(frames.labels,30u);
+            XCTAssertGreaterThanOrEqual(frames.vertices,180u);
+            XCTAssertTrue(frames.update.task && frames.update.enabled && frames.update.directoryOpened);
+            XCTAssertTrue(frames.update.removalDeclined && frames.update.waiting && !frames.update.failed);
+            XCTAssertEqual(frames.update.step,3u);
             const auto &proc=result.game.processes;
             XCTAssertTrue(proc.errorReady && proc.errorVisible && proc.tableValid && proc.admitted);
             XCTAssertEqual(proc.active,1u);
             XCTAssertEqual(proc.slots,128u);
             XCTAssertEqual(proc.messages,32u);
-            XCTAssertEqual(proc.allocations,39u);
-            XCTAssertEqual(proc.bytes,3620u);
+            XCTAssertEqual(proc.allocations,40u);
+            XCTAssertEqual(proc.bytes,3692u);
+            XCTAssertTrue(proc.deviceTaskRequested && proc.callbackBound);
+            XCTAssertEqual(proc.step,1u);
+            XCTAssertEqual(proc.stepTicks,0u);
+            XCTAssertEqual(proc.progressTicks,6u);
+            XCTAssertEqual(proc.sceneUpdates,5u);
+            XCTAssertEqual(proc.sceneDraws,5u);
             XCTAssertEqual(proc.bootLayer,4u);
             XCTAssertEqual(proc.bootSlot,0u);
             XCTAssertEqual(proc.bootFlags,3u);
-            XCTAssertEqual(result.game.frameClock.samples,1ull);
-            XCTAssertEqual(result.game.frameClock.index,1u);
+            XCTAssertEqual(result.game.frameClock.samples,6ull);
+            XCTAssertEqual(result.game.frameClock.index,6u);
             XCTAssertTrue(result.game.cabinetIo == rb::OriginalGameMain::CabinetIo::unavailable);
             const auto &fonts = result.game.fonts;
             XCTAssertTrue(fonts.loaded && fonts.uploaded, @"Font failure: %u", unsigned(fonts.failure));
@@ -256,7 +286,12 @@
             const auto &bm=result.game.graphics;
             XCTAssertTrue(bm.initialized && bm.reset && bm.colorWrite);
             XCTAssertTrue(bm.allocatorMutex && bm.resourceMutex && bm.allocatorMutex!=bm.resourceMutex);
-            XCTAssertEqual(bm.afp.used,49152u);
+            XCTAssertEqual(bm.afp.used,50144u);
+            XCTAssertEqual(bm.advances,6u);
+            XCTAssertEqual(bm.submissions,5u);
+            XCTAssertEqual(bm.primitiveBytes,286720u);
+            XCTAssertEqual(bm.progressLayers[0],0x10010000u);
+            XCTAssertEqual(bm.progressLayers[1],0x10020001u);
             XCTAssertEqual(bm.utility.used,98816u);
             XCTAssertEqual(bm.streams,2048u);
             XCTAssertEqual(bm.width,768u);
@@ -278,14 +313,18 @@
             XCTAssertTrue(result.game.networkAllocated && result.game.data.shopBound);
             const auto &gameNet=result.game.network;
             XCTAssertTrue(gameNet.attempted && !gameNet.initialized && !gameNet.pairReady);
-            XCTAssertFalse(gameNet.udp || gameNet.tcp || gameNet.endpointAllocated || gameNet.forwardingReady);
+            XCTAssertFalse(gameNet.udp || gameNet.tcp || gameNet.forwardingReady);
+            XCTAssertTrue(gameNet.endpointAllocated);
+            XCTAssertEqual(gameNet.heartbeatAttempts,1u);
+            XCTAssertEqual(gameNet.heartbeatResult,int32_t(0x80080009u));
+            XCTAssertEqual(gameNet.offlineTicks,6u);
             XCTAssertEqual(gameNet.receiveLists,4u);
             XCTAssertEqual(gameNet.streamBindings,12u);
             XCTAssertEqual(gameNet.datagramBindings,8u);
             XCTAssertTrue(gameNet.pairFailure==rb::OriginalGameNetwork::Failure::localAddress);
             XCTAssertEqual(gameNet.connectionSlots,16u);
-            XCTAssertEqual(gameNet.allocations,67u);
-            XCTAssertEqual(gameNet.bytes,17436u);
+            XCTAssertEqual(gameNet.allocations,69u);
+            XCTAssertEqual(gameNet.bytes,21624u);
             XCTAssertTrue(result.handles.gameDrive && result.handles.gameRamfs);
             XCTAssertEqual(result.registeredFilesystems,7u);
             XCTAssertEqual(result.mountedFilesystems,4u);
@@ -411,6 +450,8 @@
             XCTAssertFalse(runtime.report().game.fonts.entered || runtime.report().game.fonts.atlas);
             XCTAssertFalse(runtime.report().game.loopEntered || runtime.report().game.initializationComplete);
             XCTAssertEqual(runtime.report().game.processes.active,0u);
+            XCTAssertEqual(runtime.report().game.frames.update.task,0u);
+            XCTAssertEqual(runtime.report().game.frames.presented,0u);
             XCTAssertEqual(runtime.report().game.filter.counts[6],0u);
             XCTAssertTrue(runtime.report().game.resident.streamIds.empty());
             XCTAssertFalse(runtime.report().game.network.attempted || runtime.report().game.network.allocations);

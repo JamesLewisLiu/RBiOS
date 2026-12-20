@@ -97,7 +97,7 @@ struct Fixture {
     explicit Fixture(fs::path base) : base(base),root(base/"root"),backup(base/"backup") {
         CHECK(fs::create_directory(base));
         fs::create_directories(root/"prop/defaults"); fs::create_directories(root/"dev/nvram");
-        fs::create_directories(root/"dev/raw"); fs::create_directories(root/"dev/vfs/drive_e");
+        fs::create_directories(root/"dev/raw"); fs::create_directories(root/"dev/vfs/drive_e/up");
         rb::test::ResidentFixture::install(root);
         rb::test::SoundFixture::install(root);
         rb::test::WordFilterFixture::install(root);
@@ -119,7 +119,7 @@ struct Fixture {
                               "app-config.xml","ea3-ident.xml","bootstrap.xml","share-config.xml","rb_tax.xml"}) fs::remove(dir/name,ec);
             fs::remove(dir,ec);
         }
-        for (auto dir : {root/"dev/raw",root/"dev/vfs/drive_e",root/"dev/vfs",root/"dev",backup/"dev",backup,root,base})
+        for (auto dir : {root/"dev/raw",root/"dev/vfs/drive_e/up",root/"dev/vfs/drive_e",root/"dev/vfs",root/"dev",backup/"dev",backup,root,base})
             fs::remove(dir,ec);
     }
 };
@@ -151,6 +151,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             tables.sounds=rb::test::SoundFixture::table();
             tables.wordRemovals=rb::test::WordFilterFixture::removals();
             tables.fonts=rb::test::FontFixture::table();
+            tables.bootText=rb::test::FontFixture::labels();
             tables.processes.rows={{0,4,OriginalProcessTable::bootFactory}};
             return tables;
         };
@@ -181,7 +182,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         const auto state=runtime.report();
         CHECK(state.serviceBootPhase==1 && state.serviceBootCode==2002 && state.statusPending==-1);
-        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gamePump:Stage::gameWindow));
+        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gameDeviceTask:Stage::gameWindow));
     }
     runtime.stop();
     CHECK(!runtime.report().game.graphics.initialized && !runtime.report().game.graphics.allocatorMutex);
@@ -191,6 +192,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     CHECK(!runtime.report().game.fonts.entered && !runtime.report().game.fonts.atlas);
     CHECK(!runtime.report().game.initializationComplete && !runtime.report().game.loopEntered);
     CHECK(!runtime.report().game.processes.active && !runtime.report().game.frameClock.samples);
+    CHECK(!runtime.report().game.frames.presented && !runtime.report().game.frames.update.task);
     CHECK(!audio->source && audio->starts==audio->closes);
     if (display) CHECK(display->sheets.empty() && display->uploaded==display->released);
     CHECK(!runtime.report().game.network.attempted && !runtime.report().game.network.allocations);
@@ -351,11 +353,22 @@ void startup(const Fixture &f) {
             f.write("dev/nvram/rb_tax.xml",encode(node("cabinet",{tax})));}
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
         auto data=launch(f.root,f.backup,writable,nullptr,{},false,recorder);
-        CHECK(!data.failed && data.stage==Stage::gamePump && data.game.data.initialized==33);
+        if (data.failed) throw Error(data.message);
+        CHECK(data.stage==Stage::gameDeviceTask && data.game.data.initialized==33);
         CHECK(data.game.initializationComplete && data.game.loopEntered && !data.game.returnCode);
         CHECK(data.game.processes.tableValid && data.game.processes.admitted && data.game.processes.active==1);
         CHECK(data.game.processes.bootLayer==4 && data.game.processes.bootSlot==0 && data.game.processes.bootFlags==3);
-        CHECK(data.game.frameClock.samples==1 && data.game.frameClock.index==1);
+        CHECK(data.game.frameClock.samples==6 && data.game.frameClock.index==6);
+        const auto &frames=data.game.frames;
+        CHECK(frames.dispatched && frames.polls==6 && frames.presented==5 && frames.soundTicks==5);
+        CHECK(frames.labels==30 && frames.vertices==recorder->lastFrame.size() && frames.vertices>=180);
+        CHECK(recorder->polls==6 && recorder->frames==5 && frames.update.task && frames.update.waiting);
+        CHECK(frames.update.removalDeclined && frames.update.directoryOpened && frames.update.enabled);
+        CHECK(frames.update.step==3 && frames.update.attempts && !frames.update.transferRequested);
+        CHECK(data.game.processes.sceneDraws==5 && data.game.processes.progressTicks==6);
+        CHECK(data.game.processes.step==1 && !data.game.processes.stepTicks && data.game.processes.deviceTaskRequested);
+        CHECK(data.game.graphics.advances==6 && data.game.graphics.submissions==5);
+        CHECK(data.game.graphics.progressLayers[0]==0x10010000 && data.game.graphics.progressLayers[1]==0x10020001);
         CHECK(data.game.cabinetIo==OriginalGameMain::CabinetIo::unavailable);
         CHECK(data.bootLog.find("app: LOG_INFO test")!=std::string::npos);
         CHECK(data.bootLog.find("app: LOG_WARNING test")!=std::string::npos);
@@ -378,7 +391,9 @@ void startup(const Fixture &f) {
         CHECK(data.registeredFilesystems==7 && data.mountedFilesystems==4);
         CHECK(data.game.graphics.reset && data.game.graphics.colorWrite && data.game.graphics.slots==101);
         const auto &gameNet=data.game.network;
-        CHECK(gameNet.attempted && !gameNet.initialized && !gameNet.pairReady && !gameNet.endpointAllocated);
+        CHECK(gameNet.attempted && !gameNet.initialized && !gameNet.pairReady && gameNet.endpointAllocated);
+        CHECK(gameNet.offlineTicks==6 && gameNet.serviceState==5 && gameNet.heartbeatAttempts==1);
+        CHECK(gameNet.heartbeatResult==int32_t(0x80080009u) && !gameNet.forwardingReady);
         CHECK(gameNet.receiveLists==4 && gameNet.streamBindings==12 && gameNet.datagramBindings==8);
         CHECK(!gameNet.tcp && !gameNet.udp && !data.game.returnCode);
         CHECK(data.game.data.cabinet.loaded==(pass?16u:0u) && data.game.data.cabinet.written);
@@ -388,6 +403,17 @@ void startup(const Fixture &f) {
         CHECK(readFile((f.backup/"dev/nvram/eacoin.xml").string())==firstFile);
     }
     CHECK(parses>=4);
+    for(unsigned mode=0;mode<3;++mode) {
+        auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
+        recorder->closeAtPoll=mode==0;
+        recorder->failFrame=mode==1;
+        const auto up=f.root/"dev/vfs/drive_e/up";
+        if(mode==2) CHECK(fs::remove(up));
+        const auto interrupted=launch(f.root,f.backup,writable,nullptr,{},false,recorder);
+        CHECK(interrupted.failed && !interrupted.game.frames.presented && !interrupted.game.frames.update.task);
+        CHECK(interrupted.stage==(mode==0?Stage::gamePump:mode==1?Stage::gameFramePresent:Stage::gameUpdate));
+        if(mode==2) CHECK(!fs::exists(up) && fs::create_directory(up));
+    }
     for (auto stop:{Stage::gameHitChart,Stage::gameShopDaily,Stage::gameGeneralEvent,
                    Stage::gameAuxTree,Stage::gameFileCache,Stage::gameMount,Stage::gameNetwork,
                    Stage::gameNetworkConstruct,Stage::gameNetworkReset,Stage::gameReceive,Stage::gameDatagram,
@@ -396,7 +422,10 @@ void startup(const Fixture &f) {
                    Stage::gameSoundDevice,Stage::gameSoundTask,Stage::gameSoundBank,Stage::gameTaboo,
                    Stage::gameWordParse,Stage::gameWordAppend,Stage::gameFonts,Stage::gameFontFiles,
                    Stage::gameFontAtlas,Stage::gameFontStyles,Stage::gameErrorStatus,Stage::gameDispatcher,
-                   Stage::gameBootScene,Stage::gameCabinetIo,Stage::gameLoop,Stage::gamePump}) {
+                   Stage::gameBootScene,Stage::gameCabinetIo,Stage::gameLoop,Stage::gamePump,
+                   Stage::gameFrameErrors,Stage::gameFrameNetwork,Stage::gameFrameGraphics,Stage::gameFrameProcesses,
+                   Stage::gameSceneEnter,Stage::gameUpdate,Stage::gameProgress,Stage::gameFrameDisplay,
+                   Stage::gameBootLabels,Stage::gameFramePresent,Stage::gameFrameSound,Stage::gameDeviceTask}) {
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
         const auto interrupted=launch(f.root,f.backup,writable,nullptr,[&](Stage k){
             if(k==stop)throw Error("Cancel during late game initialization");
@@ -578,12 +607,15 @@ void original(const fs::path &root,bool record) {
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
     CHECK(r.bootComplete() && r.gameInitRan && r.ea3ConfigReady && r.ea3TimeReady);
     if (record) {
-        CHECK(r.stage==Stage::gamePump && r.game.data.owners==33 && r.game.data.initialized==33);
+        CHECK(r.stage==Stage::gameDeviceTask && r.game.data.owners==33 && r.game.data.initialized==33);
         const auto &processes=r.game.processes;
         CHECK(processes.errorReady && processes.errorVisible && processes.tableValid && processes.registrations==74);
         CHECK(processes.admitted && processes.active==1 && processes.bootLayer==4 && !processes.bootSlot);
-        CHECK(processes.allocations==39 && processes.bytes==3620 && processes.bootFlags==3);
-        CHECK(r.game.loopEntered && r.game.frameClock.samples==1 && r.game.cabinetIo==OriginalGameMain::CabinetIo::unavailable);
+        CHECK(processes.allocations==40 && processes.bytes==3692 && processes.bootFlags==3);
+        CHECK(r.game.loopEntered && r.game.frameClock.samples==6 && r.game.cabinetIo==OriginalGameMain::CabinetIo::unavailable);
+        CHECK(r.game.frames.presented==5 && display->frames==5 && r.game.frames.labels==30 && r.game.frames.vertices==960);
+        CHECK(r.game.frames.update.directoryOpened && r.game.frames.update.task && r.game.frames.update.waiting);
+        CHECK(processes.deviceTaskRequested && processes.step==1 && processes.sceneUpdates==5 && processes.sceneDraws==5);
         const auto &fonts=r.game.fonts;
         CHECK(fonts.fileCount==4 && fonts.faceCount==10 && fonts.bytes==12040048);
         CHECK(fonts.loaded && fonts.uploaded && fonts.styleCount==15 && fonts.regionalCalls==267 && !fonts.regionalFailures);
@@ -606,9 +638,11 @@ void original(const fs::path &root,bool record) {
         const auto &graphics=r.game.graphics;
         CHECK(graphics.initialized && graphics.reset && graphics.streams==2048 && graphics.renderCapacity==4096);
         CHECK(graphics.effects==7 && graphics.sprites==8192 && graphics.layers==2048 && graphics.drawBuffers==2);
-        CHECK(graphics.allocatorMutex && graphics.resourceMutex && graphics.afp.used==49152 && graphics.utility.used==98816);
+        CHECK(graphics.allocatorMutex && graphics.resourceMutex && graphics.afp.used==50144 && graphics.utility.used==98816);
+        CHECK(graphics.primitiveBytes==286720 && graphics.progressLayers[0]==0x100f0000 && graphics.progressLayers[1]==0x10100001);
         const auto &gameNet=r.game.network;
-        CHECK(gameNet.attempted && !gameNet.initialized && !gameNet.pairReady && !gameNet.endpointAllocated);
+        CHECK(gameNet.attempted && !gameNet.initialized && !gameNet.pairReady && gameNet.endpointAllocated);
+        CHECK(gameNet.heartbeatAttempts==1 && gameNet.offlineTicks==6 && gameNet.serviceState==5);
         CHECK(gameNet.receiveLists==4 && gameNet.streamBindings==12 && gameNet.datagramBindings==8);
         CHECK(!gameNet.udp && !gameNet.tcp && !r.game.returnCode);
         CHECK(r.registeredFilesystems==7 && r.mountedFilesystems==4);

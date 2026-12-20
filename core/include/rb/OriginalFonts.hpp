@@ -7,6 +7,13 @@
 #include <string_view>
 
 namespace rb {
+struct BootLabel;
+struct FontVertex {
+    float x, y, z, rhw;
+    uint32_t color;
+    float u, v;
+};
+static_assert(sizeof(FontVertex) == 28);
 class AvsMountRegistry;
 class Bm2dDevice;
 class Bm2dMemory;
@@ -87,6 +94,8 @@ class OriginalFonts {
     const Glyph &record(uint32_t index) const;
     const Rect &rectangle(uint32_t index) const;
     const std::vector<uint32_t> &pixels() const;
+    void beginFrame();
+    std::vector<FontVertex> compose(const std::vector<BootLabel> &, uint8_t *flags);
     // 10026170 and 10026730 use this scan order, including strict edge tests.
     static std::optional<std::array<int32_t, 2>> locate(const Rect *, uint32_t used, int32_t w,
                                                         int32_t h);

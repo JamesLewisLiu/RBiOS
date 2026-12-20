@@ -25,6 +25,36 @@ void component(uint8_t *p, uint32_t tag) {
     p[13] = 1;
 }
 } // namespace
+OriginalBootText OriginalBootText::read(const Bytes &module) {
+    // 100EAA80 reads the active software fields, not the DLL's default date.
+    // Only format the one supported title placeholder. Never pass a table
+    // string to a platform printf implementation.
+    const auto text = [&](uint32_t va) {
+        if (va < 0x10000000)
+            throw Error("Invalid boot label address");
+        return cstring(module, gameTableOffset(module, va - 0x10000000, 128), 128);
+    };
+    const auto number = [&](uint32_t rva) {
+        return Reader(module, gameTableOffset(module, rva, 4)).u32();
+    };
+    const auto format = text(0x1026fa7c);
+    if (format.rfind("%s", 0) != 0 || format.find('%', 2) != std::string::npos ||
+        text(0x101a9498) != "%s:%s:%s:%s:%s")
+        throw Error("Unsupported game boot text format");
+    OriginalBootText out;
+    out.title = text(0x1026fa6c) + format.substr(2);
+    out.separator = text(0x1026fab0);
+    const auto strings = [&](auto &dest, uint32_t rva) {
+        for (uint32_t n = 0; n < dest.size(); ++n)
+            dest[n] = text(number(rva + n * 4));
+    };
+    strings(out.captions, 0x3764bc);
+    strings(out.status, 0x3764d8);
+    strings(out.animation, 0x3758d4);
+    out.volumeIds = {number(0x2aedfc), number(0x2aee00), number(0x2aee04), number(0x2aedf0)};
+    out.maximumVolume = module[gameTableOffset(module, 0x2aee08 + 127, 1)];
+    return out;
+}
 OriginalProcessTable OriginalProcessTable::read(const Bytes &module) {
     // 1036C438 holds 74 twelve-byte registrations and a terminating id.
     // Do not sort by id: the actual scan order is not monotonic.
@@ -114,6 +144,9 @@ struct OriginalProcesses::Impl {
     Allocate allocate;
     OriginalProcessTable table;
     OriginalErrorStatus errors;
+    std::array<BootCheck, 7> checks{};
+    uint32_t callback = 0, currentScene = emptyId, previousScene = emptyId;
+    bool drawing = false;
     State info;
     uint32_t dispatcher = 0, access = 0, memory = 0, mail = 0, boot = 0, sequence = 0;
     std::array<uint32_t, 8> layers{};
@@ -280,6 +313,155 @@ struct OriginalProcesses::Impl {
         ++info.active;
         return true;
     }
+    // 10069090 and the three dispatcher passes walk layers in ascending
+    // order. Only CBootScene has been admitted on this cold path.
+    uint8_t *selectBoot() {
+        if (!info.admitted)
+            throw Error("No active boot process");
+        auto *row = find(0);
+        if (!row || word(row + 12) != ((boot + 1) << 16))
+            throw Error("Invalid active boot process");
+        put(at(access, 40), info.bootSlot);
+        *at(access, 44) = uint8_t(info.bootLayer);
+        put(at(boot, 12), word(row));
+        *at(boot, 16) = uint8_t(info.bootLayer);
+        put(at(boot, 20), word(row + 4));
+        put(at(mail, 12), word(row));
+        return row;
+    }
+    void endPass() {
+        put(at(access, 40), 0);
+        *at(access, 44) = 8;
+    }
+    void initializeBoot(const BootServices &services) {
+        if (!services.startUpdate || !services.resetDeadline || !services.createPrimitives)
+            throw Error("Boot scene services unavailable");
+        // 100684A0: the cold mailbox has no transition payload.
+        if (word(at(messages[1])))
+            throw Error("Pending transition on initial boot entry");
+        previousScene = currentScene;
+        currentScene = word(at(boot, 12));
+        callback = create(72);
+        link(boot, 44, callback);
+        link(callback, 0, boot);
+        put(at(callback, 8), 0x100eb320);
+        *at(callback, 49) = 1;
+        info.callbackBound = true;
+        for (uint32_t i = 0; i < checks.size(); ++i)
+            checks[i].id = int32_t(i);
+        services.startUpdate();
+        services.resetDeadline(3);
+        services.resetDeadline(4);
+        // 10136E40 creates the two primitives before hiding the progress
+        // component. Its internal counter still advances on every update.
+        const auto handles = services.createPrimitives();
+        auto *progress = at(boot, 684);
+        for (unsigned i = 0; i < 2; ++i) {
+            if (!handles[i])
+                throw Error("Invalid update primitive layer");
+            auto *prim = progress + 28 + i * 32;
+            put(prim + 4, handles[i]);
+            put(prim + 12, i ? 4096 : 1024);
+            put(prim + 20, i + 1); // indexed primitive storage on the BM2D owner
+        }
+        put(progress + 8, 400);
+        progress[12] = 0;
+    }
+    bool update(const BootServices &services) {
+        if (drawing || info.deviceTaskRequested)
+            throw Error("Boot scene callback already pending");
+        auto *entry = selectBoot();
+        if (word(entry + 4) == 1)
+            initializeBoot(services);
+        if (!info.callbackBound || !(entry[8] & 1))
+            throw Error("Boot scene callback disabled");
+        auto *progress = at(boot, 684);
+        put(progress + 20, ++info.progressTicks);
+        // 1000DEC0 consumes the pending substate before invoking 100EB320.
+        auto *cb = at(callback);
+        if (word(cb + 32))
+            throw Error("Unsupported boot handler transition");
+        if (cb[48]) {
+            put(cb + 40, word(cb + 44));
+            cb[48] = 0;
+            put(cb + 56, 0);
+            put(cb + 64, 0);
+        }
+        info.step = word(cb + 40);
+        info.stepTicks = word(cb + 56);
+        if (info.step == 1) {
+            info.deviceTaskRequested = true;
+            return false;
+        }
+        if (info.step != 0 || word(cb + 8) != 0x100eb320 || !cb[49])
+            throw Error("Unexpected initial boot substate");
+        if (info.stepTicks > 3) {
+            put(cb + 44, 1);
+            cb[48] = 1;
+        }
+        // No device task exists yet for 1005C230 to join.
+        put(cb + 52, ++info.sceneUpdates);
+        put(cb + 56, ++info.stepTicks);
+        endPass();
+        drawing = true;
+        return true;
+    }
+    std::vector<BootLabel> draw(const OriginalBootText &text,
+                                const OriginalEntryIdentity &identity) {
+        if (!drawing || info.sceneDraws == info.sceneUpdates || !(selectBoot()[8] & 2) ||
+            !*at(sequence, 4))
+            throw Error("Boot scene not drawable");
+        const auto &id = identity.bytes;
+        std::string version;
+        for (unsigned pos : {0, 4, 6, 8, 10}) {
+            if (pos)
+                version += ':';
+            const auto end = std::find(id.begin() + pos, id.end(), uint8_t(0));
+            if (end == id.end())
+                throw Error("Unterminated software identity");
+            version.append(id.begin() + pos, end);
+        }
+        if (version.size() > 20)
+            throw Error("Game version label too long");
+        constexpr std::array<uint32_t, 8> colors{0xffffffff, 0xff00ff00, 0xffffff00, 0xffff0000,
+                                                 0xffffff00, 0xffffff00, 0xffffff00, 0xffffff00};
+        std::vector<BootLabel> lines{{35, 35, 0xffffffff, version},
+                                     {49, 57, 0xffffffff, text.title}};
+        int y = 85;
+        for (const auto &row : checks) {
+            auto status = std::clamp(row.status, 0, 7);
+            auto label = text.status[status];
+            if (row.status == 2)
+                label += text.animation[(word(at(boot, 48)) / 16) % 6];
+            lines.push_back({56, y, 0xffffffff, text.captions[std::clamp(row.id, 0, 6)]});
+            lines.push_back({269, y, 0xffffffff, text.separator});
+            lines.push_back({276, y, colors[status], std::move(label)});
+            auto end = std::find(row.message.begin(), row.message.end(), '\0');
+            lines.push_back({339, y, colors[status], std::string(row.message.begin(), end)});
+            y += 21;
+        }
+        put(at(boot, 48), ++info.sceneDraws);
+        // 10136FD0 publishes the empty primitive spans even when hidden.
+        auto *progress = at(boot, 684);
+        if (progress[12])
+            throw Error("Update progress rendering not bound");
+        for (unsigned offset : {28, 60})
+            std::memcpy(progress + offset + 24, progress + offset + 16, 8);
+        endPass();
+        return lines;
+    }
+    void complete() {
+        if (!drawing || info.sceneDraws != info.sceneUpdates)
+            throw Error("Incomplete boot scene update");
+        auto *entry = selectBoot();
+        if (word(entry + 4) == 1 || word(entry + 4) == 4)
+            put(entry + 4, 2);
+        endPass();
+        // 1006A340 only swaps mailboxes when the source mailbox is nonempty.
+        if (word(at(messages[0])))
+            throw Error("Unrestored game process message");
+        drawing = false;
+    }
     void close() noexcept {
         if (closed)
             return;
@@ -291,6 +473,9 @@ struct OriginalProcesses::Impl {
         allocate = {};
         table = {};
         errors = OriginalErrorStatus{};
+        checks = {};
+        drawing = false;
+        callback = 0;
         info = {};
     }
     ~Impl() {
@@ -331,6 +516,19 @@ void OriginalProcesses::start(const OriginalProcessTable &table, Allocate alloca
         s.close();
         throw;
     }
+}
+bool OriginalProcesses::updateBoot(const BootServices &services) {
+    return impl_->update(services);
+}
+std::vector<BootLabel> OriginalProcesses::drawBoot(const OriginalBootText &text,
+                                                   const OriginalEntryIdentity &id) {
+    return impl_->draw(text, id);
+}
+void OriginalProcesses::finishBootFrame() {
+    impl_->complete();
+}
+const std::array<BootCheck, 7> &OriginalProcesses::checks() const {
+    return impl_->checks;
 }
 void OriginalProcesses::stop() noexcept {
     impl_->close();

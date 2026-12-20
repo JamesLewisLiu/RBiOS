@@ -1,6 +1,6 @@
 # Error status, process admission and CApp loop entry
 
-`reflecbeat.dll:1016A46F` follows the [font preload](ORIGINAL_FONTS.md). The native owner now reaches the successful return from `1016A190`, sets CApp +149 in `1016A600` and enters `10169D00`. The first clock sample is not a rendered frame. The next call is the platform message poll at `10169D53`.
+`reflecbeat.dll:1016A46F` follows the [font preload](ORIGINAL_FONTS.md). The native owner now reaches the successful return from `1016A190`, sets CApp +149 in `1016A600` and enters `10169D00`. The first clock sample is not a rendered frame. The [cold boot passes](ORIGINAL_BOOT_FRAMES.md) resume at the platform message poll at `10169D53`.
 
 ## Status and dispatcher
 
@@ -29,4 +29,4 @@ The caller emits `[12]Boot/Process`, clears the two flag bytes at `1249F5D8`, em
 
 Run `rboriginalprocesses` for generated cases, including interruption at every substep, all 39 allocation failures, invalid lists, ring wrap and repeated cleanup. `python -B tools/verify_original_processes.py --game-root <root> --dependencies <pefile-and-unicorn-directory> --executable <rboriginalprocesses> --report <fresh-json>` compares 13 status images, the PE registration table, all 39 normalized allocation images, 360 independent list cases and 5,050 samples across 100 clock cases. The original tail is run in isolated memory, including the unchecked hardware return and CApp +149 store. CRT allocation, empty text formatting, diagnostic output, clocks and unavailable cabinet calls are controlled boundaries. Three unused bytes after each process flag are excluded from pointer-normalized comparisons.
 
-The original scene object is present, but its first callback, the complete application loop, TEST, device input and screen presentation are separate requirements. No online connection or M1 measurement is inferred from loop entry.
+The same comparator continues into the first five scene draws and the pending device callback. See [boot frame evidence](ORIGINAL_BOOT_FRAMES.md) for the 47 additional normalized comparisons and platform boundaries. No complete loop, online connection or M1 measurement is inferred.

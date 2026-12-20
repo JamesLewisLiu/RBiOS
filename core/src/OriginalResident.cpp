@@ -383,6 +383,13 @@ void OriginalResident::start(const OriginalGameTables &tables, AvsNativeFilesyst
     s.info.secondGroup = s.group(2, tables, files, tasks, cancel);
     s.info.utilityUsed = s.binding.utility.stats().used;
 }
+void OriginalResident::updateBootList() {
+    const auto &list = impl_->list;
+    // 1005FC00. On cold entry there must be no queued work or reset request.
+    if (!list || list->owner[28] || word(list->owner.get() + 24) ||
+        word(list->sentinel.get()) != word(list->owner.get() + 20))
+        throw Error("Active game asset-list update is not bound");
+}
 const OriginalResident::State &OriginalResident::state() const {
     return impl_->info;
 }

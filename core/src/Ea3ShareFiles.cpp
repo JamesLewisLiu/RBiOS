@@ -1,4 +1,5 @@
 #include "rb/Assets.hpp"
+#include "rb/AvsChecksum.hpp"
 #include "rb/Ea3Share.hpp"
 #include <algorithm>
 #include <filesystem>
@@ -7,15 +8,9 @@ namespace rb {
 namespace {
 // AVS export 260, reflected CRC-16. The two checksum words are excluded.
 uint16_t headerCrc(const Bytes &header) {
-    uint16_t crc = 0xffff;
-    for (size_t i = 0; i < header.size(); ++i) {
-        if (i >= 4 && i < 8)
-            continue;
-        crc ^= header[i];
-        for (unsigned bit = 0; bit < 8; ++bit)
-            crc = uint16_t((crc >> 1) ^ ((crc & 1) ? 0x8408 : 0));
-    }
-    return uint16_t(~crc);
+    if (header.size() < 8)
+        throw Error("Truncated share header");
+    return avsCrc16(avsCrc16(0, header.data(), 4), header.data() + 8, header.size() - 8);
 }
 bool checkBody(AvsMountedFile &file, AvsBlockHeap &heap, uint32_t size, const uint8_t *expected) {
     // AVS 309 reserves the 88-byte type-0 context before the transfer buffer.

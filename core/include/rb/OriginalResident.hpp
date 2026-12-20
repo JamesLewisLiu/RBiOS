@@ -35,6 +35,7 @@ class OriginalResident {
     const State &state() const;
     const AfpPackage &package(uint32_t packageId) const;
     const AfpTimeline &timeline(uint32_t streamId) const;
+    void updateBootList();
 
   private:
     friend class OriginalBm2d;

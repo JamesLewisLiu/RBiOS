@@ -13,7 +13,7 @@ GameRoot/
   dev/nvram/eacoin.xml
   dev/nvram/clock.xml
   dev/raw/
-  dev/vfs/drive_e/
+  dev/vfs/drive_e/up/
   data/
     graphics_characard/
     graphics_font/
@@ -27,7 +27,7 @@ GameRoot/
       ...
 ~~~
 
-Keep original names, extensions, formats and bytes. Select the common parent of data and modules using Original directory. A security-scoped bookmark retains access; import does not pre-extract, copy or transcode the game directory.
+Keep original names, extensions, formats and bytes. Preserve the update directory even when empty. The [boot watcher](ORIGINAL_BOOT_FRAMES.md) does not remove or recreate it. Select the common parent of data and modules using Original directory. A security-scoped bookmark retains access; import does not pre-extract, copy or transcode the game directory.
 
 The catalog bridge verifies this exact build:
 

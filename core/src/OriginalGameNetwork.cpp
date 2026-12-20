@@ -1,4 +1,5 @@
 #include "rb/OriginalGameNetwork.hpp"
+#include "rb/AvsChecksum.hpp"
 #include "rb/AvsOfflineDatagram.hpp"
 #include "rb/Ea3CachePeers.hpp"
 #include <algorithm>
@@ -258,19 +259,25 @@ struct OriginalGameNetwork::Impl {
         (kind == Kind::stream ? info.streamBindings : info.datagramBindings) =
             uint32_t(table.byKey.size());
     }
+    void allocateEndpoint(bool bindCallback) {
+        forward = create(0x1058);
+        forwardProxy = create(4);
+        put(data(forwardProxy), forward);
+        // +4152 is method metadata. Only 1007DC80 binds the callback.
+        if (bindCallback)
+            put(data(forward) + 4152, 0x1007b400);
+        info.endpointAllocated = true;
+    }
     void endpoints(const Inputs &in, const Before &before) {
         if (before)
             before(Part::endpoint);
-        forward = create(0x1058);
-        forwardProxy = create(4);
-        auto *out = data(forward);
-        put(data(forwardProxy), forward);
-        // +4152 identifies the later endpoint callback. This is a source
-        // method tag, never an executable host address.
-        put(out + 4152, 0x1007b400);
-        info.endpointAllocated = true;
+        allocateEndpoint(true);
         if (before)
             before(Part::forwarding);
+        refreshEndpoint(in);
+    }
+    void refreshEndpoint(const Inputs &in) {
+        auto *out = data(forward);
         std::array<uint8_t, 64> entries{};
         const auto n = query(in, 0, {entries.data(), entries.size()}) / 4;
         // 1007A1D0 uses the count of zero and link-local entries as the
@@ -301,6 +308,46 @@ struct OriginalGameNetwork::Impl {
         put(out + 4168, local);
         half(out + 4172, uint16_t(*localPort));
         info.forwardingReady = true;
+    }
+    void pollOffline(const Inputs &in) {
+        if (closed || !main || !in.interfaces || !in.facility || !in.ticks || info.udp ||
+            info.tcp || word(data(peers.head)) != peers.head ||
+            word(data(lists[1].head)) != lists[1].head ||
+            word(data(lists[2].head)) != lists[2].head)
+            throw Error("Game network tick requires the inactive offline socket pair");
+        // 100A1FA0: the game has not enabled its online service flag. Do not
+        // turn this state into a positive reply from the EA3 status service.
+        auto *publication = data(global);
+        if (publication[1] && !publication[3])
+            throw Error("Online service poll is not bound");
+        info.serviceState = publication[1] ? 3 : 5;
+        put(publication + 12, 0);
+        put(publication + 4, info.serviceState);
+        auto *p = data(main);
+        uint32_t remaining = word(p + 13356) - 1;
+        if (!remaining || remaining > INT32_MAX) {
+            // 1007B480 -> 10059210 -> 1005ABD0. Preserve the exact bytes at
+            // the send boundary, even though AVS 114 rejects descriptor zero.
+            auto &packet = info.heartbeat;
+            put(packet.data(), model);
+            packet[4] = packet[6] = packet[7] = packet[8] = 0;
+            packet[5] = uint8_t(packet.size());
+            packet[9] = p[13360];
+            const auto crc = avsCrc16(0, packet.data(), packet.size());
+            packet[6] = uint8_t(crc >> 8);
+            packet[7] = uint8_t(crc);
+            ++info.heartbeatAttempts;
+            info.heartbeatResult = int32_t(0x80080009u);
+            remaining = 36000;
+        }
+        put(p + 13356, remaining);
+        // The receive and accept paths are inactive. 1007A8A0 can still be
+        // the first owner of the endpoint when startup returned early.
+        if (!forward)
+            allocateEndpoint(false);
+        if (std::all_of(data(forward), data(forward) + 16, [](uint8_t b) { return b == 0; }))
+            refreshEndpoint(in);
+        ++info.offlineTicks;
     }
     bool start(Inputs in, const Before &before) {
         if (!in.driver || !in.interfaces || !in.facility || !in.ticks)
@@ -394,6 +441,9 @@ bool OriginalGameNetwork::start(Inputs in, const Before &before) {
         impl_->stop();
         throw;
     }
+}
+void OriginalGameNetwork::pollOffline(const Inputs &in) {
+    impl_->pollOffline(in);
 }
 void OriginalGameNetwork::stop() noexcept {
     impl_->stop();

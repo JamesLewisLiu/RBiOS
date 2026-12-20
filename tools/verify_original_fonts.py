@@ -264,13 +264,58 @@ def compare(args, raw):
     native = subprocess.check_output(
         [args.executable, '--inspect', args.game_root], text=True, timeout=90
     ).splitlines()
-    assert len(native) == 2
+    assert len(native) > 3
     host = native[0].split()
-    probe_record = native[1].split()
+    probe_record = native[-1].split()
     assert host[0] == 'host' and probe_record[0] == 'probe'
     assert list(map(int, host[1:6])) == [opened, faces, 12040048, requests, len(keys)]
     assert host[-1] == digest(b''.join(keys)), 'Preload key order differs'
     assert probe_record[1:] == expected, (probe_record[1:], expected)
+    # Keep the measured private GDI metrics identical on both sides of the
+    # geometry test. The isolated code still performs lookup, spacing, layer
+    # linking and vertex construction. No rendered font bytes enter the report.
+    heads, links = get(owner + 1131 * 4), get(owner + 1132 * 4)
+    u.mem_write(heads, bytes(10007 * 4))
+    for k, row in enumerate(native[2:-1], 1):
+        kind, code, *values = row.split()
+        code = int(code)
+        assert kind == 'metric' and 32 <= code < 127 and len(values) == 8 and k <= 95
+        bucket = heads + 4 * ((2 * 257 + code) % 10007)
+        put(links + 4 * k, get(bucket))
+        put(bucket, k)
+        u.mem_write(glyph + k * 40, struct.pack('<BBH8iHH', 2, 1, 0, *map(int, values), code, 0))
+    # 10024600 resets the draw cursor to one. CTxt supplies unclipped style 2.
+    style = 0x40067000
+    put(owner + 16, 0x40066000)
+    put(owner + 1141 * 4, 1)
+    put(0x10929070, 768)
+    put(0x10929074, 1360)
+    u.reg_write(CX, style)
+    call(0x10026950)
+    put(style + 60, 0)
+    lines = [(35, 35, b'MBR:J:A:A:2019121100'), (49, 57, text(0x1026FA7C) % text(0x1026FA6C))]
+    for i in range(7):
+        y = 85 + i * 21
+        lines.extend(
+            [
+                (56, y, text(get(0x103764BC + i * 4))),
+                (269, y, text(0x1026FAB0)),
+                (276, y, text(get(0x103764D8))),
+                (339, y, b''),
+            ]
+        )
+    for x, y, value in lines:
+        u.mem_write(probe, (value.decode('cp932') + '\0').encode('utf-16le'))
+        u.reg_write(CX, owner)
+        call(0x10027BF0, 2, x, y, probe, 0, style, 0)
+    quads = get(owner + 1141 * 4) - 1
+    assert quads == 160 and get(0x40066000) == quads
+    assert get(get(owner + 1138 * 4)) == 1 and get(get(owner + 1139 * 4)) == quads
+    for i in range(1, quads + 1):
+        assert get(get(owner + 1140 * 4) + i * 4) == (i + 1 if i < quads else 0)
+        assert u.mem_read(get(owner + 12) + 24 * i, 24) == struct.pack('<6I', 0, 0, 768, 1360, 0, 0)
+    fingerprint = digest(u.mem_read(get(owner + 4) + 168, quads * 168))
+    assert native[1] == 'geometry ' + fingerprint, 'Boot glyph vertex or submission order mismatch'
     # Exercise wrap and no-fit branches independently of the small raster probe.
     rng = random.Random(0x10026170)
     inputs = []
@@ -316,6 +361,8 @@ def compare(args, raw):
         probe_rectangles=nr,
         probe_pixel_bytes=4096 * 4096 * 4,
         packing_cases=len(answers),
+        boot_vertices=6 * quads,
+        boot_vertex_bytes=168 * quads,
     )
 
 
@@ -340,7 +387,7 @@ def main():
         status='passed',
         game_sha256=GAME,
         **counts,
-        limits='Full preload ordering from isolated game instructions; Windows native GDI uses the supplied private fonts. Source texture, device, character conversion and AVS calls are fixtures. Atlas pixel comparison uses fixed masks only, not CoreText versus GDI pixel parity.',
+        limits='Isolated preload order, lookup and boot label geometry with common GDI metrics. Source texture, device, conversion and AVS calls are fixtures. Atlas comparison uses fixed masks, not CoreText versus GDI pixel parity.',
     )
     with args.report.open('x', encoding='utf8') as f:
         json.dump(report, f, indent=2)

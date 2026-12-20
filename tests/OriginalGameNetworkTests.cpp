@@ -176,6 +176,42 @@ void local() {
             CHECK(!thread.descriptors.lookup(state.udp) && !thread.descriptors.lookup(state.tcp));
     }
 }
+void offline(bool output = false) {
+    Fixture f(0, 0);
+    Net net;
+    CHECK(!net.start(f.inputs()) && !net.state().endpointAllocated && f.owned.empty());
+    const auto calls = f.calls;
+    auto queries = f.inputs();
+    const std::array<uint8_t, 10> packet = {'M', 'B', 'R', 0, 0, 10, 0xd6, 0xef, 0, 'E'};
+    net.pollOffline(queries);
+    auto s = net.state();
+    CHECK(s.allocations == 69 && s.bytes == 21624 && s.endpointAllocated && !s.forwardingReady);
+    CHECK(s.heartbeat == packet && s.heartbeatResult == int32_t(0x80080009u) &&
+          s.heartbeatAttempts == 1);
+    CHECK(s.serviceState == 5 && net.publication()[4] == 5 && !net.endpoint()[4152]);
+    if (output) {
+        for (unsigned i = 0; i < 6; ++i) {
+            if (i)
+                net.pollOffline(queries);
+            s = net.state();
+            std::ostringstream out;
+            out << s.allocations << ' ' << s.bytes << ' ' << s.heartbeatResult;
+            sparse(out, s.heartbeat);
+            sparse(out, net.record());
+            sparse(out, net.publication());
+            sparse(out, net.endpoint());
+            std::cout << out.str() << '\n';
+        }
+        return;
+    }
+    for (unsigned i = 1; i < 36000; ++i)
+        net.pollOffline(queries);
+    CHECK(net.state().heartbeatAttempts == 1 && net.state().offlineTicks == 36000);
+    net.pollOffline(queries);
+    CHECK(net.state().heartbeatAttempts == 2 && net.state().heartbeat == packet &&
+          f.calls == calls);
+    CHECK(f.owned.empty() && net.state().allocations == 69);
+}
 void controls() {
     AvsInterfaceTable table;
     table.count = 2;
@@ -220,6 +256,10 @@ void controls() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--offline") {
+            offline(true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--selectors") {
             unsigned n, selector, cap;
             while (std::cin >> n >> selector >> cap) {
@@ -250,6 +290,7 @@ int main(int argc, char **argv) {
             for (unsigned flags = 0; flags < 8; ++flags)
                 run(2, m, flags, 0, 0);
         controls();
+        offline();
         local();
         std::cout << "PASS game network: receive queues, dispatch tables, real loopback pair, "
                      "interface rejection and teardown\n";

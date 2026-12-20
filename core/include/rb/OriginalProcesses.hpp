@@ -1,11 +1,31 @@
 #pragma once
 #include "rb/Binary.hpp"
+#include "rb/OriginalEntryIdentity.hpp"
 #include <array>
 #include <functional>
 #include <memory>
 #include <string_view>
 
 namespace rb {
+struct OriginalBootText {
+    std::string title, separator;
+    std::array<std::string, 7> captions;
+    std::array<std::string, 8> status;
+    std::array<std::string, 6> animation;
+    std::array<uint32_t, 4> volumeIds{};
+    uint8_t maximumVolume = 0;
+    static OriginalBootText read(const Bytes &);
+};
+struct BootLabel {
+    int32_t x, y;
+    uint32_t color;
+    std::string text;
+};
+struct BootCheck {
+    int32_t id = 0, status = 0, detail = 0;
+    std::array<char, 256> message{};
+};
+static_assert(sizeof(BootCheck) == 268);
 struct OriginalProcessTable {
     static constexpr uint32_t end = 0x7fffffff, bootFactory = 0x10001120;
     struct Row {
@@ -48,6 +68,11 @@ struct OriginalFrameClock {
 
 class OriginalProcesses {
   public:
+    struct BootServices {
+        std::function<void()> startUpdate;
+        std::function<void(unsigned)> resetDeadline;
+        std::function<std::array<uint32_t, 2>()> createPrimitives;
+    };
     enum class Part { errors, show, dispatcher, access, mail, validate, admit, bootScene, bind };
     using Before = std::function<void(Part)>;
     using Allocate = std::function<std::unique_ptr<uint8_t[]>(size_t)>;
@@ -56,6 +81,8 @@ class OriginalProcesses {
         uint32_t registrations = 0, layers = 0, slots = 0, mailboxes = 0, messages = 0;
         uint32_t allocations = 0, bytes = 0, active = 0;
         uint32_t bootLayer = UINT32_MAX, bootSlot = UINT32_MAX, bootFlags = 0;
+        uint32_t sceneUpdates = 0, sceneDraws = 0, step = 0, stepTicks = 0, progressTicks = 0;
+        bool callbackBound = false, deviceTaskRequested = false;
     };
     struct View {
         const uint8_t *data;
@@ -73,6 +100,10 @@ class OriginalProcesses {
     View bootScene() const;
     View sequence() const;
     bool contains(uint32_t id) const;
+    bool updateBoot(const BootServices &);
+    std::vector<BootLabel> drawBoot(const OriginalBootText &, const OriginalEntryIdentity &);
+    void finishBootFrame();
+    const std::array<BootCheck, 7> &checks() const;
 
   private:
     struct Impl;

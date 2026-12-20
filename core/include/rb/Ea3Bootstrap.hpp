@@ -94,6 +94,7 @@ class Ea3Bootstrap {
     void finishBoot();
     bool bootReturned() const;
     Ea3ServiceStatus::State statusSnapshot() const;
+    void clearGameDeadline(unsigned command);
     const Ea3ClientSetup &clientSetup() const {
         return setup_;
     }
@@ -170,6 +171,7 @@ class Ea3Bootstrap {
     std::unique_ptr<Ea3ServiceStatus> status_;
     std::unique_ptr<Ea3SecondaryClients> clients_;
     std::unique_ptr<Ea3EventLoop> dispatch_;
+    std::array<uint64_t, 2> gameDeadlines_{};
     AvsSntp *ntp_ = nullptr;
     Phase phase_ = Phase::created;
     alignas(4) std::array<uint8_t, 272> records_{};

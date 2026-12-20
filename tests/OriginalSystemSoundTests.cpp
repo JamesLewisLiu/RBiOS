@@ -83,6 +83,12 @@ void cold(Rig &rig) {
     }
     CHECK(sound.effect(0).copies == 1 && sound.effect(3).copies == 4 &&
           sound.effect(4).copies == 5);
+    sound.updateBootFrame({23318, 9472, 9472, 23318}, 127);
+    sound.updateBootFrame({23318, 9472, 9472, 23318}, 127);
+    for (unsigned i = 0; i < 234; ++i)
+        CHECK(read(sound.controls().data() + 12 * i + 8) ==
+              ((i == 189 || i == 16) ? 127u : 65535u));
+    rejects([&] { sound.updateBootFrame({0, 1, 2, 3}, 127); });
     CHECK(sound.effect(3).frames == 4 &&
           sound.effectSamples(3) ==
               std::vector<int16_t>({4096, -4096, 4096, -4096, 4096, -4096, 4096, -4096}));

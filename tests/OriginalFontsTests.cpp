@@ -105,7 +105,8 @@ void checkImage(Rig &rig) {
     rejects([&] { font.rectangle(s.rectangles); });
 }
 void inspect(const fs::path &root) {
-    auto t = OriginalFontTables::read(readFile((root / "modules/reflecbeat.dll").string()));
+    const auto module = readFile((root / "modules/reflecbeat.dll").string());
+    auto t = OriginalFontTables::read(module);
     CHECK(t.phrases.size() == 267);
     {
         Rig rig(root);
@@ -123,6 +124,29 @@ void inspect(const fs::path &root) {
         std::cout << "host " << s.fileCount << ' ' << s.faceCount << ' ' << s.bytes << ' '
                   << s.requests << ' ' << s.glyphs << ' ' << s.rectangles << ' ' << s.highestRow
                   << ' ' << s.hits << ' ' << assetMD5(keys) << '\n';
+        OriginalProcesses processes;
+        processes.start(OriginalProcessTable::read(module),
+                        [](size_t n) { return std::make_unique<uint8_t[]>(n); });
+        CHECK(processes.updateBoot(
+            {[] {}, [](unsigned) {}, [] { return std::array<uint32_t, 2>{1, 2}; }}));
+        OriginalEntryIdentity id;
+        id.apply({'M', 'B', 'R', 'J', 'A', 'A', '2', '0', '1', '9', '1', '2', '1', '1', '0', '0'});
+        const auto lines = processes.drawBoot(OriginalBootText::read(module), id);
+        std::array<uint8_t, 202> flags{};
+        f.beginFrame();
+        const auto vertices = f.compose(lines, flags.data());
+        CHECK(vertices.size() == 960 && flags[0] == 160 && !flags[1]);
+        std::cout << "geometry "
+                  << fingerprint(vertices.data(), vertices.size() * sizeof(FontVertex)) << '\n';
+        // Only metrics for the printable ASCII subset cross the test pipe.
+        for (uint32_t c = 32; c < 127; ++c) {
+            auto *g = f.lookup(2, char16_t(c));
+            if (g)
+                std::cout << "metric " << c << ' ' << g->x << ' ' << g->y << ' ' << g->width << ' '
+                          << g->height << ' ' << g->originX << ' ' << g->top << ' ' << g->advance
+                          << ' ' << g->lineHeight << '\n';
+        }
+        processes.finishBootFrame();
         rig.cleanup();
     }
     // The instruction harness narrows each raster call to this small probe,
@@ -162,6 +186,20 @@ void synthetic(const fs::path &root) {
         CHECK(f.lookup(0, u' ')->x == -1 && f.lookup(0, u'A')->width == 3 &&
               f.lookup(3, u'B')->width == 5);
         CHECK(!f.lookup(6, u'x') && f.lookup(3, u'A')->advance == 7);
+        auto &batch = rig.bm.fonts();
+        std::array<uint8_t, 202> flags{};
+        rejects([&] { batch.compose({}, flags.data()); });
+        batch.beginFrame();
+        const auto vertices = batch.compose({{7, 13, 0xff0080ff, "A?B"}}, flags.data());
+        CHECK(vertices.size() == 12 && vertices[0].x == 8 && vertices[0].y == 15 &&
+              vertices[6].x == 13);
+        CHECK(vertices[0].color == 0xff0080ff && flags[0] == 2);
+        CHECK(vertices[5].x == 11 && vertices[5].y == 17 &&
+              vertices[1].u - vertices[0].u == 3.f / 4096.f);
+        batch.beginFrame();
+        CHECK(batch.compose({}, flags.data()).empty() && !flags[0]);
+        batch.beginFrame();
+        rejects([&] { batch.compose({{0, 0, 0, std::string(3000, 'A')}}, flags.data()); });
         checkImage(rig);
         rejects([&] { rig.bm.startFonts(table, rig.registry, device); });
         rig.cleanup();

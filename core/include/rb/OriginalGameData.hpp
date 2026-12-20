@@ -24,6 +24,7 @@ struct OriginalGameTables {
     OriginalWordFilter::Removals wordRemovals;
     OriginalFontTables fonts;
     OriginalProcessTable processes;
+    OriginalBootText bootText;
     struct SongRule {
         uint32_t id = 0, category = 0;
         std::array<uint8_t, 4> levels{};

@@ -138,3 +138,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Word filter](ORIGINAL_WORD_FILTER.md): the seven original vectors, CRC, CP932 normalization and name predicates.
 - [Font initialization](ORIGINAL_FONTS.md): private font collections, localized face selection, glyph cache, GDI comparison, CoreText and Metal atlas.
 - [Process startup](ORIGINAL_PROCESSES.md): error labels, 74 registrations, process slots and mail, CBootScene construction and CApp loop entry.
+- [First CBootScene frames](ORIGINAL_BOOT_FRAMES.md): offline heartbeat, AVS package watcher, hidden layers, label batches, sound control and Metal presentation up to the device task.

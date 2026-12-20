@@ -54,7 +54,9 @@ public:
         gameFontInitial, gameFontStyles, gameFontRegional, gameErrorStatus, gameErrorShow,
         gameDispatcher, gameProcessAccess, gameProcessMail, gameProcessTable, gameProcessAdmit,
         gameBootScene, gameProcessBind, gameFlags, gameLogProbes, gameFrequency, gameCabinetIo,
-        gameInitialized, gameLoop, gameFrameCounter, gamePump };
+        gameInitialized, gameLoop, gameFrameCounter, gamePump, gameFrameErrors, gameFrameNetwork,
+        gameFrameGraphics, gameFrameProcesses, gameSceneEnter, gameUpdate, gameProgress,
+        gameFrameDisplay, gameBootLabels, gameFramePresent, gameFrameSound, gameDeviceTask };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;

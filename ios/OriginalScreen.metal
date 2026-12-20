@@ -29,3 +29,10 @@ fragment float4 rbOriginalFragment(RBScreenOutput input [[stage_in]], texture2d<
     constexpr sampler sampleState(coord::normalized, address::clamp_to_edge, filter::linear);
     return source.sample(sampleState, input.uv) * input.color;
 }
+
+// BM2D's font texture uses point filtering. Do not replace the linear
+// sampler on the separate presentation quad with this sampler.
+fragment float4 rbOriginalGlyphFragment(RBScreenOutput input [[stage_in]], texture2d<float> atlas [[texture(0)]]) {
+    constexpr sampler point(coord::normalized, address::clamp_to_edge, filter::nearest);
+    return atlas.sample(point, input.uv) * input.color;
+}
