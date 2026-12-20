@@ -2,6 +2,11 @@
 #include <chrono>
 #include <fstream>
 #include <iostream>
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#include <future>
+#endif
 namespace fs = std::filesystem;
 using namespace rb;
 void require(bool value) { if (!value) throw Error("Cabinet configuration assertion failed"); }
@@ -30,6 +35,25 @@ int main(int argc, char **argv) { try {
     store.replace("prop/ea3-config.xml", {'l','a','s','t'});
     require(read(backups / "prop/ea3-config.xml") == original);
     require(read(root / "prop/ea3-config.xml") == Bytes({'l','a','s','t'}));
+#ifdef _WIN32
+    const auto hold = [&] {
+        HANDLE handle = CreateFileW((root / "prop/ea3-config.xml").c_str(), GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        require(handle != INVALID_HANDLE_VALUE);
+        return handle;
+    };
+    const auto busy = hold();
+    auto release = std::async(std::launch::async, [busy] { Sleep(30); CloseHandle(busy); });
+    store.replace("prop/ea3-config.xml", {'a'});
+    release.get();
+    require(read(root / "prop/ea3-config.xml") == Bytes({'a'}));
+    const auto locked = hold();
+    rejects([&] { store.replace("prop/ea3-config.xml", {'b'}); });
+    CloseHandle(locked);
+    require(read(root / "prop/ea3-config.xml") == Bytes({'a'}));
+    require(read(backups / "prop/ea3-config.xml") == original);
+    store.replace("prop/ea3-config.xml", {'l','a','s','t'});
+#endif
     store.replace("dev/nvram/clock.xml", {'c'});
     require(read(root / "dev/nvram/clock.xml") == Bytes({'c'}));
     for (const auto *path : {"data/a.xml", "prop/a.ifs", "prop/../a.xml", "prop/./a.xml", "dev/missing/a.xml"})

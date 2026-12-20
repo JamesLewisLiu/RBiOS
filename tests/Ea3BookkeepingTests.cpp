@@ -3,11 +3,13 @@
 #include "rb/CabinetConfigStore.hpp"
 #include "rb/Ea3Bookkeeping.hpp"
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 
 using namespace rb;
 namespace fs = std::filesystem;
@@ -193,7 +195,12 @@ void isolatedWriter(Fixture &r, const fs::path &dir) {
     Service::IO io;
     io.read = [&](unsigned i) { return readFile((root / path(i)).string()); };
     io.write = [&](unsigned i, const Bytes &bytes) {
-        store.replace(path(i), bytes);
+        try {
+            store.replace(path(i), bytes);
+        } catch (const std::exception &error) {
+            std::cerr << "Generated bookkeeping bank " << i << ": " << error.what() << '\n';
+            throw;
+        }
         return true;
     };
     for (unsigned turn = 0; turn < 2; ++turn) {
@@ -210,12 +217,23 @@ void isolatedWriter(Fixture &r, const fs::path &dir) {
         CHECK(readFile((backup / path(i)).string()) == defaults.document(i).encode());
         CHECK(fs::remove(backup / path(i)) && fs::remove(root / path(i)));
     }
+    auto drop = [](const fs::path &folder) {
+        // Windows may still be retiring the last removed child. Never
+        // recurse or remove any unexpected file from a test directory.
+        for (int i = 0; i < 6; ++i) {
+            std::error_code ec;
+            if (fs::remove(folder, ec)) return true;
+            if (ec != std::errc::directory_not_empty) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(4 << i));
+        }
+        return false;
+    };
     for (auto &p : {root, backup}) {
-        CHECK(fs::remove(p / "dev/nvram"));
-        CHECK(fs::remove(p / "dev"));
-        CHECK(fs::remove(p));
+        CHECK(drop(p / "dev/nvram"));
+        CHECK(drop(p / "dev"));
+        CHECK(drop(p));
     }
-    CHECK(fs::remove(dir));
+    CHECK(drop(dir));
     r.clean();
 }
 void batch(Fixture &r) {
@@ -312,7 +330,8 @@ int main(int argc, char **argv) {
         }
         dataTests();
         workerTests(r);
-        isolatedWriter(r, fs::absolute(argv[0]).parent_path() / "bookkeeping-test");
+        const auto unique = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+        isolatedWriter(r, fs::absolute(argv[0]).parent_path() / ("bookkeeping-test-" + unique));
         std::cout << "PASS EA3 bookkeeping records, time buckets, AVS task and isolated writer "
                      "lifecycle\n";
     } catch (const std::exception &e) {
