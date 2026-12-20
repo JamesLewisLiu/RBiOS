@@ -29,7 +29,7 @@ public:
         ea3ShareCircleConfig, ea3ShareInterface, ea3SharePackages, ea3PackageBuffers,
         ea3PackageMachine, ea3PackageListTask, ea3PackageDownloadTask, ea3ShareFix, ea3Coin,
         ea3CoinModule, ea3CoinConfiguration, ea3CoinSlots, ea3CoinOptions, ea3CoinRules, ea3CoinTask,
-        ea3Traceroute };
+        ea3Traceroute, ea3Icmp, ea3Udp, ea3DiagnosticTask, ea3Status, ea3Clients };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -56,6 +56,8 @@ public:
         uint32_t packageListPool = 0, packageFilePool = 0, packageMutex = 0, packageSwapMutex = 0;
         uint32_t packageEvent = 0, packageListTask = 0, packageDownloadTask = 0;
         uint32_t eacoinMutex = 0, eacoinEvent = 0, eacoinTask = 0;
+        uint32_t diagnosticsIcmp = 0, diagnosticsUdp = 0, diagnosticsMutex = 0, diagnosticsTask = 0;
+        uint32_t statusMutex = 0, statusTask = 0, statusServer = 0;
         uint32_t keepaliveMutex = 0, keepaliveEvent = 0;
         uint32_t sessionMutex = 0, sessionWake = 0, sessionCompletion = 0, sessionTask = 0;
         uint32_t servicesMutex = 0, facilityMutex = 0;
@@ -97,6 +99,9 @@ public:
         bool shareListening = false, shareInterfaceUnavailable = false;
         uint32_t packageUnavailableWorkers = 0;
         bool packageWaiting = false;
+        bool diagnosticsWaiting = false;
+        int32_t statusPending = -1;
+        uint32_t serviceBootPhase = 0, serviceBootCode = 0;
         uint32_t eacoinConfigBytes = 0, eacoinSlots = 0, eacoinRules = 0, eacoinNames = 0;
         bool eacoinEnabled = false, eacoinOptions = false, eacoinTracking = false, eacoinWaiting = false;
         bool shareConfigLoaded = false, shareDirectoryOpened = false;

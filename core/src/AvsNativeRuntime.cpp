@@ -633,7 +633,40 @@ struct AvsNativeRuntime::Impl {
                                 if (payment.waiting) report.trace.push_back("EA3 eacoin waiting for service; no transaction submitted");
                             } else report.trace.push_back("EA3 eacoin disabled by configuration");
                             enter(Stage::ea3Traceroute);
-                            report.message = "EA3 network diagnostics initialization is incomplete. No remote service was contacted.";
+                            const auto diagnostics = ea3->startDiagnostics(descriptors,mutexes,network,*systemNetwork,tasks,
+                                [&clock]{return clock.milliseconds(1);},[&](Ea3Diagnostics::Part part) {
+                                    switch (part) {
+                                    case Ea3Diagnostics::Part::icmp: enter(Stage::ea3Icmp); break;
+                                    case Ea3Diagnostics::Part::udp: enter(Stage::ea3Udp); break;
+                                    case Ea3Diagnostics::Part::task: enter(Stage::ea3DiagnosticTask); break;
+                                    }
+                                }).state();
+                            handles.diagnosticsIcmp = diagnostics.icmp;
+                            handles.diagnosticsUdp = diagnostics.udp;
+                            handles.diagnosticsMutex = diagnostics.mutex;
+                            handles.diagnosticsTask = diagnostics.task;
+                            report.diagnosticsWaiting = diagnostics.entered && !diagnostics.servicePresent;
+                            for (size_t i = report.ea3Modules; i < xrpc.moduleCount(); ++i)
+                                report.ea3Methods += uint32_t(xrpc.module(i).count);
+                            report.ea3Modules = uint32_t(xrpc.moduleCount());
+                            report.trace.push_back(report.diagnosticsWaiting ?
+                                "EA3 diagnostics waiting for service; no probe traffic" :
+                                "EA3 diagnostic service present; active probes unavailable offline");
+                            enter(Stage::ea3Status);
+                            const auto status = ea3->startStatus(descriptors,mutexes,tasks).state();
+                            handles.statusMutex = status.mutex;
+                            handles.statusTask = status.task;
+                            handles.statusServer = status.server;
+                            report.statusPending = status.pending;
+                            report.serviceBootPhase = status.boot.phase;
+                            report.serviceBootCode = status.boot.code;
+                            report.ea3Finalizers = uint32_t(ea3->finalizerCount());
+                            report.privateUsedBytes = heap.usage().usedBytes;
+                            report.trace.push_back(status.pending>=0 ?
+                                "EA3 status waiting for machine selector " + std::to_string(status.pending) :
+                                "EA3 status initialized from primary machine notices");
+                            enter(Stage::ea3Clients);
+                            report.message = "EA3 secondary client setup is incomplete. No remote service was contacted.";
                         }
                     }
                 }
@@ -677,6 +710,9 @@ struct AvsNativeRuntime::Impl {
         report.shareFinalizers = report.shareEntryCapacity = report.shareCommandCapacity = 0;
         report.shareListening = false;
         report.packageWaiting = false;
+        report.diagnosticsWaiting = false;
+        report.statusPending = -1;
+        report.serviceBootPhase = report.serviceBootCode = 0;
         report.eacoinConfigBytes = report.eacoinSlots = report.eacoinRules = report.eacoinNames = 0;
         report.eacoinEnabled = report.eacoinOptions = report.eacoinTracking = report.eacoinWaiting = false;
         report.shareWriteFailures = shareWriteFailures.load();
@@ -826,6 +862,11 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::ea3CoinRules: return "libavs-win32-ea3.dll:0x10006D90";
     case Stage::ea3CoinTask: return "libavs-win32-ea3.dll:0x10006250";
     case Stage::ea3Traceroute: return "libavs-win32-ea3.dll:0x1001FD80";
+    case Stage::ea3Icmp: return "libavs-win32.dll:0x10027E30";
+    case Stage::ea3Udp: return "libavs-win32.dll:0x10027C60";
+    case Stage::ea3DiagnosticTask: return "libavs-win32-ea3.dll:0x1001EAE0";
+    case Stage::ea3Status: return "libavs-win32-ea3.dll:0x1000CFF0";
+    case Stage::ea3Clients: return "libavs-win32-ea3.dll:0x10015D40";
     }
     return "Unknown AVS stage";
 }

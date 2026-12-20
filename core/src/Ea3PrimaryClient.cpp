@@ -274,7 +274,41 @@ Ea3StateMachine::Transition Ea3PrimaryClient::dispatch(Kind kind, unsigned colum
     auto &engine = impl_->machines.at(size_t(kind)).engine;
     if (!engine)
         throw Error("EA3 operation targets a disabled machine");
-    return engine->dispatch(column, handler);
+    auto transition = engine->dispatch(column, handler);
+    // 10025C20..10025D38: the machine callbacks publish positive notices
+    // only. Negative change notifications do not overwrite the prior status.
+    if (transition.notify && *transition.notify > 0) {
+        put(impl_->machines.at(size_t(kind)).record.get() + 36, uint32_t(*transition.notify));
+        impl_->event.signal(0x40000000u);
+    }
+    return transition;
+}
+Ea3PrimaryClient::Notices Ea3PrimaryClient::notices() const {
+    std::lock_guard<AvsServiceMutex> guard(*impl_->core);
+    Notices view;
+    for (size_t i=0; i<impl_->machines.size(); ++i) {
+        if (const auto *record=impl_->machines[i].record.get())
+            view.machines[i]={get(record+36),get(record+40),true};
+    }
+    view.trackerReady = get(impl_->machines.at(size_t(Kind::tracker)).record.get()+312)==1;
+    view.halted = impl_->work.get()[128]!=0;
+    return view;
+}
+void Ea3PrimaryClient::resumeServices() {
+    std::lock_guard<AvsServiceMutex> guard(*impl_->core);
+    // 10025600, primary owner: clear only the failed machines.
+    for (auto &machine : impl_->machines) {
+        auto *record=machine.record.get();
+        if (record && get(record+36)==1) {
+            put(record+36,0);
+            put(record+40,0);
+        }
+    }
+    impl_->event.signal(0x10000000u);
+}
+void Ea3PrimaryClient::haltServices() {
+    std::lock_guard<AvsServiceMutex> guard(*impl_->core);
+    impl_->work.get()[128]=1;
 }
 void Ea3PrimaryClient::requestEacoinTracking() {
     std::lock_guard<AvsServiceMutex> guard(*impl_->core);

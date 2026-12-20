@@ -271,3 +271,9 @@ Windows passed 72 C++ test programs, nine Python tests and 16 external suites. N
 The mounted [eacoin owner](EA3_EACOIN.md) loaded two rules, allocated two slot records including zero and registered two additional event names. The offline worker waits without submitting a command. The next dependency is `libavs-win32-ea3.dll:1001FD80`. The preceding [package service build at 6972fab](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50563983152) passed 50 simulator tests. Its downloaded ARM64 packages were byte-identical with minimum iPadOS 14.0.
 
 Windows passed 73 C++ programs, nine Python tests and 17 external suites. The eacoin comparison covered 171 synthetic cases and one mounted configuration, including 54 matched rejections. Eleven startup programs each passed 12 runs. The 24 selected cabinet files remained unchanged. Both stage logs matched 9,236 baseline runs and 4,834 original hashes matched. No live login, transaction, external service or device test was performed.
+
+## EA3 diagnostics and status startup, 2026-12-20
+
+The [diagnostics and status workers](EA3_DIAGNOSTICS.md) started on the selected offline configuration. The status owner reported selector zero pending; the outer caller reached secondary client setup at `libavs-win32-ea3.dll:10015D40`. The preceding [eacoin build at cc68665](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50565933971) passed 50 simulator tests. Its downloaded ARM64 packages were byte-identical with minimum iPadOS 14.0.
+
+Windows passed 74 C++ test programs, nine Python tests and 18 external suites. New comparisons covered 12 diagnostic owner cases, 1,572 status decisions and 744 initial worker publications. Twelve startup programs each passed 12 launches. The 24 mounted cabinet files remained unchanged, both stage logs matched all 9,236 baseline runs and 4,834 original file hashes matched. No remote probe, game login, live service or physical device test was performed.

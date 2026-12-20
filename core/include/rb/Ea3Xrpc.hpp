@@ -56,7 +56,8 @@ class Ea3Xrpc {
         coinOperatorChange,
         coinOperatorCheckin,
         coinOperatorCheckout,
-        coinGetLog
+        coinGetLog,
+        diagnosticsSend
     };
     struct Method {
         std::string_view name;
@@ -88,6 +89,7 @@ class Ea3Xrpc {
     void registerOptionalModules();
     void registerDownloadStatus();
     void registerEacoin();
+    void registerDiagnostics();
     uint32_t mutexToken() const {
         return mutex_->token();
     }

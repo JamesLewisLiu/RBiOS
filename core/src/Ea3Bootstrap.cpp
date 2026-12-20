@@ -339,4 +339,32 @@ Ea3Eacoin &Ea3Bootstrap::startEacoin(AvsDescriptors &d, AvsMutexes &m, AvsResour
     phase_ = Phase::eacoin;
     return *eacoin_;
 }
+Ea3Diagnostics &Ea3Bootstrap::startDiagnostics(AvsDescriptors &d, AvsMutexes &m, AvsPrivateNetwork &network,
+                                              AvsNetworkBootstrap &protocols, AvsTasks &tasks,
+                                              const std::function<uint64_t()> &clock,
+                                              const Ea3Diagnostics::BeforePart &before) {
+    require(Phase::eacoin);
+    registry_->registerDiagnostics();
+    auto service = std::make_unique<Ea3Diagnostics>(d, m, heap_, network, protocols, tasks, setup_.localTag(),
+        clock, [this] {return services_->lookup("traceroute").has_value();}, before);
+    if (!finalizers_.push([](void *p) noexcept {static_cast<Ea3Bootstrap *>(p)->diagnostics_.reset();},this))
+        throw Error("EA3 finalizer full at diagnostics");
+    diagnostics_ = std::move(service);
+    phase_ = Phase::diagnostics;
+    return *diagnostics_;
+}
+Ea3ServiceStatus &Ea3Bootstrap::startStatus(AvsDescriptors &d, AvsMutexes &m, AvsTasks &tasks) {
+    require(Phase::diagnostics);
+    uint32_t server = 0;
+    for (const auto &peer : keepalive_->state().peers)
+        if (peer.name == "server") server = peer.token;
+    const auto &options = setup_.options();
+    const Ea3ServiceStatus::Options flags{options[0]!=0, options[6]!=0, options[8]!=0};
+    auto status = std::make_unique<Ea3ServiceStatus>(d, m, tasks, *primary_, server, flags);
+    if (!finalizers_.push([](void *p) noexcept {static_cast<Ea3Bootstrap *>(p)->status_.reset();},this))
+        throw Error("EA3 finalizer full at service status");
+    status_ = std::move(status);
+    phase_ = Phase::status;
+    return *status_;
+}
 } // namespace rb

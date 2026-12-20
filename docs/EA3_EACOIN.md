@@ -1,6 +1,6 @@
 # EA3 eacoin cabinet initialization
 
-The [package owner](EA3_PACKAGES.md) returns to the EA3 boot caller. `10006930` initializes eacoin before network diagnostics (`1001FD80`). On the supplied configuration the task waits for an available service. This is not a login, payment, balance lookup or authorization to perform one. The offline adapter never posts an eacoin command. No new storage, player data or payment history is created.
+The [package owner](EA3_PACKAGES.md) returns to the EA3 boot caller. `10006930` initializes eacoin before [network diagnostics](EA3_DIAGNOSTICS.md) (`1001FD80`). On the supplied configuration the task waits for an available service. This is not a login, payment, balance lookup or authorization to perform one. The offline adapter never posts an eacoin command. No new storage, player data or payment history is created.
 
 ## Source and lifetime map
 

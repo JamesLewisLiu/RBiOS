@@ -4,6 +4,7 @@
 #include "rb/Ea3ClientSetup.hpp"
 #include "rb/Ea3Config.hpp"
 #include "rb/Ea3Eacoin.hpp"
+#include "rb/Ea3Diagnostics.hpp"
 #include "rb/Ea3Keepalive.hpp"
 #include "rb/Ea3MessageBuffer.hpp"
 #include "rb/Ea3Pos.hpp"
@@ -83,6 +84,10 @@ class Ea3Bootstrap {
                              const Ea3Packages::BeforePart & = {});
     Ea3Eacoin &startEacoin(AvsDescriptors &, AvsMutexes &, AvsResourcePool &, AvsTasks &,
                            const Property &, const Ea3Eacoin::Loader &, const Ea3Eacoin::BeforePart & = {});
+    Ea3Diagnostics &startDiagnostics(AvsDescriptors &, AvsMutexes &, AvsPrivateNetwork &,
+                                     AvsNetworkBootstrap &, AvsTasks &, const std::function<uint64_t()> &,
+                                     const Ea3Diagnostics::BeforePart & = {});
+    Ea3ServiceStatus &startStatus(AvsDescriptors &, AvsMutexes &, AvsTasks &);
     const Ea3ClientSetup &clientSetup() const {
         return setup_;
     }
@@ -121,6 +126,8 @@ class Ea3Bootstrap {
         sharePrefix,
         share,
         eacoin,
+        diagnostics,
+        status,
         stopped
     };
     void require(Phase) const;
@@ -146,6 +153,8 @@ class Ea3Bootstrap {
     std::unique_ptr<Ea3Bookkeeping> bookkeeping_;
     std::unique_ptr<Ea3Share> share_;
     std::unique_ptr<Ea3Eacoin> eacoin_;
+    std::unique_ptr<Ea3Diagnostics> diagnostics_;
+    std::unique_ptr<Ea3ServiceStatus> status_;
     Phase phase_ = Phase::created;
     alignas(4) std::array<uint8_t, 272> records_{};
     // Destroyed first: callbacks still have all their records and owners.

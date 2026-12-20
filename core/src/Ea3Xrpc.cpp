@@ -193,6 +193,12 @@ void Ea3Xrpc::registerEacoin() {
     static constexpr Module eacoin{"eacoin", false, coin, std::size(coin)};
     addModule(eacoin);
 }
+void Ea3Xrpc::registerDiagnostics() {
+    // 1001FF70 -> 100535A0: metadata only; the offline owner cannot send.
+    static constexpr Method method{"send", Binding::diagnosticsSend, 0, 1, 1};
+    static constexpr Module module{"traceroute", false, &method, 1};
+    addModule(module);
+}
 const Ea3Xrpc::ServiceListInput &Ea3Xrpc::serviceListInput() const {
     if (!serviceInput_.bufferSize)
         throw Error("EA3 service arguments are not available");

@@ -14,6 +14,14 @@ class Ea3PrimaryClient {
     using BeforePart = std::function<void(Part)>;
     using Clock = std::function<uint64_t()>;
     using Kind = Ea3StateMachine::Kind;
+    struct Notice {
+        uint32_t status = 0, detail = 0;
+        bool present = false;
+    };
+    struct Notices {
+        std::array<Notice, 6> machines{};
+        bool trackerReady = false, halted = false;
+    };
     struct State {
         uint32_t event, worker, wake, completion, rpcMutex, coreMutex, eventMutex;
         uint32_t bufferCapacity, format, timeout, operationMask, machineCount;
@@ -28,6 +36,9 @@ class Ea3PrimaryClient {
     Ea3PrimaryClient(const Ea3PrimaryClient &) = delete;
     Ea3PrimaryClient &operator=(const Ea3PrimaryClient &) = delete;
     State state() const;
+    Notices notices() const;
+    void resumeServices();
+    void haltServices();
     // Registration does not submit an event. Names are retained until the
     // PCB event machine is retired, independently of the POS option tree.
     bool registerEventName(std::string_view);

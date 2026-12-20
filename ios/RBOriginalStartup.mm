@@ -299,6 +299,8 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"shareBindCalls": @(state.shareBindCalls), @"shareListening": @(state.shareListening),
             @"shareOptionFailures": @(state.shareOptionFailures), @"shareCircleWorkBytes": @(state.shareCircleWorkBytes),
             @"shareInterfaceUnavailable": @(state.shareInterfaceUnavailable),
+            @"diagnosticsWaiting": @(state.diagnosticsWaiting), @"statusPending": @(state.statusPending),
+            @"serviceBootPhase": @(state.serviceBootPhase), @"serviceBootCode": @(state.serviceBootCode),
             @"packageWaiting": @(state.packageWaiting), @"packageUnavailableWorkers": @(state.packageUnavailableWorkers),
             @"eacoinEnabled": @(state.eacoinEnabled), @"eacoinOptions": @(state.eacoinOptions),
             @"eacoinTracking": @(state.eacoinTracking), @"eacoinWaiting": @(state.eacoinWaiting),

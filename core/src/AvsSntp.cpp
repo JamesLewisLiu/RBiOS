@@ -1,20 +1,11 @@
 #include "rb/AvsSntp.hpp"
+#include "rb/AvsOfflineDatagram.hpp"
 #include "rb/AvsThreadLocal.hpp"
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <stdexcept>
-#ifdef _WIN32
-#define NOMINMAX
-#include <winsock2.h>
-#else
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
-#endif
-
 namespace rb {
 namespace {
 std::optional<uint32_t> option(const Property *node, const char *key, uint8_t type) {
@@ -51,101 +42,6 @@ bool restore(AvsMountRegistry &fs, uint8_t *workspace, AvsSntp::State &state) {
     } catch (const Error &) { return false; }
 }
 
-// Type 15 socket ownership. No traffic API is exposed by this offline adapter.
-class OfflineDatagram {
-#ifdef _WIN32
-    using Handle = SOCKET;
-    static constexpr Handle invalid = INVALID_SOCKET;
-#else
-    using Handle = int;
-    static constexpr Handle invalid = -1;
-#endif
-    AvsDescriptors &descriptors_;
-    AvsPrivateNetwork &network_;
-    AvsNetworkBootstrap &protocols_;
-    void *slot_ = nullptr;
-    AvsBlockHeap::Lease work_;
-    Handle fd_ = invalid;
-    uint32_t token_ = 0;
-    bool retained_ = false;
-
-    bool timeout(int name, uint32_t ms) const {
-        if (ms > 600000) return false; // 1003A3B0 rejects values over ten minutes.
-#ifdef _WIN32
-        const DWORD value = ms;
-        return setsockopt(fd_, SOL_SOCKET, name, reinterpret_cast<const char *>(&value), sizeof(value)) == 0;
-#else
-        timeval value{};
-        value.tv_sec = ms / 1000;
-        value.tv_usec = (ms % 1000) * 1000;
-        return setsockopt(fd_, SOL_SOCKET, name, &value, sizeof(value)) == 0;
-#endif
-    }
-    void release() {
-        if (fd_ != invalid) {
-#ifdef _WIN32
-            closesocket(fd_);
-#else
-            ::close(fd_);
-#endif
-            fd_ = invalid;
-        }
-        work_.reset();
-        if (slot_) {
-            std::lock_guard<AvsServiceMutex> lock(network_.socketGuard());
-            network_.sockets()->release(slot_);
-            slot_ = nullptr;
-        }
-        if (retained_) { protocols_.release(1); retained_ = false; }
-    }
-    static int32_t dispose(uintptr_t p) {
-        auto &socket = *reinterpret_cast<OfflineDatagram *>(p);
-        socket.descriptors_.replace(socket.token_, nullptr, 0);
-        socket.token_ = 0;
-        socket.release();
-        return 0;
-    }
-public:
-    OfflineDatagram(AvsDescriptors &d, AvsPrivateNetwork &n, AvsNetworkBootstrap &protocols)
-        : descriptors_(d), network_(n), protocols_(protocols) {}
-    ~OfflineDatagram() {
-        if (token_) descriptors_.release(token_);
-        release();
-    }
-    void open(AvsBlockHeap &heap, AvsSntp::State &state) {
-        const auto protocol = protocols_.retain(1);
-        if (!protocol) throw Error("SNTP UDP protocol is not registered");
-        retained_ = true;
-        {
-            std::lock_guard<AvsServiceMutex> lock(network_.socketGuard());
-            if (network_.sockets()) slot_ = network_.sockets()->allocate();
-        }
-        if (!slot_) throw Error("SNTP socket pool exhausted");
-        work_ = heap.reservePrivate(int32_t(protocol->socketBytes) + 8);
-        token_ = descriptors_.allocate(15, dispose, reinterpret_cast<uintptr_t>(this));
-        if (!token_) throw Error("SNTP socket descriptor exhausted");
-        fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
-        if (fd_ == invalid) throw Error("SNTP cannot create local UDP socket");
-        timeout(SO_SNDTIMEO, 0);
-        timeout(SO_RCVTIMEO, 0);
-        sockaddr_in addr{};
-#ifdef __APPLE__
-        addr.sin_len = sizeof(addr);
-#endif
-        addr.sin_family = AF_INET;
-        // The source binds an ephemeral wildcard address. Restrict this to
-        // loopback until a live network mode is explicitly selected.
-        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (::bind(fd_, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) != 0)
-            throw Error("SNTP cannot bind local UDP socket");
-        // Only the low 32 bits are passed in the zero-extended option buffer.
-        const auto ms = uint32_t(state.config.receive);
-        const bool send = timeout(SO_SNDTIMEO, ms);
-        const bool receive = timeout(SO_RCVTIMEO, ms);
-        state.timeoutsApplied = send && receive;
-        state.socket = token_;
-    }
-};
 } // namespace
 
 AvsSntpSettings AvsSntpSettings::read(const Property *sntp, const Resolver &resolver) {
@@ -198,7 +94,7 @@ struct AvsSntp::Impl {
     AvsTasks &tasks;
     State info;
     AvsBlockHeap::Lease backup;
-    OfflineDatagram socket;
+    AvsOfflineDatagram socket;
     std::unique_ptr<AvsServiceMutex> guard, writer;
     std::mutex lifecycle;
     std::condition_variable wake;
@@ -231,7 +127,9 @@ struct AvsSntp::Impl {
                AvsMountRegistry &registry) {
         info.config = AvsSntpSettings::read(node);
         backup = heap.reservePrivate(872, AvsBlockHeap::End::high);
-        socket.open(heap, info);
+        info.socket = socket.open(heap, AvsOfflineDatagram::Kind::udp);
+        // AVS passes the low 32 bits of the configured receive timeout.
+        info.timeoutsApplied = socket.bindClock(uint32_t(info.config.receive));
         guard = std::make_unique<AvsServiceMutex>(d, m, "SNTP state");
         info.mutex = guard->token();
         writer = std::make_unique<AvsServiceMutex>(d, m, "SNTP backup");

@@ -90,6 +90,7 @@
         auto platform = rb::appleLauncherPlatform();
         auto image = rb::importAvsBootConfig();
         image[88] = 2;
+        image[1997] = 1; // Match the cabinet protocol registration mask.
         std::copy_n("posix=0",8,image.begin()+412);
         std::copy_n("fs",3,image.begin()+669);
         std::copy_n("./dev/nvram",12,image.begin()+686);
@@ -111,7 +112,7 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Traceroute);
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Clients);
             XCTAssertTrue(result.shareConfigLoaded);
             XCTAssertEqual(result.shareFinalizers,9u);
             XCTAssertTrue(result.packageWaiting);
@@ -133,7 +134,15 @@
             XCTAssertNotEqual(result.handles.shareTask,0u);
             XCTAssertTrue(result.ea3ConfigReady && result.ea3TimeReady);
             XCTAssertTrue(result.launcher.usedOfflineCabinetDefaults);
-            XCTAssertEqual(result.ea3Finalizers,14u);
+            XCTAssertEqual(result.ea3Finalizers,16u);
+            XCTAssertTrue(result.diagnosticsWaiting);
+            XCTAssertNotEqual(result.handles.diagnosticsIcmp,0u);
+            XCTAssertNotEqual(result.handles.diagnosticsUdp,0u);
+            XCTAssertNotEqual(result.handles.diagnosticsTask,0u);
+            XCTAssertNotEqual(result.handles.statusServer,0u);
+            XCTAssertNotEqual(result.handles.statusTask,0u);
+            XCTAssertEqual(result.statusPending,0);
+            XCTAssertEqual(result.serviceBootPhase,0u);
             XCTAssertTrue(result.eacoinEnabled && result.eacoinOptions && result.eacoinTracking && result.eacoinWaiting);
             XCTAssertEqual(result.eacoinSlots,2u);
             XCTAssertEqual(result.eacoinRules,1u);
@@ -166,8 +175,8 @@
             XCTAssertEqual(result.serviceRetryMs,10000u);
             XCTAssertEqual(result.ea3Routes,31u);
             XCTAssertNotEqual(result.handles.xrpcMutex,0u);
-            XCTAssertEqual(result.ea3Modules,11u);
-            XCTAssertEqual(result.ea3Methods,33u);
+            XCTAssertEqual(result.ea3Modules,12u);
+            XCTAssertEqual(result.ea3Methods,34u);
             XCTAssertEqual(result.launcher.installedDefaults,i ? 0u : 2u);
             XCTAssertEqual(result.launcher.rebuiltFiles,0u);
             runtime.stop();
@@ -177,6 +186,11 @@
             XCTAssertEqual(runtime.report().handles.xrpcMutex,0u);
             XCTAssertEqual(runtime.report().handles.clientWorker,0u);
             XCTAssertEqual(runtime.report().handles.posMutex,0u);
+            XCTAssertEqual(runtime.report().handles.statusTask,0u);
+            XCTAssertEqual(runtime.report().handles.diagnosticsTask,0u);
+            XCTAssertEqual(runtime.report().handles.diagnosticsIcmp,0u);
+            XCTAssertEqual(runtime.report().handles.diagnosticsUdp,0u);
+            XCTAssertEqual(runtime.report().statusPending,-1);
             XCTAssertEqual(runtime.report().handles.eacoinTask,0u);
             XCTAssertEqual(runtime.report().handles.eacoinEvent,0u);
             XCTAssertFalse(runtime.report().eacoinEnabled || runtime.report().eacoinWaiting);

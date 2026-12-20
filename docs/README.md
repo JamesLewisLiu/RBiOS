@@ -104,3 +104,4 @@ Authored documentation, interface strings and comments are English. Original gam
 - [EA3 cache peers](EA3_CACHE_PEERS.md): loopback listener, retry and accept behavior, filter records, node pool and unavailable-interface cleanup.
 - [EA3 package services](EA3_PACKAGES.md): balancers, registry, two workers, list cursors, page swap and share finalization.
 - [EA3 eacoin](EA3_EACOIN.md): cabinet options, virtual slot records, event rules, tracker flag and idle task.
+- [EA3 diagnostics and status](EA3_DIAGNOSTICS.md): local handle ownership, unavailable-service wait, machine notices, boot error groups and retry lifecycle.
