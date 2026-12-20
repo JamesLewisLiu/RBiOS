@@ -1,4 +1,5 @@
 #include "OriginalDisplayRecorder.hpp"
+#include "ResidentFixture.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsNativeRuntime.hpp"
 #include "rb/AvsNetworkBootstrap.hpp"
@@ -93,6 +94,7 @@ struct Fixture {
         CHECK(fs::create_directory(base));
         fs::create_directories(root/"prop/defaults"); fs::create_directories(root/"dev/nvram");
         fs::create_directories(root/"dev/raw"); fs::create_directories(root/"dev/vfs/drive_e");
+        rb::test::ResidentFixture::install(root);
     }
     void write(const fs::path &name,const Bytes &bytes) const {
         std::ofstream file(root/name,std::ios::binary|std::ios::trunc);
@@ -101,6 +103,7 @@ struct Fixture {
     }
     ~Fixture() {
         std::error_code ec;
+        rb::test::ResidentFixture::remove(root);
         for (const auto &dir : {root/"prop/defaults",root/"dev/nvram",backup/"dev/nvram",root/"prop"}) {
             for (auto name : {"clock.xml","coin.xml","ea3-config.xml","ea3-cfg.xml","eacoin.xml","testmode-v.xml",
                               "app-config.xml","ea3-ident.xml","bootstrap.xml","share-config.xml","rb_tax.xml"}) fs::remove(dir/name,ec);
@@ -131,6 +134,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             if (config) return OriginalGameTables::read(readFile((root/"modules/reflecbeat.dll").string()));
             OriginalGameTables tables;
             tables.itemCounts.fill(2);
+            rb::test::ResidentFixture::tables(tables);
             return tables;
         };
     }
@@ -160,10 +164,12 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         const auto state=runtime.report();
         CHECK(state.serviceBootPhase==1 && state.serviceBootCode==2002 && state.statusPending==-1);
-        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gamePostBm:Stage::gameWindow));
+        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gameSound:Stage::gameWindow));
     }
     runtime.stop();
     CHECK(!runtime.report().game.graphics.initialized && !runtime.report().game.graphics.allocatorMutex);
+    CHECK(!runtime.report().game.resident.listReady && runtime.report().game.resident.streamIds.empty());
+    if (display) CHECK(display->sheets.empty() && display->uploaded==display->released);
     CHECK(!runtime.report().game.network.attempted && !runtime.report().game.network.allocations);
     CHECK(!runtime.report().handles.gameDrive && !runtime.report().handles.gameRamfs && !runtime.report().game.networkAllocated);
     CHECK(!runtime.report().game.data.allocations && !runtime.report().game.data.owners);
@@ -322,7 +328,14 @@ void startup(const Fixture &f) {
             f.write("dev/nvram/rb_tax.xml",encode(node("cabinet",{tax})));}
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
         auto data=launch(f.root,f.backup,writable,nullptr,{},false,recorder);
-        CHECK(!data.failed && data.stage==Stage::gamePostBm && data.game.data.initialized==33);
+        CHECK(!data.failed && data.stage==Stage::gameSound && data.game.data.initialized==33);
+        const auto &res=data.game.resident;
+        CHECK(res.listReady && res.firstGroup && res.secondGroup && !res.error);
+        CHECK(res.rows==std::vector<uint32_t>({5,102,1}) && res.reused==1);
+        CHECK(res.tasks==3 && res.joined==3 && res.mounts==2 && res.unmounts==2);
+        CHECK(res.packages==2 && res.images==2 && res.sheets==2 && res.sheetBytes==32);
+        CHECK(res.streams==1 && res.rootFrames==1 && res.streamIds.front()==0x08000000u);
+        CHECK(res.utilityUsed>data.game.graphics.utility.used && recorder->released==2);
         CHECK(data.registeredFilesystems==7 && data.mountedFilesystems==4);
         CHECK(data.game.graphics.reset && data.game.graphics.colorWrite && data.game.graphics.slots==101);
         const auto &gameNet=data.game.network;
@@ -339,7 +352,8 @@ void startup(const Fixture &f) {
     for (auto stop:{Stage::gameHitChart,Stage::gameShopDaily,Stage::gameGeneralEvent,
                    Stage::gameAuxTree,Stage::gameFileCache,Stage::gameMount,Stage::gameNetwork,
                    Stage::gameNetworkConstruct,Stage::gameNetworkReset,Stage::gameReceive,Stage::gameDatagram,
-                   Stage::gameStreamTable,Stage::gameDatagramTable,Stage::gamePublish,Stage::gameBmAllocator}) {
+                   Stage::gameStreamTable,Stage::gameDatagramTable,Stage::gamePublish,Stage::gameBmAllocator,
+                   Stage::gamePostBm,Stage::gameResidentFirst,Stage::gameResidentSecond,Stage::gameSound}) {
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
         const auto interrupted=launch(f.root,f.backup,writable,nullptr,[&](Stage k){
             if(k==stop)throw Error("Cancel during late game initialization");
@@ -521,7 +535,14 @@ void original(const fs::path &root,bool record) {
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
     CHECK(r.bootComplete() && r.gameInitRan && r.ea3ConfigReady && r.ea3TimeReady);
     if (record) {
-        CHECK(r.stage==Stage::gamePostBm && r.game.data.owners==33 && r.game.data.initialized==33);
+        CHECK(r.stage==Stage::gameSound && r.game.data.owners==33 && r.game.data.initialized==33);
+        const auto &res=r.game.resident;
+        CHECK(res.listReady && res.firstGroup && res.secondGroup && !res.error);
+        CHECK(res.rows==std::vector<uint32_t>({0,6,9,12,63,1}) && res.reused==0);
+        CHECK(res.tasks==6 && res.joined==6 && res.mounts==6 && res.unmounts==6);
+        CHECK(res.packages==6 && res.sheets==6 && res.images==241 && res.members==482);
+        CHECK(res.geometry==191 && res.streams==15 && res.rootFrames==1882);
+        CHECK(display->released==6 && res.sheetBytes==22020096);
         CHECK(r.game.data.hitChartRows==768 && r.game.data.auxiliaries==4 && r.game.data.shopBound);
         CHECK(r.game.networkAllocated && r.handles.gameDrive && r.handles.gameRamfs);
         const auto &graphics=r.game.graphics;

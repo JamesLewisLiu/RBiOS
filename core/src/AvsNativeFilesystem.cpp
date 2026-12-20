@@ -162,6 +162,13 @@ int32_t AvsNativeFilesystem::addBuiltin(uintptr_t factory, const CabinetAddress 
 int32_t AvsNativeFilesystem::mount(const AvsMountRequest &request) {
     if (request.filesystem.empty()) return error(22);
     if (!descriptor(request.filesystem)) return error(19);
+    if (request.filesystem == "imagefs") {
+        // The device is an AVS path, never a host filename.
+        if (request.device.empty() || request.device.front() != '/' ||
+            request.device.find_first_of(":\\") != std::string::npos) return error(13);
+        if (!request.options.empty()) return error(95);
+        return registry().mount(request, &mutexes_);
+    }
     if (request.filesystem != "fs") return error(95);
     auto scoped = request;
     // e:/ is used by the later game startup, not an additional AVS boot mount.

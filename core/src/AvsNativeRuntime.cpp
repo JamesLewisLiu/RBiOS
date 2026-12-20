@@ -890,8 +890,28 @@ struct AvsNativeRuntime::Impl {
                                         "; sprites: "+std::to_string(graphics.sprites)+"; layers: "+std::to_string(graphics.layers));
                                     report.trace.push_back("[04]Boot/BM2D");
                                     report.trace.push_back("[05]Boot/");
-                                    enter(Stage::gamePostBm);
-                                    report.message="The next game owner after BM2D is not initialized.";
+                                    game->startResidents(tables,*backend,tasks,[&](OriginalResident::Part part){
+                                        switch(part){
+                                        case OriginalResident::Part::list: enter(Stage::gamePostBm); break;
+                                        case OriginalResident::Part::firstGroup:
+                                            report.trace.push_back("[06]Boot");
+                                            enter(Stage::gameResidentFirst); break;
+                                        case OriginalResident::Part::secondGroup: enter(Stage::gameResidentSecond); break;
+                                        }
+                                    },checkCancellation);
+                                    report.game=game->state();
+                                    report.mountedFilesystems=uint32_t(filesystem.registry().mountedCount());
+                                    const auto &res=report.game.resident;
+                                    report.trace.push_back("Resident packages: "+std::to_string(res.packages)+
+                                        "; sheets: "+std::to_string(res.sheets)+"; images: "+std::to_string(res.images));
+                                    report.trace.push_back("Resident streams: "+std::to_string(res.streams)+
+                                        "; geometry: "+std::to_string(res.geometry)+"; root frames: "+std::to_string(res.rootFrames));
+                                    if(res.error) report.trace.push_back("Resident file error at table row "+
+                                        std::to_string(res.firstFailedIndex)+"; status: "+std::to_string(res.status));
+                                    report.trace.push_back("[07]Boot/ResidentFile");
+                                    enter(Stage::gameSound);
+                                    report.message=res.error ? "Resident file error retained. The sound system is not initialized." :
+                                        "The game sound system is not initialized.";
                                 }
                             }
                         }
@@ -956,6 +976,7 @@ struct AvsNativeRuntime::Impl {
         report.game.networkAllocated = false;
         report.game.network = {};
         report.game.graphics = {};
+        report.game.resident = {};
         if(report.game.driveResult>0)report.game.driveResult=0;
         if(report.game.fileCacheResult>0)report.game.fileCacheResult=0;
         report.game.timerActive = report.game.allocatorPublished = report.game.allocatorBound = false;
@@ -1212,6 +1233,9 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::gameBmNames: return "reflecbeat.dll:0x1002D2F0";
     case Stage::gameBmDraw: return "reflecbeat.dll:0x1002D260";
     case Stage::gamePostBm: return "reflecbeat.dll:0x1005FB50";
+    case Stage::gameResidentFirst: return "reflecbeat.dll:0x1016A3C6";
+    case Stage::gameResidentSecond: return "reflecbeat.dll:0x1016A3CD";
+    case Stage::gameSound: return "reflecbeat.dll:0x1006BFE0";
     }
     return "Unknown AVS stage";
 }

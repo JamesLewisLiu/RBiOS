@@ -13,6 +13,11 @@ struct AfpBitmap {
     int32_t width = 0, height = 0;
     Bytes bgra; // visible UV rectangle, no border padding
 };
+struct AfpSheet {
+    std::string name;
+    uint32_t width, height;
+    Bytes bgra;
+};
 class AfpPackage {
     IfsArchive archive_;
     std::vector<TextureInfo> textures_;
@@ -24,6 +29,7 @@ class AfpPackage {
 
   public:
     explicit AfpPackage(Bytes);
+    explicit AfpPackage(IfsArchive);
     void addTextureFallback(const AfpPackage &package) { textureFallbacks_.push_back(&package); }
     const std::vector<TextureInfo> &textures() const {
         return textures_;
@@ -35,6 +41,7 @@ class AfpPackage {
     const AfpMovieInfo &movie(const std::string &originalName) const;
     std::array<int32_t, 2> textureSheetSize(const std::string &originalName) const;
     AfpBitmap bitmap(const std::string &originalName) const;
+    AfpSheet residentSheet() const;
     Bytes movieBytes(const std::string &originalName) const;
     Bytes bitStreamBytes(const std::string &originalName) const;
     Bytes geometryBytes(const std::string &movieName, uint16_t shape) const;

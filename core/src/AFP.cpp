@@ -21,7 +21,8 @@ std::string AfpPackage::resolve(const std::string &directory, const std::string 
         return plain;
     throw Error("AFP member absent: " + plain);
 }
-AfpPackage::AfpPackage(Bytes bytes) : archive_(std::move(bytes)) {
+AfpPackage::AfpPackage(Bytes bytes) : AfpPackage(IfsArchive(std::move(bytes))) {}
+AfpPackage::AfpPackage(IfsArchive source) : archive_(std::move(source)) {
     if (archive_.read("magic") != Bytes({'N', 'G', 'P', 'F'}))
         throw Error("not an NGP AFP package");
     textures_ = textureList(archive_);
@@ -117,6 +118,40 @@ std::array<int32_t, 2> AfpPackage::textureSheetSize(const std::string &name) con
         throw Error("AFP texture sheet absent");
     }
     return found->second;
+}
+AfpSheet AfpPackage::residentSheet() const {
+    // 1000AF30 -> 1000B3C0 -> 1000B6C0. All six cold packages have a
+    // single nearest/clamp sheet. Upload the full image rectangles, not the
+    // cropped UVs used by the individual bitmap inspection API.
+    const auto doc = PropertyDocument::decode(archive_.read("tex/texturelist_Exml"));
+    if (doc.root.name != "texturelist" || doc.root.children.size() != 1 || textures_.empty())
+        throw Error("Unsupported resident texture table");
+    const auto &sheet = doc.root.children.front();
+    const auto attribute = [&](const char *name) {
+        const auto it = sheet.attributes.find(name);
+        if (it == sheet.attributes.end()) return std::string{};
+        const auto &v = it->second;
+        return std::string(v.begin(), std::find(v.begin(), v.end(), 0));
+    };
+    if (attribute("format") != "argb8888rev" || attribute("min_filter") != "nearest" ||
+        attribute("mag_filter") != "nearest" || attribute("wrap_s") != "clamp" ||
+        attribute("wrap_t") != "clamp")
+        throw Error("Unsupported resident texture format or sampler");
+    const auto size = textureSheetSize(textures_.front().nameCP932);
+    if (size[0] > 4096 || size[1] > 4096) throw Error("Resident sheet exceeds texture limit");
+    AfpSheet out{attribute("name"), uint32_t(size[0]), uint32_t(size[1]),
+                 Bytes(size_t(size[0]) * size[1] * 4)};
+    for (const auto &t : textures_) {
+        const auto &r = t.imageRect;
+        if (r[0] < 0 || r[2] < 0 || r[1] > size[0] || r[3] > size[1])
+            throw Error("Resident image exceeds sheet");
+        const auto pixels = texturePixels(archive_, t);
+        const size_t pitch = size_t(r[1] - r[0]) * 4;
+        for (auto y = r[2]; y < r[3]; ++y)
+            std::memcpy(out.bgra.data() + (size_t(y) * size[0] + r[0]) * 4,
+                        pixels.data() + size_t(y - r[2]) * pitch, pitch);
+    }
+    return out;
 }
 AfpBitmap AfpPackage::bitmap(const std::string &name) const {
     if (std::none_of(textures_.begin(), textures_.end(), [&](const auto &t){return t.nameCP932 == name;}))

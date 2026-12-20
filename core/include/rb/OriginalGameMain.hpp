@@ -99,6 +99,7 @@ class OriginalGameMain {
         bool networkAllocated = false;
         OriginalGameNetwork::State network;
         OriginalBm2d::State graphics;
+        OriginalResident::State resident;
         uint32_t region = 0, regionSetting = 3, deviceAttempts = 0, error = 0;
         bool timerActive = false, allocatorPublished = false, constructed = false, seeded = false;
         bool windowOpen = false, deviceReady = false, presented = false, targetsReady = false;
@@ -119,6 +120,8 @@ class OriginalGameMain {
     Outcome startNetwork(OriginalGameNetwork::Inputs, const OriginalGameNetwork::Before & = {});
     void startBm2d(AvsDescriptors &, AvsMutexes &, const OriginalBm2d::Log &,
                    const OriginalBm2d::Before & = {});
+    void startResidents(const OriginalGameTables &, AvsNativeFilesystem &, AvsTasks &,
+                        const OriginalResident::Before &, const std::function<void()> &cancel);
     void stop() noexcept;
     const State &state() const;
     const OriginalRandom &random() const;

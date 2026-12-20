@@ -1,5 +1,6 @@
 #pragma once
 #include "rb/AfpHeap.hpp"
+#include "rb/OriginalResident.hpp"
 #include <functional>
 #include <memory>
 #include <string_view>
@@ -13,6 +14,9 @@ class Bm2dDevice {
     virtual std::array<uint32_t, 2> bmViewport() const = 0;
     virtual uint32_t bmInstallEffects() = 0;
     virtual bool bmColorWrite() const = 0;
+    virtual bool bmUploadSheet(uint32_t id, uint32_t width, uint32_t height,
+                               const uint8_t *bgra) = 0;
+    virtual void bmReleaseSheet(uint32_t id) noexcept = 0;
     virtual void bmReleaseEffects() noexcept = 0;
 };
 
@@ -76,6 +80,9 @@ class OriginalBm2d {
     OriginalBm2d(const OriginalBm2d &) = delete;
     OriginalBm2d &operator=(const OriginalBm2d &) = delete;
     void start(AvsDescriptors &, AvsMutexes &, Bm2dDevice &, const Log &, const Before & = {});
+    void startResidents(const OriginalGameTables &, AvsNativeFilesystem &, AvsTasks &,
+                        const OriginalResident::Before & = {}, const std::function<void()> &cancel = {});
+    const OriginalResident &residents() const;
     void stop() noexcept;
     const State &state() const;
     const AfpHeap &heap(bool utility) const;

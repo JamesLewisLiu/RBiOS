@@ -1,5 +1,7 @@
 #import "../ios/RBBm2d.hpp"
 #import <XCTest/XCTest.h>
+#include "../tests/ResidentFixture.hpp"
+#include "rb/AFP.hpp"
 #include <algorithm>
 #include <array>
 #include <stdexcept>
@@ -24,6 +26,26 @@ id<MTLTexture> texture(id<MTLDevice> device, bool depth, bool target) {
 @interface RBBm2dTests : XCTestCase
 @end
 @implementation RBBm2dTests
+- (void)testResidentTextureLifetime {
+    try {
+        rb::AppleBm2d bm(MTLCreateSystemDefaultDevice());
+        constexpr uint32_t key = 0x09008000;
+        const auto sheet = rb::AfpPackage(rb::test::ResidentFixture::image(true)).residentSheet();
+        XCTAssertTrue(bm.uploadSheet(key, sheet.width, sheet.height, sheet.bgra.data()));
+        XCTAssertFalse(bm.uploadSheet(key, sheet.width, sheet.height, sheet.bgra.data()));
+        id<MTLTexture> texture = bm.sheet(key);
+        XCTAssertNotNil(texture);
+        XCTAssertEqual(texture.pixelFormat, MTLPixelFormatBGRA8Unorm);
+        rb::Bytes actual(16);
+        [texture getBytes:actual.data() bytesPerRow:8 fromRegion:MTLRegionMake2D(0, 0, 2, 2) mipmapLevel:0];
+        XCTAssertTrue(actual == sheet.bgra);
+        bm.releaseSheet(key);
+        XCTAssertNil(bm.sheet(key));
+        XCTAssertNil(bm.sheet(key + 1));
+    } catch (const std::exception &error) {
+        XCTFail(@"Resident texture: %s", error.what());
+    }
+}
 - (void)testBootEffectsOnMetal {
     try {
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();

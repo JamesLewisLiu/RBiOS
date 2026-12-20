@@ -1,5 +1,6 @@
 #pragma once
 #include "rb/OriginalGameMain.hpp"
+#include <map>
 
 namespace rb::test {
 // Records graphics calls for isolated comparisons. Never part of an app target.
@@ -47,6 +48,17 @@ struct DisplayRecorder final : OriginalDisplay {
         order += 'B';
     }
     bool bmBound = false;
+    std::map<uint32_t, Bytes> sheets;
+    uint32_t uploaded = 0, released = 0;
+    bool bmUploadSheet(uint32_t id, uint32_t w, uint32_t h, const uint8_t *src) override {
+        require(bmBound && w && h && src && !sheets.count(id));
+        sheets.emplace(id, Bytes(src, src + size_t(w) * h * 4));
+        ++uploaded;
+        return true;
+    }
+    void bmReleaseSheet(uint32_t id) noexcept override {
+        released += uint32_t(sheets.erase(id));
+    }
     std::array<uint32_t, 2> bmViewport() const override {
         require(order == "WGDPTB");
         return {data.presentation[0], data.presentation[1]};

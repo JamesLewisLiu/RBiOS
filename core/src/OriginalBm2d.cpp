@@ -73,6 +73,7 @@ struct OriginalBm2d::Impl {
     std::unique_ptr<Bm2dMemory> memory;
     std::unique_ptr<AvsServiceMutex> resourcesLock;
     std::unique_ptr<AfpHeap> afp, utility;
+    std::unique_ptr<OriginalResident> residents;
     // AFP and AFPU use 32-bit offsets in their local arenas. Render backends
     // and order-table owners live on the native side of the boundary.
     std::array<uint8_t, 140> system{};
@@ -285,6 +286,7 @@ struct OriginalBm2d::Impl {
         if (closed)
             return;
         closed = true;
+        residents.reset();
         blocks.reset();
         resourcesLock.reset();
         if (device) {
@@ -314,6 +316,20 @@ void OriginalBm2d::start(AvsDescriptors &d, AvsMutexes &m, Bm2dDevice &gpu, cons
         impl_->stop();
         throw;
     }
+}
+void OriginalBm2d::startResidents(const OriginalGameTables &tables, AvsNativeFilesystem &files,
+                                  AvsTasks &tasks, const OriginalResident::Before &before,
+                                  const std::function<void()> &cancel) {
+    auto &s = *impl_;
+    if (!s.info.reset || s.residents)
+        throw Error("BM2D resident dispatch is out of order");
+    s.residents.reset(new OriginalResident({*s.device, *s.resourcesLock, s.resources.data(),
+                                           s.system.data(), *s.afp, *s.utility, s.table, s.packages}));
+    s.residents->start(tables, files, tasks, before, cancel);
+}
+const OriginalResident &OriginalBm2d::residents() const {
+    if (!impl_->residents) throw Error("BM2D resident files are not bound");
+    return *impl_->residents;
 }
 void OriginalBm2d::stop() noexcept {
     impl_->stop();

@@ -137,6 +137,7 @@ struct OriginalGameMain::Impl {
     }
     void close() noexcept {
         graphics.stop();
+        info.resident = {};
         info.graphics = {};
         localNetwork.stop();
         info.network = {};
@@ -350,6 +351,20 @@ void OriginalGameMain::startBm2d(AvsDescriptors &descriptors, AvsMutexes &mutexe
         write(d.app->textures.get() + 736, d.app->setup.clearColor);
     } catch (...) {
         d.close();
+        throw;
+    }
+}
+void OriginalGameMain::startResidents(const OriginalGameTables &tables, AvsNativeFilesystem &files,
+                                     AvsTasks &tasks, const OriginalResident::Before &before,
+                                     const std::function<void()> &cancel) {
+    auto &s = *impl_;
+    if (!s.app || !s.info.graphics.reset || s.info.resident.listReady)
+        throw Error("Game resident dispatch is out of order");
+    try {
+        s.graphics.startResidents(tables, files, tasks, before, cancel);
+        s.info.resident = s.graphics.residents().state();
+    } catch (...) {
+        s.close();
         throw;
     }
 }

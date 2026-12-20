@@ -1,6 +1,7 @@
 #import <XCTest/XCTest.h>
 #import "../ios/RBBridge.h"
 #include "../ios/RBLauncherPlatform.hpp"
+#include "../tests/ResidentFixture.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsNativeRuntime.hpp"
 #include "rb/Ea3Bookkeeping.hpp"
@@ -102,6 +103,7 @@
         [host layoutIfNeeded];
     });
     try {
+        rb::test::ResidentFixture::install(root.fileSystemRepresentation);
         const auto bank = rb::Ea3BookkeepingData{}.document(2).encode();
         NSData *originalBank = [NSData dataWithBytes:bank.data() length:bank.size()];
         NSURL *bankURL = [root URLByAppendingPathComponent:@"dev/nvram/bookkeep2.xml"];
@@ -137,6 +139,7 @@
             context.gameTables = [] {
                 rb::OriginalGameTables tables;
                 tables.itemCounts.fill(2);
+                rb::test::ResidentFixture::tables(tables);
                 tables.catalog[41] = {41,3,{1,2,3,4},false,1,41};
                 return tables;
             };
@@ -160,7 +163,19 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gamePostBm, @"%s", result.message.c_str());
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameSound, @"%s", result.message.c_str());
+            const auto &resident=result.game.resident;
+            XCTAssertTrue(resident.listReady && resident.firstGroup && resident.secondGroup && !resident.error);
+            XCTAssertEqual(resident.tasks,3u);
+            XCTAssertEqual(resident.joined,3u);
+            XCTAssertEqual(resident.reused,1u);
+            XCTAssertEqual(resident.mounts,2u);
+            XCTAssertEqual(resident.unmounts,2u);
+            XCTAssertEqual(resident.sheets,2u);
+            XCTAssertEqual(resident.sheetBytes,32u);
+            XCTAssertEqual(resident.images,2u);
+            XCTAssertEqual(resident.streams,1u);
+            XCTAssertEqual(resident.rootFrames,1u);
             const auto &bm=result.game.graphics;
             XCTAssertTrue(bm.initialized && bm.reset && bm.colorWrite);
             XCTAssertTrue(bm.allocatorMutex && bm.resourceMutex && bm.allocatorMutex!=bm.resourceMutex);
@@ -312,6 +327,8 @@
                 XCTAssertEqual(display.subviews.count,0u);
             });
             XCTAssertFalse(runtime.report().game.graphics.initialized || runtime.report().game.graphics.allocatorMutex || runtime.report().game.graphics.resourceMutex);
+            XCTAssertFalse(runtime.report().game.resident.listReady);
+            XCTAssertTrue(runtime.report().game.resident.streamIds.empty());
             XCTAssertFalse(runtime.report().game.network.attempted || runtime.report().game.network.allocations);
             XCTAssertFalse(runtime.report().game.networkAllocated || runtime.report().handles.gameRamfs || runtime.report().handles.gameDrive);
             XCTAssertEqual(runtime.report().game.data.allocations,0u);

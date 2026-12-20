@@ -4,6 +4,7 @@
 namespace rb {
 AppleBm2d::AppleBm2d(id<MTLDevice> device) {
     @autoreleasepool {
+        sheets_ = [NSMutableDictionary new];
         id<MTLLibrary> library = [device newDefaultLibrary];
         id<MTLFunction> vertex = [library newFunctionWithName:@"rbBmVertex"];
         if (!vertex)
@@ -49,6 +50,30 @@ AppleBm2d::AppleBm2d(id<MTLDevice> device) {
                     withBytes:pixels
                   bytesPerRow:8];
     }
+}
+bool AppleBm2d::uploadSheet(uint32_t key, uint32_t width, uint32_t height, const uint8_t *bgra) {
+    @autoreleasepool {
+        if (!key || !sheets_ || sheet(key) || !width || !height || !bgra || width > 4096 || height > 4096)
+            return false;
+        auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                     width:width
+                                                                    height:height
+                                                                 mipmapped:NO];
+        desc.storageMode = MTLStorageModeShared;
+        desc.usage = MTLTextureUsageShaderRead;
+        id<MTLTexture> texture = [white_.device newTextureWithDescriptor:desc];
+        if (!texture) return false;
+        [texture replaceRegion:MTLRegionMake2D(0, 0, width, height)
+                  mipmapLevel:0 withBytes:bgra bytesPerRow:4 * width];
+        sheets_[@(key)] = texture;
+        return true;
+    }
+}
+id<MTLTexture> AppleBm2d::sheet(uint32_t key) const {
+    return sheets_[@(key)];
+}
+void AppleBm2d::releaseSheet(uint32_t key) noexcept {
+    @autoreleasepool { [sheets_ removeObjectForKey:@(key)]; }
 }
 uint32_t AppleBm2d::count() const {
     uint32_t n = 0;

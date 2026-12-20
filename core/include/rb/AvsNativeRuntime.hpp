@@ -46,7 +46,8 @@ public:
         gameBmAllocator, gameBmBoot, gameAfpMemory, gameAfpBoot, gameAfpStreams,
         gameAfpuMemory, gameAfpuBoot, gameRenderBinding, gameViewport, gameEffects,
         gameRenderCapacity, gameBmResources, gameBmSlots, gameBmCapabilities, gameBmReset,
-        gameBmSprites, gameBmLayers, gameBmNames, gameBmDraw, gamePostBm };
+        gameBmSprites, gameBmLayers, gameBmNames, gameBmDraw, gamePostBm,
+        gameResidentFirst, gameResidentSecond, gameSound };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;

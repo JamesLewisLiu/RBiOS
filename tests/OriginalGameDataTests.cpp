@@ -185,7 +185,7 @@ void test(uint32_t region) {
 }
 void tableBounds() {
     // Synthetic, file-backed PE32 section. Use a nonzero RVA/raw delta.
-    constexpr uint32_t delta = 0x100000, base = 0x1b0000, limit = 0x364400;
+    constexpr uint32_t delta = 0x100000, base = 0x1b0000, limit = 0x364e60;
     Bytes bytes(limit - delta);
     auto set = [&](size_t off, uint32_t n) { std::memcpy(bytes.data() + off, &n, 4); };
     set(0x3c, 0x80);
@@ -204,7 +204,18 @@ void tableBounds() {
     set(0x1b4198 - delta + 556, 17);
     set(0x293870 - delta + 56, 19);
     set(0x2349c4 - delta + 36, 0x102349b0);
+    for (size_t index = 0; index < 103; ++index)
+        set(0x3647f0 - delta + 16 * index, 0x101b0010);
+    bytes[0x1b0010 - delta] = 'a';
+    set(0x364e58 - delta, 2);
     auto tables = OriginalGameTables::read(bytes);
+    CHECK(tables.residents.size() == 103 && tables.residents.back().group == 2);
+    set(0x3647f0 - delta, UINT32_MAX);
+    rejects([&] { OriginalGameTables::read(bytes); });
+    set(0x3647f0 - delta, 0x101b0010);
+    bytes[0x1b0010 - delta] = '/';
+    rejects([&] { OriginalGameTables::read(bytes); });
+    bytes[0x1b0010 - delta] = 'a';
     CHECK(tables.values.empty() && tables.aliases.empty() && tables.charts.empty());
     CHECK(tables.catalog[1].id == 17 && tables.itemCounts[14] == 19);
     for (size_t index : {0x2af7b0, 0x34fa09, 0x363a11}) {

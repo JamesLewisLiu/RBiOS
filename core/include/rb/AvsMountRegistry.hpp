@@ -9,6 +9,9 @@ class AvsMountedFile;
 class AvsDescriptors;
 class AvsResourcePool;
 class AvsServiceMutex;
+class AvsImageFile;
+class AvsImageFilesystem;
+class IfsArchive;
 class AvsMountRegistry {
 public:
     struct State;
@@ -27,10 +30,13 @@ public:
     int32_t open(std::string_view virtualPath, std::unique_ptr<AvsMountedFile> &,
                  uint32_t flags = 1, uint16_t permissions = 0444);
     int32_t convertPath(std::string_view virtualPath, std::string &hostPath) const;
+    // Read immutable members through AVS descriptors before a package unmounts.
+    IfsArchive readImage(std::string_view virtualPath);
     size_t mountedCount() const;
     std::string_view currentDirectory() const;
 private:
     friend class AvsNativeFilesystem;
+    int32_t mount(const AvsMountRequest &, AvsMutexes *imageMutexes);
     void bindDefault(const std::filesystem::path &root, AvsBlockHeap &heap);
     void detachDefault();
     std::shared_ptr<State> state_;
@@ -40,10 +46,10 @@ public:
     ~AvsMountedFile();
     AvsMountedFile(const AvsMountedFile &) = delete;
     AvsMountedFile &operator=(const AvsMountedFile &) = delete;
-    int32_t read(void *buffer, uint32_t size) { return file_.read(buffer, size); }
-    int32_t readv(const std::vector<AvsReadBuffer> &buffers) { return file_.readv(buffers); }
-    int64_t seek(int64_t offset, int origin) { return file_.seek(offset, origin); }
-    bool stat(AvsFileStat &info) const { return file_.stat(info); }
+    int32_t read(void *buffer, uint32_t size);
+    int32_t readv(const std::vector<AvsReadBuffer> &buffers);
+    int64_t seek(int64_t offset, int origin);
+    bool stat(AvsFileStat &info) const;
     int32_t close();
     uint32_t descriptor() const { return token_; }
 private:
@@ -56,5 +62,7 @@ private:
     void *slot_ = nullptr;
     AvsBlockHeap::Lease work_;
     AvsDefaultFile file_;
+    std::shared_ptr<AvsImageFilesystem> imageOwner_;
+    std::unique_ptr<AvsImageFile> image_;
 };
 }

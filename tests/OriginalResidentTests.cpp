@@ -1,0 +1,274 @@
+#include "OriginalDisplayRecorder.hpp"
+#include "ResidentFixture.hpp"
+#include "rb/AfpTimeline.hpp"
+#include "rb/AvsConfigImport.hpp"
+#include "rb/AvsImageFilesystem.hpp"
+#include "rb/AvsNativeFilesystem.hpp"
+#include "rb/AvsTasks.hpp"
+#include "rb/AvsThreadLocal.hpp"
+#include <algorithm>
+#include <iostream>
+
+namespace {
+using namespace rb;
+namespace fs = std::filesystem;
+using Fixture = rb::test::ResidentFixture;
+using Kind = AvsFilesystemResources::Kind;
+void check(bool ok, int line) {
+    if (!ok)
+        throw Error("Resident test failed at line " + std::to_string(line));
+}
+#define CHECK(x) check(bool(x), __LINE__)
+uint32_t word(const uint8_t *p) {
+    uint32_t n;
+    std::memcpy(&n, p, 4);
+    return n;
+}
+struct Thread {
+    AvsDescriptors descriptors{128};
+    AvsMutexes mutexes{descriptors, 24};
+    Thread() {
+        auto identity = reinterpret_cast<uintptr_t>(this);
+        AvsThreadLocal::bind(identity);
+        mutexes.registerCurrentThread(identity);
+    }
+    ~Thread() {
+        mutexes.unregisterCurrentThread();
+        AvsThreadLocal::unbind(reinterpret_cast<uintptr_t>(this));
+    }
+};
+struct Temporary {
+    fs::path root;
+    explicit Temporary(fs::path p) : root(std::move(p)) {
+        CHECK(fs::create_directory(root));
+        Fixture::install(root);
+    }
+    void write(const Bytes &bytes) const {
+        std::ofstream f(root / "broken.ifs", std::ios::binary | std::ios::trunc);
+        f.write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
+        CHECK(f);
+    }
+    ~Temporary() {
+        std::error_code ec;
+        fs::remove(root / "broken.ifs", ec);
+        Fixture::remove(root);
+        fs::remove(root, ec);
+    }
+};
+constexpr int32_t err(uint32_t code) {
+    return int32_t(0x80070000u | code);
+}
+void fileChecks(AvsNativeFilesystem &fsys, const Temporary &tmp, AvsBlockHeap &heap) {
+    const auto baseline = heap.usage().usedBytes;
+    auto &vfs = fsys.registry();
+    const AvsMountRequest good{"/test", "/data/graphics_rb6/boot.ifs", "imagefs", ""};
+    CHECK(fsys.mount({"/test", "not-virtual", "imagefs", ""}) == err(13));
+    CHECK(fsys.mount({"/test", "/absent.ifs", "imagefs", ""}) == err(2));
+    for (int offset : {0, 6, 16, 20, 36}) {
+        auto bytes = Fixture::image(true);
+        bytes[offset] ^= 128;
+        tmp.write(bytes);
+        CHECK(fsys.mount({"/test", "/broken.ifs", "imagefs", ""}) == err(5));
+        CHECK(vfs.mountedCount() == 1 && heap.usage().usedBytes == baseline);
+    }
+    auto big = Fixture::image(true);
+    big[12] = 64;
+    tmp.write(big);
+    CHECK(fsys.mount({"/test", "/broken.ifs", "imagefs", ""}) == err(12));
+    auto shortFile = Fixture::image(true);
+    shortFile.pop_back();
+    tmp.write(shortFile);
+    CHECK(fsys.mount({"/test", "/broken.ifs", "imagefs", ""}) == err(5));
+    CHECK(fsys.mount(good) > 0 && fsys.mount(good) == err(17));
+    CHECK(vfs.unmount("/") == err(16));
+    std::unique_ptr<AvsMountedFile> a, b;
+    std::string host;
+    CHECK(vfs.convertPath("/test/magic", host) == err(95) && host.empty());
+    CHECK(vfs.open("/test/tex", a) == err(21));
+    CHECK(vfs.open("/test/Magic", a) == err(2));
+    CHECK(vfs.open("/test/magic", a, 2) == err(95));
+    CHECK(vfs.open("/test/3_a-b.xml", a) == 0 && vfs.open("/test/3_a-b.xml", b) == 0);
+    CHECK(a->descriptor() != b->descriptor() && vfs.unmount("/test") == err(16));
+    AvsFileStat st;
+    CHECK(a->stat(st) && st.size == 7 && st.type == 2 && st.links == 1 && st.permissions == 0444);
+    CHECK(st.createdMilliseconds == -7 && st.modifiedMilliseconds == -7 &&
+          st.accessedMilliseconds == -7);
+    Bytes bytes(10, 255);
+    CHECK(a->readv({{bytes.data(), 3}, {bytes.data() + 3, 6}}) == 7);
+    CHECK(bytes == Bytes({0, 1, 2, 3, 4, 5, 6, 255, 255, 255}));
+    CHECK(a->read(bytes.data(), 1) == 0 && b->read(bytes.data(), 2) == 2);
+    CHECK(a->seek(-3, 2) == 4 && a->seek(-5, 1) == err(22) && a->seek(0, 1) == 4);
+    CHECK(b->seek(4, 1) == 6 && b->read(bytes.data(), 3) == 1 && bytes[0] == 6);
+    CHECK(a->read(bytes.data(), 1) == 1 && bytes[0] == 4 && a->seek(90, 0) == 90 &&
+          a->read(bytes.data(), 3) == 0);
+    CHECK(a->close() == 0 && a->read(bytes.data(), 1) == err(9) && b->close() == 0);
+    auto archive = vfs.readImage("/test");
+    CHECK(vfs.unmount("/test") == 0 && heap.usage().usedBytes == baseline);
+    CHECK(archive.read("_3__a_Db_Exml") == Bytes({0, 1, 2, 3, 4, 5, 6}));
+    CHECK(AvsImageFilesystem::memberPath("_1/__x_A_B_C_D_E_F_G_H") == "/1/_x $+-.:@~");
+}
+size_t compare(AvsNativeFilesystem &files, const OriginalGameTables &tables) {
+    size_t checked = 0;
+    for (const auto &row : tables.residents) {
+        if (row.group != 0 && row.group != 2)
+            continue;
+        const auto path = "/data/graphics_rb6/" + row.name;
+        CHECK(files.mount({"/check", path, "imagefs", ""}) > 0);
+        auto &vfs = files.registry();
+        const auto mounted = vfs.readImage("/check");
+        CHECK(vfs.unmount("/check") == 0);
+        auto original = IfsArchive(readFile((files.root() / path.substr(1)).string()));
+        CHECK(original.entries().size() == mounted.entries().size());
+        for (const auto &entry : original.entries()) {
+            CHECK(original.read(entry.path) == mounted.read(entry.path));
+            ++checked;
+        }
+    }
+    return checked;
+}
+void records(const OriginalBm2d &bm, const rb::test::DisplayRecorder &gpu, bool original) {
+    const auto &owner = bm.residents();
+    const auto &state = owner.state();
+    const auto *rows = bm.inspect(OriginalBm2d::Image::resources).data;
+    CHECK(state.listReady && state.firstGroup && state.secondGroup && !state.error);
+    CHECK(state.tasks == state.joined && state.mounts == state.unmounts &&
+          state.mounts == state.packages);
+    CHECK(gpu.sheets.size() == state.packages && bm.heap(true).stats().used == state.utilityUsed);
+    size_t k = 0;
+    for (uint32_t i = 0; i < state.packages; ++i) {
+        const auto *row = rows + 792 * i;
+        const auto id = state.packageIds.at(i);
+        const auto &package = owner.package(id);
+        const auto group = word(row + 4);
+        CHECK(word(row) == i && group == (i + 1 == state.packages ? 2u : 0u));
+        CHECK(word(row + 780) == (!original && i == 0 ? 2u : 1u) && word(row + 784) == 2 &&
+              word(row + 788) == id);
+        CHECK(std::strcmp(reinterpret_cast<const char *>(row + 8),
+                          reinterpret_cast<const char *>(row + 264)) == 0);
+        CHECK("/afp" + std::to_string(i) + reinterpret_cast<const char *>(row + 8) ==
+              reinterpret_cast<const char *>(row + 520));
+        const auto sheet = package.residentSheet();
+        auto found = std::find_if(gpu.sheets.begin(), gpu.sheets.end(),
+                                  [&](const auto &e) { return ((e.first >> 15) & 255) == i + 1; });
+        CHECK(found != gpu.sheets.end() && found->second == sheet.bgra);
+        if (original)
+            std::cout << "row " << state.rows[i] << ' ' << group << ' ' << id << ' ' << found->first
+                      << ' ' << package.textures().size() << ' ' << package.movies().size();
+        for (const auto &movie : package.movies()) {
+            auto handle = state.streamIds.at(k);
+            const auto *stream = bm.stream(uint32_t(k));
+            const auto &timeline = owner.timeline(handle);
+            CHECK(timeline.root && !timeline.root->frames.empty());
+            CHECK(word(stream + 4) == handle && word(stream + 8) && word(stream + 16));
+            const auto *base = bm.heap(true).base();
+            const auto bytes = AfpTimeline::prepare(package.movieBytes(movie.name),
+                                                    package.bitStreamBytes(movie.name));
+            CHECK(std::memcmp(base + word(stream + 8), bytes.bytes.data(), bytes.bytes.size()) ==
+                  0);
+            CHECK(movie.name == reinterpret_cast<const char *>(base + word(stream + 16)));
+            if (original)
+                std::cout << ' ' << movie.shapes.size() << ' ' << handle;
+            ++k;
+        }
+        if (original)
+            std::cout << '\n';
+    }
+    CHECK(k == state.streams && !word(bm.stream(uint32_t(k)) + 4));
+    if (original)
+        std::cout << "totals " << state.members << ' ' << state.images << ' ' << state.geometry
+                  << ' ' << state.rootFrames << ' ' << state.sheetBytes << ' ' << state.utilityUsed
+                  << '\n';
+    else {
+        CHECK(k == 1 && state.packages == 2 && state.reused == 1 && state.rootFrames == 1);
+        CHECK(gpu.sheets.begin()->second ==
+              Bytes({1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255}));
+    }
+}
+void run(const fs::path &root, const Temporary *tmp) {
+    Thread t;
+    auto image = importAvsBootConfig();
+    std::copy_n("posix=0", 8, image.begin() + 412);
+    image[686] = image[1217] = 0;
+    AvsArena arena(0x300000);
+    AvsFilesystemResources resources(t.descriptors, t.mutexes, image, arena);
+    AvsBlockHeap heap(t.descriptors, t.mutexes, arena.tail(), AvsBlockHeap::Kind::privateHeap);
+    AvsAlarms alarms(t.descriptors, 2, 2);
+    AvsThreadBootstrapPlan plan;
+    plan.threadCount = plan.initialCount = 4;
+    plan.minimumStack = 4096;
+    plan.maximumStack = 131072;
+    plan.workerStack = 65536;
+    plan.affinityMask = 3;
+    AvsNativeWorkerPool workers(plan, t.mutexes);
+    AvsTasks tasks(t.descriptors, workers, plan);
+    std::unique_ptr<AvsMountedFile> held;
+    for (int pass = 0; pass < (tmp ? 4 : 1); ++pass) {
+        AvsNativeFilesystem files(resources, t.descriptors, t.mutexes, alarms, heap, root);
+        CHECK(runAvsFilesystemBoot(image, files) == 0 && files.registry().mountedCount() == 1);
+        OriginalGameTables tables;
+        if (tmp) {
+            Fixture::tables(tables);
+            if (!pass)
+                fileChecks(files, *tmp, heap);
+            if (pass == 1)
+                tables.residents[5].name = "absent.ifs";
+            if (pass == 2) {
+                const auto b = Fixture::image(true, false);
+                std::ofstream f(root / "data/graphics_rb6/boot.ifs",
+                                std::ios::binary | std::ios::trunc);
+                f.write(reinterpret_cast<const char *>(b.data()), std::streamsize(b.size()));
+                CHECK(f);
+            }
+            if (pass == 3)
+                tables.residents[1].name = "missing.ifs";
+        } else {
+            tables = OriginalGameTables::read(readFile((root / "modules/reflecbeat.dll").string()));
+            CHECK(compare(files, tables) == 482);
+        }
+        rb::test::DisplayRecorder gpu(3);
+        gpu.order = "WGDPTB";
+        gpu.data = OriginalDeviceSetup::prepare(true, 0);
+        OriginalBm2d bm;
+        bm.start(t.descriptors, t.mutexes, gpu, {});
+        bm.startResidents(tables, files, tasks);
+        const auto &res = bm.residents().state();
+        if (!pass)
+            records(bm, gpu, !tmp);
+        else {
+            CHECK(res.error && !res.firstGroup && res.secondGroup == (pass != 3));
+            CHECK(res.rows == std::vector<uint32_t>({5, 1}) && res.tasks == 2 && res.joined == 2);
+            CHECK(res.firstFailedIndex == 5 && !res.errorCode && !res.errorDetail);
+            CHECK(res.status == (pass == 1 ? err(2) : -8));
+            CHECK(res.packages == (pass == 3 ? 0u : 1u) && res.streams == 0);
+            const auto *row = bm.inspect(OriginalBm2d::Image::resources).data;
+            CHECK(word(row + 784) == 1 && word(row + 780) == 1 && word(row + 4) == 16);
+            CHECK(word(row + 788) == (pass == 1 ? 0u : uint32_t(-8)));
+            CHECK(files.registry().mountedCount() == (pass == 1 ? 1u : 2u));
+            if (pass == 3)
+                CHECK(files.registry().open("/afp0/data/graphics_rb6/boot.ifs/magic", held) == 0);
+        }
+        bm.stop();
+        CHECK(gpu.uploaded == gpu.released && gpu.sheets.empty() && tasks.freeCount() == 4);
+    }
+    if (tmp)
+        CHECK(held && !held->descriptor() && held->seek(0, 0) == err(9));
+    CHECK(!heap.usage().usedBytes && !resources.pool(Kind::file).statistics().active &&
+          !resources.pool(Kind::mount).statistics().active);
+}
+} // namespace
+int main(int argc, char **argv) {
+    try {
+        if (argc == 3 && std::string(argv[1]) == "--inspect") {
+            run(fs::canonical(argv[2]), nullptr);
+            return 0;
+        }
+        CHECK(argc == 1);
+        Temporary tmp(fs::absolute(argv[0]).parent_path() / "resident-generated");
+        run(tmp.root, &tmp);
+        std::cout << "PASS imagefs, resident tasks, AFPU bindings, duplicate reuse, failure "
+                     "continuation and teardown\n";
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

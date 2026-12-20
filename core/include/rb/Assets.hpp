@@ -12,9 +12,12 @@ class IfsArchive {
     Bytes bytes_;
     size_t base_ = 0;
     std::vector<IfsEntry> entries_;
+    std::vector<Bytes> members_;
 
   public:
     explicit IfsArchive(Bytes);
+    // Detached member payloads, with the original file offsets and names.
+    IfsArchive(std::vector<IfsEntry>, std::vector<Bytes>);
     const std::vector<IfsEntry> &entries() const {
         return entries_;
     }

@@ -16,7 +16,7 @@ AfpMatrix combine(const AfpMatrix &p, const AfpMatrix &q) {
             p.b * q.c + p.d * q.d, p.a * q.tx + p.c * q.ty + p.tx, p.b * q.tx + p.d * q.ty + p.ty};
 }
 } // namespace
-AfpTimeline::AfpTimeline(Bytes movie, const Bytes &bsi) : decoded_(std::move(movie)) {
+AfpTimeline::Prepared AfpTimeline::prepare(Bytes decoded_, const Bytes &bsi) {
     Reader swaps(bsi);
     size_t at = 0;
     bool terminated = false;
@@ -45,6 +45,10 @@ AfpTimeline::AfpTimeline(Bytes movie, const Bytes &bsi) : decoded_(std::move(mov
     }
     if (!terminated)
         throw Error("AFP BSI terminator absent");
+    return {std::move(decoded_)};
+}
+AfpTimeline::AfpTimeline(Bytes movie, const Bytes &bsi) : AfpTimeline(prepare(std::move(movie), bsi)) {}
+AfpTimeline::AfpTimeline(Prepared source) : decoded_(std::move(source.bytes)) {
     Reader r(decoded_);
     const auto magic = r.u32();
     if ((magic & 0x7f7f7f00) != 0x41503200 || (magic & 255) < 7 || (magic & 255) > 10)

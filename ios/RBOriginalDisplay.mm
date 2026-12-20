@@ -244,6 +244,12 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
         return bm_->count();
     }
     bool bmColorWrite() const override { return bm_ && bm_->colorWrite(); }
+    bool bmUploadSheet(uint32_t key,uint32_t w,uint32_t h,const uint8_t *bgra) override {
+        return bm_ && !cancelled_->load() && bm_->uploadSheet(key,w,h,bgra);
+    }
+    void bmReleaseSheet(uint32_t key) noexcept override {
+        if (bm_) bm_->releaseSheet(key);
+    }
     void bmReleaseEffects() noexcept override { bm_.reset(); }
     void close() noexcept override {
         if (closed_) return;

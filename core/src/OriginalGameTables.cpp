@@ -10,6 +10,16 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     const auto table = [&](uint32_t va, size_t n) {
         return gameTableOffset(pe, va - 0x10000000, n);
     };
+    // 100B2B50 walks all 103 rows for each requested resident group.
+    Reader files(pe, table(0x103647f0, 103 * 16));
+    for (size_t i = 0; i < 103; ++i) {
+        const auto pointer = files.u32();
+        if (pointer < 0x10000000) throw Error("Invalid resident name pointer");
+        auto name = cstring(pe, table(pointer, 256), 256);
+        if (name.empty() || name == "." || name == ".." || name.find_first_of("/:\\") != std::string::npos)
+            throw Error("Invalid resident file name");
+        tables.residents.push_back({std::move(name), files.u32(), files.u32(), files.u32()});
+    }
     const uint32_t names[] = {0x10240704, 0x10240714, 0x10240724, 0x1024073c, 0x1024075c};
     const size_t capacities[] = {17, 25, 33, 33, 33};
     for (size_t i = 0; i < tables.names.size(); ++i)

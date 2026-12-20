@@ -1,4 +1,5 @@
 #include "rb/AvsMountRegistry.hpp"
+#include "rb/AvsImageFilesystem.hpp"
 #include "rb/AvsMutexes.hpp"
 #include "rb/AvsResourcePool.hpp"
 #include "rb/AvsPath.hpp"
@@ -19,6 +20,7 @@ struct AvsMountRegistry::State {
         State *owner = nullptr;
         void *slot = nullptr;
         AvsBlockHeap::Lease work;
+        std::shared_ptr<AvsImageFilesystem> image;
         AvsResolvedPath target;
         std::string device;
         uint32_t token = 0;
@@ -41,7 +43,9 @@ struct AvsMountRegistry::State {
         std::lock_guard<State> lock(owner);
         owner.buckets[bucket(mount->target)].remove(mount);
         if (mount->slot) owner.mountPool->release(mount->slot);
-        owner.entries.erase(mount->token);
+        // Dispose the backing descriptor outside the map erase: close() looks
+        // up its parent mount and may be the last reference to that parent.
+        auto removed = owner.entries.extract(mount->token);
         return 0;
     }
     static size_t depth(const AvsResolvedPath &path) { return uint32_t(path.status) >> 16; }
@@ -67,6 +71,7 @@ struct AvsMountRegistry::State {
         return nullptr;
     }
     static int32_t hostPath(const Mount &mount, const AvsResolvedPath &path, std::string &out) {
+        if (mount.image) return error(95); // No host pathname for a member.
         // 0x1002BD00: exact mount -> '/', root -> entire path, otherwise suffix.
         const std::string suffix = path.path.size() == mount.target.path.size() ? "/" :
             depth(mount.target) == 0 ? path.path : path.path.substr(mount.target.path.size());
@@ -143,11 +148,15 @@ void AvsMountRegistry::registerReadOnlyDefaultFilesystem() {
     state_->defaultRegistered = true;
 }
 int32_t AvsMountRegistry::mount(const AvsMountRequest &request) {
+    return mount(request, nullptr);
+}
+int32_t AvsMountRegistry::mount(const AvsMountRequest &request, AvsMutexes *imageMutexes) {
     auto target = resolveAvsPath("", request.path, 128);
     if (request.filesystem.empty()) return error(22);
     if (target.status < 0) return target.status;
     std::lock_guard<State> lock(*state_);
-    if (!state_->defaultRegistered || request.filesystem != "fs") return error(19);
+    const bool image = imageMutexes && state_->heap && request.filesystem == "imagefs";
+    if (!state_->defaultRegistered || (!image && request.filesystem != "fs")) return error(19);
     // No other filesystem type is ever routed through the default host path.
     const auto token = state_->descriptors.allocate(10, nullptr, 0);
     if (!token) return 0; // Do not bind the original reserved token zero on exhaustion.
@@ -162,17 +171,22 @@ int32_t AvsMountRegistry::mount(const AvsMountRequest &request) {
     if (state_->mountPool && !(slot = state_->mountPool->allocate())) return fail(error(12));
     AvsBlockHeap::Lease work;
     if (state_->heap) {
-        work = AvsBlockHeap::Lease(static_cast<uint8_t *>(state_->heap->allocatePrivate(2 + 8)),
+        work = AvsBlockHeap::Lease(static_cast<uint8_t *>(state_->heap->allocatePrivate((image ? 632 : 2) + 8)),
                                    AvsBlockHeap::Free{state_->heap});
         if (!work) return fail(error(12));
     }
     AvsDefaultMountOptions options;
-    const auto optionResult = parseAvsDefaultMountOptions(request.options, options);
+    const auto optionResult = image ? 0 : parseAvsDefaultMountOptions(request.options, options);
     if (optionResult < 0) return fail(optionResult);
     if (request.device.size() >= 256 || request.device.find('\0') != std::string::npos) return fail(error(36));
     try {
         auto entry = std::make_unique<State::Mount>();
-        if (work) {
+        if (image) {
+            entry->image = std::make_shared<AvsImageFilesystem>(state_->descriptors, *imageMutexes);
+            const auto rc = entry->image->mount(*this, request.device, *state_->heap);
+            if (rc < 0) return fail(rc);
+            entry->work = std::move(work);
+        } else if (work) {
             work.get()[8] = uint8_t(options.posix);
             work.get()[9] = uint8_t(options.volumeFlush);
             entry->work = std::move(work);
@@ -185,11 +199,15 @@ int32_t AvsMountRegistry::mount(const AvsMountRequest &request) {
         state_->buckets[State::bucket(raw->target)].push_front(raw);
         raw->pending = false;
         state_->descriptors.replace(token, State::destroy, reinterpret_cast<uintptr_t>(raw));
+    } catch (const Error &) {
+        return fail(error(5)); // Invalid IFS header or property document.
+    } catch (const std::runtime_error &) {
+        return fail(error(12)); // No image mutex.
     } catch (const std::bad_alloc &) {
         const auto found = state_->entries.find(token);
         if (found != state_->entries.end()) {
             state_->buckets[State::bucket(found->second->target)].remove(found->second.get());
-            state_->entries.erase(found);
+            auto removed = state_->entries.extract(found);
         }
         return fail(error(12));
     }
@@ -223,8 +241,10 @@ int32_t AvsMountRegistry::open(std::string_view path, std::unique_ptr<AvsMounted
     auto *mount = state_->resolve(target);
     if (!mount) return error(19);
     std::string host;
-    const auto result = State::hostPath(*mount, target, host);
-    if (result < 0) return result;
+    if (!mount->image) {
+        const auto result = State::hostPath(*mount, target, host);
+        if (result < 0) return result;
+    }
     auto file = std::unique_ptr<AvsMountedFile>(new AvsMountedFile(state_, mount->token));
     ++mount->references;
     if (state_->filePool) {
@@ -234,19 +254,49 @@ int32_t AvsMountRegistry::open(std::string_view path, std::unique_ptr<AvsMounted
         file->slot_ = state_->filePool->allocate();
         if (!file->slot_) return error(12);
         if (state_->heap) {
-            file->work_ = AvsBlockHeap::Lease(static_cast<uint8_t *>(state_->heap->allocatePrivate(268 + 16)),
+            const int32_t workSize = (mount->image ? 260 : 268) + 16;
+            file->work_ = AvsBlockHeap::Lease(static_cast<uint8_t *>(state_->heap->allocatePrivate(workSize)),
                                                AvsBlockHeap::Free{state_->heap});
             if (!file->work_) return error(12);
         }
         state_->files.insert(file.get());
     }
-    const auto status = file->file_.open(host, flags, permissions, mount->posix);
+    auto suffix = std::string_view(target.path).substr(State::depth(mount->target) ? mount->target.path.size() : 0);
+    const auto status = mount->image ? mount->image->open(suffix.empty() ? "/" : suffix, flags, file->image_) :
+                                      file->file_.open(host, flags, permissions, mount->posix);
     if (status < 0) return status; // File destructor releases the acquired mount reference.
+    file->imageOwner_ = mount->image; // Also retain the source through forced descriptor cleanup.
     if (file->token_ && !state_->descriptors.replace(file->token_, AvsMountedFile::dispose,
                                                      reinterpret_cast<uintptr_t>(file.get())))
         return error(9);
     output = std::move(file);
     return 0;
+}
+IfsArchive AvsMountRegistry::readImage(std::string_view path) {
+    const auto target = resolveAvsPath("", path, 128);
+    if (target.status < 0) throw Error("Invalid imagefs path");
+    std::lock_guard<State> lock(*state_);
+    auto *mount = state_->exact(target);
+    if (!mount || !mount->image) throw Error("No imagefs mount");
+    const auto &entries = mount->image->entries();
+    std::vector<Bytes> members;
+    members.reserve(entries.size());
+    size_t remaining = 128u * 1024 * 1024;
+    for (const auto &entry : entries) {
+        const auto name = target.path + AvsImageFilesystem::memberPath(entry.path);
+        const auto member = resolveAvsPath("", name);
+        // A malformed manifest must not escape the mounted package or read a
+        // nested override. Do not treat concatenated names as host paths.
+        if (member.status < 0 || member.path != name || state_->resolve(member) != mount || entry.size > remaining)
+            throw Error("Invalid imagefs member range or path");
+        std::unique_ptr<AvsMountedFile> file;
+        if (open(name, file) < 0) throw Error("Cannot open imagefs member");
+        auto &data = members.emplace_back(entry.size);
+        if (file->read(data.data(), uint32_t(data.size())) != int32_t(data.size()) || file->close() < 0)
+            throw Error("Cannot read imagefs member");
+        remaining -= data.size();
+    }
+    return IfsArchive(entries, std::move(members));
 }
 size_t AvsMountRegistry::mountedCount() const {
     std::lock_guard<State> lock(*state_);
@@ -255,6 +305,19 @@ size_t AvsMountRegistry::mountedCount() const {
 AvsMountedFile::AvsMountedFile(std::shared_ptr<AvsMountRegistry::State> state, uint32_t mount)
     : state_(std::move(state)), mount_(mount) {}
 AvsMountedFile::~AvsMountedFile() { close(); }
+int32_t AvsMountedFile::read(void *buffer, uint32_t size) {
+    const AvsReadBuffer part{buffer, size};
+    return image_ ? image_->read(&part, 1) : file_.read(buffer, size);
+}
+int32_t AvsMountedFile::readv(const std::vector<AvsReadBuffer> &buffers) {
+    return image_ ? image_->read(buffers.data(), buffers.size()) : file_.readv(buffers);
+}
+int64_t AvsMountedFile::seek(int64_t offset, int origin) {
+    return image_ ? image_->seek(offset, origin) : file_.seek(offset, origin);
+}
+bool AvsMountedFile::stat(AvsFileStat &info) const {
+    return image_ ? image_->stat(info) : file_.stat(info);
+}
 int32_t AvsMountedFile::close() {
     if (!state_) return error(9);
     if (token_) {
@@ -267,6 +330,8 @@ int32_t AvsMountedFile::dispose(uintptr_t payload) {
     return reinterpret_cast<AvsMountedFile *>(payload)->finish();
 }
 int32_t AvsMountedFile::finish() {
+    image_.reset();
+    imageOwner_.reset();
     const auto status = file_.isOpen() ? file_.close() : 0;
     {
         std::lock_guard<AvsMountRegistry::State> lock(*state_);

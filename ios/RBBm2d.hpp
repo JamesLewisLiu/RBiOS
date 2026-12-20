@@ -25,6 +25,9 @@ class AppleBm2d {
     AppleBm2d(const AppleBm2d &) = delete;
     AppleBm2d &operator=(const AppleBm2d &) = delete;
     uint32_t count() const;
+    bool uploadSheet(uint32_t key, uint32_t width, uint32_t height, const uint8_t *bgra);
+    id<MTLTexture> sheet(uint32_t key) const;
+    void releaseSheet(uint32_t key) noexcept;
     bool colorWrite() const {
         return writeMask_ == MTLColorWriteMaskAll;
     }
@@ -34,6 +37,7 @@ class AppleBm2d {
   private:
     id<MTLRenderPipelineState> pipelines_[static_cast<unsigned>(Effect::count)]{};
     id<MTLTexture> white_;
+    NSMutableDictionary<NSNumber *, id<MTLTexture>> *sheets_;
     MTLColorWriteMask writeMask_ = MTLColorWriteMaskNone;
 };
 } // namespace rb

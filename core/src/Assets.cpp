@@ -36,10 +36,22 @@ IfsArchive::IfsArchive(Bytes b) : bytes_(std::move(b)) {
     for (const auto &c : manifest.root.children)
         walk(c, "");
 }
+IfsArchive::IfsArchive(std::vector<IfsEntry> entries, std::vector<Bytes> members)
+    : entries_(std::move(entries)), members_(std::move(members)) {
+    if (entries_.size() != members_.size())
+        throw Error("IFS member count mismatch");
+    for (size_t i = 0; i < entries_.size(); ++i)
+        if (entries_[i].size != members_[i].size())
+            throw Error("IFS member size mismatch");
+}
 Bytes IfsArchive::read(const std::string &name) const {
-    for (const auto &e : entries_)
-        if (e.path == name)
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        const auto &e = entries_[i];
+        if (e.path == name) {
+            if (!members_.empty()) return members_[i];
             return Bytes(bytes_.begin() + e.offset, bytes_.begin() + e.offset + e.size);
+        }
+    }
     throw Error("IFS member absent: " + name);
 }
 Bytes decodeAvsLz(const Bytes &b, size_t expected, size_t limit) {

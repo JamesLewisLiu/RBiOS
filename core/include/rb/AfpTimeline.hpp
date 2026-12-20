@@ -74,6 +74,9 @@ class AfpTimeline {
     std::map<std::string, uint16_t> exports;
     std::shared_ptr<AfpTag::Timeline> root;
     AfpTimeline(Bytes movie, const Bytes &bsi);
+    struct Prepared { Bytes bytes; };
+    static Prepared prepare(Bytes movie, const Bytes &bsi);
+    explicit AfpTimeline(Prepared);
     AfpPlacement placement(const AfpTag &) const;
     // Deterministic sampling of an exported symbol's display-list frames.
     // This deliberately does not execute movie-global imports/initializers.

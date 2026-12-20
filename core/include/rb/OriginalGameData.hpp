@@ -11,6 +11,11 @@ namespace rb {
 // Only immutable inputs from the hash-checked module, never an executable image.
 struct OriginalGameTables {
     static constexpr size_t songs = 945;
+    struct Resident {
+        std::string name;
+        uint32_t regional, group, storage;
+    };
+    std::vector<Resident> residents;
     struct SongRule {
         uint32_t id = 0, category = 0;
         std::array<uint8_t, 4> levels{};

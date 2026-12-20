@@ -1455,5 +1455,35 @@
       "Original BM2D, AFP, AFPU and AVS instructions. Isolated Windows allocation, mutex, diagnostic log, bulk set and D3D9 shader/device calls. Native malloc size classes normalized. No rendering or hardware comparison.",
       "Host startup uses a recording display. Original movies, rendering parity, scene execution and physical iPad acceptance are not established."
     ]
+  },
+  "original_resident": {
+    "date": "2026-12-20",
+    "host_test_programs": 82,
+    "python_tests": 9,
+    "external_suites": 26,
+    "startup_programs": 21,
+    "runs_per_program": 12,
+    "dispatch_cases": 7,
+    "resource_cases": 24,
+    "list_allocations": 3,
+    "path_cases": 8,
+    "seek_cases": 5,
+    "stat_cases": 1,
+    "packages": 6,
+    "streams": 15,
+    "members": 482,
+    "images": 241,
+    "geometry": 191,
+    "root_frames": 1882,
+    "sheet_bytes": 22020096,
+    "native_utility_used": 245376,
+    "unchanged_cabinet_files": 24,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "next_call_after_display": "Sound owner 1006BFE0",
+    "limits": [
+      "Native read-only AVS task loads and all member bytes compared with the independent archive reader. Original instructions for list startup, dispatch, resource record branches, imagefs path/stat/seek and AFPU/AFP handles. Cold counts feed isolated entry calls; allocation, string formatting, task, mount and rendering boundaries are intercepted. No full Windows process, global script execution, audio, network or device comparison.",
+      "The mounted host uses a recording display. Native utility usage excludes CPU-side C++ objects and platform textures."
+    ]
   }
 }
