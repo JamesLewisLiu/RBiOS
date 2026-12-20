@@ -7,17 +7,24 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     private let work = DispatchQueue(label: "rb.original-startup", qos: .userInitiated)
     private var resource: URL?
     private var scoped = false
+    private let display = RBOriginalDisplay(frame: .zero)
     private let output = UITextView()
+    private var cancelling = false
     private var running = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Original startup"
         view.backgroundColor = .black
+        display.frame = view.bounds
+        display.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        display.displayFraction = UserDefaults.standard.double(forKey: "displayFraction")
+        view.addSubview(display)
+        startup.display = display
         output.isEditable = false
         output.font = .monospacedSystemFont(ofSize: 15, weight: .regular)
         output.textColor = .white
-        output.backgroundColor = .black
+        output.backgroundColor = UIColor.black.withAlphaComponent(0.84)
         output.text = "Select the original game directory to begin startup.\n\nUnrecovered services stop startup. The component harness is not started automatically."
         output.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(output)
@@ -48,17 +55,26 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         if let url = urls.first { begin(url) }
     }
-    @objc private func retry() { if let resource = resource { begin(resource) } }
+    @objc private func retry() {
+        if running {
+            cancelling = true
+            navigationItem.rightBarButtonItem?.isEnabled = false
+            output.text = "Stopping startup…"
+            startup.requestStop()
+        } else if let resource = resource { begin(resource) }
+    }
     private func begin(_ url: URL) {
         guard !running else { return }
         running = true
+        cancelling = false
         startup.stop()
         let accessed = url.startAccessingSecurityScopedResource()
         if scoped { resource?.stopAccessingSecurityScopedResource() }
         resource = url; scoped = accessed
         navigationItem.leftBarButtonItem?.isEnabled = false
-        navigationItem.rightBarButtonItem?.isEnabled = false
-        output.text = "Starting original configuration and AVS initialization..."
+        navigationItem.rightBarButtonItem?.title = "Cancel"
+        navigationItem.rightBarButtonItem?.isEnabled = true
+        output.text = "Starting AVS, EA3 and the original game display…"
         // Strong ownership keeps security-scoped access alive until the worker
         // finishes. The bridge owns a dedicated native runtime thread: a serial
         // GCD queue alone cannot preserve the original thread-local identity.
@@ -69,8 +85,14 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
             let bookmark = try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
             DispatchQueue.main.async { [self] in
                 running = false
+                navigationItem.rightBarButtonItem?.title = "Retry"
                 navigationItem.leftBarButtonItem?.isEnabled = true
                 navigationItem.rightBarButtonItem?.isEnabled = true
+                if cancelling {
+                    startup.stop()
+                    output.text = "Startup cancelled. Select a directory or retry."
+                    return
+                }
                 if let bookmark = bookmark { UserDefaults.standard.set(bookmark, forKey: "resourceBookmark") }
                 switch result {
                 case .success(let state):
@@ -81,7 +103,8 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
                     let ea3Returned = state["ea3BootReturned"] as? Bool == true
                     let status = state["failed"] as? Bool == true ? "Startup failed" :
                         (ea3Returned ? "Game entry stopped" : (avsReady ? "Launcher stopped" : "AVS startup stopped"))
-                    output.text = "\(trace)\n\n\(status) at \(address)\n\n\(reason)"
+                    output.text = "\(status) at \(address)\n\n\(reason)\n\n\(trace)"
+                    output.setContentOffset(.zero, animated: false)
                 case .failure(let error): output.text = "Startup failed\n\n\(error.localizedDescription)"
                 }
             }

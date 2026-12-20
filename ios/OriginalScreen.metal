@@ -1,0 +1,31 @@
+#include <metal_stdlib>
+using namespace metal;
+
+// 28-byte D3D9 XYZRHW records. The source vertices already include the
+// half-pixel subtraction; restore the sample center before clip conversion.
+struct RBScreenVertex {
+    float x, y, z, rhw;
+    uint color;
+    float u, v;
+};
+struct RBScreenOutput {
+    float4 position [[position]];
+    float2 uv;
+    float4 color;
+};
+vertex RBScreenOutput rbOriginalVertex(uint index [[vertex_id]],
+                                        const device RBScreenVertex *vertices [[buffer(0)]]) {
+    const RBScreenVertex input = vertices[index];
+    float2 pos = (float2(input.x, input.y) + 0.5f) / float2(768.0f, 1360.0f);
+    float w = 1.0f / input.rhw;
+    RBScreenOutput output;
+    output.position = float4(pos.x * 2.0f - 1.0f, 1.0f - pos.y * 2.0f, input.z, 1.0f) * w;
+    output.uv = float2(input.u, input.v);
+    output.color = float4((input.color >> 16) & 255u, (input.color >> 8) & 255u,
+                          input.color & 255u, input.color >> 24) / 255.0f;
+    return output;
+}
+fragment float4 rbOriginalFragment(RBScreenOutput input [[stage_in]], texture2d<float> source [[texture(0)]]) {
+    constexpr sampler sampleState(coord::normalized, address::clamp_to_edge, filter::linear);
+    return source.sample(sampleState, input.uv) * input.color;
+}

@@ -226,11 +226,31 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
 }
 
 @implementation RBOriginalStartup {
-    std::unique_ptr<rb::AvsNativeRuntime> _runtime;
+    std::shared_ptr<rb::AvsNativeRuntime> _runtime;
+    std::shared_ptr<std::atomic<bool>> _cancelled;
     rb::AvsBootConfigImage _config;
 }
-- (void)stop { _runtime.reset(); }
-- (void)dealloc { _runtime.reset(); }
+- (void)requestStop {
+    std::shared_ptr<rb::AvsNativeRuntime> runtime;
+    @synchronized (self) {
+        if (_cancelled) _cancelled->store(true);
+        runtime = _runtime;
+    }
+    if (runtime) runtime->requestStop();
+}
+- (void)stop {
+    std::shared_ptr<rb::AvsNativeRuntime> runtime;
+    @synchronized (self) {
+        if (_cancelled) _cancelled->store(true);
+        _cancelled.reset();
+        runtime.swap(_runtime);
+    }
+    if (runtime) runtime->stop();
+}
+- (void)dealloc {
+    if (_cancelled) _cancelled->store(true);
+    _runtime.reset();
+}
 + (NSData *)propertyDocumentDataFromXML:(NSData *)xml error:(NSError **)error {
     try {
         const auto bytes = decodeOriginalXml(xml).encode();
@@ -245,7 +265,9 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
     } catch (const std::exception &e) { reportError(error, e); return nil; }
 }
 - (NSDictionary<NSString *, id> *)startAtRoot:(NSURL *)root error:(NSError **)error {
-    _runtime.reset();
+    [self stop];
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    @synchronized (self) { _cancelled = cancel; }
     try {
         const auto dll = readHostFile([root URLByAppendingPathComponent:@"modules/reflecbeat.dll"]);
         unsigned char digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(dll.data(), CC_LONG(dll.size()), digest);
@@ -269,12 +291,23 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
         rb::AvsNativeRuntime::Context context{rb::AvsArena(0x1000000), rb::AvsArena(0x1000000), standardOffset,
                                               path, backups.fileSystemRepresentation};
         context.launcher = rb::appleLauncherPlatform();
+        if (RBOriginalDisplay *display = self.display) {
+            if (NSThread.isMainThread) throw rb::Error("Game display startup requires the launcher queue");
+            context.game.display = rb::appleGameDisplay(display,cancel);
+        }
         if (const auto *node = document.root.child("sntp")) context.sntp = *node;
         if (const auto *node = document.root.child("log")) context.log = *node;
         _config = rb::importAvsBootConfig(&document.root);
         const auto fixes = rb::applyAvsProductMode(_config, _config[0] != 0);
-        _runtime = std::make_unique<rb::AvsNativeRuntime>();
-        const auto state = _runtime->start(_config,rb::AvsNativeRuntime::nativeProcessAffinityMask(),std::move(context));
+        auto runtime = std::make_shared<rb::AvsNativeRuntime>();
+        @synchronized (self) {
+            if (cancel->load()) throw rb::Error("Game startup cancelled");
+            _runtime = runtime;
+        }
+        const auto state = runtime->start(_config,rb::AvsNativeRuntime::nativeProcessAffinityMask(),
+            std::move(context),[cancel](auto) {
+                if (cancel->load()) throw rb::Error("Game startup cancelled");
+            });
         NSMutableArray<NSString *> *trace = [NSMutableArray arrayWithArray:@[
             @"Original DLL identity verified", @"Original AVS XML loaded",
             @"AVS heap buffers allocated", @"AVS configuration imported",
@@ -282,7 +315,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
         for (const auto &line : state.trace) [trace addObject:@(line.c_str())];
         [trace addObject:[NSString stringWithFormat:@"Original arena extent: %llu bytes",
             (unsigned long long)state.originalArenaBytes]];
-        if (state.failed) _runtime.reset();
+        if (state.failed) [self stop];
         return @{ @"bootComplete": @(state.bootComplete()), @"threadPrefixReady": @(state.threadPrefixReady),
             @"tlsRegistered": @(state.tlsRegistered), @"gameInitRan": @(state.gameInitRan),
             @"ea3ConfigReady": @(state.ea3ConfigReady), @"ea3TimeReady": @(state.ea3TimeReady),
@@ -299,6 +332,12 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"shareBindCalls": @(state.shareBindCalls), @"shareListening": @(state.shareListening),
             @"shareOptionFailures": @(state.shareOptionFailures), @"shareCircleWorkBytes": @(state.shareCircleWorkBytes),
             @"shareInterfaceUnavailable": @(state.shareInterfaceUnavailable),
+            @"gameConstructed": @(state.game.constructed), @"gameRegion": @(state.game.region),
+            @"gameWindow": @(state.game.windowOpen), @"gameDevice": @(state.game.deviceReady),
+            @"initialFramePresented": @(state.game.presented), @"gameTargetsReady": @(state.game.targetsReady),
+            @"gameApplicationBound": @(state.game.applicationBound), @"gamePathsReady": @(state.game.pathsReady),
+            @"gameAllocatorBound": @(state.game.allocatorBound), @"gameError": @(state.game.error),
+            @"gameReturnCode": state.game.returnCode ? (id)@(*state.game.returnCode) : [NSNull null],
             @"ea3BootReturned": @(state.ea3BootReturned), @"ea3Watchers": @(state.ea3Watchers),
             @"primaryDispatches": @(state.primaryDispatches), @"primaryGroup": @(state.primaryGroup),
             @"serviceAdmission": state.serviceAdmission ? (id)@(*state.serviceAdmission) : [NSNull null],
@@ -324,7 +363,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"failed": @(state.failed), @"blockedAddress": @(rb::AvsNativeRuntime::address(state.stage)),
             @"message": @(state.message.c_str()), @"trace": trace };
     } catch (const std::exception &e) {
-        _runtime.reset();
+        [self stop];
         reportError(error, e); return nil;
     }
 }

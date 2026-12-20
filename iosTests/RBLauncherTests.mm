@@ -1,4 +1,5 @@
 #import <XCTest/XCTest.h>
+#import "../ios/RBBridge.h"
 #include "../ios/RBLauncherPlatform.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsNativeRuntime.hpp"
@@ -84,6 +85,21 @@
                                         encoding:NSUTF8StringEncoding error:&error];
         XCTAssertTrue(written, @"%@", error);
     }
+    __block UIWindow *previousWindow = nil;
+    __block UIWindow *window = nil;
+    __block RBOriginalDisplay *display = nil;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        for (UIWindow *candidate in UIApplication.sharedApplication.windows)
+            if (candidate.isKeyWindow) previousWindow = candidate;
+        window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+        window.rootViewController = [UIViewController new];
+        [window makeKeyAndVisible];
+        [window layoutIfNeeded];
+        UIView *host = window.rootViewController.view;
+        display = [[RBOriginalDisplay alloc] initWithFrame:host.bounds];
+        [host addSubview:display];
+        [host layoutIfNeeded];
+    });
     try {
         const auto bank = rb::Ea3BookkeepingData{}.document(2).encode();
         NSData *originalBank = [NSData dataWithBytes:bank.data() length:bank.size()];
@@ -101,6 +117,8 @@
             rb::AvsNativeRuntime::Context context{rb::AvsArena(0x1000000),rb::AvsArena(0x1000000),0,
                                                   root.fileSystemRepresentation, backup.fileSystemRepresentation};
             context.launcher = platform;
+            dispatch_sync(dispatch_get_main_queue(), ^{ display.displayFraction = i ? 0.5 : 1.0; });
+            context.game.display = rb::appleGameDisplay(display,std::make_shared<std::atomic<bool>>(false));
             using Clock = std::chrono::steady_clock;
             const auto start = Clock::now();
             std::ostringstream timing;
@@ -114,7 +132,21 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameMain);
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameData, @"%s", result.message.c_str());
+            XCTAssertTrue(result.game.constructed && result.game.timerActive && result.game.allocatorPublished);
+            XCTAssertTrue(result.game.seeded && !result.game.region && result.game.windowOpen);
+            XCTAssertTrue(result.game.deviceReady && result.game.presented && result.game.targetsReady);
+            XCTAssertTrue(result.game.applicationBound && result.game.allocatorBound && result.game.pathsReady);
+            XCTAssertFalse(result.game.initializationComplete || result.game.returnCode.has_value());
+            XCTAssertEqual(result.game.deviceAttempts,1u);
+            XCTAssertTrue(Clock::now()-start >= std::chrono::milliseconds(3000));
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                XCTAssertTrue(display.applicationBound);
+                XCTAssertTrue(CGSizeEqualToSize(display.gameDrawableSize,CGSizeMake(768,1360)));
+                XCTAssertEqual(display.requestedFramesPerSecond,MIN(120,window.screen.maximumFramesPerSecond));
+                const auto rect=[RBBridge displayRectIn:display.safeAreaLayoutGuide.layoutFrame fraction:display.displayFraction];
+                XCTAssertTrue(CGRectEqualToRect(display.subviews.firstObject.frame,rect));
+            });
             XCTAssertTrue(result.shareConfigLoaded);
             XCTAssertEqual(result.shareFinalizers,9u);
             XCTAssertTrue(result.packageWaiting);
@@ -150,8 +182,9 @@
             XCTAssertNotEqual(result.handles.diagnosticsTask,0u);
             XCTAssertNotEqual(result.handles.statusServer,0u);
             XCTAssertNotEqual(result.handles.statusTask,0u);
-            XCTAssertEqual(result.statusPending,0);
-            XCTAssertEqual(result.serviceBootPhase,0u);
+            XCTAssertEqual(result.statusPending,-1);
+            XCTAssertEqual(result.serviceBootPhase,1u);
+            XCTAssertEqual(result.serviceBootCode,2002u);
             XCTAssertTrue(result.eacoinEnabled && result.eacoinOptions && result.eacoinTracking && result.eacoinWaiting);
             XCTAssertEqual(result.eacoinSlots,2u);
             XCTAssertEqual(result.eacoinRules,1u);
@@ -195,6 +228,12 @@
             XCTAssertEqual(runtime.report().serviceBootCode,2002u);
             mark("offline-status");
             runtime.stop();
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                XCTAssertFalse(display.applicationBound);
+                XCTAssertEqual(display.subviews.count,0u);
+            });
+            XCTAssertFalse(runtime.report().game.timerActive || runtime.report().game.allocatorPublished);
+            XCTAssertFalse(runtime.report().game.windowOpen || runtime.report().game.deviceReady);
             mark("joined");
             NSLog(@"RBiOS launcher run %d milestones (ms):%s",i+1,timing.str().c_str());
             XCTAssertFalse(runtime.report().tlsRegistered);
@@ -238,6 +277,12 @@
     } catch (const std::exception &e) {
         XCTFail(@"Offline launcher: %s",e.what());
     }
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [display removeFromSuperview];
+        window.hidden = YES;
+        [previousWindow makeKeyWindow];
+        display = nil; window = nil; previousWindow = nil;
+    });
     XCTAssertTrue([files removeItemAtURL:base error:&error],@"%@",error);
 }
 @end

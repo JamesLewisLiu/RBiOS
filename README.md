@@ -1,6 +1,6 @@
 # RBiOS native migration
 
-> **Recovery status:** On the supplied configuration, Release follows the original AVS, launcher and game-init path, starts the [primary EA3 event task](docs/EA3_EVENT_LOOP.md) and reaches `reflecbeat.dll:10168AA0` (`dll_entry_main`). EA3 returns while service discovery fails offline. Game main, TEST and the original scene loop have not run. The component harness is available only in Debug. See the [startup sequence](docs/ORIGINAL_STARTUP_ENTRY.md).
+> **Recovery status:** On the supplied configuration, Release follows the original AVS, launcher and game-init path, starts the [primary EA3 event task](docs/EA3_EVENT_LOOP.md) and executes the [game main prelude](docs/ORIGINAL_GAME_MAIN.md). EA3 returns while service discovery fails offline. With a working Apple display, startup stops before game data at `reflecbeat.dll:100907A0`. The first Metal clear is not a title screen. TEST and the original scene loop have not run. The component harness is available only in Debug. See the [startup sequence](docs/ORIGINAL_STARTUP_ENTRY.md).
 
 Native C++ restoration of REFLEC BEAT MBR:J:A:A:2019121100, with an iPad application targeting iPadOS 14.0 and later. The primary device is an M1 iPad Pro running iPadOS 14.6.
 

@@ -1,0 +1,108 @@
+#pragma once
+#include "rb/CPU.hpp"
+#include "rb/OriginalEntryIdentity.hpp"
+#include <array>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+
+namespace rb {
+struct OriginalWindow {
+    uint32_t width = 768, height = 1360;
+    bool fullscreen = true, fitWorkArea = false;
+    static OriginalWindow forMode(uint32_t);
+};
+
+// Original D3D9 presentation and pretransformed vertex data. The platform
+// owns native objects, not copies of 32-bit Windows resource pointers.
+struct OriginalDeviceSetup {
+    struct Request {
+        uint32_t type, flags;
+    };
+    struct Vertex {
+        float x, y, z, rhw;
+        uint32_t color;
+        float u, v;
+    };
+    using Quad = std::array<Vertex, 4>;
+    static constexpr uint32_t width = 768, height = 1360;
+    static constexpr std::array<Request, 3> attempts{{{1, 132}, {1, 36}, {2, 68}}};
+    static constexpr std::array<std::array<uint32_t, 2>, 8> states{
+        {{22, 1}, {137, 0}, {27, 1}, {19, 5}, {20, 6}, {7, 0}, {14, 0}, {52, 1}}};
+    std::array<uint32_t, 14> presentation{};
+    uint32_t clearColor = 0xff000000u;
+    bool inverted = false;
+    std::array<Quad, 2> textures{};
+    Quad white{};
+    static OriginalDeviceSetup prepare(bool fullscreen, uint32_t region);
+};
+
+// The window and device remain alive throughout game initialization. A
+// missing platform differs from the original window/device failure exits.
+class OriginalDisplay {
+  public:
+    virtual ~OriginalDisplay() = default;
+    virtual bool openWindow(const OriginalWindow &) = 0;
+    virtual bool openGraphics() = 0;
+    virtual bool createDevice(const OriginalDeviceSetup &, OriginalDeviceSetup::Request) = 0;
+    virtual void clearAndPresent(const OriginalDeviceSetup &) = 0;
+    virtual void createTargets(const OriginalDeviceSetup &) = 0;
+    virtual void bindApplication() = 0;
+    virtual void close() noexcept = 0;
+};
+
+// Native lifetime of dll_entry_main -> CApp. No emulator or host DLL loading.
+class OriginalGameMain {
+  public:
+    enum class Part {
+        wrapper,
+        construct,
+        initialize,
+        seed,
+        delay,
+        window,
+        device,
+        present,
+        targets,
+        bind,
+        paths,
+        gameBoot,
+        data
+    };
+    enum class Outcome { missingDisplay, returned, awaitingGameData };
+    using BeforePart = std::function<void(Part)>;
+    using Tick = std::function<uint32_t()>;
+    using Wait = std::function<bool(uint32_t)>;
+    struct Input {
+        std::shared_ptr<OriginalDisplay> display;
+        Tick tick;
+        Wait delay;
+        uint32_t windowMode = 0;
+    };
+    struct State {
+        OriginalWindow window;
+        uint32_t region = 0, regionSetting = 3, deviceAttempts = 0, error = 0;
+        bool timerActive = false, allocatorPublished = false, constructed = false, seeded = false;
+        bool windowOpen = false, deviceReady = false, presented = false, targetsReady = false;
+        bool applicationBound = false, pathsReady = false, allocatorBound = false;
+        bool initializationComplete = false;
+        std::optional<int32_t> returnCode;
+    };
+    OriginalGameMain();
+    ~OriginalGameMain();
+    OriginalGameMain(const OriginalGameMain &) = delete;
+    OriginalGameMain &operator=(const OriginalGameMain &) = delete;
+    Outcome enter(const OriginalEntryIdentity &, Input, const BeforePart & = {});
+    void stop() noexcept;
+    const State &state() const;
+    const OriginalRandom &random() const;
+    uint32_t crtState() const;
+    const std::string &moduleSearchPath() const;
+    const std::array<std::string, 3> &diagnosticNames() const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+} // namespace rb

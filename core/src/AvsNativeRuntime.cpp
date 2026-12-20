@@ -196,6 +196,7 @@ struct AvsNativeRuntime::Impl {
             std::unique_ptr<AvsBootLogger> logger;
             std::unique_ptr<OriginalLauncher> launcher;
             std::unique_ptr<Ea3Bootstrap> ea3;
+            std::unique_ptr<OriginalGameMain> game;
             if (context.resourceRoot.empty()) {
                 report.message = "No game directory was supplied for AVS mounting.";
             } else {
@@ -701,7 +702,48 @@ struct AvsNativeRuntime::Impl {
                                 report.trace.push_back("Offline EA3 boot returned; no service connection established");
                                 launcher->releaseBootDocuments();
                                 enter(Stage::gameMain);
-                                report.message = "The original game main entry is not yet implemented.";
+                                game = std::make_unique<OriginalGameMain>();
+                                if (!context.game.delay) context.game.delay = [this](uint32_t ms) {
+                                    std::unique_lock<std::mutex> guard(mutex);
+                                    return !wake.wait_for(guard,std::chrono::milliseconds(ms),[&]{return stopping;});
+                                };
+                                const auto outcome = game->enter(launcher->identity(),std::move(context.game),
+                                    [&](OriginalGameMain::Part part) {
+                                        switch (part) {
+                                        case OriginalGameMain::Part::wrapper: enter(Stage::gameWrapper); break;
+                                        case OriginalGameMain::Part::construct: enter(Stage::gameConstruct); break;
+                                        case OriginalGameMain::Part::initialize: enter(Stage::gameInitialize); break;
+                                        case OriginalGameMain::Part::seed: enter(Stage::gameSeed); break;
+                                        case OriginalGameMain::Part::delay: enter(Stage::gameDelay); break;
+                                        case OriginalGameMain::Part::window: enter(Stage::gameWindow); break;
+                                        case OriginalGameMain::Part::device: enter(Stage::gameDevice); break;
+                                        case OriginalGameMain::Part::present: enter(Stage::gamePresent); break;
+                                        case OriginalGameMain::Part::targets: enter(Stage::gameTargets); break;
+                                        case OriginalGameMain::Part::bind: enter(Stage::gameBind); break;
+                                        case OriginalGameMain::Part::paths: enter(Stage::gamePaths); break;
+                                        case OriginalGameMain::Part::gameBoot: enter(Stage::gameBoot); break;
+                                        case OriginalGameMain::Part::data: enter(Stage::gameData); break;
+                                        }
+                                    });
+                                report.game = game->state();
+                                const auto service = ea3->statusSnapshot();
+                                report.statusPending = service.pending;
+                                report.serviceBootPhase = service.boot.phase;
+                                report.serviceBootCode = service.boot.code;
+                                report.trace.push_back("Game main constructed CApp; region " + std::to_string(report.game.region) +
+                                                       "; two random streams initialized");
+                                if (report.serviceBootCode)
+                                    report.trace.push_back("EA3 service status: " + std::to_string(report.serviceBootCode));
+                                if (outcome == OriginalGameMain::Outcome::returned) {
+                                    throw Error("Game window or device initialization failed; original return " +
+                                                std::to_string(*report.game.returnCode));
+                                } else if (outcome == OriginalGameMain::Outcome::missingDisplay) {
+                                    report.message = "Game main needs a native window adapter.";
+                                } else {
+                                    report.trace.push_back("Game display initialized: 768 x 1360, two render targets and first clear");
+                                    report.trace.push_back("Application window, module search path and default allocator bound");
+                                    report.message = "Original game data initialization is incomplete.";
+                                }
                             }
                         }
                     }
@@ -726,6 +768,7 @@ struct AvsNativeRuntime::Impl {
             }
             // Native cancellation at an unrecovered boundary. Do not call main
             // complete(0): the original main/game lifecycle has not completed.
+            game.reset();
             ea3.reset();
             launcher.reset();
             logger.reset();
@@ -760,6 +803,8 @@ struct AvsNativeRuntime::Impl {
         report.shareListening = false;
         report.packageWaiting = false;
         report.secondaryClients = 0;
+        report.game.timerActive = report.game.allocatorPublished = report.game.allocatorBound = false;
+        report.game.windowOpen = report.game.deviceReady = report.game.targetsReady = report.game.applicationBound = false;
         report.ea3BootReturned = false;
         report.primaryDispatches = report.primaryGroup = report.ea3Watchers = 0;
         report.serviceAdmission.reset();
@@ -928,6 +973,19 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::ea3Watchers: return "libavs-win32-ea3.dll:0x1000C150";
     case Stage::ea3Fix: return "libavs-win32-ea3.dll:0x1000B185";
     case Stage::gameMain: return "reflecbeat.dll:0x10168AA0";
+    case Stage::gameWrapper: return "reflecbeat.dll:0x101689E0";
+    case Stage::gameConstruct: return "reflecbeat.dll:0x10169040";
+    case Stage::gameInitialize: return "reflecbeat.dll:0x1016A600";
+    case Stage::gameSeed: return "reflecbeat.dll:0x10065790";
+    case Stage::gameDelay: return "reflecbeat.dll:0x1016A621";
+    case Stage::gameWindow: return "reflecbeat.dll:0x10168F20";
+    case Stage::gameDevice: return "reflecbeat.dll:0x101690F0";
+    case Stage::gamePresent: return "reflecbeat.dll:0x10169374";
+    case Stage::gameTargets: return "reflecbeat.dll:0x10078200";
+    case Stage::gameBind: return "reflecbeat.dll:0x1016A677";
+    case Stage::gamePaths: return "reflecbeat.dll:0x10063380";
+    case Stage::gameBoot: return "reflecbeat.dll:0x1016A190";
+    case Stage::gameData: return "reflecbeat.dll:0x100907A0";
     }
     return "Unknown AVS stage";
 }

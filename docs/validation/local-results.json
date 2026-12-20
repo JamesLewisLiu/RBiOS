@@ -1308,5 +1308,27 @@
     "limits": [
       "The selected unresolved-host branch returned from EA3. No positive XRPC transaction, game main execution, remote service or physical device test."
     ]
+  },
+  "original_game_main": {
+    "date": "2026-12-20",
+    "host_test_programs": 77,
+    "python_tests": 9,
+    "external_suites": 21,
+    "startup_programs": 15,
+    "runs_per_program": 12,
+    "cases": 720,
+    "window_failures": 120,
+    "interface_failures": 120,
+    "device_failures": 120,
+    "device_successes": 360,
+    "unchanged_cabinet_files": 24,
+    "observed_service_code": 2002,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "mounted_host_entry": "Window adapter 10168F20",
+    "next_call_after_display": "Game data 100907A0",
+    "limits": [
+      "The instruction comparison uses synthetic platform operations and stops at the 1016A190 call. The mounted host has no native display adapter. No original scenes, external service or device testing."
+    ]
   }
 }

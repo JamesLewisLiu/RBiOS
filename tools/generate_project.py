@@ -17,14 +17,14 @@ def render(v):
     if isinstance(v, (int, float)): return str(v)
     return json.dumps(v, ensure_ascii=True)
 
-app_sources = sorted([*ROOT.glob('ios/*.swift'), *ROOT.glob('ios/*.mm'), *ROOT.glob('core/src/*.cpp')])
+app_sources = sorted([*ROOT.glob('ios/*.swift'), *ROOT.glob('ios/*.mm'), *ROOT.glob('ios/*.metal'), *ROOT.glob('core/src/*.cpp')])
 test_sources = sorted([*ROOT.glob('iosTests/*.swift'), *ROOT.glob('iosTests/*.mm')])
 all_refs = []
 def sources(key, paths):
     build = []
     for p in paths:
         rel = p.relative_to(ROOT).as_posix(); suffix = p.suffix
-        kind = {'.swift': 'sourcecode.swift', '.mm': 'sourcecode.cpp.objcpp', '.cpp': 'sourcecode.cpp.cpp'}[suffix]
+        kind = {'.swift': 'sourcecode.swift', '.mm': 'sourcecode.cpp.objcpp', '.cpp': 'sourcecode.cpp.cpp', '.metal': 'sourcecode.metal'}[suffix]
         f = obj('file:'+rel, 'PBXFileReference', lastKnownFileType=kind, path=rel, sourceTree='SOURCE_ROOT'); all_refs.append(Raw(f))
         b = obj('build:'+rel, 'PBXBuildFile', fileRef=Raw(f)); build.append(Raw(b))
     return obj(key, 'PBXSourcesBuildPhase', buildActionMask=2147483647, files=build, runOnlyForDeploymentPostprocessing=0)

@@ -3,6 +3,7 @@
 #include "rb/AvsBootConfig.hpp"
 #include "rb/Property.hpp"
 #include "rb/OriginalLauncher.hpp"
+#include "rb/OriginalGameMain.hpp"
 #include <optional>
 #include <cstdint>
 #include <functional>
@@ -31,7 +32,8 @@ public:
         ea3CoinModule, ea3CoinConfiguration, ea3CoinSlots, ea3CoinOptions, ea3CoinRules, ea3CoinTask,
         ea3Traceroute, ea3Icmp, ea3Udp, ea3DiagnosticTask, ea3Status, ea3Clients,
         ea3SecondaryPos, ea3SecondaryPackages, ea3Start, ea3RegisterPrimary, ea3ServiceRequest,
-        ea3Watchers, ea3Fix, gameMain };
+        ea3Watchers, ea3Fix, gameMain, gameWrapper, gameConstruct, gameInitialize, gameSeed,
+        gameDelay, gameWindow, gameDevice, gamePresent, gameTargets, gameBind, gamePaths, gameBoot, gameData };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -42,6 +44,7 @@ public:
         std::optional<Property> sntp = {}, log = {};
         std::optional<std::array<uint8_t, 6>> cabinetInterface = {};
         std::optional<LauncherPlatform> launcher = {};
+        OriginalGameMain::Input game{};
     };
     struct ServiceHandles {
         uint32_t filesystemMutex = 0;
@@ -116,6 +119,7 @@ public:
         uint32_t keepalivePeers = 0;
         bool keepaliveRestored = false;
         OriginalLauncher::Results launcher;
+        OriginalGameMain::State game;
         bool failed = false;
         std::string message;
         std::vector<std::string> trace;

@@ -1,0 +1,270 @@
+#include "rb/OriginalGameMain.hpp"
+#include "rb/Binary.hpp"
+#include <chrono>
+#include <cstring>
+#include <utility>
+
+namespace rb {
+OriginalWindow OriginalWindow::forMode(uint32_t mode) {
+    const uint32_t scale = mode == 2 ? 2 : mode == 3 ? 4 : 1;
+    return {768 / scale, 1360 / scale, mode == 0, mode == 4};
+}
+namespace {
+OriginalDeviceSetup::Quad quad(bool invert) {
+    constexpr float left = -0.5f, top = -0.5f, right = 767.5f, bottom = 1359.5f;
+    const float a = invert ? 1.0f : 0.0f, b = 1.0f - a;
+    return {{{left, top, 0, 1, 0xffffffffu, a, a},
+             {right, top, 0, 1, 0xffffffffu, b, a},
+             {right, bottom, 0, 1, 0xffffffffu, b, b},
+             {left, bottom, 0, 1, 0xffffffffu, a, b}}};
+}
+class DefaultMemory {
+  public:
+    using Block = std::unique_ptr<uint8_t[]>;
+    Block allocate(size_t size) const {
+        return std::make_unique<uint8_t[]>(size);
+    }
+};
+void write(uint8_t *ptr, uint32_t value) {
+    std::memcpy(ptr, &value, 4);
+}
+void scalar(uint8_t *ptr, float value) {
+    std::memcpy(ptr, &value, 4);
+}
+// 10078940 sets the two-dimensional sprite defaults before the caller
+// supplies a texture binding, rectangle, tint and transformed vertices.
+void prepareQuad(uint8_t *base, const OriginalDeviceSetup::Quad &vertices, uint32_t texture) {
+    const bool target = texture != 0;
+    scalar(base, target ? 383.5f : 30.0f);
+    scalar(base + 4, target ? 679.5f : 30.0f);
+    scalar(base + 8, target ? 768.0f : 64.0f);
+    scalar(base + 12, target ? 1360.0f : 64.0f);
+    scalar(base + 16, 1);
+    scalar(base + 20, 1);
+    scalar(base + 24, target ? 3.1415927f : 0.0f);
+    scalar(base + 28, 384);
+    scalar(base + 32, 680);
+    for (unsigned i = 0; i < 4; ++i) {
+        scalar(base + 36 + 12 * i, i & 1 ? (target ? 1.0f : 192.0f) : 0.0f);
+        scalar(base + 40 + 12 * i, i & 2 ? (target ? 1.0f : 144.0f) : 0.0f);
+        write(base + 44 + 12 * i, UINT32_MAX);
+    }
+    write(base + 100, texture);
+    write(base + 104, 3);
+    write(base + 124, 1);
+    static_assert(sizeof(OriginalDeviceSetup::Vertex) == 28, "Original XYZRHW vertex layout");
+    std::memcpy(base + 128, vertices.data(), sizeof(vertices));
+}
+} // namespace
+OriginalDeviceSetup OriginalDeviceSetup::prepare(bool fullscreen, uint32_t region) {
+    OriginalDeviceSetup out;
+    // +28 is the local window binding. The rendering dimensions do not
+    // change for the smaller desktop window modes.
+    out.presentation = {width, height, 21, 1, 0, 0, 1, 1, uint32_t(!fullscreen), 1, 75, 0, 0, 1};
+    out.inverted = region == 2;
+    out.textures[0] = quad(out.inverted);
+    out.textures[1] = quad(out.inverted);
+    out.white = quad(false);
+    return out;
+}
+struct OriginalGameMain::Impl {
+    struct Application {
+        std::array<uint8_t, 48> windowClass{};
+        std::array<uint8_t, 64> windowData{};
+        std::array<uint8_t, 1024> scratch{};
+        DefaultMemory memory;
+        DefaultMemory *activeMemory = nullptr;
+        DefaultMemory::Block textures, white;
+        OriginalDeviceSetup setup;
+        OriginalRandom stream{};
+        uint32_t crt = 0;
+        std::string modulePath;
+        std::array<std::string, 3> diagnosticPaths;
+    };
+    State info;
+    std::unique_ptr<Application> app;
+    std::shared_ptr<OriginalDisplay> display;
+    DefaultMemory *published = nullptr;
+    bool entered = false;
+    void seed(const OriginalEntryIdentity &identity, const Tick &tick) {
+        app->stream = OriginalRandom::seeded(tick());
+        // The original samples timeGetTime twice. Never reseed the process-
+        // global system RNG or merge this with the chart's local stream.
+        app->crt = tick();
+        switch (identity.bytes[4]) {
+        case 'A':
+            info.region = info.regionSetting = 1;
+            break;
+        case 'K':
+            info.region = info.regionSetting = 2;
+            break;
+        case 'C':
+            info.region = info.regionSetting = 3;
+            break;
+        case 'J':
+            info.region = info.regionSetting = 0;
+            break;
+        default:
+            info.region = 0;
+            break;
+        }
+        info.seeded = true;
+    }
+    void targets() {
+        auto &setup = app->setup;
+        app->textures = published->allocate(0x2f8);
+        auto *render = app->textures.get();
+        write(render + 736, setup.clearColor);
+        render[740] = setup.inverted;
+        for (uint32_t i = 0; i < 2; ++i) {
+            auto *record = render + 4 + 32 * i;
+            write(record + 8, i + 1);
+            write(record + 16, 768);
+            write(record + 20, 1360);
+            write(record + 24, 768);
+            write(record + 28, 1360);
+            prepareQuad(render + 68 + 320 * i, setup.textures[i], i + 1);
+        }
+        app->white = published->allocate(0x14c);
+        prepareQuad(app->white.get() + 4, setup.white, 0);
+        display->createTargets(setup);
+        info.targetsReady = true;
+    }
+    void close() noexcept {
+        if (display) {
+            display->close();
+            display.reset();
+        }
+        info.windowOpen = info.deviceReady = info.applicationBound = info.targetsReady = false;
+        if (app)
+            app->activeMemory = nullptr;
+        info.timerActive = false;
+        published = nullptr;
+        info.allocatorBound = info.allocatorPublished = false;
+    }
+    Outcome fail(uint32_t error) {
+        // 101689E0 does not enter the main loop or call the successful
+        // application teardown on an initialization failure.
+        info.error = error;
+        close();
+        info.returnCode = int32_t(1100 + error);
+        return Outcome::returned;
+    }
+    Outcome run(const OriginalEntryIdentity &identity, Input in, const BeforePart &before) {
+        if (entered)
+            throw Error("Game main already entered");
+        entered = true;
+        const auto enter = [&](Part part) {
+            if (before)
+                before(part);
+        };
+        enter(Part::wrapper);
+        // A millisecond-resolution monotonic source replaces the Windows
+        // timer period request; no system-wide timer settings are changed.
+        using NativeClock = std::chrono::steady_clock;
+        static_assert(std::ratio_less_equal<NativeClock::period, std::milli>::value,
+                      "Game timer needs millisecond resolution");
+        if (!in.tick)
+            in.tick = [] {
+                return uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    NativeClock::now().time_since_epoch())
+                                    .count());
+            };
+        if (!in.delay)
+            throw Error("Missing game startup wait adapter");
+        info.timerActive = true;
+        enter(Part::construct);
+        app = std::make_unique<Application>();
+        published = &app->memory;
+        info.allocatorPublished = info.constructed = true;
+        enter(Part::initialize);
+        enter(Part::seed);
+        seed(identity, in.tick);
+        info.window = OriginalWindow::forMode(in.windowMode);
+        enter(Part::delay);
+        if (!in.delay(3000))
+            throw Error("Game startup cancelled during the original delay");
+        enter(Part::window);
+        if (!in.display)
+            return Outcome::missingDisplay;
+        display = std::move(in.display);
+        if (!display->openWindow(info.window))
+            return fail(0);
+        info.windowOpen = true;
+        enter(Part::device);
+        if (!display->openGraphics())
+            return fail(1);
+        app->setup = OriginalDeviceSetup::prepare(info.window.fullscreen, info.region);
+        for (const auto request : OriginalDeviceSetup::attempts) {
+            ++info.deviceAttempts;
+            if (display->createDevice(app->setup, request)) {
+                info.deviceReady = true;
+                break;
+            }
+        }
+        if (!info.deviceReady)
+            return fail(2);
+        enter(Part::present);
+        display->clearAndPresent(app->setup);
+        info.presented = true;
+        enter(Part::targets);
+        targets();
+        enter(Part::bind);
+        display->bindApplication();
+        info.applicationBound = true;
+        enter(Part::paths);
+        if (!info.pathsReady) {
+            // Original path names are metadata only. The Windows exception
+            // handler must not create diagnostic files in the cabinet root.
+            app->diagnosticPaths = {"./exception.txt", "./exception_long.txt", "./cache.dat"};
+            app->modulePath = ".;modules";
+            info.pathsReady = true;
+        }
+        enter(Part::gameBoot);
+        app->activeMemory = published;
+        info.allocatorBound = true;
+        enter(Part::data);
+        return Outcome::awaitingGameData;
+    }
+    ~Impl() {
+        close();
+    }
+};
+OriginalGameMain::OriginalGameMain() : impl_(std::make_unique<Impl>()) {}
+OriginalGameMain::~OriginalGameMain() = default;
+OriginalGameMain::Outcome OriginalGameMain::enter(const OriginalEntryIdentity &identity, Input in,
+                                                  const BeforePart &before) {
+    try {
+        return impl_->run(identity, std::move(in), before);
+    } catch (...) {
+        impl_->close();
+        throw;
+    }
+}
+void OriginalGameMain::stop() noexcept {
+    impl_->close();
+}
+const OriginalGameMain::State &OriginalGameMain::state() const {
+    return impl_->info;
+}
+const OriginalRandom &OriginalGameMain::random() const {
+    if (!impl_->info.seeded)
+        throw Error("Game random stream is not initialized");
+    return impl_->app->stream;
+}
+uint32_t OriginalGameMain::crtState() const {
+    if (!impl_->info.seeded)
+        throw Error("Game CRT stream is not initialized");
+    return impl_->app->crt;
+}
+const std::string &OriginalGameMain::moduleSearchPath() const {
+    if (!impl_->info.pathsReady)
+        throw Error("Game module path is not initialized");
+    return impl_->app->modulePath;
+}
+const std::array<std::string, 3> &OriginalGameMain::diagnosticNames() const {
+    if (!impl_->info.pathsReady)
+        throw Error("Game diagnostic names are not initialized");
+    return impl_->app->diagnosticPaths;
+}
+} // namespace rb

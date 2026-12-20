@@ -1,6 +1,6 @@
 # Primary EA3 dispatch and the offline boot return
 
-With the supplied configuration the EA3 boot caller now returns to the native launcher. The launcher retires the temporary application and EA3 property documents and reaches `reflecbeat.dll:10168AA0` (`dll_entry_main`). **The game main wrapper has not run.** The active EA3 status is a service error, not a working online session. This distinction matters: the EA3 boot function initializes the owners; its return does not confirm service discovery.
+With the supplied configuration the EA3 boot caller now returns to the native launcher. The launcher retires the temporary application and EA3 property documents and reaches `reflecbeat.dll:10168AA0` (`dll_entry_main`). The [game main owner](ORIGINAL_GAME_MAIN.md) continues from this call. The active EA3 status is a service error, not a working online session. This distinction matters: the EA3 boot function initializes the owners; its return does not confirm service discovery.
 
 ## What the selected branch does
 
@@ -33,4 +33,4 @@ Run `python -B tools/verify_ea3_event_loop.py --game-root <root> --dependencies 
 - 16,384 group combinations compare notice updates, group state and next event. Eighty 32-operation timer sequences check insertion/removal and expiry masks. The expiry mask split is calculated in the fixture; it does not measure wall-clock precision.
 - 204 synthetic share updates compare the resulting 216-byte image, incremental callback updates, product limits and discard requests. The selected launch receives neither notifier payload.
 
-The native launcher waits for the initial local decision before publishing diagnostics; the original worker can overlap later boot calls. The supported path is the offline, unresolved-service branch. Positive XRPC requests, live replies, post-discovery operations, an attached secondary unit, remote diagnostics, actual game main and the original scenes remain unverified or unimplemented. The checks do not constitute a Windows process replay or a physical iPad test.
+The native launcher waits for the initial local decision before publishing diagnostics; the original worker can overlap later boot calls. The supported path is the offline, unresolved-service branch. Positive XRPC requests, live replies, post-discovery operations, an attached secondary unit, remote diagnostics, the full game loop and the original scenes remain unverified or unimplemented. The checks do not constitute a Windows process replay or a physical iPad test.

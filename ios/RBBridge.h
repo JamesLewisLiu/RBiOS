@@ -1,6 +1,15 @@
 #import <UIKit/UIKit.h>
 NS_ASSUME_NONNULL_BEGIN
+// Main-thread container for the native game window, independent of the Debug harness.
+@interface RBOriginalDisplay : UIView
+@property(nonatomic) double displayFraction;
+@property(nonatomic, readonly) CGSize gameDrawableSize;
+@property(nonatomic, readonly) NSInteger requestedFramesPerSecond;
+@property(nonatomic, readonly) BOOL applicationBound;
+@end
 @interface RBOriginalStartup : NSObject
+@property(nonatomic, weak, nullable) RBOriginalDisplay *display;
+- (void)requestStop;
 - (void)stop;
 + (nullable NSData *)propertyDocumentDataFromXML:(NSData *)xml error:(NSError **)error
     NS_SWIFT_NAME(propertyDocumentData(xml:));
