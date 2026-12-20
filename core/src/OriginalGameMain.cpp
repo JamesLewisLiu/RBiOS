@@ -76,6 +76,7 @@ struct OriginalGameMain::Impl {
         DefaultMemory *activeMemory = nullptr;
         DefaultMemory::Block textures, white;
         OriginalDeviceSetup setup;
+        std::unique_ptr<OriginalGameData> gameData;
         OriginalRandom stream{};
         uint32_t crt = 0;
         std::string modulePath;
@@ -131,6 +132,9 @@ struct OriginalGameMain::Impl {
         info.targetsReady = true;
     }
     void close() noexcept {
+        if (app)
+            app->gameData.reset();
+        info.data = {};
         if (display) {
             display->close();
             display.reset();
@@ -236,6 +240,24 @@ OriginalGameMain::Outcome OriginalGameMain::enter(const OriginalEntryIdentity &i
                                                   const BeforePart &before) {
     try {
         return impl_->run(identity, std::move(in), before);
+    } catch (...) {
+        impl_->close();
+        throw;
+    }
+}
+void OriginalGameMain::prepareGameData(const OriginalGameTables &tables,
+                                       const OriginalGameData::Clock &clock,
+                                       const OriginalGameData::Location &location,
+                                       const OriginalGameData::Before &before) {
+    auto *app = impl_->app.get();
+    if (!app || !app->activeMemory || app->gameData)
+        throw Error("Invalid CApp game data lifetime");
+    try {
+        app->gameData = std::make_unique<OriginalGameData>(
+            [memory = app->activeMemory](size_t n) { return memory->allocate(n); });
+        app->gameData->construct(tables, impl_->info.region, clock);
+        app->gameData->initialize(tables, clock, location, before);
+        impl_->info.data = app->gameData->progress();
     } catch (...) {
         impl_->close();
         throw;

@@ -269,7 +269,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     @synchronized (self) { _cancelled = cancel; }
     try {
-        const auto dll = readHostFile([root URLByAppendingPathComponent:@"modules/reflecbeat.dll"]);
+        auto dll = readHostFile([root URLByAppendingPathComponent:@"modules/reflecbeat.dll"]);
         unsigned char digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(dll.data(), CC_LONG(dll.size()), digest);
         constexpr char digits[] = "0123456789abcdef"; std::string hash;
         for (auto byte : digest) { hash += digits[byte >> 4]; hash += digits[byte & 15]; }
@@ -294,6 +294,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
         if (RBOriginalDisplay *display = self.display) {
             if (NSThread.isMainThread) throw rb::Error("Game display startup requires the launcher queue");
             context.game.display = rb::appleGameDisplay(display,cancel);
+            context.gameTables = [module = std::move(dll)] { return rb::OriginalGameTables::read(module); };
         }
         if (const auto *node = document.root.child("sntp")) context.sntp = *node;
         if (const auto *node = document.root.child("log")) context.log = *node;
@@ -332,6 +333,8 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"shareBindCalls": @(state.shareBindCalls), @"shareListening": @(state.shareListening),
             @"shareOptionFailures": @(state.shareOptionFailures), @"shareCircleWorkBytes": @(state.shareCircleWorkBytes),
             @"shareInterfaceUnavailable": @(state.shareInterfaceUnavailable),
+            @"gameDataOwners": @(state.game.data.owners), @"gameDataInitialized": @(state.game.data.initialized),
+            @"gameDataBytes": @(state.game.data.bytes), @"gameItemCount": @(state.game.data.itemCount),
             @"gameConstructed": @(state.game.constructed), @"gameRegion": @(state.game.region),
             @"gameWindow": @(state.game.windowOpen), @"gameDevice": @(state.game.deviceReady),
             @"initialFramePresented": @(state.game.presented), @"gameTargetsReady": @(state.game.targetsReady),

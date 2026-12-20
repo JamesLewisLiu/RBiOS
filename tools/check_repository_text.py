@@ -9,7 +9,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 TEXT_SUFFIXES = {
-    '.md', '.txt', '.py', '.swift', '.mm', '.cpp', '.hpp', '.h', '.json',
+    '.md', '.txt', '.py', '.swift', '.mm', '.metal', '.cpp', '.hpp', '.h', '.json',
     '.yml', '.yaml', '.plist', '.pbxproj', '.xcscheme', '.sh', '.cmake',
 }
 TEXT_NAMES = {'CMakeLists.txt', '.gitignore', '.gitattributes', '.clang-format'}

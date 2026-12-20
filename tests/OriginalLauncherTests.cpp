@@ -1,3 +1,4 @@
+#include "OriginalDisplayRecorder.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsNativeRuntime.hpp"
 #include "rb/AvsNetworkBootstrap.hpp"
@@ -108,7 +109,8 @@ struct Fixture {
     }
 };
 auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platform,
-            const Property *config = nullptr,Runtime::BeforeStage before = {},bool interruptDelay=false) {
+            const Property *config = nullptr,Runtime::BeforeStage before = {},bool interruptDelay=false,
+            std::shared_ptr<rb::test::DisplayRecorder> display={}) {
     auto image = importAvsBootConfig(config);
     if (!config) {
         image[88] = 2;
@@ -120,6 +122,13 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     applyAvsProductMode(image,image[0] != 0);
     Runtime::Context context{AvsArena(0x1000000),AvsArena(0x1000000),28800,root.string(),backup.string()};
     context.launcher = std::move(platform);
+    if (display) {
+        CHECK(config);
+        context.game.display = display;
+        context.gameTables = [&root] {
+            return OriginalGameTables::read(readFile((root/"modules/reflecbeat.dll").string()));
+        };
+    }
     // Keep the actual three-second delay on the mounted integration path.
     if (!config && !interruptDelay) context.game.delay = [](uint32_t ms){CHECK(ms==3000);return true;};
     if (config && config->child("log")) context.log = *config->child("log");
@@ -146,9 +155,11 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         const auto state=runtime.report();
         CHECK(state.serviceBootPhase==1 && state.serviceBootCode==2002 && state.statusPending==-1);
-        CHECK(state.ea3BootReturned && state.stage==Stage::gameWindow);
+        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gameCabinetSettings:Stage::gameWindow));
     }
     runtime.stop();
+    CHECK(!runtime.report().game.data.allocations && !runtime.report().game.data.owners);
+    if (display) CHECK(display->closes==1 && display->order=="WGDPTBX");
     CHECK(!runtime.report().game.timerActive && !runtime.report().game.allocatorPublished && !runtime.report().game.windowOpen);
     CHECK(!runtime.report().ea3BootReturned && !runtime.report().handles.primaryEventTask && !runtime.report().ea3Watchers);
     CHECK(!runtime.report().tlsRegistered && !runtime.report().threadPrefixReady);
@@ -411,7 +422,7 @@ void initBatch(const Fixture &f) {
                   << ' ' << result.rebuiltFiles << ' ' << result.apsMatched << '\n';
     }
 }
-void original(const fs::path &root) {
+void original(const fs::path &root,bool record) {
     // XML tokenization is a platform adapter. Bind each fixture tree to the
     // exact raw input; file selection and access still use the native VFS.
     std::map<Bytes,PropertyDocument> docs;
@@ -438,16 +449,23 @@ void original(const fs::path &root) {
     auto host = platform();
     host.decodeXml = [&](const Bytes &data) {return docs.at(data);};
     const auto avs = host.decodeXml(readFile((root/"prop/avs-config.xml").string()));
-    const auto r = launch(root,{},std::move(host),&avs.root);
+    auto display=record ? std::make_shared<rb::test::DisplayRecorder>(3) : nullptr;
+    const auto r = launch(root,{},std::move(host),&avs.root,{},false,display);
     for (const auto &line : r.trace) std::cout << line << '\n';
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
-    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::gameWindow && r.ea3ConfigReady && r.ea3TimeReady);
+    CHECK(r.bootComplete() && r.gameInitRan && r.ea3ConfigReady && r.ea3TimeReady);
+    if (record) {
+        CHECK(r.stage==Stage::gameCabinetSettings && r.game.data.owners==33 && r.game.data.initialized==10);
+        CHECK(r.game.data.allocations==80 && r.game.data.bytes==7689512 && r.game.data.itemCount==3040);
+        CHECK(!r.game.initializationComplete && !r.game.data.locationRead && r.game.data.availableCharts==273);
+    } else CHECK(r.stage==Stage::gameWindow && !r.game.data.owners);
     CHECK(!r.launcher.installedDefaults && !r.launcher.rebuiltFiles && !r.clockCreated);
     CHECK(r.ea3BootReturned && r.primaryDispatches==3 && r.primaryGroup==1 && r.serviceAdmission== -7);
 }
 } // namespace
 int main(int argc, char **argv) {try {
-    if (argc == 3 && std::string(argv[1]) == "--read-cabinet") {original(fs::absolute(argv[2]));return 0;}
+    if (argc == 3 && std::string(argv[1]) == "--read-cabinet") {original(fs::absolute(argv[2]),false);return 0;}
+    if (argc == 3 && std::string(argv[1]) == "--record-display") {original(fs::absolute(argv[2]),true);return 0;}
     transport();
     Fixture f(fs::absolute(argv[0]).parent_path()/"original-launcher-test");
     if (argc == 2 && std::string(argv[1]) == "--init-batch") {initBatch(f);return 0;}

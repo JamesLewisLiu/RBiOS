@@ -15,7 +15,7 @@ Addresses are for the supplied `reflecbeat.dll` build. The native implementation
 | `10169374` | Apply the initial render states, clear black and present. The Apple driver checks both drawable extent and command-buffer completion. |
 | `10078200`, `10078940` | Retain a 760-byte render record and a 332-byte white-quad record. The first has two 32-byte target descriptors at +4 and two 320-byte sprite records at +68. Sprite +128 holds four 28-byte XYZRHW/color/UV vertices. The target quads invert both texture axes for K. The white quad does not. Texture identifiers are local references, not native pointers. |
 | `1016A677` -> `10063380` | Bind the application and retain the exception/cache names and module search string as metadata. No Windows exception hook, loader or diagnostic file write is installed. |
-| `1016A190` -> `100907A0` | Bind the current default allocator. Stop before the first game-data initializer. No game-data, file-cache or scene-ready flag is asserted. |
+| `1016A190` -> `100907A0` | Bind the current default allocator. Hand off to [game data](ORIGINAL_GAME_DATA.md). No game-data, file-cache or scene-ready flag is asserted. |
 
 ## Apple ownership and shutdown
 
@@ -29,4 +29,4 @@ Run `python -B tools/verify_original_game_main.py --game-root <root> --dependenc
 
 The 720 cases combine six destination bytes, five window modes, four tick pairs including wraparound, and six device outcomes. The 360 successful display paths compare presentation fields and all three transformed quads and stop at the call to `1016A190`. The three failure groups each contain 120 cases. Native tests separately cover cancellation, rejected presentation and target creation, partial cleanup, and interrupting the real three-second wait. The mounted Windows host has no UIKit adapter. It stops at window creation with EA3 status 2002.
 
-`RBLauncherTests` uses generated cabinet files and an attached simulator window, not the supplied game directory. It checks two launches at different scales, actual Metal presentation, target setup and detachment. These tests do not establish full Windows process parity, the game loop, TEST, remote services, physical display output or M1 timing.
+`RBLauncherTests` uses generated cabinet files, synthetic game tables and an attached simulator window, not the supplied game directory. It checks two launches at different scales, actual Metal presentation, target setup and detachment. These tests do not establish full Windows process parity, the game loop, TEST, remote services, physical display output or M1 timing.

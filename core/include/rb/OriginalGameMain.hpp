@@ -1,6 +1,7 @@
 #pragma once
 #include "rb/CPU.hpp"
 #include "rb/OriginalEntryIdentity.hpp"
+#include "rb/OriginalGameData.hpp"
 #include <array>
 #include <functional>
 #include <memory>
@@ -82,6 +83,7 @@ class OriginalGameMain {
     };
     struct State {
         OriginalWindow window;
+        OriginalGameData::Progress data;
         uint32_t region = 0, regionSetting = 3, deviceAttempts = 0, error = 0;
         bool timerActive = false, allocatorPublished = false, constructed = false, seeded = false;
         bool windowOpen = false, deviceReady = false, presented = false, targetsReady = false;
@@ -94,6 +96,8 @@ class OriginalGameMain {
     OriginalGameMain(const OriginalGameMain &) = delete;
     OriginalGameMain &operator=(const OriginalGameMain &) = delete;
     Outcome enter(const OriginalEntryIdentity &, Input, const BeforePart & = {});
+    void prepareGameData(const OriginalGameTables &, const OriginalGameData::Clock &,
+                         const OriginalGameData::Location &, const OriginalGameData::Before & = {});
     void stop() noexcept;
     const State &state() const;
     const OriginalRandom &random() const;

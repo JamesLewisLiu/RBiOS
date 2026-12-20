@@ -2,6 +2,7 @@
 #include "rb/AvsStringBuffer.hpp"
 #include "rb/Ea3Config.hpp"
 #include <array>
+#include <optional>
 
 namespace rb {
 // Volatile local input to ea3_new. No player data or transport handles are
@@ -19,6 +20,9 @@ class Ea3ClientSetup {
     void startServices(AvsDescriptors &, AvsMutexes &, const AvsBootEnvironment &);
     void startFacility(AvsDescriptors &, AvsMutexes &, const Ea3ConfigImage &);
     Arguments arguments(const Ea3ConfigImage &);
+    // EA3 ordinal 32, selector 4. There is no location until an actual reply.
+    void publishFacility(Property);
+    std::optional<std::string> facilityString(const std::string &path, size_t capacity) const;
     void releaseFacility() noexcept;
     void releaseServices() noexcept;
     void clearLocalTag() noexcept {
@@ -50,6 +54,7 @@ class Ea3ClientSetup {
     std::unique_ptr<AvsServiceMutex> serviceLock_, facilityLock_;
     std::array<uint8_t, 1976> storage_{};
     AvsStringBuffer info_{{storage_.data(), storage_.size()}};
+    std::optional<Property> facility_;
     std::string encoding_, software_;
 };
 } // namespace rb

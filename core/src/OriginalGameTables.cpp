@@ -1,0 +1,78 @@
+#include "rb/Assets.hpp"
+#include "rb/OriginalGameData.hpp"
+#include <algorithm>
+
+namespace rb {
+OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
+    OriginalGameTables tables;
+    // The caller checks the exact module digest. Section bounds and every
+    // terminator are still checked here before decoding any variable list.
+    const auto table = [&](uint32_t va, size_t n) {
+        return gameTableOffset(pe, va - 0x10000000, n);
+    };
+    const uint32_t names[] = {0x10240704, 0x10240714, 0x10240724, 0x1024073c, 0x1024075c};
+    const size_t capacities[] = {17, 25, 33, 33, 33};
+    for (size_t i = 0; i < tables.names.size(); ++i)
+        tables.names[i] = cstring(pe, table(names[i], capacities[i]), capacities[i]);
+    Reader sizes(pe, table(0x10293870, 60));
+    for (auto &n : tables.itemCounts)
+        n = sizes.u32();
+    Reader catalog(pe, table(0x101b4198, 556 * songs));
+    for (auto &row : tables.catalog) {
+        row.id = catalog.u32();
+        catalog.skip(456);
+        for (auto &level : row.levels)
+            level = catalog.u8();
+        catalog.skip(16);
+        row.category = catalog.u32();
+        row.fourth = catalog.u8() != 0;
+        catalog.skip(71);
+    }
+    // The three delimited tables have different signed sentinel fields.
+    const auto list = [&](uint32_t first, uint32_t end, size_t stride, auto decode) {
+        Reader in(pe, table(first, end - first));
+        for (size_t i = 0; i < (end - first) / stride; ++i) {
+            const auto start = in.position();
+            if (!decode(in))
+                return;
+            if (in.position() != start + stride)
+                throw Error("Invalid music table entry size");
+        }
+        throw Error("Unterminated music table");
+    };
+    list(0x102af7b0, 0x1034fa04, 12, [&](Reader &r) {
+        auto slot = r.u8();
+        if (slot >= 128)
+            return false;
+        r.skip(1);
+        auto song = r.u16();
+        auto mode = r.u8();
+        r.skip(1);
+        tables.values.push_back({song, r.u16(), mode, slot, r.u32()});
+        return true;
+    });
+    list(0x10363a10, 0x103643f8, 4, [&](Reader &r) {
+        auto song = r.i16();
+        if (song < 0)
+            return false;
+        tables.aliases.emplace_back(uint16_t(song), r.u16());
+        return true;
+    });
+    list(0x1034fa08, 0x10363a10, 38, [&](Reader &r) {
+        auto song = r.i16();
+        if (song < 0)
+            return false;
+        Chart c{};
+        c.song = uint16_t(song);
+        c.mode = r.u8();
+        r.skip(1);
+        for (auto &n : c.numbers)
+            n = r.i16();
+        for (auto &b : c.label)
+            b = r.u8();
+        tables.charts.push_back(c);
+        return true;
+    });
+    return tables;
+}
+} // namespace rb

@@ -65,5 +65,7 @@ struct Song {
     std::string chartPath(unsigned difficulty) const; // 0x1008DB80
     std::string audioPath(unsigned difficulty) const; // 0x1008DAF0
 };
+// File-backed data only. This never loads or executes a Windows image.
+size_t gameTableOffset(const Bytes &pe, uint32_t rva, size_t length);
 std::vector<Song> readCatalog(const Bytes &pe);
 } // namespace rb

@@ -108,3 +108,4 @@ Authored documentation, interface strings and comments are English. Original gam
 - [EA3 secondary clients](EA3_SECONDARY.md): primary reference, client capacity, POS records and shared package pages.
 - [Primary EA3 event processing](EA3_EVENT_LOOP.md): offline XRPC failure, ordered dispatch, notifiers, fixed finalizer and return to the launcher.
 - [Game main and display initialization](ORIGINAL_GAME_MAIN.md): CApp, region, random seeds, startup wait, presentation, target ownership and the first game-data call.
+- [Game data](ORIGINAL_GAME_DATA.md): native ownership of 33 records, ten first-pass callbacks, module tables and the cabinet settings boundary.

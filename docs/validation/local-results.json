@@ -1330,5 +1330,29 @@
     "limits": [
       "The instruction comparison uses synthetic platform operations and stops at the 1016A190 call. The mounted host has no native display adapter. No original scenes, external service or device testing."
     ]
+  },
+  "original_game_data": {
+    "date": "2026-12-20",
+    "host_test_programs": 78,
+    "python_tests": 9,
+    "external_suites": 22,
+    "startup_programs": 16,
+    "runs_per_program": 12,
+    "cases": 8,
+    "owners": 33,
+    "allocations": 80,
+    "bytes": 7689512,
+    "initializers": 10,
+    "chart_slots": 3780,
+    "initial_state_two": 273,
+    "normalized_snapshots": 16,
+    "item_slots_per_bank": 3040,
+    "unchanged_cabinet_files": 24,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "next_call_after_display": "Cabinet settings 10095240",
+    "limits": [
+      "Headless and recording-display launches used the original module and configuration. The paired instruction runs used a zeroed test heap with synthetic clocks, AVS string and copy primitives, and no facility reply. No full game data completion, scene, remote server or physical device test."
+    ]
   }
 }

@@ -1,0 +1,113 @@
+#pragma once
+#include "rb/Binary.hpp"
+#include <array>
+#include <functional>
+#include <memory>
+#include <optional>
+
+namespace rb {
+// Only immutable inputs from the hash-checked module, never an executable image.
+struct OriginalGameTables {
+    static constexpr size_t songs = 945;
+    struct SongRule {
+        uint32_t id = 0, category = 0;
+        std::array<uint8_t, 4> levels{};
+        bool fourth = false;
+    };
+    struct Value {
+        uint16_t song, key;
+        uint8_t mode, slot;
+        uint32_t value;
+    };
+    struct Chart {
+        uint16_t song;
+        uint8_t mode;
+        std::array<int16_t, 9> numbers;
+        std::array<uint8_t, 16> label;
+    };
+    std::array<std::string, 5> names;
+    std::array<uint32_t, 15> itemCounts{};
+    std::array<SongRule, songs> catalog{};
+    std::vector<Value> values;
+    std::vector<std::pair<uint16_t, uint16_t>> aliases;
+    std::vector<Chart> charts;
+    static OriginalGameTables read(const Bytes &module);
+};
+
+// 100907A0 publishes every owner before it dispatches the first initializer.
+// Payloads keep the original field offsets. Links are native block references,
+// not emulated Windows pointers. No part of this storage is persisted.
+class OriginalGameData {
+  public:
+    enum class Kind : uint32_t {
+        common,
+        phase,
+        stageResult,
+        account,
+        item,
+        announcement,
+        playerInfo,
+        playerConfig,
+        musicInfo,
+        musicRecord,
+        cabinet,
+        playLog,
+        hitChart,
+        shopScores,
+        shopDaily,
+        itemShop,
+        classCheck,
+        playerParam,
+        episode,
+        continuation,
+        topRanker,
+        rivalScore,
+        loginBonus,
+        myList,
+        shareBox,
+        rivalRanking,
+        rankPoints,
+        justCollection,
+        charaCard,
+        quest,
+        pickUpFriend,
+        ghost,
+        generalEvent,
+        count
+    };
+    static constexpr size_t count = size_t(Kind::count);
+    struct Progress {
+        uint32_t owners = 0, initialized = 0, allocations = 0, bytes = 0;
+        uint32_t itemCount = 0, availableCharts = 0;
+        bool locationRead = false;
+    };
+    struct Reference {
+        uint32_t field, target, offset;
+    };
+    struct View {
+        const uint8_t *bytes;
+        uint32_t size;
+        const std::vector<Reference> &links;
+    };
+    using Allocate = std::function<std::unique_ptr<uint8_t[]>(size_t)>;
+    using Clock = std::function<uint64_t()>; // AVS selector 1 in milliseconds
+    using Location = std::function<std::optional<std::string>()>;
+    using Before = std::function<void(Kind)>;
+    explicit OriginalGameData(Allocate);
+    ~OriginalGameData();
+    OriginalGameData(const OriginalGameData &) = delete;
+    OriginalGameData &operator=(const OriginalGameData &) = delete;
+    void construct(const OriginalGameTables &, uint32_t region, const Clock &);
+    void initialize(const OriginalGameTables &, const Clock &, const Location &,
+                    const Before & = {});
+    Progress progress() const;
+    View block(size_t) const;
+    size_t owner(Kind) const;
+    const std::array<int32_t, 16> &playfield() const;
+    uint32_t chartState(uint32_t song, uint32_t difficulty) const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+} // namespace rb

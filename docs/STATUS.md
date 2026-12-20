@@ -4,7 +4,7 @@ Updated 2026-12-20. Implementation, host validation, Apple builds and device pla
 
 | Area | Implemented or verified | Remaining work |
 | --- | --- | --- |
-| Default boot | Offline AVS finish, matching MBR init and [EA3 boot return](EA3_EVENT_LOOP.md) with service code 2002, then [game main and Apple display setup](ORIGINAL_GAME_MAIN.md) | Next: game data `100907A0` after display setup; no original scenes, TEST or live XRPC session |
+| Default boot | Offline AVS finish, matching MBR init and [EA3 boot return](EA3_EVENT_LOOP.md) with service code 2002, then [game main and Apple display setup](ORIGINAL_GAME_MAIN.md) and [game data](ORIGINAL_GAME_DATA.md) (33 constructed, 10 initialized) | Next: cabinet settings `10095240`; no original scenes, TEST or live XRPC session |
 | Scope | Historical plans preserved; score/profile persistence removed | Future account data will come from a server |
 | Restored core | Chart preparation, destinations, routes, states, pool ordering, touch, CPU, judgment, scoring and stage initialization | Full original page state machines, account eligibility and some presentation side effects |
 | Complete-song audit | 2,309 catalog charts x both sides x auto/no-contact: 9,236 runs passed | No full original-game trace or device replay comparison |
@@ -19,8 +19,8 @@ Updated 2026-12-20. Implementation, host validation, Apple builds and device pla
 | Scores and profiles | Memory only; no database, history or upload queue | Persistence intentionally excluded |
 | Networking | Original fields, selected callbacks, protocol/transport isolation, mocks and configuration | Full EA3 envelope, discovery/card/profile/score flow and URLSession bridge |
 | Embedded server | Not part of the accepted client-only plan | No embedded server planned |
-| Windows build | Zig C++17 and 77 test programs passed, including native AVS services and configuration backup/replacement | Not ARM64/iOS compilation evidence |
-| macos-15 Actions | [Offline EA3 return build](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50573280898) at d5f6c56 passed the arm64 archive, minimum-OS validation and 50 simulator tests; see Actions for subsequent revisions | Simulator tests do not establish iPadOS 14.6 hardware behavior |
+| Windows build | Zig C++17 and 78 test programs passed, including native AVS services and configuration backup/replacement | Not ARM64/iOS compilation evidence |
+| macos-15 Actions | [Game main and Metal build](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50576854938) at 06d321c passed the arm64 archive, minimum-OS validation and 50 simulator tests; see Actions for subsequent revisions | Simulator tests do not establish iPadOS 14.6 hardware behavior |
 | M1 / iPadOS 14.6 | User reports installation and provides stage-completion screenshots with corrected field framing | New frame graphics, performance, synchronization and instrumented touch testing |
 | Live server | No probe, login or upload | Offline tests do not establish live compatibility |
 

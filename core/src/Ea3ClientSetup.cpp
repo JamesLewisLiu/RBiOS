@@ -91,7 +91,29 @@ Ea3ClientSetup::Arguments Ea3ClientSetup::arguments(const Ea3ConfigImage &image)
                   word(464), word(468), 86400,     21600,     0,         word(336), word(332)};
     return args;
 }
+void Ea3ClientSetup::publishFacility(Property root) {
+    if (!facilityLock_)
+        throw Error("EA3 facility is not initialized");
+    std::lock_guard<AvsServiceMutex> lock(*facilityLock_);
+    facility_ = std::move(root);
+}
+std::optional<std::string> Ea3ClientSetup::facilityString(const std::string &path,
+                                                          size_t capacity) const {
+    if (!facilityLock_ || !capacity)
+        return std::nullopt;
+    std::lock_guard<AvsServiceMutex> lock(*facilityLock_);
+    if (!facility_)
+        return std::nullopt;
+    const auto ref = referAvsProperty(*facility_, path);
+    if (!ref.node || ref.attribute || ref.node->type != 11 || ref.node->array)
+        return std::nullopt;
+    auto value = ref.node->string();
+    if (value.size() >= capacity || value.find('\0') != std::string::npos)
+        return std::nullopt;
+    return value;
+}
 void Ea3ClientSetup::releaseFacility() noexcept {
+    facility_.reset();
     facilityLock_.reset();
     encoding_.clear();
     software_.clear();

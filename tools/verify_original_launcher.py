@@ -69,17 +69,22 @@ def main():
                 rows.extend(events(raw))
     # The native executable looks up each fixture by the exact mounted file
     # bytes; none of the source strings or machine identifiers go to reports.
-    result = subprocess.run([str(args.executable), '--read-cabinet', str(root)],
-                            input='\n'.join(rows)+'\n', text=True, capture_output=True, timeout=45)
-    if snapshot() != before:
-        raise RuntimeError('Cabinet files changed during read-only validation')
-    if result.returncode:
-        raise RuntimeError('Read-only launcher failed: ' + result.stderr[:160] + '\n' + result.stdout[-400:])
-    print(result.stdout, end='')
+    def launch(mode):
+        result = subprocess.run([str(args.executable), mode, str(root)],
+                                input='\n'.join(rows)+'\n', text=True, capture_output=True, timeout=45)
+        if snapshot() != before:
+            raise RuntimeError('Cabinet files changed during read-only validation')
+        if result.returncode:
+            raise RuntimeError('Read-only launcher failed: ' + result.stderr[:160] + '\n' + result.stdout[-400:])
+        return result.stdout.splitlines()
+    headless = launch('--read-cabinet')
+    recorded = launch('--record-display')
+    print('\n'.join(headless))
+    print('Test-only recording display:', recorded[-1])
     report = {'status':'passed', 'dll_sha256':dll, 'unchanged_cabinet_files':len(before),
-              'trace':result.stdout.splitlines(),
+              'trace':headless, 'recording_display_trace':recorded,
               'limits':'Platform XML tokens from ElementTree, TLS provider fixture that rejects all peer use. '
-                       'Original NVRAM and game configuration read via native mounts. No live server, handshake, completed EA3 boot or gameplay.'}
+                       'Original NVRAM and game configuration read via native mounts. Offline EA3 returned with a service error. Separate headless and recording-display launches. No native window, live server, handshake or gameplay.'}
     args.report.write_text(json.dumps(report,indent=2)+'\n',encoding='utf8')
 
 

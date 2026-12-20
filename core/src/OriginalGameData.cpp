@@ -1,0 +1,415 @@
+#include "rb/OriginalGameData.hpp"
+#include <algorithm>
+#include <cstring>
+#include <deque>
+#include <utility>
+
+namespace rb {
+namespace {
+using Kind = OriginalGameData::Kind;
+using Tables = OriginalGameTables;
+using Byte = uint8_t;
+constexpr uint32_t sizes[] = {
+    0x14,  0x4d8,  0x29dc,   0xa8,  0x40,   0x40,    0xf34, 0xe8,   0x20d1a8, 0x88bac, 0x154,
+    0xafc, 0x3c78, 0x3c3774, 0x730, 0xc,    0x294,   0x24,  0x3804, 0x2c,     0x21398, 0x16280,
+    0x288, 0x44,   0x1c,     0x1c,  0x2c50, 0x2d044, 0x564, 0x1a44, 0x16c,    0x2d1bc, 0x3a984};
+static_assert(std::size(sizes) == OriginalGameData::count, "Game data allocation table");
+constexpr size_t songCount = Tables::songs, stageStride = 1780, recordStride = 148;
+constexpr size_t aliasBase = 0x1baf84, chartBase = 0x1bbe48, ruleBase = 0x1ebe18;
+static_assert(ruleBase + songCount * 144 == sizes[size_t(Kind::musicInfo)]);
+// The supported ARM64 and comparison hosts are little endian. Some original
+// fields are deliberately unaligned; never alias the byte arrays as structs.
+void put(Byte *p, uint32_t n) {
+    std::memcpy(p, &n, 4);
+}
+uint32_t word(const Byte *p) {
+    uint32_t n;
+    std::memcpy(&n, p, 4);
+    return n;
+}
+void fields(Byte *p, std::initializer_list<uint32_t> values) {
+    for (auto v : values) {
+        put(p, v);
+        p += 4;
+    }
+}
+void text(Byte *p, size_t capacity, const std::string &s) {
+    if (s.size() >= capacity)
+        throw Error("Game data string exceeds original field");
+    std::memcpy(p, s.c_str(), s.size() + 1);
+}
+void clearRecord(Byte *p) {
+    // 1008BE30: the four historical values are signed sentinels, not scores.
+    std::memset(p, 0, recordStride);
+    for (size_t offset : {16, 32, 60, 72, 124, 128, 132, 136})
+        put(p + offset, UINT32_MAX);
+}
+void playerRow(Byte *p, uint32_t number) {
+    put(p, number);
+    put(p + 72, 1);
+    put(p + 80, UINT32_MAX);
+    p[124] = 1;
+}
+void cabinetDefaults(Byte *p, uint32_t region) {
+    // Constructor defaults only: the later persistent cabinet reads are a
+    // separate virtual call and may supersede these values.
+    const uint32_t stages = region == 2 ? 4 : 3;
+    fields(p + 4, {0, 0, uint32_t(region == 1 || region == 2), 3, 2, 2, stages, stages,
+                   region == 2 ? 2u : 0u, 0, 1380, 3});
+    put(p + 56, region == 0 ? 32400 : 0);
+    fields(p + 68, {1, 3});
+    for (size_t i = 0; i < 3; ++i)
+        fields(p + 76 + 28 * i, {100, 1, 0, 10, 10, 420, 660});
+    fields(p + 192, {2, 1, 10, 20, 20, 0, 0, 768, 1360, 38, 0, 730, 1360, 0, 1});
+    for (size_t i = 0; i < 4; ++i)
+        put(p + 284 + 8 * i, 1440);
+}
+} // namespace
+struct OriginalGameData::Impl {
+    struct Block {
+        std::unique_ptr<Byte[]> memory;
+        uint32_t size;
+        std::vector<Reference> links;
+    };
+    Allocate allocate;
+    Progress info;
+    std::deque<Block> storage;
+    std::array<uint32_t, count> registry{};
+    std::array<int32_t, 16> bounds{};
+    uint32_t region = 0;
+    bool started = false, dispatching = false;
+    explicit Impl(Allocate alloc) : allocate(std::move(alloc)) {
+        if (!allocate)
+            throw Error("No game data allocator");
+    }
+    uint32_t create(uint32_t size) {
+        auto block = allocate(size);
+        if (!block)
+            throw Error("Game data allocation failed");
+        std::memset(block.get(), 0, size);
+        storage.push_back({std::move(block), size, {}});
+        info.bytes += size;
+        return info.allocations++;
+    }
+    void link(uint32_t from, uint32_t at, uint32_t target, uint32_t offset = 0) {
+        if (at + 4 > storage.at(from).size || offset >= storage.at(target).size)
+            throw Error("Invalid game data reference");
+        storage[from].links.push_back({at, target, offset});
+    }
+    // The original empty containers also allocate an iterator owner. Keep
+    // the two-way association without embedding host pointers in 32-bit slots.
+    void proxy(uint32_t id, uint32_t offset) {
+        auto node = create(4);
+        link(id, offset, node);
+        link(node, 0, id, offset);
+    }
+    uint32_t index(Kind k) const {
+        if (size_t(k) >= info.owners)
+            throw Error("Game data owner not constructed");
+        return registry[size_t(k)];
+    }
+    Byte *bytes(Kind k) {
+        return storage[index(k)].memory.get();
+    }
+    void stage(Byte *p, const Tables &tables, const Clock &clock) {
+        // 1007FFD0 runs once at construction and again for the initial reset.
+        // The empty vector at +1752 stays alive across both calls.
+        std::memset(p, 0, 1752);
+        put(p + 8, 852);
+        put(p + 24, uint32_t(clock() / 1000));
+        fields(p + 288, {UINT32_MAX, UINT32_MAX});
+        for (size_t i = 0; i < 2; ++i) {
+            auto *player = p + 820 + 320 * i;
+            fields(player + 32, {UINT32_MAX, 3});
+            text(player + 72, 17, tables.names[0]);
+            text(player + 89, 25, tables.names[1]);
+            text(player + 114, 33, tables.names[region <= 1 ? 2 : 3]);
+            text(player + 147, 33, tables.names[4]);
+            fields(player + 196, {100, 100, 3});
+            put(p + 1460 + 84 * i + 56, UINT32_MAX);
+        }
+        fields(p + 1632, {UINT32_MAX, 9999});
+        fields(p + 1672, {9999, 0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000, 10000, 10000});
+        fields(p + 1712, {10000, 10000});
+    }
+    void constructOne(Kind kind, const Tables &t, const Clock &clock) {
+        const auto id = create(sizes[size_t(kind)]);
+        auto *p = storage[id].memory.get();
+        // The first word is reserved for virtual dispatch. The C++ registry
+        // selects methods by kind, including the nested Ghost/Class records.
+        switch (kind) {
+        case Kind::stageResult:
+            for (uint32_t i = 0; i < 6; ++i) {
+                auto start = uint32_t(4 + stageStride * i);
+                proxy(id, start + 1752);
+                stage(p + start, t, clock);
+            }
+            proxy(id, 10692);
+            break;
+        case Kind::playerInfo:
+            for (size_t i = 0; i < 28; ++i)
+                playerRow(p + 308 + i * 128, 0);
+            break;
+        case Kind::musicRecord:
+            for (size_t i = 0; i < songCount * 4; ++i)
+                clearRecord(p + 4 + i * recordStride);
+            break;
+        case Kind::cabinet:
+            cabinetDefaults(p, region);
+            break;
+        case Kind::hitChart:
+            for (uint32_t i = 0; i < 3; ++i)
+                proxy(id, 15384 + i * 32);
+            break;
+        case Kind::shopScores:
+            proxy(id, 0x3c375c);
+            break;
+        case Kind::shopDaily:
+            for (uint32_t i = 0; i < 2; ++i)
+                proxy(id, 1784 + i * 32);
+            break;
+        case Kind::playerParam: {
+            proxy(id, 4);
+            const auto head = create(2084);
+            link(id, 28, head);
+            for (uint32_t field : {0, 4, 8})
+                link(head, field, head);
+            storage[head].memory[2080] = storage[head].memory[2081] = 1;
+            break;
+        }
+        case Kind::episode:
+            for (size_t i = 0; i < 256; ++i)
+                put(p + 8 + i * 56, UINT32_MAX);
+            break;
+        case Kind::rivalScore:
+            for (size_t i = 0; i < 3; ++i)
+                put(p + 8 + i * 30248, UINT32_MAX);
+            break;
+        case Kind::myList:
+            std::memset(p + 4, 0xff, 62);
+            break;
+        case Kind::shareBox:
+        case Kind::rivalRanking:
+            proxy(id, 4);
+            break;
+        case Kind::justCollection:
+            for (size_t i = 0; i < 7; ++i)
+                put(p + 4 + 20488 * i, UINT32_MAX);
+            break;
+        case Kind::charaCard:
+            for (size_t i = 0; i < 86; ++i)
+                put(p + 4 + 16 * i, UINT32_MAX);
+            break;
+        case Kind::quest:
+            for (size_t i = 0; i < 336; ++i)
+                fields(p + 4 + 20 * i, {UINT32_MAX, UINT32_MAX});
+            break;
+        case Kind::pickUpFriend:
+            for (size_t i = 0; i < 10; ++i)
+                put(p + 36 + 36 * i, UINT32_MAX);
+            break;
+        case Kind::ghost:
+            for (size_t i = 0; i < 7; ++i) {
+                put(p + 4 + 20500 * i, UINT32_MAX);
+                fields(p + 143504 + 20 * i, {UINT32_MAX, UINT32_MAX});
+            }
+            for (size_t i = 0; i < 2; ++i)
+                fields(p + 143644 + 20560 * i + 20552, {1, 2});
+            break;
+        case Kind::generalEvent:
+            for (size_t i = 0; i < 10000; ++i)
+                put(p + 4 + 24 * i, UINT32_MAX);
+            break;
+        default:
+            break; // Only a class binding or zero-initialized fields.
+        }
+        registry[size_t(kind)] = id;
+        ++info.owners;
+    }
+    void items(Kind kind, const Tables &t) {
+        const bool item = kind == Kind::item;
+        const uint32_t stride = item ? 24 : 16;
+        for (uint32_t group = 0; group < t.itemCounts.size(); ++group) {
+            const auto n = t.itemCounts[group];
+            if (!n || n > songCount)
+                throw Error("Unsupported game item count");
+            const auto id = create(n * stride);
+            link(index(kind), 4 + group * 4, id);
+            for (uint32_t i = 0; i < n; ++i)
+                fields(storage[id].memory.get() + i * stride, {group, i});
+            if (item)
+                info.itemCount += n;
+        }
+    }
+    void musicInfo(const Tables &t) {
+        auto *p = bytes(Kind::musicInfo);
+        for (size_t i = 0; i < songCount; ++i) {
+            auto *row = p + ruleBase + 144 * i;
+            std::memset(row, 0xff, 144);
+            put(row + 4, 0);
+            put(row + 24, 5);
+            put(p + aliasBase + 4 * i, UINT32_MAX);
+        }
+        for (const auto &entry : t.values) {
+            if (entry.song >= songCount || entry.mode >= 4 || entry.slot >= 60)
+                continue;
+            auto *v = p + 4 + 8 * (entry.slot + 60 * (entry.mode + 4 * entry.song));
+            std::memcpy(v, &entry.key, 2);
+            put(v + 4, entry.value);
+        }
+        for (auto [song, alias] : t.aliases)
+            if (song < songCount && alias < songCount)
+                put(p + aliasBase + 4 * song, alias);
+        for (const auto &entry : t.charts) {
+            if (entry.song >= songCount || entry.mode >= 4)
+                continue;
+            auto *v = p + chartBase + 52 * (entry.mode + 4 * entry.song);
+            for (size_t i = 0; i < entry.numbers.size(); ++i)
+                put(v + i * 4, uint32_t(entry.numbers[i]));
+            std::memcpy(v + 36, entry.label.data(), 16);
+        }
+    }
+    void musicRecord(const Tables &t) {
+        auto *p = bytes(Kind::musicRecord);
+        for (size_t song = 0; song < songCount; ++song) {
+            const auto &row = t.catalog[song];
+            const auto *rule =
+                bytes(Kind::musicInfo) + ruleBase + 144 * (row.id < songCount ? row.id : 0);
+            auto category = word(rule + 24);
+            if (category == 5)
+                category = row.category;
+            for (size_t diff = 0; diff < 4; ++diff) {
+                auto *v = p + 4 + recordStride * (song + songCount * diff);
+                clearRecord(v);
+                fields(v, {uint32_t(song), uint32_t(diff)});
+                // The freshly initialized common flag selects 1008CD60. The
+                // other branch is not the startup default. No profile unlocks.
+                const auto level = word(rule + 28 + 4 * diff);
+                const auto adjusted = level == UINT32_MAX ? uint32_t(row.levels[diff]) - 1 : level;
+                if (category == 3 && (diff < 3 || row.fourth) && row.levels[diff] < 128 &&
+                    adjusted < 15) {
+                    put(v + 140, 2);
+                    ++info.availableCharts;
+                }
+            }
+        }
+        for (size_t i = 0; i < 50; ++i)
+            fields(p + 559444 + 12 * i, {UINT32_MAX, UINT32_MAX, 0});
+    }
+    void resetOne(Kind k, const Tables &t, const Clock &clock, const Location &location) {
+        auto *p = bytes(k);
+        switch (k) {
+        case Kind::common:
+            p[6] = 1;
+            fields(p + 8, {852, 1, 50});
+            break;
+        case Kind::phase:
+            for (size_t i = 0; i < 9; ++i)
+                put(p + 16 + 16 * i, INT32_MAX);
+            for (size_t i = 0; i < 91; ++i) {
+                p[148 + 12 * i] = (i < 4 || i == 6);
+                put(p + 156 + 12 * i, INT32_MAX);
+            }
+            break;
+        case Kind::stageResult:
+            for (uint32_t i = 0; i < 6; ++i) {
+                auto *v = p + 4 + stageStride * i;
+                stage(v, t, clock);
+                put(v + 1776, i);
+            }
+            // 100A4C90: stage bounds, followed by the three derived values.
+            bounds = {0, 768, 80, 1222, 204, 1098, 128, 640, 431, 871, 0, 0, 0, 0, 0, 0};
+            bounds[13] = bounds[5] - bounds[4];
+            bounds[14] = bounds[3] - bounds[5];
+            bounds[15] = (bounds[4] + bounds[5]) / 2;
+            break;
+        case Kind::account:
+            for (size_t i = 0; i < 5; ++i)
+                put(p + 32 + i * 4, 1);
+            if (const auto id = location()) {
+                text(p + 116, 9, *id);
+                info.locationRead = true;
+            }
+            break;
+        case Kind::item:
+        case Kind::announcement:
+            items(k, t);
+            break;
+        case Kind::playerInfo:
+            text(p + 4, 17, t.names[0]);
+            std::memset(p + 4 + 68, 0xff, 40);
+            put(p + 4 + 176, UINT32_MAX);
+            put(p + 4 + 212, UINT32_MAX);
+            std::memset(p + 308, 0, 28 * 128);
+            for (uint32_t i = 0; i < 28; ++i)
+                playerRow(p + 308 + i * 128, i);
+            break;
+        case Kind::playerConfig:
+            // 10089100 -> 10089930. All item flags are clear on this first
+            // pass so the validated defaults remain selected.
+            put(p + 16, 1);
+            p[20] = p[21] = 1;
+            std::memset(p + 24, 0xff, 40);
+            fields(p + 64, {852, 0, 852, 0, 2});
+            fields(p + 96, {7, 34, 0, 0, UINT32_MAX, UINT32_MAX});
+            fields(p + 152, {100, 100, 3});
+            break;
+        case Kind::musicInfo:
+            musicInfo(t);
+            break;
+        case Kind::musicRecord:
+            musicRecord(t);
+            break;
+        default:
+            throw Error("Unrecovered game data initializer");
+        }
+        ++info.initialized;
+    }
+};
+OriginalGameData::OriginalGameData(Allocate alloc)
+    : impl_(std::make_unique<Impl>(std::move(alloc))) {}
+OriginalGameData::~OriginalGameData() = default;
+void OriginalGameData::construct(const Tables &t, uint32_t region, const Clock &clock) {
+    auto &d = *impl_;
+    if (d.started || !clock || region > 3)
+        throw Error("Invalid game data construction");
+    d.started = true;
+    d.region = region;
+    for (size_t i = 0; i < count; ++i)
+        d.constructOne(Kind(i), t, clock);
+}
+void OriginalGameData::initialize(const Tables &t, const Clock &clock, const Location &location,
+                                  const Before &before) {
+    auto &d = *impl_;
+    if (d.info.owners != count || d.dispatching || !clock || !location)
+        throw Error("Invalid game data dispatch");
+    d.dispatching = true;
+    for (size_t i = 0; i <= size_t(Kind::cabinet); ++i) {
+        const auto k = Kind(i);
+        if (before)
+            before(k);
+        if (k == Kind::cabinet)
+            break;
+        d.resetOne(k, t, clock, location);
+    }
+}
+OriginalGameData::Progress OriginalGameData::progress() const {
+    return impl_->info;
+}
+OriginalGameData::View OriginalGameData::block(size_t index) const {
+    const auto &b = impl_->storage.at(index);
+    return {b.memory.get(), b.size, b.links};
+}
+size_t OriginalGameData::owner(Kind k) const {
+    return impl_->index(k);
+}
+const std::array<int32_t, 16> &OriginalGameData::playfield() const {
+    return impl_->bounds;
+}
+uint32_t OriginalGameData::chartState(uint32_t song, uint32_t diff) const {
+    if (song >= songCount || diff >= 4 || impl_->info.initialized <= size_t(Kind::musicRecord))
+        throw Error("Music record not ready or invalid chart");
+    return word(impl_->bytes(Kind::musicRecord) + 4 + recordStride * (song + songCount * diff) +
+                140);
+}
+} // namespace rb

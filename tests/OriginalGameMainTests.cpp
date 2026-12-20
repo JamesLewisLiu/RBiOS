@@ -1,3 +1,4 @@
+#include "OriginalDisplayRecorder.hpp"
 #include "rb/Binary.hpp"
 #include "rb/OriginalGameMain.hpp"
 #include <algorithm>
@@ -8,57 +9,36 @@
 namespace {
 using namespace rb;
 using Game = OriginalGameMain;
-using Device = OriginalDeviceSetup;
 void check(bool ok, int line) {
     if (!ok)
         throw std::logic_error("Original game main assertion at " + std::to_string(line));
 }
 #define CHECK(x) check(bool(x), __LINE__)
-// A recording adapter is used only in this test. The mounted command-line
-// launcher has no graphics adapter and must stop at the window boundary.
-struct Recorder final : OriginalDisplay {
-    int branch;
-    unsigned calls = 0, closes = 0;
-    std::string order;
-    Device data;
-    explicit Recorder(int branch) : branch(branch) {}
-    bool openWindow(const OriginalWindow &) override {
-        order += 'W';
-        return branch != 0;
+using Recorder = rb::test::DisplayRecorder;
+void dataLifetime(bool cancel) {
+    Game game;
+    auto driver = std::make_shared<Recorder>(3);
+    CHECK(game.enter(OriginalEntryIdentity{},
+                     {driver, {}, [](uint32_t ms) { return ms == 3000; }, 0}) ==
+          Game::Outcome::awaitingGameData);
+    OriginalGameTables tables;
+    tables.itemCounts.fill(2);
+    try {
+        game.prepareGameData(
+            tables, [] { return 42; }, [] { return std::nullopt; },
+            [&](OriginalGameData::Kind kind) {
+                if (cancel && kind == OriginalGameData::Kind::musicInfo)
+                    throw Error("stopped before music");
+            });
+        CHECK(!cancel && game.state().data.initialized == 10 && game.state().data.bytes == 7569112);
+        CHECK(!game.state().initializationComplete && !game.state().returnCode && !driver->closes);
+    } catch (const Error &err) {
+        CHECK(cancel && std::string(err.what()) == "stopped before music");
+        CHECK(driver->closes == 1 && !game.state().data.owners && !game.state().allocatorBound);
     }
-    bool openGraphics() override {
-        order += 'G';
-        return branch != 1;
-    }
-    bool createDevice(const Device &setup, Device::Request request) override {
-        CHECK(calls < 3 && request.flags == Device::attempts[calls].flags &&
-              request.type == Device::attempts[calls].type);
-        order += 'D';
-        data = setup;
-        ++calls;
-        return int(calls) == branch - 2 || branch >= 6;
-    }
-    void clearAndPresent(const Device &d) override {
-        CHECK(d.clearColor == 0xff000000 && d.presentation[0] == 768 && d.presentation[1] == 1360 &&
-              d.presentation[10] == 75);
-        order += 'P';
-        if (branch == 6)
-            throw Error("Presentation failed");
-    }
-    void createTargets(const Device &d) override {
-        order += 'T';
-        CHECK(d.white[1].x == 767.5f && d.white[3].y == 1359.5f);
-        if (branch == 7)
-            throw Error("Target creation failed");
-    }
-    void bindApplication() override {
-        order += 'B';
-    }
-    void close() noexcept override {
-        ++closes;
-        order += 'X';
-    }
-};
+    game.stop();
+    CHECK(driver->closes == 1 && !game.state().data.allocations);
+}
 std::string run(char dest, uint32_t mode, uint32_t tick, int branch, int cancel = -1) {
     Game game;
     OriginalEntryIdentity identity;
@@ -161,6 +141,8 @@ int main(int argc, char **argv) {
         run('J', 0, 100, 3, -2);
         run('J', 0, 100, 6);
         run('J', 0, 100, 7);
+        dataLifetime(false);
+        dataLifetime(true);
         Game missing;
         CHECK(missing.enter(OriginalEntryIdentity{},
                             {nullptr, {}, [](uint32_t ms) { return ms == 3000; }, 0}) ==

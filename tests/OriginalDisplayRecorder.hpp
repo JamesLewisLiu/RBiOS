@@ -1,0 +1,54 @@
+#pragma once
+#include "rb/OriginalGameMain.hpp"
+
+namespace rb::test {
+// Records graphics calls for isolated comparisons. Never part of an app target.
+struct DisplayRecorder final : OriginalDisplay {
+    using Device = OriginalDeviceSetup;
+    static void require(bool value) {
+        if (!value)
+            throw Error("Unexpected display setup in test");
+    }
+    int branch;
+    unsigned calls = 0, closes = 0;
+    std::string order;
+    Device data;
+    explicit DisplayRecorder(int branch) : branch(branch) {}
+    bool openWindow(const OriginalWindow &) override {
+        order += 'W';
+        return branch != 0;
+    }
+    bool openGraphics() override {
+        order += 'G';
+        return branch != 1;
+    }
+    bool createDevice(const Device &setup, Device::Request request) override {
+        require(calls < 3 && request.flags == Device::attempts[calls].flags &&
+                request.type == Device::attempts[calls].type);
+        order += 'D';
+        data = setup;
+        ++calls;
+        return int(calls) == branch - 2 || branch >= 6;
+    }
+    void clearAndPresent(const Device &d) override {
+        require(d.clearColor == 0xff000000 && d.presentation[0] == 768 &&
+                d.presentation[1] == 1360 && d.presentation[10] == 75);
+        order += 'P';
+        if (branch == 6)
+            throw Error("Presentation failed");
+    }
+    void createTargets(const Device &d) override {
+        order += 'T';
+        require(d.white[1].x == 767.5f && d.white[3].y == 1359.5f);
+        if (branch == 7)
+            throw Error("Target creation failed");
+    }
+    void bindApplication() override {
+        order += 'B';
+    }
+    void close() noexcept override {
+        ++closes;
+        order += 'X';
+    }
+};
+} // namespace rb::test

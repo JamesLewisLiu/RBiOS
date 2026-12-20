@@ -33,7 +33,9 @@ public:
         ea3Traceroute, ea3Icmp, ea3Udp, ea3DiagnosticTask, ea3Status, ea3Clients,
         ea3SecondaryPos, ea3SecondaryPackages, ea3Start, ea3RegisterPrimary, ea3ServiceRequest,
         ea3Watchers, ea3Fix, gameMain, gameWrapper, gameConstruct, gameInitialize, gameSeed,
-        gameDelay, gameWindow, gameDevice, gamePresent, gameTargets, gameBind, gamePaths, gameBoot, gameData };
+        gameDelay, gameWindow, gameDevice, gamePresent, gameTargets, gameBind, gamePaths, gameBoot, gameData,
+        gameCommon, gamePhase, gameStageResult, gameAccount, gameItems, gameAnnouncements,
+        gamePlayerInfo, gamePlayerConfig, gameMusicInfo, gameMusicRecord, gameCabinetSettings };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -45,6 +47,8 @@ public:
         std::optional<std::array<uint8_t, 6>> cabinetInterface = {};
         std::optional<LauncherPlatform> launcher = {};
         OriginalGameMain::Input game{};
+        // Read the verified module only once the application binds its allocator.
+        std::function<OriginalGameTables()> gameTables = {};
     };
     struct ServiceHandles {
         uint32_t filesystemMutex = 0;

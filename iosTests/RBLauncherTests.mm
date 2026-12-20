@@ -8,6 +8,7 @@
 #include <chrono>
 #include <thread>
 #include <sstream>
+#include <string_view>
 
 @interface RBLauncherTests : XCTestCase
 @end
@@ -119,11 +120,22 @@
             context.launcher = platform;
             dispatch_sync(dispatch_get_main_queue(), ^{ display.displayFraction = i ? 0.5 : 1.0; });
             context.game.display = rb::appleGameDisplay(display,std::make_shared<std::atomic<bool>>(false));
+            // Generated tables exercise initialization without bundling the original module.
+            context.gameTables = [] {
+                rb::OriginalGameTables tables;
+                tables.itemCounts.fill(2);
+                tables.catalog[41] = {41,3,{1,2,3,4},false};
+                return tables;
+            };
             using Clock = std::chrono::steady_clock;
             const auto start = Clock::now();
             std::ostringstream timing;
             const auto mark = [&](const char *label) {
-                timing << ' ' << label << '=' << std::chrono::duration_cast<std::chrono::milliseconds>(
+                // Keep the full sequence below the test log line limit.
+                std::string_view name(label);
+                constexpr std::string_view core("libavs-win32.dll:");
+                if (name.substr(0,core.size())==core) name.remove_prefix(core.size());
+                timing << ' ' << name << '=' << std::chrono::duration_cast<std::chrono::milliseconds>(
                     Clock::now()-start).count();
             };
             const auto result = runtime.start(image,3,std::move(context),[&](auto stage) {
@@ -132,7 +144,14 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameData, @"%s", result.message.c_str());
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameCabinetSettings, @"%s", result.message.c_str());
+            XCTAssertEqual(result.game.data.owners,33u);
+            XCTAssertEqual(result.game.data.initialized,10u);
+            XCTAssertEqual(result.game.data.allocations,80u);
+            XCTAssertEqual(result.game.data.bytes,7569112u);
+            XCTAssertEqual(result.game.data.itemCount,30u);
+            XCTAssertEqual(result.game.data.availableCharts,3u);
+            XCTAssertFalse(result.game.data.locationRead);
             XCTAssertTrue(result.game.constructed && result.game.timerActive && result.game.allocatorPublished);
             XCTAssertTrue(result.game.seeded && !result.game.region && result.game.windowOpen);
             XCTAssertTrue(result.game.deviceReady && result.game.presented && result.game.targetsReady);
@@ -232,6 +251,8 @@
                 XCTAssertFalse(display.applicationBound);
                 XCTAssertEqual(display.subviews.count,0u);
             });
+            XCTAssertEqual(runtime.report().game.data.allocations,0u);
+            XCTAssertEqual(runtime.report().game.data.owners,0u);
             XCTAssertFalse(runtime.report().game.timerActive || runtime.report().game.allocatorPublished);
             XCTAssertFalse(runtime.report().game.windowOpen || runtime.report().game.deviceReady);
             mark("joined");

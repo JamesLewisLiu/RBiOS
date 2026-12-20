@@ -742,7 +742,28 @@ struct AvsNativeRuntime::Impl {
                                 } else {
                                     report.trace.push_back("Game display initialized: 768 x 1360, two render targets and first clear");
                                     report.trace.push_back("Application window, module search path and default allocator bound");
-                                    report.message = "Original game data initialization is incomplete.";
+                                    if (!context.gameTables) throw Error("Game data tables are missing");
+                                    auto tables = context.gameTables();
+                                    context.gameTables = {};
+                                    game->prepareGameData(tables, [&clock]{return clock.milliseconds(1);},
+                                        [&]{return ea3->clientSetup().facilityString("location/id",9);},
+                                        [&](OriginalGameData::Kind k) {
+                                            static constexpr Stage stages[] = {
+                                                Stage::gameCommon, Stage::gamePhase, Stage::gameStageResult,
+                                                Stage::gameAccount, Stage::gameItems, Stage::gameAnnouncements,
+                                                Stage::gamePlayerInfo, Stage::gamePlayerConfig, Stage::gameMusicInfo,
+                                                Stage::gameMusicRecord, Stage::gameCabinetSettings};
+                                            static_assert(std::size(stages)==size_t(OriginalGameData::Kind::cabinet)+1);
+                                            enter(stages[size_t(k)]);
+                                        });
+                                    report.game = game->state();
+                                    const auto &data = report.game.data;
+                                    report.trace.push_back("Game data: " + std::to_string(data.owners) +
+                                        " owners, " + std::to_string(data.initialized) + " initialized, " +
+                                        std::to_string(data.bytes) + " bytes");
+                                    report.trace.push_back("Items: " + std::to_string(data.itemCount) +
+                                        "; initial chart state 2: " + std::to_string(data.availableCharts));
+                                    report.message = "Game data is waiting for cabinet settings initialization.";
                                 }
                             }
                         }
@@ -803,6 +824,7 @@ struct AvsNativeRuntime::Impl {
         report.shareListening = false;
         report.packageWaiting = false;
         report.secondaryClients = 0;
+        report.game.data = {};
         report.game.timerActive = report.game.allocatorPublished = report.game.allocatorBound = false;
         report.game.windowOpen = report.game.deviceReady = report.game.targetsReady = report.game.applicationBound = false;
         report.ea3BootReturned = false;
@@ -986,6 +1008,17 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::gamePaths: return "reflecbeat.dll:0x10063380";
     case Stage::gameBoot: return "reflecbeat.dll:0x1016A190";
     case Stage::gameData: return "reflecbeat.dll:0x100907A0";
+    case Stage::gameCommon: return "reflecbeat.dll:0x100912E0";
+    case Stage::gamePhase: return "reflecbeat.dll:0x10090EC0";
+    case Stage::gameStageResult: return "reflecbeat.dll:0x1007ECC0";
+    case Stage::gameAccount: return "reflecbeat.dll:0x1008A2D0";
+    case Stage::gameItems: return "reflecbeat.dll:0x10085D10";
+    case Stage::gameAnnouncements: return "reflecbeat.dll:0x10086490";
+    case Stage::gamePlayerInfo: return "reflecbeat.dll:0x10087360";
+    case Stage::gamePlayerConfig: return "reflecbeat.dll:0x10089250";
+    case Stage::gameMusicInfo: return "reflecbeat.dll:0x1008D4C0";
+    case Stage::gameMusicRecord: return "reflecbeat.dll:0x1008BB60";
+    case Stage::gameCabinetSettings: return "reflecbeat.dll:0x10095240";
     }
     return "Unknown AVS stage";
 }

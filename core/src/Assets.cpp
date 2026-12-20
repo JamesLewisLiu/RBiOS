@@ -366,7 +366,7 @@ std::vector<int16_t> Wave::decodeBlock(size_t index) const {
     out.resize(size_t(std::min<uint64_t>(samplesPerBlock, remaining)) * 2);
     return out;
 }
-std::vector<Song> readCatalog(const Bytes &pe) {
+size_t gameTableOffset(const Bytes &pe, uint32_t target, size_t length) {
     Reader dos(pe, 0x3c);
     auto header = dos.u32();
     Reader p(pe, header);
@@ -384,22 +384,25 @@ std::vector<Song> readCatalog(const Bytes &pe) {
     auto base = baseReader.u32();
     if (base != 0x10000000)
         throw Error("unexpected image base");
-    size_t table = 0;
-    bool found = false;
     Reader sec(pe, opt + optSize);
     for (size_t i = 0; i < sections; ++i) {
         sec.skip(8);
         auto virtualSize = sec.u32(), rva = sec.u32(), rawSize = sec.u32(), raw = sec.u32();
         sec.skip(16);
-        (void)virtualSize;
-        constexpr uint32_t target = 0x1b4198;
-        if (target >= rva && uint64_t(target - rva) + 945 * 556 <= rawSize) {
-            table = raw + target - rva;
-            found = true;
-        }
+        if (target < rva)
+            continue;
+        const auto delta = target - rva;
+        const auto available = std::min(virtualSize, rawSize);
+        if (delta > available || length > available - delta)
+            continue;
+        const uint64_t offset = uint64_t(raw) + delta;
+        if (offset <= pe.size() && length <= pe.size() - offset)
+            return size_t(offset);
     }
-    if (!found || table > pe.size() || 945 * 556 > pe.size() - table)
-        throw Error("catalog not file-backed");
+    throw Error("game table not file-backed");
+}
+std::vector<Song> readCatalog(const Bytes &pe) {
+    const auto table = gameTableOffset(pe, 0x1b4198, 945 * 556);
     std::vector<Song> songs;
     for (size_t i = 0; i < 945; ++i) {
         size_t at = table + i * 556;
