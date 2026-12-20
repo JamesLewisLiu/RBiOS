@@ -1,4 +1,5 @@
 #import "RBBridge.h"
+#import "RBBm2d.hpp"
 #import <MetalKit/MetalKit.h>
 #import <QuartzCore/CAMetalLayer.h>
 #include "RBLauncherPlatform.hpp"
@@ -110,6 +111,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
     id<MTLTexture> depths_[2]{};
     id<MTLBuffer> quads_[3]{};
     id<MTLBuffer> readback_;
+    std::unique_ptr<rb::AppleBm2d> bm_;
     bool closed_=false;
 
     bool onMain(BOOL (^work)(RBOriginalDisplay *,NSObject *)) {
@@ -232,9 +234,21 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                 throw rb::Error("Game window owner binding failed");
         }
     }
+    std::array<uint32_t,2> bmViewport() const override {
+        if (!colors_[0] || !depths_[0]) throw rb::Error("Missing BM2D render target");
+        return {uint32_t(colors_[0].width),uint32_t(colors_[0].height)};
+    }
+    uint32_t bmInstallEffects() override {
+        if (!device_ || bm_ || cancelled_->load()) throw rb::Error("BM2D device is not available");
+        bm_=std::make_unique<rb::AppleBm2d>(device_);
+        return bm_->count();
+    }
+    bool bmColorWrite() const override { return bm_ && bm_->colorWrite(); }
+    void bmReleaseEffects() noexcept override { bm_.reset(); }
     void close() noexcept override {
         if (closed_) return;
         closed_=true;
+        bmReleaseEffects();
         __weak RBOriginalDisplay *host=host_;
         NSObject *token=token_;
         if(NSThread.isMainThread) [host closeWindow:token];

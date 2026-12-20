@@ -1431,5 +1431,29 @@
       "Original game initialization through shutdown and AVS interface selectors on synthetic cached rows. Allocation, critical sections, sockets, ticks and EA3 facility are isolated. No live data, packet handling, credentials, session or external connection.",
       "Native loopback lifecycle and recording-display startup are separate. No packets, BM2D, game loop or physical device checks."
     ]
+  },
+  "original_bm2d": {
+    "date": "2026-12-20",
+    "host_test_programs": 81,
+    "python_tests": 9,
+    "external_suites": 25,
+    "startup_programs": 19,
+    "runs_per_program": 12,
+    "cases": 2,
+    "normalized_bytes_per_case": 7274758,
+    "streams": 2048,
+    "sprites": 8192,
+    "layers": 2048,
+    "afp_allocations": 257,
+    "utility_allocations": 8,
+    "utility_frees": 1,
+    "unchanged_cabinet_files": 24,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "next_call_after_display": "Post-BM2D owner 1005FB50",
+    "limits": [
+      "Original BM2D, AFP, AFPU and AVS instructions. Isolated Windows allocation, mutex, diagnostic log, bulk set and D3D9 shader/device calls. Native malloc size classes normalized. No rendering or hardware comparison.",
+      "Host startup uses a recording display. Original movies, rendering parity, scene execution and physical iPad acceptance are not established."
+    ]
   }
 }

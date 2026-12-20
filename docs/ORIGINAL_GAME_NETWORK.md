@@ -1,6 +1,6 @@
 # Game network-system initialization
 
-The [storage caller](ORIGINAL_GAME_STORAGE.md) allocates the outer four-byte owner (`12477E80`). It then calls `reflecbeat.dll:1007DC80` at `1016A2BA`. **The original condition at `1016A2BF` checks the outer pointer, not the function's boolean return.** A missing outer owner produces application error 4 (return 1104). On the selected offline profile the inner initializer returns false because there is no cabinet interface. The outer pointer exists, so the caller emits `[03]Boot/NetworkSystem` and reaches the BM2D allocator at `10024490`.
+The [storage caller](ORIGINAL_GAME_STORAGE.md) allocates the outer four-byte owner (`12477E80`). It then calls `reflecbeat.dll:1007DC80` at `1016A2BA`. **The original condition at `1016A2BF` checks the outer pointer, not the function's boolean return.** A missing outer owner produces application error 4 (return 1104). On the selected offline profile the inner initializer returns false because there is no cabinet interface. The outer pointer exists, so the caller emits `[03]Boot/NetworkSystem` and starts the [BM2D allocator](ORIGINAL_BM2D.md) at `10024490`.
 
 This result is independent of [EA3 service status](EA3_EVENT_LOOP.md). It is not a successful session. No DNS lookup, external listener, packet transmission, authentication, player identity, match or result submission is part of this startup step.
 

@@ -11,6 +11,7 @@ public:
     struct Layout { uint32_t blockSize, blocks, payloadOffset, payloadBytes; };
     struct Usage { uint32_t allocations, releases, usedBytes, peakBytes, largestRequest; };
     static Layout layout(AvsArenaSpan, Kind);
+    static Layout layout(AvsArenaSpan, uint32_t blockBytes);
     // Optional passive allocation trace. The observer outlives this heap and
     // must not reenter it. No native address or payload leaves the allocator.
     struct Observer {

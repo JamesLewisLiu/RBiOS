@@ -4,10 +4,13 @@
 
 namespace rb {
 AvsBlockHeap::Layout AvsBlockHeap::layout(AvsArenaSpan span, Kind kind) {
+    return layout(span,kind==Kind::privateHeap?64u:16u);
+}
+AvsBlockHeap::Layout AvsBlockHeap::layout(AvsArenaSpan span, uint32_t block) {
+    if (block<16 || block>0x10000 || (block&(block-1))) throw std::invalid_argument("Invalid AVS heap block size");
     // 1001D660 rounds the end down, but aligns the first payload up after
     // the 60-byte control area and the 8-byte record for every block.
     const auto start = reinterpret_cast<uintptr_t>(span.data);
-    const uint32_t block = kind == Kind::privateHeap ? 64 : 16;
     const auto mask = uintptr_t(block - 1);
     if (!start || (start & 15) || span.size > UINTPTR_MAX - start)
         throw std::invalid_argument("AVS heap requires an aligned non-wrapping span");

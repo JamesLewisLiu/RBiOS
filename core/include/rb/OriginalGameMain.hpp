@@ -1,5 +1,6 @@
 #pragma once
 #include "rb/CPU.hpp"
+#include "rb/OriginalBm2d.hpp"
 #include "rb/OriginalEntryIdentity.hpp"
 #include "rb/OriginalGameData.hpp"
 #include "rb/OriginalGameNetwork.hpp"
@@ -43,7 +44,7 @@ struct OriginalDeviceSetup {
 
 // The window and device remain alive throughout game initialization. A
 // missing platform differs from the original window/device failure exits.
-class OriginalDisplay {
+class OriginalDisplay : public Bm2dDevice {
   public:
     virtual ~OriginalDisplay() = default;
     virtual bool openWindow(const OriginalWindow &) = 0;
@@ -97,6 +98,7 @@ class OriginalGameMain {
         int32_t fileCacheResult = 0, driveResult = 0;
         bool networkAllocated = false;
         OriginalGameNetwork::State network;
+        OriginalBm2d::State graphics;
         uint32_t region = 0, regionSetting = 3, deviceAttempts = 0, error = 0;
         bool timerActive = false, allocatorPublished = false, constructed = false, seeded = false;
         bool windowOpen = false, deviceReady = false, presented = false, targetsReady = false;
@@ -115,6 +117,8 @@ class OriginalGameMain {
                          const OriginalGameData::BeforeAuxiliary & = {});
     Outcome startStorage(AvsFilesystemBackend &, const BeforeStorage & = {});
     Outcome startNetwork(OriginalGameNetwork::Inputs, const OriginalGameNetwork::Before & = {});
+    void startBm2d(AvsDescriptors &, AvsMutexes &, const OriginalBm2d::Log &,
+                   const OriginalBm2d::Before & = {});
     void stop() noexcept;
     const State &state() const;
     const OriginalRandom &random() const;

@@ -86,6 +86,7 @@ struct OriginalGameMain::Impl {
     };
     State info;
     OriginalGameNetwork localNetwork;
+    OriginalBm2d graphics;
     std::unique_ptr<Application> app;
     std::shared_ptr<OriginalDisplay> display;
     DefaultMemory *published = nullptr;
@@ -135,6 +136,8 @@ struct OriginalGameMain::Impl {
         info.targetsReady = true;
     }
     void close() noexcept {
+        graphics.stop();
+        info.graphics = {};
         localNetwork.stop();
         info.network = {};
         if (app) {
@@ -327,6 +330,24 @@ OriginalGameMain::startNetwork(OriginalGameNetwork::Inputs inputs,
         if (!d.app->network)
             return d.fail(4);
         return Outcome::awaitingBM2D;
+    } catch (...) {
+        d.close();
+        throw;
+    }
+}
+void OriginalGameMain::startBm2d(AvsDescriptors &descriptors, AvsMutexes &mutexes,
+                                 const OriginalBm2d::Log &log, const OriginalBm2d::Before &before) {
+    auto &d = *impl_;
+    if (!d.app || !d.display || !d.info.networkAllocated || !d.info.network.attempted ||
+        d.info.graphics.initialized)
+        throw Error("BM2D initialization is out of order");
+    try {
+        d.graphics.start(descriptors, mutexes, *d.display, log, before);
+        d.info.graphics = d.graphics.state();
+        // 1016A35E restores opaque black in both the device and the retained
+        // two-target render record after the first manager reset.
+        d.app->setup.clearColor = 0xff000000u;
+        write(d.app->textures.get() + 736, d.app->setup.clearColor);
     } catch (...) {
         d.close();
         throw;

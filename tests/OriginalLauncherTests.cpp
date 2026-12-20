@@ -160,13 +160,14 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         const auto state=runtime.report();
         CHECK(state.serviceBootPhase==1 && state.serviceBootCode==2002 && state.statusPending==-1);
-        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gameBmAllocator:Stage::gameWindow));
+        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gamePostBm:Stage::gameWindow));
     }
     runtime.stop();
+    CHECK(!runtime.report().game.graphics.initialized && !runtime.report().game.graphics.allocatorMutex);
     CHECK(!runtime.report().game.network.attempted && !runtime.report().game.network.allocations);
     CHECK(!runtime.report().handles.gameDrive && !runtime.report().handles.gameRamfs && !runtime.report().game.networkAllocated);
     CHECK(!runtime.report().game.data.allocations && !runtime.report().game.data.owners);
-    if (display) CHECK(display->closes==1 && display->order=="WGDPTBX");
+    if (display) CHECK(!display->bmBound && display->closes==1 && display->order=="WGDPTBX");
     CHECK(!runtime.report().game.timerActive && !runtime.report().game.allocatorPublished && !runtime.report().game.windowOpen);
     CHECK(!runtime.report().ea3BootReturned && !runtime.report().handles.primaryEventTask && !runtime.report().ea3Watchers);
     CHECK(!runtime.report().tlsRegistered && !runtime.report().threadPrefixReady);
@@ -321,8 +322,9 @@ void startup(const Fixture &f) {
             f.write("dev/nvram/rb_tax.xml",encode(node("cabinet",{tax})));}
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
         auto data=launch(f.root,f.backup,writable,nullptr,{},false,recorder);
-        CHECK(!data.failed && data.stage==Stage::gameBmAllocator && data.game.data.initialized==33);
+        CHECK(!data.failed && data.stage==Stage::gamePostBm && data.game.data.initialized==33);
         CHECK(data.registeredFilesystems==7 && data.mountedFilesystems==4);
+        CHECK(data.game.graphics.reset && data.game.graphics.colorWrite && data.game.graphics.slots==101);
         const auto &gameNet=data.game.network;
         CHECK(gameNet.attempted && !gameNet.initialized && !gameNet.pairReady && !gameNet.endpointAllocated);
         CHECK(gameNet.receiveLists==4 && gameNet.streamBindings==12 && gameNet.datagramBindings==8);
@@ -519,9 +521,13 @@ void original(const fs::path &root,bool record) {
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
     CHECK(r.bootComplete() && r.gameInitRan && r.ea3ConfigReady && r.ea3TimeReady);
     if (record) {
-        CHECK(r.stage==Stage::gameBmAllocator && r.game.data.owners==33 && r.game.data.initialized==33);
+        CHECK(r.stage==Stage::gamePostBm && r.game.data.owners==33 && r.game.data.initialized==33);
         CHECK(r.game.data.hitChartRows==768 && r.game.data.auxiliaries==4 && r.game.data.shopBound);
         CHECK(r.game.networkAllocated && r.handles.gameDrive && r.handles.gameRamfs);
+        const auto &graphics=r.game.graphics;
+        CHECK(graphics.initialized && graphics.reset && graphics.streams==2048 && graphics.renderCapacity==4096);
+        CHECK(graphics.effects==7 && graphics.sprites==8192 && graphics.layers==2048 && graphics.drawBuffers==2);
+        CHECK(graphics.allocatorMutex && graphics.resourceMutex && graphics.afp.used==49152 && graphics.utility.used==98816);
         const auto &gameNet=r.game.network;
         CHECK(gameNet.attempted && !gameNet.initialized && !gameNet.pairReady && !gameNet.endpointAllocated);
         CHECK(gameNet.receiveLists==4 && gameNet.streamBindings==12 && gameNet.datagramBindings==8);

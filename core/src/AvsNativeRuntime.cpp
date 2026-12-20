@@ -869,8 +869,29 @@ struct AvsNativeRuntime::Impl {
                                     report.trace.push_back(gameNet.initialized ? "Game interface selected; no session established" :
                                         "No game interface available; network initializer returned false");
                                     report.trace.push_back("[03]Boot/NetworkSystem");
-                                    enter(Stage::gameBmAllocator);
-                                    report.message="BM2D allocator initialization is incomplete.";
+                                    game->startBm2d(descriptors,mutexes,[&](std::string_view line){logger->write(3,line);},
+                                        [&](OriginalBm2d::Part part){
+                                            static constexpr Stage stages[]={
+                                                Stage::gameBmAllocator, Stage::gameBmBoot, Stage::gameAfpMemory,
+                                                Stage::gameAfpBoot, Stage::gameAfpStreams, Stage::gameAfpuMemory,
+                                                Stage::gameAfpuBoot, Stage::gameRenderBinding, Stage::gameViewport,
+                                                Stage::gameEffects, Stage::gameRenderCapacity, Stage::gameBmResources,
+                                                Stage::gameBmSlots, Stage::gameBmCapabilities, Stage::gameBmReset,
+                                                Stage::gameBmSprites, Stage::gameBmLayers, Stage::gameBmNames,
+                                                Stage::gameBmDraw};
+                                            static_assert(std::size(stages)==size_t(OriginalBm2d::Part::drawBuffers)+1);
+                                            enter(stages[size_t(part)]);
+                                        });
+                                    report.game=game->state();
+                                    const auto &graphics=report.game.graphics;
+                                    report.trace.push_back("AFP streams: "+std::to_string(graphics.streams)+
+                                        "; AFPU render capacity: "+std::to_string(graphics.renderCapacity));
+                                    report.trace.push_back("BM2D effects: "+std::to_string(graphics.effects)+
+                                        "; sprites: "+std::to_string(graphics.sprites)+"; layers: "+std::to_string(graphics.layers));
+                                    report.trace.push_back("[04]Boot/BM2D");
+                                    report.trace.push_back("[05]Boot/");
+                                    enter(Stage::gamePostBm);
+                                    report.message="The next game owner after BM2D is not initialized.";
                                 }
                             }
                         }
@@ -934,6 +955,7 @@ struct AvsNativeRuntime::Impl {
         report.game.data = {};
         report.game.networkAllocated = false;
         report.game.network = {};
+        report.game.graphics = {};
         if(report.game.driveResult>0)report.game.driveResult=0;
         if(report.game.fileCacheResult>0)report.game.fileCacheResult=0;
         report.game.timerActive = report.game.allocatorPublished = report.game.allocatorBound = false;
@@ -1171,6 +1193,25 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::gameEndpoint: return "reflecbeat.dll:0x1007A8A0";
     case Stage::gameForward: return "reflecbeat.dll:0x1007A1D0";
     case Stage::gameBmAllocator: return "reflecbeat.dll:0x10024490";
+    case Stage::gameBmBoot: return "reflecbeat.dll:0x10024560";
+    case Stage::gameAfpMemory: return "reflecbeat.dll:0x1002D0E0";
+    case Stage::gameAfpBoot: return "libafp-win32.dll:0x10008D40";
+    case Stage::gameAfpStreams: return "libafp-win32.dll:0x10001960";
+    case Stage::gameAfpuMemory: return "reflecbeat.dll:0x1002D142";
+    case Stage::gameAfpuBoot: return "libafputils-win32.dll:0x10001020";
+    case Stage::gameRenderBinding: return "libafputils-win32.dll:0x10015360";
+    case Stage::gameViewport: return "reflecbeat.dll:0x1002D188";
+    case Stage::gameEffects: return "reflecbeat.dll:0x1002BAF0";
+    case Stage::gameRenderCapacity: return "libafputils-win32.dll:0x100012A0";
+    case Stage::gameBmResources: return "reflecbeat.dll:0x1002A820";
+    case Stage::gameBmSlots: return "reflecbeat.dll:0x100258F0";
+    case Stage::gameBmCapabilities: return "reflecbeat.dll:0x10024970";
+    case Stage::gameBmReset: return "reflecbeat.dll:0x100245D0";
+    case Stage::gameBmSprites: return "reflecbeat.dll:0x1002ADF0";
+    case Stage::gameBmLayers: return "reflecbeat.dll:0x1002B710";
+    case Stage::gameBmNames: return "reflecbeat.dll:0x1002D2F0";
+    case Stage::gameBmDraw: return "reflecbeat.dll:0x1002D260";
+    case Stage::gamePostBm: return "reflecbeat.dll:0x1005FB50";
     }
     return "Unknown AVS stage";
 }

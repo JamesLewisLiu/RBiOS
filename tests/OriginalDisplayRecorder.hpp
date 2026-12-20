@@ -46,6 +46,22 @@ struct DisplayRecorder final : OriginalDisplay {
     void bindApplication() override {
         order += 'B';
     }
+    bool bmBound = false;
+    std::array<uint32_t, 2> bmViewport() const override {
+        require(order == "WGDPTB");
+        return {data.presentation[0], data.presentation[1]};
+    }
+    uint32_t bmInstallEffects() override {
+        require(!bmBound);
+        bmBound = true;
+        return 7;
+    }
+    bool bmColorWrite() const override {
+        return bmBound;
+    }
+    void bmReleaseEffects() noexcept override {
+        bmBound = false;
+    }
     void close() noexcept override {
         ++closes;
         order += 'X';

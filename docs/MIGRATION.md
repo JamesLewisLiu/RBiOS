@@ -132,3 +132,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Cabinet initialization](ORIGINAL_CABINET.md): nine NVRAM reads, bookkeeping commands, eacoin XML and reload, and memory-only play log.
 - [Rankings and game storage](ORIGINAL_GAME_STORAGE.md): remaining virtual callbacks, RNG ordering, four auxiliary owners, ramfs registration and the game drive.
 - [Game network initialization](ORIGINAL_GAME_NETWORK.md): local socket and receive-list lifetime, AVS interface selectors, dispatch keys and the caller condition before BM2D.
+- [BM2D cold start](ORIGINAL_BM2D.md): animation heaps and stream slots, first package, seven Metal effects and the original pool resets.

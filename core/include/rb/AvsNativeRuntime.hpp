@@ -42,7 +42,11 @@ public:
         gameGhost, gameGeneralEvent, gameAuxFirst, gameAuxTree, gameAuxThird, gameAuxFourth,
         gameFileCache, gameMount, gameNetwork, gameNetworkConstruct, gameNetworkReset,
         gameReceive, gameDatagram, gameStream, gameLocalAddress, gameStreamTable, gameDatagramTable,
-        gamePublish, gameEndpoint, gameForward, gameBmAllocator };
+        gamePublish, gameEndpoint, gameForward,
+        gameBmAllocator, gameBmBoot, gameAfpMemory, gameAfpBoot, gameAfpStreams,
+        gameAfpuMemory, gameAfpuBoot, gameRenderBinding, gameViewport, gameEffects,
+        gameRenderCapacity, gameBmResources, gameBmSlots, gameBmCapabilities, gameBmReset,
+        gameBmSprites, gameBmLayers, gameBmNames, gameBmDraw, gamePostBm };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;

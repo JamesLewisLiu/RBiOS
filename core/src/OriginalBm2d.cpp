@@ -1,0 +1,371 @@
+#include "rb/OriginalBm2d.hpp"
+#include "rb/Binary.hpp"
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#else
+#include <malloc.h>
+#endif
+
+namespace rb {
+namespace {
+size_t usable(void *block) {
+#ifdef __APPLE__
+    return malloc_size(block);
+#elif defined(_WIN32)
+    return _msize(block);
+#else
+    return malloc_usable_size(block);
+#endif
+}
+void put(uint8_t *p, uint32_t n) {
+    std::memcpy(p, &n, 4);
+}
+uint32_t word(const uint8_t *p) {
+    uint32_t n;
+    std::memcpy(&n, p, 4);
+    return n;
+}
+void resetName(uint8_t *p) {
+    std::memset(p, 0, 520);
+    put(p + 256, uint32_t(-18));
+}
+} // namespace
+Bm2dMemory::Bm2dMemory(AvsDescriptors &d, AvsMutexes &m) : mutex_(d, m, "BM2D allocator") {}
+Bm2dMemory::Block Bm2dMemory::allocate(uint32_t size) {
+    auto *p = static_cast<uint8_t *>(std::malloc(std::max(size, 1u)));
+    if (!p)
+        throw Error("BM2D allocation failed");
+    // 10024370 counts the usable extent returned by _msize, not the request.
+    const auto n = usable(p);
+    try {
+        std::lock_guard<AvsServiceMutex> guard(mutex_);
+        counts_[1] += uint32_t(n);
+        ++counts_[4];
+    } catch (...) {
+        std::free(p);
+        throw;
+    }
+    return Block(p, Free{this});
+}
+void Bm2dMemory::Free::operator()(uint8_t *p) const {
+    if (!p)
+        return;
+    const auto n = usable(p);
+    {
+        std::lock_guard<AvsServiceMutex> guard(owner->mutex_);
+        owner->counts_[1] -= uint32_t(n);
+        ++owner->counts_[5];
+    }
+    std::free(p);
+}
+std::array<uint32_t, 6> Bm2dMemory::counters() const {
+    std::lock_guard<AvsServiceMutex> guard(mutex_);
+    return counts_;
+}
+
+struct OriginalBm2d::Impl {
+    State info;
+    Bm2dDevice *device = nullptr;
+    std::unique_ptr<Bm2dMemory> memory;
+    std::unique_ptr<AvsServiceMutex> resourcesLock;
+    std::unique_ptr<AfpHeap> afp, utility;
+    // AFP and AFPU use 32-bit offsets in their local arenas. Render backends
+    // and order-table owners live on the native side of the boundary.
+    std::array<uint8_t, 140> system{};
+    std::array<uint8_t, 456> render{};
+    std::array<uint8_t, 64> scratch{};
+    std::array<uint8_t, 0x1180> work{};
+    uint32_t table = 0, utilitySystem = 0, packages = 0, package = 0, font = 0, primary = 0,
+             secondary = 0;
+    std::unique_ptr<Bm2dMemory::Block[]> blocks;
+    enum class Binding { none, direct, utilities };
+    Binding renderBinding = Binding::none;
+    // 101885B0..10188690: CRT construction precedes the indexed reset calls.
+    Bytes resources = Bytes(256 * 792), spritesA = Bytes(4096 * 548), spritesB = Bytes(4096 * 548);
+    Bytes layers = Bytes(2048 * 556), names = Bytes(2048 * 520), draws = Bytes(2 * 86088);
+    bool started = false, closed = false;
+    Impl() {
+        for (size_t i = 0; i < 256; ++i)
+            put(resources.data() + 792 * i + 4, 16);
+        resetSprites();
+        resetLayers();
+        resetNames();
+    }
+    void resetSprites() {
+        // Both sprite banks use CSprite -> CLayerBase at +8. The native type
+        // is the binding, so no x86 vtable address is stored in the first word.
+        for (auto *bank : {&spritesA, &spritesB})
+            for (size_t i = 0; i < 4096; ++i) {
+                auto *row = bank->data() + 548 * i;
+                resetName(row + 8);
+                put(row + 4, 0);
+                put(row + 528, 0);
+                put(row + 532, 0);
+            }
+    }
+    void resetLayers() {
+        for (size_t i = 0; i < 2048; ++i) {
+            auto *row = layers.data() + 556 * i;
+            resetName(row + 8);
+            put(row + 4, 0);
+            put(row + 528, 0);
+            put(row + 532, 0);
+            put(row + 548, 1);
+            put(row + 552, UINT32_MAX);
+        }
+    }
+    void resetNames() {
+        for (size_t i = 0; i < 2048; ++i)
+            resetName(names.data() + 520 * i);
+    }
+    void streams() {
+        // 10001960: allocate each group of eight together. The first heap is
+        // initialized to FF, so each twenty-byte stream must be explicitly reset.
+        constexpr uint32_t count = 2048;
+        table = afp->allocate(count * 4);
+        auto *slots = afp->view(table).data;
+        for (uint32_t i = 0; i < count; i += 8) {
+            auto offset = afp->allocate(8 * 20);
+            auto *p = afp->view(offset).data;
+            for (uint32_t j = 0; j < 8; ++j) {
+                put(slots + 4 * (i + j), offset + j * 20);
+                std::memset(p + j * 20, 0, 20);
+            }
+        }
+        put(system.data() + 20, table);
+        put(system.data() + 52, 4);
+        const uint16_t n = count;
+        std::memcpy(system.data() + 6, &n, 2);
+        system[0] = 1;
+        put(system.data() + 56, 8 | 16);
+        info.streams = count;
+        info.policy = system[0];
+        info.attributes = word(system.data() + 56);
+    }
+    void utilities() {
+        // 10001020 calls with no configuration node. The flag and capacity
+        // defaults come from 10025040 in the selected AFPU image.
+        utilitySystem = utility->allocate(12);
+        packages = utility->allocate(4);
+        package = utility->allocate(72);
+        put(utility->view(packages).data, package);
+        auto *p = utility->view(package).data;
+        info.packageId = 0x30000000;
+        put(p, info.packageId);
+        put(p + 4, 1);
+        p[26] = 1;
+        const auto label = utility->allocate(12);
+        std::memcpy(utility->view(label).data, "afpu_sys", 9);
+        put(p + 56, label);
+        font = utility->allocate(16);
+        put(render.data() + 76, 0x3f800000);
+        put(render.data() + 80, 0x447a0000);
+        info.renderCapacity = 1024;
+        info.secondaryCapacity = 9;
+        put(render.data() + 4, info.renderCapacity);
+        put(render.data() + 12, info.secondaryCapacity);
+        render[1] = uint8_t(info.secondaryCapacity);
+    }
+    void bindRender() {
+        // The utility wrapper supersedes the direct AFP rendering parameters.
+        primary = utility->allocate(info.renderCapacity * 24);
+        secondary = utility->allocate(info.secondaryCapacity * 12);
+        put(render.data() + 88, primary);
+        put(render.data() + 92, secondary);
+        renderBinding = Binding::utilities;
+    }
+    void parameters() {
+        // 10015240 releases the first table before expanding to 4,096 rows.
+        utility->release(primary);
+        primary = 0;
+        info.renderCapacity = 4096;
+        put(render.data() + 4, info.renderCapacity);
+        primary = utility->allocate(24 * info.renderCapacity);
+        put(render.data() + 88, primary);
+        auto *p = utility->view(utilitySystem).data;
+        auto attrs = word(p);
+        attrs &= ~4u;
+        attrs |= 8u;
+        attrs |= 16u;
+        put(p, attrs);
+        info.utilityAttributes = attrs;
+    }
+    void start(AvsDescriptors &d, AvsMutexes &m, Bm2dDevice &gpu, const Log &log,
+               const Before &before) {
+        const auto enter = [&](Part part) {
+            if (before)
+                before(part);
+        };
+        enter(Part::allocator);
+        memory = std::make_unique<Bm2dMemory>(d, m);
+        info.allocatorMutex = memory->token();
+        enter(Part::boot);
+        enter(Part::afpArena);
+        afp = std::make_unique<AfpHeap>(0x1400000, AfpHeap::Fill::afp);
+        enter(Part::afpBoot);
+        if (log)
+            log("afp-sys: AFP ver2.10.5t11\n");
+        put(system.data() + 72, 0x3f000000);
+        renderBinding = Binding::direct;
+        enter(Part::streams);
+        streams();
+        enter(Part::utilityArena);
+        utility = std::make_unique<AfpHeap>(0x4800000, AfpHeap::Fill::utilities);
+        enter(Part::utilityBoot);
+        utilities();
+        enter(Part::renderParams);
+        bindRender();
+        enter(Part::viewport);
+        auto viewport = gpu.bmViewport();
+        info.width = viewport[0];
+        info.height = viewport[1];
+        if (!info.width || !info.height)
+            throw Error("BM2D viewport unavailable");
+        enter(Part::effects);
+        device = &gpu;
+        info.effects = gpu.bmInstallEffects();
+        if (info.effects != 7)
+            throw Error("BM2D requires all seven pixel effects");
+        enter(Part::parameters);
+        parameters();
+        scratch.fill(0);
+        enter(Part::resources);
+        resourcesLock = std::make_unique<AvsServiceMutex>(d, m, "BM2D resources");
+        info.resourceMutex = resourcesLock->token();
+        for (uint32_t i = 0; i < 256; ++i)
+            put(resources.data() + 792 * i, i);
+        info.resources = 256;
+        enter(Part::slots);
+        blocks = std::make_unique<Bm2dMemory::Block[]>(3);
+        blocks[0] = memory->allocate(1212);
+        // The source does not initialize the third word of each slot. Use
+        // deterministic padding rather than exposing prior malloc contents.
+        std::memset(blocks[0].get(), 0, 1212);
+        for (uint32_t i = 0; i < 101; ++i) {
+            auto *p = blocks[0].get() + i * 12;
+            put(p, i);
+            put(p + 4, 1); // one-based owner binding
+        }
+        blocks[1] = memory->allocate(202);
+        blocks[2] = memory->allocate(28);
+        std::memset(blocks[2].get(), 0, 28);
+        std::memset(blocks[1].get(), 0, 202);
+        work.fill(0);
+        info.slots = 101;
+        info.counters = memory->counters();
+        enter(Part::capabilities);
+        info.colorWrite = gpu.bmColorWrite();
+        info.afp = afp->stats();
+        info.utility = utility->stats();
+        info.initialized = true;
+        enter(Part::reset);
+        enter(Part::sprites);
+        resetSprites();
+        info.sprites = 8192;
+        enter(Part::layers);
+        resetLayers();
+        info.layers = 2048;
+        enter(Part::names);
+        resetNames();
+        info.names = 2048;
+        enter(Part::drawBuffers);
+        for (size_t i = 0; i < 2; ++i) {
+            auto *p = draws.data() + i * 86088;
+            std::memset(p, 0, 24);
+            put(p + 4, UINT32_MAX);
+        }
+        info.drawBuffers = 2;
+        info.reset = true;
+    }
+    void stop() noexcept {
+        if (closed)
+            return;
+        closed = true;
+        blocks.reset();
+        resourcesLock.reset();
+        if (device) {
+            device->bmReleaseEffects();
+            device = nullptr;
+        }
+        renderBinding = Binding::none;
+        afp.reset();
+        utility.reset();
+        memory.reset();
+        info = {};
+    }
+    ~Impl() {
+        stop();
+    }
+};
+OriginalBm2d::OriginalBm2d() : impl_(std::make_unique<Impl>()) {}
+OriginalBm2d::~OriginalBm2d() = default;
+void OriginalBm2d::start(AvsDescriptors &d, AvsMutexes &m, Bm2dDevice &gpu, const Log &log,
+                         const Before &before) {
+    if (impl_->started || impl_->closed)
+        throw Error("BM2D already entered or stopped");
+    impl_->started = true;
+    try {
+        impl_->start(d, m, gpu, log, before);
+    } catch (...) {
+        impl_->stop();
+        throw;
+    }
+}
+void OriginalBm2d::stop() noexcept {
+    impl_->stop();
+}
+const OriginalBm2d::State &OriginalBm2d::state() const {
+    return impl_->info;
+}
+const AfpHeap &OriginalBm2d::heap(bool utility) const {
+    const auto &ptr = utility ? impl_->utility : impl_->afp;
+    if (!ptr)
+        throw Error("BM2D heap not ready");
+    return *ptr;
+}
+const uint8_t *OriginalBm2d::stream(uint32_t index) const {
+    auto &s = *impl_;
+    if (index >= s.info.streams)
+        throw Error("Invalid AFP stream");
+    return s.afp->base() + word(s.afp->view(s.table).data + index * 4);
+}
+OriginalBm2d::View OriginalBm2d::inspect(Image k) const {
+    auto &s = *impl_;
+    if (!s.info.reset)
+        throw Error("BM2D initial reset is incomplete");
+    auto view = [](const auto &v) { return View{v.data(), v.size()}; };
+    switch (k) {
+    case Image::resources:
+        return view(s.resources);
+    case Image::spriteA:
+        return view(s.spritesA);
+    case Image::spriteB:
+        return view(s.spritesB);
+    case Image::layers:
+        return view(s.layers);
+    case Image::names:
+        return view(s.names);
+    case Image::buffers:
+        return view(s.draws);
+    case Image::slots:
+        return {s.blocks[0].get(), 1212};
+    case Image::flags:
+        return {s.blocks[1].get(), 202};
+    case Image::system:
+        return view(s.system);
+    case Image::render:
+        return view(s.render);
+    case Image::utilitySystem:
+        return {s.utility->view(s.utilitySystem).data, 12};
+    case Image::package:
+        return {s.utility->view(s.package).data, 72};
+    case Image::work:
+        return view(s.work);
+    }
+    throw Error("Unknown BM2D record");
+}
+} // namespace rb

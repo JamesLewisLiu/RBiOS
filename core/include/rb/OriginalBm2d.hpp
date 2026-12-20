@@ -1,0 +1,109 @@
+#pragma once
+#include "rb/AfpHeap.hpp"
+#include <functional>
+#include <memory>
+#include <string_view>
+
+namespace rb {
+// The original owner asks its existing graphics device for the viewport,
+// shaders, white texture and write-mask capability. No second UI or device.
+class Bm2dDevice {
+  public:
+    virtual ~Bm2dDevice() = default;
+    virtual std::array<uint32_t, 2> bmViewport() const = 0;
+    virtual uint32_t bmInstallEffects() = 0;
+    virtual bool bmColorWrite() const = 0;
+    virtual void bmReleaseEffects() noexcept = 0;
+};
+
+class Bm2dMemory {
+  public:
+    struct Free {
+        Bm2dMemory *owner;
+        void operator()(uint8_t *) const;
+    };
+    using Block = std::unique_ptr<uint8_t, Free>;
+    Bm2dMemory(AvsDescriptors &, AvsMutexes &);
+    Bm2dMemory(const Bm2dMemory &) = delete;
+    Bm2dMemory &operator=(const Bm2dMemory &) = delete;
+    Block allocate(uint32_t);
+    std::array<uint32_t, 6> counters() const;
+    uint32_t token() const {
+        return mutex_.token();
+    }
+
+  private:
+    mutable AvsServiceMutex mutex_;
+    std::array<uint32_t, 6> counts_{};
+};
+
+class OriginalBm2d {
+  public:
+    enum class Part {
+        allocator,
+        boot,
+        afpArena,
+        afpBoot,
+        streams,
+        utilityArena,
+        utilityBoot,
+        renderParams,
+        viewport,
+        effects,
+        parameters,
+        resources,
+        slots,
+        capabilities,
+        reset,
+        sprites,
+        layers,
+        names,
+        drawBuffers
+    };
+    using Before = std::function<void(Part)>;
+    using Log = std::function<void(std::string_view)>;
+    struct State {
+        uint32_t allocatorMutex = 0, resourceMutex = 0, width = 0, height = 0, effects = 0;
+        uint32_t streams = 0, policy = 0, attributes = 0, utilityAttributes = 0, packageId = 0;
+        uint32_t renderCapacity = 0, secondaryCapacity = 0, resources = 0, slots = 0;
+        uint32_t sprites = 0, layers = 0, names = 0, drawBuffers = 0;
+        AfpHeap::Stats afp, utility;
+        std::array<uint32_t, 6> counters{};
+        bool colorWrite = false, initialized = false, reset = false;
+    };
+    OriginalBm2d();
+    ~OriginalBm2d();
+    OriginalBm2d(const OriginalBm2d &) = delete;
+    OriginalBm2d &operator=(const OriginalBm2d &) = delete;
+    void start(AvsDescriptors &, AvsMutexes &, Bm2dDevice &, const Log &, const Before & = {});
+    void stop() noexcept;
+    const State &state() const;
+    const AfpHeap &heap(bool utility) const;
+    const uint8_t *stream(uint32_t index) const;
+    // Read-only normalized images for the first-pass reference checks.
+    enum class Image {
+        resources,
+        spriteA,
+        spriteB,
+        layers,
+        names,
+        buffers,
+        slots,
+        flags,
+        system,
+        render,
+        utilitySystem,
+        package,
+        work
+    };
+    struct View {
+        const uint8_t *data;
+        size_t bytes;
+    };
+    View inspect(Image) const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+} // namespace rb
