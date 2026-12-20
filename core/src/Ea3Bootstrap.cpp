@@ -326,4 +326,17 @@ Ea3Packages &Ea3Bootstrap::finishShare(AvsResourcePool &events, std::function<ui
     phase_ = Phase::share;
     return packages;
 }
+Ea3Eacoin &Ea3Bootstrap::startEacoin(AvsDescriptors &d, AvsMutexes &m, AvsResourcePool &events,
+                                      AvsTasks &tasks, const Property &root,
+                                      const Ea3Eacoin::Loader &load, const Ea3Eacoin::BeforePart &before) {
+    require(Phase::share);
+    auto coin = std::make_unique<Ea3Eacoin>(d, m, events, tasks, heap_, *primary_, *registry_,
+        root, load, [this] { return services_->lookup("eacoin").has_value(); }, before);
+    // The disabled branch also installs 10006840, which returns immediately.
+    if (!finalizers_.push([](void *p) noexcept { static_cast<Ea3Bootstrap *>(p)->eacoin_.reset(); }, this))
+        throw Error("EA3 finalizer full at eacoin");
+    eacoin_ = std::move(coin);
+    phase_ = Phase::eacoin;
+    return *eacoin_;
+}
 } // namespace rb

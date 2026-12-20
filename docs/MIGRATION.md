@@ -123,3 +123,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [EA3 shared cache](EA3_SHARE.md): mounted configuration and overlay, cache file checks, two finite arrays, alarm and idle command worker.
 - [EA3 cache peers](EA3_CACHE_PEERS.md): loopback listener, retry and accept behavior, filter records, node pool and unavailable-interface cleanup.
 - [EA3 package services](EA3_PACKAGES.md): balancers, registry, two workers, list cursors, page swap and share finalization.
+- [EA3 eacoin](EA3_EACOIN.md): cabinet options, virtual slot records, event rules, tracker flag and idle task.

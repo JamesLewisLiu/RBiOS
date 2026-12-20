@@ -31,6 +31,9 @@ class Ea3PrimaryClient {
     // Registration does not submit an event. Names are retained until the
     // PCB event machine is retired, independently of the POS option tree.
     bool registerEventName(std::string_view);
+    // Startup flag in the tracker record, not the PCB event queue capacity.
+    void requestEacoinTracking();
+    bool eacoinTrackingRequested() const;
     size_t eventNameCount() const;
     std::string_view eventName(size_t) const;
     const Ea3StateMachine *machine(Kind) const;

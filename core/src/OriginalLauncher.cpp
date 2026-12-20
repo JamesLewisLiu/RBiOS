@@ -232,6 +232,12 @@ std::optional<Bytes> OriginalLauncher::readBookkeeping(unsigned bank) const {
     if (bank >= 3) throw Error("Invalid bookkeeping bank");
     return read("/dev/nvram/bookkeep" + std::to_string(bank) + ".xml");
 }
+std::optional<PropertyDocument> OriginalLauncher::readEacoinOptions(AvsArenaSpan work) const {
+    if (!work.data || work.size < 848 || work.size > INT32_MAX) return std::nullopt;
+    auto data = read("/dev/nvram/eacoin.xml");
+    if (!data) return std::nullopt;
+    return parse(*data);
+}
 std::optional<PropertyDocument> OriginalLauncher::readCoinOptions(AvsArenaSpan work) const {
     // The POS arena bounds the decoded tree, not the byte count of a
     // whitespace-padded XML stream. read() retains the launcher input cap.

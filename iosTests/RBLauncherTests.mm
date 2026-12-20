@@ -54,7 +54,11 @@
                     @"<service><cardmng __type=\"u8\">1</cardmng><package __type=\"u8\">1</package></service>"
                     @"<pos><coin><freeplay_ref>/coin/free</freeplay_ref><start>"
                     @"<type>consume</type><event>sample</event><player_ref>/coin/player</player_ref>"
-                    @"<credit_ref>/coin/start</credit_ref></start></coin></pos>"
+                    @"<credit_ref>/coin/start</credit_ref></start></coin>"
+                    @"<eacoin><start><type>consume</type><event>fixture.ec</event>"
+                    @"<player_ref>/opt/eacoin/player</player_ref><price_ref>/opt/eacoin/game/nstart</price_ref>"
+                    @"</start></eacoin></pos><eacoin><enable __type=\"u8\">1</enable>"
+                    @"<control_ref>/opt/eacoin/enable</control_ref><nr_vslot __type=\"u32\">1</nr_vslot></eacoin>"
                     @"<soft><model __type=\"str\">MBR</model><dest>J</dest><spec>A</spec><rev>A</rev>"
                     @"<ext>2019121100</ext></soft><option><time __type=\"u64\">4294967296</time></option></ea3>";
     NSString *nvram = @"<ea3><pos><coin><mode_reflesia/></coin></pos>"
@@ -69,7 +73,8 @@
             @"<fast_start __type=\"bool\">1</fast_start><pool_dir>/dev/raw/fscache</pool_dir></share>",
         @"prop/ea3-config.xml":ea3,
         @"prop/defaults/ea3-config.xml":nvram,
-        @"prop/defaults/eacoin.xml":@"<opt><eacoin><game><nstart/></game></eacoin></opt>",
+        @"prop/defaults/eacoin.xml":@"<opt><eacoin><enable __type=\"u8\">1</enable><player __type=\"u8\">1</player>"
+            @"<game><nstart __type=\"u16\">150</nstart></game></eacoin></opt>",
         @"prop/app-config.xml":@"<param/>"
     };
     for (NSString *name in inputs) {
@@ -106,7 +111,7 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Coin);
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Traceroute);
             XCTAssertTrue(result.shareConfigLoaded);
             XCTAssertEqual(result.shareFinalizers,9u);
             XCTAssertTrue(result.packageWaiting);
@@ -128,7 +133,14 @@
             XCTAssertNotEqual(result.handles.shareTask,0u);
             XCTAssertTrue(result.ea3ConfigReady && result.ea3TimeReady);
             XCTAssertTrue(result.launcher.usedOfflineCabinetDefaults);
-            XCTAssertEqual(result.ea3Finalizers,13u);
+            XCTAssertEqual(result.ea3Finalizers,14u);
+            XCTAssertTrue(result.eacoinEnabled && result.eacoinOptions && result.eacoinTracking && result.eacoinWaiting);
+            XCTAssertEqual(result.eacoinSlots,2u);
+            XCTAssertEqual(result.eacoinRules,1u);
+            XCTAssertEqual(result.eacoinNames,1u);
+            XCTAssertNotEqual(result.handles.eacoinMutex,0u);
+            XCTAssertNotEqual(result.handles.eacoinEvent,0u);
+            XCTAssertNotEqual(result.handles.eacoinTask,0u);
             XCTAssertNotEqual(result.handles.bookkeepingTask,0u);
             XCTAssertEqual(result.bookkeepingLoaded,4u);
             XCTAssertEqual(result.bookkeepingInvalid,0u);
@@ -154,8 +166,8 @@
             XCTAssertEqual(result.serviceRetryMs,10000u);
             XCTAssertEqual(result.ea3Routes,31u);
             XCTAssertNotEqual(result.handles.xrpcMutex,0u);
-            XCTAssertEqual(result.ea3Modules,10u);
-            XCTAssertEqual(result.ea3Methods,23u);
+            XCTAssertEqual(result.ea3Modules,11u);
+            XCTAssertEqual(result.ea3Methods,33u);
             XCTAssertEqual(result.launcher.installedDefaults,i ? 0u : 2u);
             XCTAssertEqual(result.launcher.rebuiltFiles,0u);
             runtime.stop();
@@ -165,6 +177,9 @@
             XCTAssertEqual(runtime.report().handles.xrpcMutex,0u);
             XCTAssertEqual(runtime.report().handles.clientWorker,0u);
             XCTAssertEqual(runtime.report().handles.posMutex,0u);
+            XCTAssertEqual(runtime.report().handles.eacoinTask,0u);
+            XCTAssertEqual(runtime.report().handles.eacoinEvent,0u);
+            XCTAssertFalse(runtime.report().eacoinEnabled || runtime.report().eacoinWaiting);
             XCTAssertEqual(runtime.report().handles.packageListTask,0u);
             XCTAssertEqual(runtime.report().handles.packageDownloadTask,0u);
             XCTAssertFalse(runtime.report().packageWaiting);

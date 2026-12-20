@@ -276,6 +276,14 @@ Ea3StateMachine::Transition Ea3PrimaryClient::dispatch(Kind kind, unsigned colum
         throw Error("EA3 operation targets a disabled machine");
     return engine->dispatch(column, handler);
 }
+void Ea3PrimaryClient::requestEacoinTracking() {
+    std::lock_guard<AvsServiceMutex> guard(*impl_->core);
+    put(impl_->machines.at(size_t(Kind::tracker)).record.get() + 316, 1);
+}
+bool Ea3PrimaryClient::eacoinTrackingRequested() const {
+    std::lock_guard<AvsServiceMutex> guard(*impl_->core);
+    return get(impl_->machines.at(size_t(Kind::tracker)).record.get() + 316) != 0;
+}
 bool Ea3PrimaryClient::registerEventName(std::string_view name) {
     auto &client = *impl_;
     if (!client.eventMutex || name.find('\0') != name.npos || name.size() >= INT32_MAX)

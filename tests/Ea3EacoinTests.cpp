@@ -1,0 +1,252 @@
+#include "PropertyWire.hpp"
+#include "rb/AvsConfigImport.hpp"
+#include "rb/AvsThreadLocal.hpp"
+#include "rb/Ea3Bootstrap.hpp"
+#include <algorithm>
+#include <atomic>
+#include <iostream>
+#include <sstream>
+
+namespace {
+using namespace rb;
+using Coin = Ea3Eacoin;
+void check(bool value, int n) {
+    if (!value)
+        throw std::logic_error("Eacoin assertion failed at line " + std::to_string(n));
+}
+#define CHECK(x) check(bool(x), __LINE__)
+struct Owner {
+    AvsDescriptors descriptors{160};
+    AvsMutexes mutexes{descriptors, 16};
+    Owner() {
+        auto id = reinterpret_cast<uintptr_t>(this);
+        AvsThreadLocal::bind(id);
+        mutexes.registerCurrentThread(id);
+    }
+    ~Owner() {
+        mutexes.unregisterCurrentThread();
+        AvsThreadLocal::unbind(reinterpret_cast<uintptr_t>(this));
+    }
+};
+struct Trace final : AvsBlockHeap::Observer {
+    std::array<uint32_t, 160> sizes{};
+    size_t count = 0;
+    void allocated(uint32_t, uint32_t bytes) noexcept override {
+        if (count < sizes.size())
+            sizes[count++] = bytes;
+    }
+    void released(uint32_t) noexcept override {}
+};
+struct Fixture : Owner {
+    AvsThreadBootstrapPlan plan = [] {
+        auto image = importAvsBootConfig();
+        image[88] = 2;
+        return planAvsThreadBootstrap(image, 3);
+    }();
+    AvsNativeWorkerPool workers{plan, mutexes};
+    AvsTasks tasks{descriptors, workers, plan};
+    AvsResourcePool events{descriptors, 24, 6};
+    AvsArena arena{0x100000};
+    Trace trace;
+    AvsBlockHeap heap{descriptors, mutexes, arena.tail(), AvsBlockHeap::Kind::privateHeap, &trace};
+    void clean() {
+        CHECK(!heap.usage().usedBytes && heap.usage().allocations == heap.usage().releases);
+        CHECK(tasks.freeCount() == plan.threadCount && mutexes.available() == 15 &&
+              events.freeCount() == 6);
+        trace.count = 0;
+    }
+};
+Property node(std::string name, std::vector<Property> children = {}) {
+    Property n;
+    n.name = std::move(name);
+    n.children = std::move(children);
+    return n;
+}
+Property text(std::string name, std::string value) {
+    auto p = node(std::move(name));
+    p.type = 11;
+    p.value.assign(value.begin(), value.end());
+    p.value.push_back(0);
+    return p;
+}
+Property number(std::string name, uint8_t type, Bytes value) {
+    auto p = node(std::move(name));
+    p.type = type;
+    p.value = std::move(value);
+    return p;
+}
+Property settings() {
+    return node(
+        "ea3",
+        {node("eacoin", {number("enable", 3, {1}), text("control_ref", "/opt/control")}),
+         node("pos",
+              {node("eacoin",
+                    {node("game", {node("start", {text("event", "sample"), text("type", "consume"),
+                                                  text("player_ref", "/opt/player"),
+                                                  text("price_ref", "/opt/price")})})})})});
+}
+PropertyDocument options() {
+    PropertyDocument doc;
+    doc.root = node(
+        "opt", {number("control", 3, {1}), number("player", 3, {1}), number("price", 5, {1, 44})});
+    return doc;
+}
+struct Client {
+    Ea3ClientSetup::Arguments arguments{};
+    AvsBootEnvironment env;
+    Ea3Bootstrap boot;
+    std::unique_ptr<Ea3PrimaryClient> primary;
+    Ea3Xrpc *registry = nullptr;
+    Client(Fixture &r, bool enabled) : env(r.heap, false), boot(r.heap) {
+        auto cfg =
+            node("ea3", {node("soft", {text("model", "MBR"), text("dest", "J"), text("spec", "A"),
+                                       text("rev", "A"), text("ext", "2019121100")}),
+                         node("id", {text("pcbid", "00"), text("hardid", "fixture"),
+                                     text("accountid", "fixture")})});
+        auto clock = [] { return uint64_t(1000); };
+        boot.configure(cfg, env);
+        boot.loadDebugLists(cfg);
+        boot.publishProfile(env);
+        boot.prepareServiceUrl();
+        registry = &boot.startXrpc(r.descriptors, r.mutexes, clock);
+        registry->registerProtocol();
+        registry->registerModules();
+        arguments.text[0] = "00";
+        arguments.text[10] = "ascii";
+        arguments.words[5] = 256;
+        primary = std::make_unique<Ea3PrimaryClient>(r.descriptors, r.mutexes, r.events, r.tasks,
+                                                     r.heap, arguments, enabled, clock);
+        CHECK(!primary->eacoinTrackingRequested());
+        r.trace.count = 0;
+    }
+};
+std::string run(Fixture &r, const Property &cfg, const std::optional<PropertyDocument> &opt,
+                bool pcb, bool flip = false) {
+    Client client(r, pcb);
+    uint32_t loads = 0;
+    std::atomic<bool> ready{false};
+    Coin ec(
+        r.descriptors, r.mutexes, r.events, r.tasks, r.heap, *client.primary, *client.registry, cfg,
+        [&](AvsArenaSpan work) {
+            CHECK(work.data);
+            ++loads;
+            return opt;
+        },
+        [&] { return ready.load(); });
+    auto state = ec.state();
+    CHECK(loads == unsigned(state.enabled) && !state.failed);
+    CHECK(state.control == client.primary->eacoinTrackingRequested());
+    if (state.enabled) {
+        CHECK(state.mutex && state.event && state.task && state.waiting && !state.ready);
+        CHECK(state.serviceChecks > 0 && r.descriptors.lookup(state.task));
+        CHECK(client.registry->moduleCount() == 8);
+        const auto &mod = client.registry->module(7);
+        CHECK(mod.name == "eacoin" && !mod.internal && !mod.secondInternal && mod.count == 10);
+        for (size_t i = 0; i < mod.count; ++i) {
+            auto &fn = mod.methods[i];
+            CHECK(client.registry->lookup(mod.name, fn.name) == &fn && !fn.field16 &&
+                  fn.type == 1 && !fn.field21 && fn.field22 == 1 && !fn.field23);
+        }
+        for (uint32_t i = 0; i < state.slotCount; ++i) {
+            auto slot = ec.slot(i);
+            CHECK(slot.index == i && !slot.state && !slot.pending && slot.result == -1);
+            CHECK(std::all_of(slot.commands.begin(), slot.commands.end(),
+                              [](int16_t command) { return command == -1; }));
+        }
+        if (flip) {
+            const auto initial = state.serviceChecks;
+            ready = true;
+            CHECK(ec.waitForServiceCheck(initial + 1, 3000));
+            if (!ec.state().ready)
+                CHECK(ec.waitForServiceCheck(initial + 2, 3000));
+            CHECK(ec.state().ready && !ec.state().waiting);
+        }
+    } else
+        CHECK(!state.task && !state.slotCount && !state.event && !state.mutex &&
+              client.registry->moduleCount() == 7);
+    std::ostringstream out;
+    const auto &image = ec.configuration();
+    out << property_wire::hex({reinterpret_cast<const char *>(image.data()), image.size()}) << ' '
+        << state.configurationBytes << ' ' << state.slotCount << ' ' << state.optionsLoaded << ' '
+        << state.control << ' ' << client.primary->eventNameCount() << ' ' << ec.rules().size();
+    for (const auto &rule : ec.rules())
+        out << ' ' << property_wire::hex(rule.event) << ':' << unsigned(rule.player) << ':'
+            << rule.price;
+    out << " |";
+    for (size_t i = 0; i < r.trace.count; ++i)
+        out << ' ' << r.trace.sizes[i];
+    return out.str();
+}
+void test(Fixture &r) {
+    auto row = run(r, settings(), options(), true, true);
+    CHECK(row.find(" 3 1 1 1 1 73616d706c65:1:300 | 58 ") != row.npos);
+    r.clean();
+    CHECK(run(r, settings(), options(), false).find(" 3 1 1 0 1 ") != std::string::npos);
+    r.clean();
+    CHECK(run(r, settings(), {}, true).find(" 3 0 0 0 0 ") != std::string::npos);
+    r.clean();
+    CHECK(run(r, node("ea3"), {}, true).find(" 0 0 0 0 0 0 |") != std::string::npos);
+    r.clean();
+    for (unsigned n = 0; n < 11; ++n) {
+        bool failed = false;
+        try {
+            Client client(r, true);
+            auto cfg = settings();
+            auto opt = options();
+            if (n == 6)
+                opt.root.children[1].value = {0};
+            if (n == 7)
+                opt.root.children[2].type = 4;
+            if (n == 8)
+                cfg.children[0].children.push_back(number("nr_vslot", 7, {255, 255, 255, 255}));
+            if (n == 9)
+                cfg.children[0].children.push_back(number("sz_opt_buf", 7, {0, 32, 0, 0}));
+            if (n == 10)
+                cfg.children.pop_back();
+            Coin coin(
+                r.descriptors, r.mutexes, r.events, r.tasks, r.heap, *client.primary,
+                *client.registry, cfg, [&](AvsArenaSpan) { return opt; }, [] { return false; },
+                [&](auto part) {
+                    if (n == unsigned(part))
+                        throw Error("cancelled");
+                });
+        } catch (const std::runtime_error &e) {
+            if (n < 6)
+                CHECK(std::string(e.what()) == "cancelled");
+            failed = true;
+        }
+        CHECK(failed);
+        r.clean();
+    }
+}
+void batch(Fixture &r) {
+    bool events, withOptions;
+    while (std::cin >> events >> withOptions) {
+        const auto cfg = property_wire::document(true);
+        std::optional<PropertyDocument> opt;
+        if (withOptions)
+            opt = property_wire::document(true);
+        try {
+            std::cout << run(r, cfg.root, opt, events) << '\n';
+        } catch (const Error &) {
+            std::cout << "rejected\n";
+        }
+        r.clean();
+    }
+}
+} // namespace
+int main(int argc, char **argv) {
+    try {
+        Fixture r;
+        if (argc == 2 && std::string(argv[1]) == "--batch") {
+            batch(r);
+            return 0;
+        }
+        test(r);
+        std::cout << "PASS EA3 eacoin import, rules, slot records, tracker flag, idle service "
+                     "transitions and rollback\n";
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

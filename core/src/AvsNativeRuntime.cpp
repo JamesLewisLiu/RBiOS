@@ -594,7 +594,46 @@ struct AvsNativeRuntime::Impl {
                             if (package.unavailableWorkers) report.trace.push_back("A package task returned early: memory unavailable");
                             else if (package.waiting) report.trace.push_back("Package list task waiting for service; no download or progress upload");
                             enter(Stage::ea3Coin);
-                            report.message = "EA3 eacoin initialization is incomplete. No remote service was contacted.";
+                            const auto &coin = ea3->startEacoin(descriptors,mutexes,synchronization.event(),tasks,root,
+                                [&launcher](AvsArenaSpan span){ return launcher->readEacoinOptions(span); },
+                                [&](Ea3Eacoin::Part part) {
+                                    switch (part) {
+                                    case Ea3Eacoin::Part::module: enter(Stage::ea3CoinModule); break;
+                                    case Ea3Eacoin::Part::configuration: enter(Stage::ea3CoinConfiguration); break;
+                                    case Ea3Eacoin::Part::slots: enter(Stage::ea3CoinSlots); break;
+                                    case Ea3Eacoin::Part::options: enter(Stage::ea3CoinOptions); break;
+                                    case Ea3Eacoin::Part::rules: enter(Stage::ea3CoinRules); break;
+                                    case Ea3Eacoin::Part::task: enter(Stage::ea3CoinTask); break;
+                                    }
+                                });
+                            const auto payment = coin.state();
+                            handles.eacoinMutex = payment.mutex;
+                            handles.eacoinEvent = payment.event;
+                            handles.eacoinTask = payment.task;
+                            report.eacoinEnabled = payment.enabled;
+                            report.eacoinOptions = payment.optionsLoaded;
+                            report.eacoinWaiting = payment.waiting;
+                            report.eacoinTracking = client.eacoinTrackingRequested();
+                            report.eacoinConfigBytes = payment.configurationBytes;
+                            report.eacoinSlots = payment.slotCount;
+                            report.eacoinRules = uint32_t(coin.rules().size());
+                            report.eacoinNames = uint32_t(client.eventNameCount()) - report.posNames;
+                            report.ea3Finalizers = uint32_t(ea3->finalizerCount());
+                            for (size_t i = report.ea3Modules; i < xrpc.moduleCount(); ++i)
+                                report.ea3Methods += uint32_t(xrpc.module(i).count);
+                            report.ea3Modules = uint32_t(xrpc.moduleCount());
+                            report.privateUsedBytes = heap.usage().usedBytes;
+                            if (payment.enabled) {
+                                report.trace.push_back("EA3 eacoin: " + std::to_string(report.eacoinConfigBytes) +
+                                    " bytes, " + std::to_string(report.eacoinSlots) + " virtual slot records, " +
+                                    std::to_string(report.eacoinRules) + " rules, " + std::to_string(report.eacoinNames) +
+                                    " additional event names");
+                                if (!payment.optionsLoaded) report.trace.push_back("EA3 eacoin options unavailable; no rules loaded");
+                                if (payment.registrationFailures) report.trace.push_back("An EA3 eacoin event name was not registered");
+                                if (payment.waiting) report.trace.push_back("EA3 eacoin waiting for service; no transaction submitted");
+                            } else report.trace.push_back("EA3 eacoin disabled by configuration");
+                            enter(Stage::ea3Traceroute);
+                            report.message = "EA3 network diagnostics initialization is incomplete. No remote service was contacted.";
                         }
                     }
                 }
@@ -638,6 +677,8 @@ struct AvsNativeRuntime::Impl {
         report.shareFinalizers = report.shareEntryCapacity = report.shareCommandCapacity = 0;
         report.shareListening = false;
         report.packageWaiting = false;
+        report.eacoinConfigBytes = report.eacoinSlots = report.eacoinRules = report.eacoinNames = 0;
+        report.eacoinEnabled = report.eacoinOptions = report.eacoinTracking = report.eacoinWaiting = false;
         report.shareWriteFailures = shareWriteFailures.load();
         report.keepalivePeers = 0;
         report.keepaliveRestored = false;
@@ -778,6 +819,13 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::ea3PackageDownloadTask: return "libavs-win32-ea3.dll:0x10016E20";
     case Stage::ea3ShareFix: return "libavs-win32-ea3.dll:0x10028C99";
     case Stage::ea3Coin: return "libavs-win32-ea3.dll:0x10006930";
+    case Stage::ea3CoinModule: return "libavs-win32-ea3.dll:0x10020A40";
+    case Stage::ea3CoinConfiguration: return "libavs-win32.dll:0x1000B840";
+    case Stage::ea3CoinSlots: return "libavs-win32-ea3.dll:0x10006CD0";
+    case Stage::ea3CoinOptions: return "libavs-win32-ea3.dll:0x10006D30";
+    case Stage::ea3CoinRules: return "libavs-win32-ea3.dll:0x10006D90";
+    case Stage::ea3CoinTask: return "libavs-win32-ea3.dll:0x10006250";
+    case Stage::ea3Traceroute: return "libavs-win32-ea3.dll:0x1001FD80";
     }
     return "Unknown AVS stage";
 }

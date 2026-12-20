@@ -3,6 +3,7 @@
 #include "rb/Ea3Bookkeeping.hpp"
 #include "rb/Ea3ClientSetup.hpp"
 #include "rb/Ea3Config.hpp"
+#include "rb/Ea3Eacoin.hpp"
 #include "rb/Ea3Keepalive.hpp"
 #include "rb/Ea3MessageBuffer.hpp"
 #include "rb/Ea3Pos.hpp"
@@ -80,6 +81,8 @@ class Ea3Bootstrap {
                          const Ea3Share::BeforePart & = {});
     Ea3Packages &finishShare(AvsResourcePool &, std::function<uint64_t()>,
                              const Ea3Packages::BeforePart & = {});
+    Ea3Eacoin &startEacoin(AvsDescriptors &, AvsMutexes &, AvsResourcePool &, AvsTasks &,
+                           const Property &, const Ea3Eacoin::Loader &, const Ea3Eacoin::BeforePart & = {});
     const Ea3ClientSetup &clientSetup() const {
         return setup_;
     }
@@ -117,6 +120,7 @@ class Ea3Bootstrap {
         bookkeeping,
         sharePrefix,
         share,
+        eacoin,
         stopped
     };
     void require(Phase) const;
@@ -141,6 +145,7 @@ class Ea3Bootstrap {
     std::unique_ptr<Ea3Pos> pos_;
     std::unique_ptr<Ea3Bookkeeping> bookkeeping_;
     std::unique_ptr<Ea3Share> share_;
+    std::unique_ptr<Ea3Eacoin> eacoin_;
     Phase phase_ = Phase::created;
     alignas(4) std::array<uint8_t, 272> records_{};
     // Destroyed first: callbacks still have all their records and owners.

@@ -1232,5 +1232,26 @@
     "limits": [
       "Package service unavailable offline. Decoded reply fixtures only. No real download, login, game main or physical device test."
     ]
+  },
+  "ea3_eacoin": {
+    "date": "2026-12-20",
+    "host_test_programs": 73,
+    "python_tests": 9,
+    "synthetic_cases": 171,
+    "rejected": 54,
+    "mounted_cases": 1,
+    "worker_waits": 170,
+    "unchanged_cabinet_files": 24,
+    "outer_finalizers": 14,
+    "configuration_bytes": 1360,
+    "virtual_slot_records": 2,
+    "rules": 2,
+    "additional_event_names": 2,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "default_entry": "EA3 network diagnostics entry 1001FD80",
+    "limits": [
+      "Offline startup and cleanup only. No active commands, transactions, external service or device validation."
+    ]
   }
 }

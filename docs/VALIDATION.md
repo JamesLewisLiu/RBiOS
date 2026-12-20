@@ -265,3 +265,9 @@ Windows passed 71 C++ programs, nine Python tests and all 15 external comparison
 The mounted [package tasks](EA3_PACKAGES.md) started without a remote endpoint. The share stack fixed nine callbacks and the EA3 owner reached eacoin initialization at `libavs-win32-ea3.dll:10006930`. The preceding [cache peer build at 9aba2fa](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50562151294) passed 50 simulator tests. The downloaded ARM64 packages were byte-identical with minimum iPadOS 14.0.
 
 Windows passed 72 C++ test programs, nine Python tests and 16 external suites. New comparisons comprised 720 full timer sequences, 72 package startup cases and 70 isolated decoded-list cases. Ten startup tests passed 12 runs each. The 24 selected cabinet files remained unchanged. Both stage logs matched 9,236 baseline runs and 4,834 asset hashes matched. No package transfer, external service, game main or physical iPad test was performed.
+
+## EA3 eacoin cabinet startup, 2026-12-20
+
+The mounted [eacoin owner](EA3_EACOIN.md) loaded two rules, allocated two slot records including zero and registered two additional event names. The offline worker waits without submitting a command. The next dependency is `libavs-win32-ea3.dll:1001FD80`. The preceding [package service build at 6972fab](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50563983152) passed 50 simulator tests. Its downloaded ARM64 packages were byte-identical with minimum iPadOS 14.0.
+
+Windows passed 73 C++ programs, nine Python tests and 17 external suites. The eacoin comparison covered 171 synthetic cases and one mounted configuration, including 54 matched rejections. Eleven startup programs each passed 12 runs. The 24 selected cabinet files remained unchanged. Both stage logs matched 9,236 baseline runs and 4,834 original hashes matched. No live login, transaction, external service or device test was performed.

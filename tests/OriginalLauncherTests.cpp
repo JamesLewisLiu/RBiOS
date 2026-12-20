@@ -122,6 +122,8 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     const auto result = runtime.start(image,3,std::move(context),std::move(before));
     runtime.stop();
     CHECK(!runtime.report().tlsRegistered && !runtime.report().threadPrefixReady);
+    CHECK(!runtime.report().handles.eacoinTask && !runtime.report().handles.eacoinEvent && !runtime.report().handles.eacoinMutex);
+    CHECK(!runtime.report().eacoinEnabled && !runtime.report().eacoinWaiting && !runtime.report().eacoinSlots);
     CHECK(!runtime.report().handles.packageListTask && !runtime.report().handles.packageDownloadTask && !runtime.report().packageWaiting);
     CHECK(!runtime.report().handles.packageListPool && !runtime.report().handles.packageFilePool);
     CHECK(!runtime.report().handles.shareTask && !runtime.report().handles.shareAlarm && !runtime.report().shareFinalizers);
@@ -166,11 +168,12 @@ void startup(const Fixture &f) {
           Stage::ea3ShareControl, Stage::ea3ShareCommands, Stage::ea3ShareServer, Stage::ea3ShareListener,
           Stage::ea3ShareCircle, Stage::ea3ShareCircleConfig, Stage::ea3ShareInterface, Stage::ea3SharePackages,
           Stage::ea3PackageBuffers, Stage::ea3PackageMachine, Stage::ea3PackageListTask, Stage::ea3PackageDownloadTask,
-          Stage::ea3ShareFix, Stage::ea3Coin}));
+          Stage::ea3ShareFix, Stage::ea3Coin, Stage::ea3Traceroute}));
     if (r.failed) throw Error(r.message);
-    CHECK(r.stage == Stage::ea3Coin && r.gameInitRan && r.tlsRegistered && r.bootComplete());
+    CHECK(r.stage == Stage::ea3Traceroute && r.gameInitRan && r.tlsRegistered && r.bootComplete());
     CHECK(r.launcher.appFallback && !r.launcher.identFallback && r.launcher.accountFound);
-    CHECK(r.ea3ConfigReady && r.ea3TimeReady && r.ea3Finalizers == 13 && !r.ea3FilterCount);
+    CHECK(r.ea3ConfigReady && r.ea3TimeReady && r.ea3Finalizers == 14 && !r.ea3FilterCount);
+    CHECK(!r.eacoinEnabled && !r.eacoinSlots && !r.handles.eacoinTask && !r.eacoinTracking);
     CHECK(r.handles.bookkeepingMutex && r.handles.bookkeepingEvent && r.handles.bookkeepingTask);
     CHECK(!r.bookkeepingLoaded && !r.bookkeepingInvalid);
     CHECK(!r.shareConfigLoaded && r.shareFinalizers==9 && r.shareWriteFailures==1);
@@ -199,6 +202,30 @@ void startup(const Fixture &f) {
     CHECK(readFile((f.root/"dev/nvram/testmode-v.xml").string()) == Bytes({0,2,0}));
     for (const auto &line : r.trace) CHECK(line.find("fixture-private") == std::string::npos);
     CHECK(readFile((f.root/"prop/ea3-config.xml").string()) == active);
+    auto ec = node("enable"); ec.type=3; ec.value={1};
+    auto price = node("nstart"); price.type=5; price.value={0,150};
+    auto player = node("player"); player.type=3; player.value={1};
+    const auto ecFile = encode(node("opt",{node("eacoin",{ec,player,node("game",{price})})}));
+    auto ecPos = pos;
+    ecPos.children.push_back(node("eacoin",{node("start",{text("type","consume"),text("event","fixture.ec"),
+        text("player_ref","/opt/eacoin/player"),text("price_ref","/opt/eacoin/game/nstart")})}));
+    auto ecConfig = node("eacoin",{ec,text("control_ref","/opt/eacoin/enable")});
+    f.write("prop/ea3-config.xml",encode(node("ea3",{soft(),ecPos,ecConfig,node("network"),node("id",{text("pcbid","00")})})));
+    f.write("dev/nvram/eacoin.xml",ecFile);
+    r = launch(f.root,{},platform());
+    CHECK(!r.failed && r.stage==Stage::ea3Traceroute && r.eacoinEnabled && r.eacoinOptions && r.eacoinTracking);
+    CHECK(r.eacoinWaiting && r.eacoinConfigBytes && r.eacoinSlots==3 && r.eacoinRules==1 && r.eacoinNames==1);
+    CHECK(r.handles.eacoinTask && r.handles.eacoinMutex && r.handles.eacoinEvent);
+    CHECK(r.ea3Modules==9 && r.ea3Methods==23 && r.ea3Finalizers==14);
+    for (auto stage : {Stage::ea3CoinModule,Stage::ea3CoinConfiguration,Stage::ea3CoinSlots,
+                       Stage::ea3CoinOptions,Stage::ea3CoinRules,Stage::ea3CoinTask,Stage::ea3Traceroute}) {
+        r=launch(f.root,{},platform(),nullptr,[stage](Stage current) {
+            if (current==stage) throw Error("Eacoin cancellation");
+        });
+        CHECK(r.failed && r.stage==stage && !r.handles.eacoinTask && !r.handles.packageListTask);
+    }
+    CHECK(readFile((f.root/"dev/nvram/eacoin.xml").string())==ecFile);
+    f.write("dev/nvram/eacoin.xml",coin);
     auto off = node("enable_server"); off.type=52; off.value={0};
     auto nr = node("nr_files"); nr.type=5; nr.value={0,6};
     const auto noServer = encode(node("ea3",{soft(),pos,node("network"),node("id",{text("pcbid","00")}),
@@ -206,7 +233,7 @@ void startup(const Fixture &f) {
     f.write("prop/ea3-config.xml",noServer);
     f.write("prop/share-config.xml",encode(node("share",{nr,node("a"),node("b"),node("c")})));
     r = launch(f.root,{},platform());
-    CHECK(!r.failed && r.stage==Stage::ea3Coin && r.shareConfigLoaded && r.shareEntryCapacity==6);
+    CHECK(!r.failed && r.stage==Stage::ea3Traceroute && r.shareConfigLoaded && r.shareEntryCapacity==6);
     CHECK(!r.shareListening && !r.handles.shareSocket && !r.handles.shareListenerTask && !r.shareBindCalls);
     CHECK(r.shareFinalizers==8 && r.shareInterfaceUnavailable && r.shareCircleWorkBytes==24360);
     nr.type=4;
@@ -271,7 +298,7 @@ void startup(const Fixture &f) {
                         Stage::ea3ShareServer,Stage::ea3ShareListener,Stage::ea3ShareCircle,
                         Stage::ea3ShareCircleConfig,Stage::ea3ShareInterface,Stage::ea3SharePackages,
                         Stage::ea3PackageBuffers,Stage::ea3PackageMachine,Stage::ea3PackageListTask,
-                        Stage::ea3PackageDownloadTask,Stage::ea3ShareFix,Stage::ea3Coin}) {
+                        Stage::ea3PackageDownloadTask,Stage::ea3ShareFix,Stage::ea3Coin,Stage::ea3Traceroute}) {
         r = launch(f.root,{},platform(),nullptr,[=](Stage current) {
             if (stage == current) throw Error("Cancelled launcher stage");
         });
@@ -339,7 +366,7 @@ void original(const fs::path &root) {
     const auto r = launch(root,{},std::move(host),&avs.root);
     for (const auto &line : r.trace) std::cout << line << '\n';
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
-    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3Coin && r.ea3ConfigReady && r.ea3TimeReady);
+    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3Traceroute && r.ea3ConfigReady && r.ea3TimeReady);
     CHECK(!r.launcher.installedDefaults && !r.launcher.rebuiltFiles && !r.clockCreated);
 }
 } // namespace

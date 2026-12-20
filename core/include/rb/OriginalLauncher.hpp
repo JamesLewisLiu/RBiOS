@@ -36,6 +36,7 @@ public:
     Property &prepareOfflineEa3();
     std::optional<PropertyDocument> readKeepalive(AvsArenaSpan) const;
     std::optional<PropertyDocument> readCoinOptions(AvsArenaSpan) const;
+    std::optional<PropertyDocument> readEacoinOptions(AvsArenaSpan) const;
     std::optional<Bytes> readBookkeeping(unsigned bank) const;
     std::optional<PropertyDocument> readShareConfig(std::string_view path) const;
     const Results &results() const { return results_; }

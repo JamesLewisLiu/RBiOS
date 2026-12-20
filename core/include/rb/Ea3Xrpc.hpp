@@ -46,7 +46,17 @@ class Ea3Xrpc {
         useridAddUser,
         useridAddCard,
         downloadDone,
-        downloadProgress
+        downloadProgress,
+        coinCheckin,
+        coinCheckout,
+        coinConsume,
+        coinGetBalance,
+        coinGetStatus,
+        coinTouch,
+        coinOperatorChange,
+        coinOperatorCheckin,
+        coinOperatorCheckout,
+        coinGetLog
     };
     struct Method {
         std::string_view name;
@@ -77,6 +87,7 @@ class Ea3Xrpc {
     void registerModules();
     void registerOptionalModules();
     void registerDownloadStatus();
+    void registerEacoin();
     uint32_t mutexToken() const {
         return mutex_->token();
     }

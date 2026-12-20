@@ -1,6 +1,6 @@
 # EA3 package list and download task startup
 
-Following [offline cache discovery](EA3_CACHE_PEERS.md), `10019500` creates the package service. The mounted configuration now reaches `libavs-win32-ea3.dll:10006930` (eacoin initialization). This is the first caller after `10028B40` returns and the outer share finalizer is registered. It is **not** the end of EA3 boot.
+Following [offline cache discovery](EA3_CACHE_PEERS.md), `10019500` creates the package service. The mounted configuration continues to [eacoin initialization](EA3_EACOIN.md) at `libavs-win32-ea3.dll:10006930`. This is the first caller after `10028B40` returns and the outer share finalizer is registered. It is **not** the end of EA3 boot.
 
 ## Call and allocation map
 

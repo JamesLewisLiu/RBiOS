@@ -177,6 +177,22 @@ void Ea3Xrpc::registerDownloadStatus() {
     static constexpr Module dlstatus{"dlstatus", false, download, std::size(download)};
     addModule(dlstatus);
 }
+void Ea3Xrpc::registerEacoin() {
+    // 10020A40 -> 100535E0: registration only, never a payment operation.
+    static constexpr Method coin[] = {
+        {"checkin", Binding::coinCheckin, 0},
+        {"checkout", Binding::coinCheckout, 0},
+        {"consume", Binding::coinConsume, 0},
+        {"getbalance", Binding::coinGetBalance, 0},
+        {"getecstatus", Binding::coinGetStatus, 0},
+        {"touch", Binding::coinTouch, 0},
+        {"opchpass", Binding::coinOperatorChange, 0},
+        {"opcheckin", Binding::coinOperatorCheckin, 0},
+        {"opcheckout", Binding::coinOperatorCheckout, 0},
+        {"getlog", Binding::coinGetLog, 0}};
+    static constexpr Module eacoin{"eacoin", false, coin, std::size(coin)};
+    addModule(eacoin);
+}
 const Ea3Xrpc::ServiceListInput &Ea3Xrpc::serviceListInput() const {
     if (!serviceInput_.bufferSize)
         throw Error("EA3 service arguments are not available");
