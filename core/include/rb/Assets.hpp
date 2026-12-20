@@ -22,7 +22,18 @@ class IfsArchive {
 };
 Bytes decodeAvsLz(const Bytes &, size_t expected, size_t limit = 64 * 1024 * 1024);
 Bytes decodeTextureBytes(const Bytes &, size_t expected);
-// Original-format compatibility only: IFS names and offline correlation tags.
+// Original-format compatibility only: IFS names, cache files and local timing tags.
+// Keep the working set bounded even for large, unmodified cache entries.
+class LegacyMd5 {
+  public:
+    void update(const uint8_t *data, size_t length);
+    std::array<uint8_t, 16> finish() const;
+  private:
+    void block(const uint8_t *);
+    uint32_t state_[4] = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476};
+    std::array<uint8_t, 64> pending_{};
+    uint64_t bytes_ = 0;
+};
 std::array<uint8_t,16> legacyMd5Bytes(const Bytes &);
 std::string assetMD5(const Bytes &);
 struct TextureInfo {

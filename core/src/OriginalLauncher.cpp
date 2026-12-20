@@ -223,6 +223,11 @@ Property &OriginalLauncher::prepareOfflineEa3() {
     // Parsing a configured endpoint is separate from contacting it.
     return root;
 }
+std::optional<PropertyDocument> OriginalLauncher::readShareConfig(std::string_view path) const {
+    auto data = read(path);
+    if (!data) return std::nullopt;
+    return parse(*data);
+}
 std::optional<Bytes> OriginalLauncher::readBookkeeping(unsigned bank) const {
     if (bank >= 3) throw Error("Invalid bookkeeping bank");
     return read("/dev/nvram/bookkeep" + std::to_string(bank) + ".xml");

@@ -98,7 +98,7 @@ struct Fixture {
         std::error_code ec;
         for (const auto &dir : {root/"prop/defaults",root/"dev/nvram",backup/"dev/nvram",root/"prop"}) {
             for (auto name : {"clock.xml","coin.xml","ea3-config.xml","ea3-cfg.xml","eacoin.xml","testmode-v.xml",
-                              "app-config.xml","ea3-ident.xml","bootstrap.xml"}) fs::remove(dir/name,ec);
+                              "app-config.xml","ea3-ident.xml","bootstrap.xml","share-config.xml"}) fs::remove(dir/name,ec);
             fs::remove(dir,ec);
         }
         for (auto dir : {root/"dev",backup/"dev",backup,root,base}) fs::remove(dir,ec);
@@ -122,6 +122,8 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     const auto result = runtime.start(image,3,std::move(context),std::move(before));
     runtime.stop();
     CHECK(!runtime.report().tlsRegistered && !runtime.report().threadPrefixReady);
+    CHECK(!runtime.report().handles.shareTask && !runtime.report().handles.shareAlarm && !runtime.report().shareFinalizers);
+    CHECK(!runtime.report().handles.shareEntryPool && !runtime.report().handles.shareCommandPool);
     CHECK(!runtime.report().handles.bookkeepingTask && !runtime.report().handles.bookkeepingEvent);
     if (result.handles.bookkeepingTask) CHECK((runtime.report().bookkeepingWriteFailures & 3u)==3u);
     CHECK(!runtime.report().handles.posMutex && !runtime.report().posConfigBytes && !runtime.report().posRules);
@@ -155,13 +157,19 @@ void startup(const Fixture &f) {
           Stage::ea3Messages, Stage::ea3Routes, Stage::ea3Keepalive, Stage::ea3Session, Stage::ea3Options,
           Stage::ea3Metadata, Stage::ea3Facility, Stage::ea3ClientInput, Stage::ea3Client,
           Stage::ea3ClientWorker, Stage::ea3CoreMachines, Stage::ea3OptionalModules, Stage::ea3Pos,
-          Stage::ea3PosConfiguration, Stage::ea3PosOptions, Stage::ea3PosRules, Stage::ea3Bookkeeping, Stage::ea3Share}));
+          Stage::ea3PosConfiguration, Stage::ea3PosOptions, Stage::ea3PosRules, Stage::ea3Bookkeeping, Stage::ea3Share,
+          Stage::ea3ShareConfiguration, Stage::ea3ShareDirectory, Stage::ea3ShareEntries, Stage::ea3ShareFiles,
+          Stage::ea3ShareControl, Stage::ea3ShareCommands, Stage::ea3ShareServer, Stage::ea3ShareListener}));
     if (r.failed) throw Error(r.message);
-    CHECK(r.stage == Stage::ea3Share && r.gameInitRan && r.tlsRegistered && r.bootComplete());
+    CHECK(r.stage == Stage::ea3ShareListener && r.gameInitRan && r.tlsRegistered && r.bootComplete());
     CHECK(r.launcher.appFallback && !r.launcher.identFallback && r.launcher.accountFound);
     CHECK(r.ea3ConfigReady && r.ea3TimeReady && r.ea3Finalizers == 12 && !r.ea3FilterCount);
     CHECK(r.handles.bookkeepingMutex && r.handles.bookkeepingEvent && r.handles.bookkeepingTask);
     CHECK(!r.bookkeepingLoaded && !r.bookkeepingInvalid);
+    CHECK(!r.shareConfigLoaded && r.shareFinalizers==6 && r.shareWriteFailures==1);
+    CHECK(r.shareEntryCapacity==10 && r.shareCommandCapacity==4 && !r.shareDirectoryOpened);
+    CHECK(r.handles.shareMutex && r.handles.shareEntryPool && r.handles.shareCommandPool && r.handles.shareAlarm);
+    CHECK(r.handles.shareEvent && r.handles.shareTask && r.handles.shareEntryMutex && r.handles.shareCommandMutex);
     CHECK(r.handles.clientWorker && r.handles.clientEvent && r.handles.clientWake && r.handles.clientCompletion);
     CHECK(r.handles.clientRpcMutex && r.handles.clientCoreMutex && r.handles.clientEventMutex);
     CHECK(r.clientMachines==6 && r.clientOperationMask==0x7ffffffbu && r.clientBufferBytes==4096);
@@ -180,6 +188,18 @@ void startup(const Fixture &f) {
     CHECK(readFile((f.root/"dev/nvram/testmode-v.xml").string()) == Bytes({0,2,0}));
     for (const auto &line : r.trace) CHECK(line.find("fixture-private") == std::string::npos);
     CHECK(readFile((f.root/"prop/ea3-config.xml").string()) == active);
+    auto off = node("enable_server"); off.type=52; off.value={0};
+    auto nr = node("nr_files"); nr.type=5; nr.value={0,6};
+    const auto noServer = encode(node("ea3",{soft(),pos,node("network"),node("id",{text("pcbid","00")}),
+        node("share",{text("config_file","/prop/share-config.xml")}),node("debug",{node("fscache",{off})})}));
+    f.write("prop/ea3-config.xml",noServer);
+    f.write("prop/share-config.xml",encode(node("share",{nr,node("a"),node("b"),node("c")})));
+    r = launch(f.root,{},platform());
+    CHECK(!r.failed && r.stage==Stage::ea3ShareCircle && r.shareConfigLoaded && r.shareEntryCapacity==6);
+    nr.type=4;
+    f.write("prop/share-config.xml",encode(node("share",{nr,node("a"),node("b"),node("c")})));
+    r = launch(f.root,{},platform());
+    CHECK(r.failed && r.stage==Stage::ea3ShareConfiguration && !r.handles.shareTask && !r.handles.bookkeepingTask);
     const auto invalid = encode(node("ea3", {soft(), node("id", {text("pcbid","00")}),
         node("network", {text("services","https://private_fixture.invalid/")})}));
     f.write("prop/ea3-config.xml", invalid);
@@ -232,7 +252,10 @@ void startup(const Fixture &f) {
                         Stage::ea3Keepalive,Stage::ea3Session,Stage::ea3Options,Stage::ea3Metadata,Stage::ea3Facility,
                         Stage::ea3ClientInput,Stage::ea3Client,Stage::ea3ClientWorker,Stage::ea3CoreMachines,
                         Stage::ea3OptionalModules,Stage::ea3Pos,Stage::ea3PosConfiguration,Stage::ea3PosOptions,
-                        Stage::ea3PosRules,Stage::ea3Bookkeeping,Stage::ea3Share}) {
+                        Stage::ea3PosRules,Stage::ea3Bookkeeping,Stage::ea3Share,
+                        Stage::ea3ShareConfiguration,Stage::ea3ShareDirectory,Stage::ea3ShareEntries,
+                        Stage::ea3ShareFiles,Stage::ea3ShareControl,Stage::ea3ShareCommands,
+                        Stage::ea3ShareServer,Stage::ea3ShareListener}) {
         r = launch(f.root,{},platform(),nullptr,[=](Stage current) {
             if (stage == current) throw Error("Cancelled launcher stage");
         });
@@ -300,7 +323,7 @@ void original(const fs::path &root) {
     const auto r = launch(root,{},std::move(host),&avs.root);
     for (const auto &line : r.trace) std::cout << line << '\n';
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
-    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3Share && r.ea3ConfigReady && r.ea3TimeReady);
+    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3ShareListener && r.ea3ConfigReady && r.ea3TimeReady);
     CHECK(!r.launcher.installedDefaults && !r.launcher.rebuiltFiles && !r.clockCreated);
 }
 } // namespace

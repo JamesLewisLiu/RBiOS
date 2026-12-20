@@ -100,3 +100,4 @@ Authored documentation, interface strings and comments are English. Original gam
 - [EA3 primary client](EA3_PRIMARY.md): working buffers, idle XRPC task, six state-machine tables, packed dispatch and optional service registration.
 - [EA3 POS configuration](EA3_POS.md): packed subtree sizing, mounted option references, event names and slot validation.
 - [EA3 bookkeeping](EA3_BOOKKEEPING.md): packed cabinet records, time buckets, command and worker lifecycles, read-only policy and isolated write checks.
+- [EA3 shared cache](EA3_SHARE.md): mounted configuration and overlay, cache file checks, two finite arrays, alarm and idle command worker.

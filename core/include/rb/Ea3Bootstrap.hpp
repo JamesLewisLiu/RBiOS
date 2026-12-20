@@ -9,6 +9,7 @@
 #include "rb/Ea3PrimaryClient.hpp"
 #include "rb/Ea3ServiceList.hpp"
 #include "rb/Ea3Session.hpp"
+#include "rb/Ea3Share.hpp"
 #include "rb/Ea3Xrpc.hpp"
 #include <array>
 #include <string_view>
@@ -73,6 +74,10 @@ class Ea3Bootstrap {
                        const Ea3Pos::BeforePart & = {});
     Ea3Bookkeeping &startBookkeeping(AvsDescriptors &, AvsMutexes &, AvsResourcePool &, AvsTasks &,
                                      Ea3Bookkeeping::Clock, Ea3Bookkeeping::IO);
+    Ea3Share &startShare(AvsDescriptors &, AvsMutexes &, AvsResourcePool &, AvsTasks &, AvsAlarms &,
+                         AvsMountRegistry &, const Property &, const AvsBootEnvironment &,
+                         Ea3ShareConfig::Loader, Ea3ShareSchedule::Clock, std::function<void(uint32_t)>,
+                         const Ea3Share::BeforePart & = {});
     const Ea3ClientSetup &clientSetup() const {
         return setup_;
     }
@@ -108,6 +113,7 @@ class Ea3Bootstrap {
         optionalModules,
         pos,
         bookkeeping,
+        sharePrefix,
         stopped
     };
     void require(Phase) const;
@@ -131,6 +137,7 @@ class Ea3Bootstrap {
     std::unique_ptr<Ea3PrimaryClient> primary_;
     std::unique_ptr<Ea3Pos> pos_;
     std::unique_ptr<Ea3Bookkeeping> bookkeeping_;
+    std::unique_ptr<Ea3Share> share_;
     Phase phase_ = Phase::created;
     alignas(4) std::array<uint8_t, 272> records_{};
     // Destroyed first: callbacks still have all their records and owners.

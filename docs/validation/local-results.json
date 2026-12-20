@@ -1173,5 +1173,28 @@
     "limits": [
       "The mounted launch has no accounting writer or server transport. Writes are verified only in memory or a separate test directory. No full game or physical device test."
     ]
+  },
+  "ea3_share": {
+    "date": "2026-12-20",
+    "host_test_programs": 70,
+    "python_tests": 9,
+    "startup_cases": 232,
+    "mounted_configurations": 1,
+    "rejections": 45,
+    "idle_worker_cases": 187,
+    "file_cases": 164,
+    "accepted_files": 82,
+    "rejected_files": 82,
+    "unchanged_cabinet_files": 24,
+    "nested_finalizers": 6,
+    "configuration_bytes": 1128,
+    "entry_slots": 10,
+    "command_slots": 4,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "default_entry": "EA3 cache listener 10035A30",
+    "limits": [
+      "Read-only cache scan and idle task. The selected directory was empty. No listener, peer discovery, download, game main or physical device test."
+    ]
   }
 }

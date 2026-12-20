@@ -1,3 +1,4 @@
+#include "PropertyWire.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsThreadLocal.hpp"
 #include "rb/AvsXmlProperty.hpp"
@@ -169,49 +170,9 @@ void checks(Fixture &r) {
         r.clean();
     }
 }
-Bytes unhex(const std::string &s) {
-    Bytes out;
-    if (s != "-")
-        for (size_t i = 0; i < s.size(); i += 2)
-            out.push_back(uint8_t(std::stoul(s.substr(i, 2), nullptr, 16)));
-    return out;
-}
-std::string hex(std::string_view data) {
-    static constexpr char digits[] = "0123456789abcdef";
-    std::string out;
-    for (unsigned char c : data) {
-        out += digits[c >> 4];
-        out += digits[c & 15];
-    }
-    return out.empty() ? "-" : out;
-}
-PropertyDocument document(bool duplicates) {
-    unsigned encoding;
-    CHECK(std::cin >> encoding);
-    AvsXmlPropertyBuilder builder(uint8_t(encoding), duplicates);
-    std::string op, tag, value;
-    while (std::cin >> op && op != "X") {
-        if (op == "B") {
-            unsigned n;
-            CHECK(std::cin >> tag >> n);
-            std::vector<std::pair<std::string, Bytes>> attributes;
-            for (unsigned i = 0; i < n; ++i) {
-                std::string key;
-                CHECK(std::cin >> key >> value);
-                attributes.emplace_back(key, unhex(value));
-            }
-            builder.begin(tag, attributes);
-        } else if (op == "T") {
-            CHECK(std::cin >> value);
-            builder.text(unhex(value));
-        } else if (op == "E") {
-            CHECK(std::cin >> tag);
-            builder.end(tag);
-        } else
-            throw Error("Invalid event stream");
-    }
-    return builder.finish();
-}
+using property_wire::document;
+using property_wire::hex;
+using property_wire::unhex;
 std::string statRow(const AvsPropertyStat &s) {
     std::ostringstream out;
     out << s.arenaBytes << ' ' << s.nodes << ' ' << s.externalBytes << ' ' << s.nameBytes << ' '

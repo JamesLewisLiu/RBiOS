@@ -286,6 +286,8 @@ Ea3Bookkeeping &Ea3Bootstrap::startBookkeeping(AvsDescriptors &d, AvsMutexes &m,
     if (!finalizers_.push(
             [](void *p) noexcept {
                 auto &owner = *static_cast<Ea3Bootstrap *>(p);
+                // Partial share ownership precedes the real 10028B10 registration.
+                owner.share_.reset();
                 owner.bookkeeping_.reset();
                 owner.pos_.reset();
             },
@@ -294,5 +296,18 @@ Ea3Bookkeeping &Ea3Bootstrap::startBookkeeping(AvsDescriptors &d, AvsMutexes &m,
     bookkeeping_ = std::move(service);
     phase_ = Phase::bookkeeping;
     return *bookkeeping_;
+}
+Ea3Share &Ea3Bootstrap::startShare(AvsDescriptors &d, AvsMutexes &m, AvsResourcePool &events,
+                                    AvsTasks &tasks, AvsAlarms &alarms, AvsMountRegistry &mounts,
+                                    const Property &root, const AvsBootEnvironment &env,
+                                    Ea3ShareConfig::Loader load, Ea3ShareSchedule::Clock clock,
+                                    std::function<void(uint32_t)> denied, const Ea3Share::BeforePart &before) {
+    require(Phase::bookkeeping);
+    const Ea3Share::Input input{env, referAvsProperty(root, "debug/fscache").node,
+                                ea3String(image_, "share/config_file"), productMode(),
+                                std::move(load), std::move(clock), std::move(denied)};
+    share_ = std::make_unique<Ea3Share>(d, m, events, tasks, alarms, heap_, mounts, input, before);
+    phase_ = Phase::sharePrefix;
+    return *share_;
 }
 } // namespace rb

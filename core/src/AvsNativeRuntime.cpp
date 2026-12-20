@@ -39,6 +39,7 @@ struct AvsNativeRuntime::Impl {
     std::thread owner;
     bool stopping = false;
     std::atomic<uint32_t> bookkeepingWriteFailures{0};
+    std::atomic<uint32_t> shareWriteFailures{0};
     Report state;
 
     void execute(AvsBootConfigImage image, uint32_t mask, Context context,
@@ -485,7 +486,59 @@ struct AvsNativeRuntime::Impl {
                             report.trace.push_back("Bookkeeping is read-only; requested accounting writes cannot be saved");
                             if (accounting.failures) report.trace.push_back("A bookkeeping write was declined; original files are unchanged");
                             enter(Stage::ea3Share);
-                            report.message = "EA3 share configuration is incomplete. No server was contacted.";
+                            auto &share = ea3->startShare(descriptors,mutexes,synchronization.event(),tasks,
+                                alarms,backend->registry(),root,environment,
+                                [&launcher](std::string_view path){return launcher->readShareConfig(path);},
+                                [&clock](unsigned index){return clock.milliseconds(index);},
+                                [this](uint32_t count){shareWriteFailures.fetch_add(count);},
+                                [&](Ea3Share::Part part) {
+                                    switch (part) {
+                                    case Ea3Share::Part::config: enter(Stage::ea3ShareConfiguration); break;
+                                    case Ea3Share::Part::directory: enter(Stage::ea3ShareDirectory); break;
+                                    case Ea3Share::Part::entries: enter(Stage::ea3ShareEntries); break;
+                                    case Ea3Share::Part::files: enter(Stage::ea3ShareFiles); break;
+                                    case Ea3Share::Part::control: enter(Stage::ea3ShareControl); break;
+                                    case Ea3Share::Part::commands: enter(Stage::ea3ShareCommands); break;
+                                    case Ea3Share::Part::server: enter(Stage::ea3ShareServer); break;
+                                    }
+                                });
+                            const auto cache = share.state();
+                            const auto &cfg = share.config();
+                            handles.shareMutex = cache.mutex;
+                            handles.shareEntryMutex = cache.entryMutex;
+                            handles.shareEntryPool = cache.entryPool;
+                            handles.shareAlarm = cache.alarm;
+                            handles.shareCommandMutex = cache.commandMutex;
+                            handles.shareCommandPool = cache.commandPool;
+                            handles.shareEvent = cache.event;
+                            handles.shareTask = cache.task;
+                            report.shareConfigLoaded = cfg.loaded;
+                            report.shareFinalizers = cache.finalizers;
+                            report.shareEntryCapacity = cfg.word(8);
+                            report.shareCommandCapacity = cfg.word(10);
+                            report.shareDirectoryOpened = share.files().opened;
+                            report.shareFiles = share.files().files;
+                            report.shareBytes = share.files().bytes;
+                            report.shareWriteFailures = shareWriteFailures.load();
+                            report.privateUsedBytes = heap.usage().usedBytes;
+                            report.trace.push_back(cfg.loaded ? "EA3 share configuration loaded from mounted file" :
+                                "EA3 share property unavailable; original map defaults applied");
+                            if (cfg.badDebug) report.trace.push_back("Invalid EA3 cache debug settings ignored");
+                            report.trace.push_back("EA3 cache: " + std::to_string(report.shareEntryCapacity) +
+                                " entries, " + std::to_string(report.shareCommandCapacity) +
+                                " command slots; 100 ms alarm and idle command task started");
+                            report.trace.push_back(report.shareDirectoryOpened ?
+                                "Read-only cache scan: " + std::to_string(report.shareFiles) + " files, " +
+                                std::to_string(report.shareBytes) + " payload bytes" :
+                                "Cache directory unavailable; no files loaded");
+                            report.trace.push_back("Cache maintenance unavailable on read-only mount; no files changed");
+                            if (cfg.image[202]) {
+                                enter(Stage::ea3ShareListener);
+                                report.message = "EA3 cache listener not started. No socket was opened for sharing.";
+                            } else {
+                                enter(Stage::ea3ShareCircle);
+                                report.message = "EA3 cache discovery is incomplete. No peer was contacted.";
+                            }
                         }
                     }
                 }
@@ -526,6 +579,8 @@ struct AvsNativeRuntime::Impl {
         report.bookkeepingWriteFailures = bookkeepingWriteFailures.load();
         if (report.bookkeepingWriteFailures)
             report.trace.push_back("Bookkeeping closed with unsaved accounting requests (read-only)");
+        report.shareFinalizers = report.shareEntryCapacity = report.shareCommandCapacity = 0;
+        report.shareWriteFailures = shareWriteFailures.load();
         report.keepalivePeers = 0;
         report.keepaliveRestored = false;
         report.descriptorGroup = 0;
@@ -551,7 +606,7 @@ AvsNativeRuntime::Report AvsNativeRuntime::start(const AvsBootConfigImage &image
         if (impl_->owner.joinable()) throw std::logic_error("Stop the existing AVS runtime before starting another");
         { std::lock_guard<std::mutex> lock(impl_->mutex);
           impl_->stopping = false; impl_->state = {}; impl_->state.status = Status::starting;
-          impl_->bookkeepingWriteFailures = 0; }
+          impl_->bookkeepingWriteFailures = 0; impl_->shareWriteFailures = 0; }
         impl_->owner = std::thread(&Impl::execute,impl_.get(),image,mask,std::move(context),std::move(before),std::move(ready));
     }
     return result.get();
@@ -572,6 +627,7 @@ AvsNativeRuntime::Report AvsNativeRuntime::report() const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     auto report = impl_->state;
     report.bookkeepingWriteFailures = impl_->bookkeepingWriteFailures.load();
+    report.shareWriteFailures = impl_->shareWriteFailures.load();
     return report;
 }
 uint32_t AvsNativeRuntime::nativeProcessAffinityMask() {
@@ -646,6 +702,15 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::ea3PosRules: return "libavs-win32-ea3.dll:0x10023A6C";
     case Stage::ea3Bookkeeping: return "libavs-win32-ea3.dll:0x100199C0";
     case Stage::ea3Share: return "libavs-win32-ea3.dll:0x10028B40";
+    case Stage::ea3ShareConfiguration: return "libavs-win32-ea3.dll:0x10028CF0";
+    case Stage::ea3ShareDirectory: return "libavs-win32-ea3.dll:0x10029720";
+    case Stage::ea3ShareEntries: return "libavs-win32-ea3.dll:0x1002FDC0";
+    case Stage::ea3ShareFiles: return "libavs-win32-ea3.dll:0x10034270";
+    case Stage::ea3ShareControl: return "libavs-win32-ea3.dll:0x10020310";
+    case Stage::ea3ShareCommands: return "libavs-win32-ea3.dll:0x10030A30";
+    case Stage::ea3ShareServer: return "libavs-win32-ea3.dll:0x10035BC0";
+    case Stage::ea3ShareListener: return "libavs-win32-ea3.dll:0x10035A30";
+    case Stage::ea3ShareCircle: return "libavs-win32-ea3.dll:0x10034EF0";
     }
     return "Unknown AVS stage";
 }

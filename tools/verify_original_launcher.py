@@ -51,7 +51,7 @@ def main():
     dll = hashlib.sha256((root / 'modules/reflecbeat.dll').read_bytes()).hexdigest()
     if dll != 'ed0ce52a403b57be4c33ee1d87f8dca6c4c4dc71d8d2ad0107216bc8866c0fa8':
         raise ValueError('Wrong game revision')
-    names = ('prop/avs-config.xml', 'prop/ea3-config.xml', 'prop/app-config.xml',
+    names = ('prop/avs-config.xml', 'prop/ea3-config.xml', 'prop/app-config.xml', 'prop/share-config.xml',
              'prop/ea3-cfg.xml', 'prop/eamuse-config.xml', 'prop/ea3-ident.xml', 'prop/bootstrap.xml',
              'dev/nvram/ea3-config.xml', 'dev/nvram/eacoin.xml', 'dev/nvram/keepalive.xml', 'dev/nvram/coin.xml')
     def snapshot():

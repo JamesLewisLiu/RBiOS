@@ -86,54 +86,84 @@ Bytes decodeTextureBytes(const Bytes &b, size_t expected) {
     raw.insert(raw.end(), b.begin(), b.begin() + 8);
     return raw;
 }
-std::array<uint8_t,16> legacyMd5Bytes(const Bytes &bytes) {
-    Bytes input = bytes;
-    uint64_t bits = uint64_t(input.size()) * 8;
-    input.push_back(0x80);
-    while (input.size() % 64 != 56)
-        input.push_back(0);
-    for (int i = 0; i < 8; ++i)
-        input.push_back(uint8_t(bits >> (8 * i)));
-    uint32_t h[4] = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476};
+void LegacyMd5::block(const uint8_t *input) {
+    auto &h = state_;
     constexpr int shift[4][4] = {{7, 12, 17, 22}, {5, 9, 14, 20}, {4, 11, 16, 23}, {6, 10, 15, 21}};
-    for (size_t at = 0; at < input.size(); at += 64) {
-        uint32_t a = h[0], b = h[1], c = h[2], d = h[3], x[16];
-        Reader r(input, at);
-        for (auto &v : x)
-            v = r.u32();
-        for (uint32_t i = 0; i < 64; ++i) {
-            uint32_t f, g;
-            if (i < 16) {
-                f = (b & c) | (~b & d);
-                g = i;
-            } else if (i < 32) {
-                f = (d & b) | (~d & c);
-                g = (5 * i + 1) % 16;
-            } else if (i < 48) {
-                f = b ^ c ^ d;
-                g = (3 * i + 5) % 16;
-            } else {
-                f = c ^ (b | ~d);
-                g = (7 * i) % 16;
-            }
-            auto k = uint32_t(std::abs(std::sin(double(i + 1))) * 4294967296.0);
-            auto v = a + f + k + x[g];
-            auto s = shift[i / 16][i % 4];
-            auto temp = d;
-            d = c;
-            c = b;
-            b += uint32_t((v << s) | (v >> (32 - s)));
-            a = temp;
-        }
-        h[0] += a;
-        h[1] += b;
-        h[2] += c;
-        h[3] += d;
+    uint32_t a = h[0], b = h[1], c = h[2], d = h[3], x[16];
+    for (auto &v : x) {
+        v = uint32_t(input[0]) | (uint32_t(input[1]) << 8) | (uint32_t(input[2]) << 16) |
+            (uint32_t(input[3]) << 24);
+        input += 4;
     }
-    std::array<uint8_t,16> digest{};
+    static const auto constants = [] {
+        std::array<uint32_t, 64> table{};
+        for (size_t i = 0; i < table.size(); ++i)
+            table[i] = uint32_t(std::abs(std::sin(double(i + 1))) * 4294967296.0);
+        return table;
+    }();
+    for (uint32_t i = 0; i < 64; ++i) {
+        uint32_t f, g;
+        if (i < 16) {
+            f = (b & c) | (~b & d);
+            g = i;
+        } else if (i < 32) {
+            f = (d & b) | (~d & c);
+            g = (5 * i + 1) % 16;
+        } else if (i < 48) {
+            f = b ^ c ^ d;
+            g = (3 * i + 5) % 16;
+        } else {
+            f = c ^ (b | ~d);
+            g = (7 * i) % 16;
+        }
+        const auto k = constants[i];
+        auto v = a + f + k + x[g];
+        auto s = shift[i / 16][i % 4];
+        auto temp = d;
+        d = c;
+        c = b;
+        b += uint32_t((v << s) | (v >> (32 - s)));
+        a = temp;
+    }
+    h[0] += a;
+    h[1] += b;
+    h[2] += c;
+    h[3] += d;
+}
+void LegacyMd5::update(const uint8_t *data, size_t length) {
+    if (!length) return;
+    size_t buffered = bytes_ % 64;
+    bytes_ += length;
+    if (buffered) {
+        const size_t n = std::min(length, 64 - buffered);
+        std::copy_n(data, n, pending_.begin() + buffered);
+        data += n;
+        length -= n;
+        if (buffered + n == 64) block(pending_.data());
+        else return;
+    }
+    while (length >= 64) {
+        block(data);
+        data += 64;
+        length -= 64;
+    }
+    std::copy_n(data, length, pending_.begin());
+}
+std::array<uint8_t, 16> LegacyMd5::finish() const {
+    auto completed = *this;
+    std::array<uint8_t, 72> pad{0x80};
+    const size_t count = 64 - (bytes_ + 8) % 64;
+    for (unsigned i = 0; i < 8; ++i) pad[count + i] = uint8_t((bytes_ * 8) >> (8 * i));
+    completed.update(pad.data(), count + 8);
+    std::array<uint8_t, 16> digest{};
     for (size_t i = 0; i < digest.size(); ++i)
-        digest[i] = uint8_t(h[i/4] >> (8 * (i%4)));
+        digest[i] = uint8_t(completed.state_[i / 4] >> (8 * (i % 4)));
     return digest;
+}
+std::array<uint8_t,16> legacyMd5Bytes(const Bytes &bytes) {
+    LegacyMd5 digest;
+    digest.update(bytes.data(), bytes.size());
+    return digest.finish();
 }
 std::string assetMD5(const Bytes &bytes) {
     std::string out;

@@ -65,6 +65,8 @@
     NSDictionary<NSString *,NSString *> *inputs = @{
         @"dev/nvram/keepalive.xml":keepalive,
         @"dev/nvram/coin.xml":@"<coin><free __type=\"u8\">0</free><player __type=\"u8\">1</player><start __type=\"u8\">1</start></coin>",
+        @"share-config.xml":@"<share><nr_files __type=\"u16\">7</nr_files><nr_open __type=\"u16\">2</nr_open>"
+            @"<fast_start __type=\"bool\">1</fast_start><pool_dir>/dev/raw/fscache</pool_dir></share>",
         @"prop/ea3-config.xml":ea3,
         @"prop/defaults/ea3-config.xml":nvram,
         @"prop/defaults/eacoin.xml":@"<opt><eacoin><game><nstart/></game></eacoin></opt>",
@@ -104,7 +106,14 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Share);
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3ShareListener);
+            XCTAssertTrue(result.shareConfigLoaded);
+            XCTAssertEqual(result.shareFinalizers,6u);
+            XCTAssertEqual(result.shareEntryCapacity,7u);
+            XCTAssertEqual(result.shareCommandCapacity,2u);
+            XCTAssertEqual(result.shareWriteFailures,1u);
+            XCTAssertNotEqual(result.handles.shareAlarm,0u);
+            XCTAssertNotEqual(result.handles.shareTask,0u);
             XCTAssertTrue(result.ea3ConfigReady && result.ea3TimeReady);
             XCTAssertTrue(result.launcher.usedOfflineCabinetDefaults);
             XCTAssertEqual(result.ea3Finalizers,12u);
@@ -144,6 +153,9 @@
             XCTAssertEqual(runtime.report().handles.xrpcMutex,0u);
             XCTAssertEqual(runtime.report().handles.clientWorker,0u);
             XCTAssertEqual(runtime.report().handles.posMutex,0u);
+            XCTAssertEqual(runtime.report().handles.shareTask,0u);
+            XCTAssertEqual(runtime.report().handles.shareAlarm,0u);
+            XCTAssertEqual(runtime.report().shareFinalizers,0u);
             XCTAssertEqual(runtime.report().handles.bookkeepingTask,0u);
             XCTAssertEqual(runtime.report().bookkeepingWriteFailures & 3u,3u);
             XCTAssertEqualObjects([NSData dataWithContentsOfURL:bankURL],originalBank);

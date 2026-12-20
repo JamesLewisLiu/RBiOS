@@ -23,7 +23,9 @@ public:
         ea3Protocol, ea3Modules, ea3ServiceList, ea3Messages, ea3Routes, ea3Keepalive,
         ea3Session, ea3Options, ea3Metadata, ea3Facility, ea3ClientInput, ea3Client,
         ea3ClientWorker, ea3CoreMachines, ea3OptionalModules, ea3Pos,
-        ea3PosConfiguration, ea3PosOptions, ea3PosRules, ea3Bookkeeping, ea3Share };
+        ea3PosConfiguration, ea3PosOptions, ea3PosRules, ea3Bookkeeping, ea3Share,
+        ea3ShareConfiguration, ea3ShareDirectory, ea3ShareEntries, ea3ShareFiles, ea3ShareControl,
+        ea3ShareCommands, ea3ShareServer, ea3ShareListener, ea3ShareCircle };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -44,6 +46,8 @@ public:
         uint32_t serviceListMutex = 0, serviceListEvent = 0, serviceListTask = 0, serviceListAlarm = 0;
         uint32_t notifierPool = 0, messageMutex = 0;
         uint32_t posMutex = 0, bookkeepingMutex = 0, bookkeepingEvent = 0, bookkeepingTask = 0;
+        uint32_t shareMutex = 0, shareEntryMutex = 0, shareEntryPool = 0, shareAlarm = 0;
+        uint32_t shareCommandMutex = 0, shareCommandPool = 0, shareEvent = 0, shareTask = 0;
         uint32_t keepaliveMutex = 0, keepaliveEvent = 0;
         uint32_t sessionMutex = 0, sessionWake = 0, sessionCompletion = 0, sessionTask = 0;
         uint32_t servicesMutex = 0, facilityMutex = 0;
@@ -78,6 +82,10 @@ public:
         uint32_t clientMachines = 0, clientOperationMask = 0, clientBufferBytes = 0;
         uint32_t posConfigBytes = 0, posRules = 0, posNames = 0;
         uint32_t bookkeepingLoaded = 0, bookkeepingInvalid = 0, bookkeepingWriteFailures = 0;
+        uint32_t shareFinalizers = 0, shareEntryCapacity = 0, shareCommandCapacity = 0;
+        uint32_t shareFiles = 0, shareWriteFailures = 0;
+        uint64_t shareBytes = 0;
+        bool shareConfigLoaded = false, shareDirectoryOpened = false;
         uint32_t keepalivePeers = 0;
         bool keepaliveRestored = false;
         OriginalLauncher::Results launcher;

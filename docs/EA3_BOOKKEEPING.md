@@ -1,6 +1,6 @@
 # Offline cabinet bookkeeping
 
-After [POS configuration](EA3_POS.md), EA3 `100199C0` starts the bookkeeping dispatcher. The runtime stops at the next dependency, share initialization `10028B40`. This is not EA3 completion, TEST entry or a game session.
+After [POS configuration](EA3_POS.md), EA3 `100199C0` starts the bookkeeping dispatcher. The caller continues to [shared cache initialization](EA3_SHARE.md) at `10028B40`. This is not EA3 completion, TEST entry or a game session.
 
 ## Boundaries
 
