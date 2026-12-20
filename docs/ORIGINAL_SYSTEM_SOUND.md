@@ -1,6 +1,6 @@
 # System sound startup and playback
 
-`1016A3FA` calls `1006BFE0` after [both resident groups](ORIGINAL_RESIDENT.md). Its caller emits `[08]Boot/SystemSound` without testing AL. The next call is the word filter at `10169980`. This is still startup, not a title, attract loop or audio performance result.
+`1016A3FA` calls `1006BFE0` after [both resident groups](ORIGINAL_RESIDENT.md). Its caller emits `[08]Boot/SystemSound` without testing AL. The next call is the [word filter](ORIGINAL_WORD_FILTER.md) at `10169980`. This is still startup, not a title, attract loop or audio performance result.
 
 ## Native owner and lifetime
 

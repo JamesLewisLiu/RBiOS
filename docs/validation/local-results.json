@@ -1523,5 +1523,35 @@
       "Isolated game instructions. Original AVS file calls read immutable bytes, with fixture task admission, allocator, mixer, DirectSound device and ACM sizing. Native PCM digests checked separately against FFmpeg. System 2DX files checked by the native loader and play dispatcher only. No physical audio, latency, scene loop or original process comparison.",
       "The separate full music audit uses the native callback, not a physical output device."
     ]
+  },
+  "original_word_filter": {
+    "date": "2026-12-20",
+    "host_test_programs": 84,
+    "python_tests": 9,
+    "external_suites": 29,
+    "startup_programs": 23,
+    "runs_per_program": 12,
+    "loads": 10,
+    "bytes": 8030,
+    "groups": [
+      164,
+      6,
+      275,
+      401,
+      8,
+      6
+    ],
+    "removals": 29,
+    "predicates": 3954,
+    "accepted": 1815,
+    "blocked": 2139,
+    "unchanged_cabinet_files": 24,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "next_call_after_display": "Font system 100769B0",
+    "limits": [
+      "Isolated CRT and AVS read hooks. Original parser, CRC, vectors, candidate transformations and comparison instructions. No live identity or name submission.",
+      "No physical iPad or scene execution."
+    ]
   }
 }

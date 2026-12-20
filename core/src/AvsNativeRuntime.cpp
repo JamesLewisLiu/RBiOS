@@ -931,8 +931,26 @@ struct AvsNativeRuntime::Impl {
                                     // 1016A3FF does not branch on AL. Record a failed inner operation
                                     // separately from reaching the caller's next boot milestone.
                                     report.trace.push_back("[08]Boot/SystemSound");
-                                    enter(Stage::gameTaboo);
-                                    report.message="The game word filter is not initialized.";
+                                    const bool filtered=game->loadWordFilter(filesystem.registry(),tables.wordRemovals,
+                                        [&](OriginalWordFilter::Part part){
+                                            switch(part){
+                                            case OriginalWordFilter::Part::open: enter(Stage::gameTaboo); break;
+                                            case OriginalWordFilter::Part::parse: enter(Stage::gameWordParse); break;
+                                            case OriginalWordFilter::Part::append: enter(Stage::gameWordAppend); break;
+                                            }
+                                        });
+                                    report.game=game->state();
+                                    const auto &filter=report.game.filter;
+                                    uint32_t words=0;
+                                    for(size_t i=0;i<6;++i) words+=filter.counts[i];
+                                    if(filtered) report.trace.push_back("Word filter: "+std::to_string(words)+
+                                        " entries, "+std::to_string(filter.counts[6])+" removal strings");
+                                    else report.trace.push_back("Word filter load failed; result: "+
+                                        std::to_string(unsigned(filter.result)));
+                                    // 1016A427 reports the caller milestone even when AL was zero.
+                                    report.trace.push_back("[09]Boot/Taboo");
+                                    enter(Stage::gameFonts);
+                                    report.message="The game font system is not initialized.";
                                 }
                             }
                         }
@@ -999,6 +1017,7 @@ struct AvsNativeRuntime::Impl {
         report.game.graphics = {};
         report.game.resident = {};
         report.game.sound = {};
+        report.game.filter = {};
         if(report.game.driveResult>0)report.game.driveResult=0;
         if(report.game.fileCacheResult>0)report.game.fileCacheResult=0;
         report.game.timerActive = report.game.allocatorPublished = report.game.allocatorBound = false;
@@ -1270,6 +1289,9 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::gameSoundBank: return "reflecbeat.dll:0x100534C0";
     case Stage::gameSoundReset: return "reflecbeat.dll:0x1006C0C8";
     case Stage::gameTaboo: return "reflecbeat.dll:0x10169980";
+    case Stage::gameWordParse: return "reflecbeat.dll:0x100589F0";
+    case Stage::gameWordAppend: return "reflecbeat.dll:0x10058740";
+    case Stage::gameFonts: return "reflecbeat.dll:0x100769B0";
     }
     return "Unknown AVS stage";
 }

@@ -49,7 +49,8 @@ public:
         gameBmSprites, gameBmLayers, gameBmNames, gameBmDraw, gamePostBm,
         gameResidentFirst, gameResidentSecond, gameSound, gameSoundConstruct, gameSoundDevice,
         gameSoundMixer, gameSoundMaster, gameSoundTask, gameSoundSelection, gameSoundPath,
-        gameSoundTable, gameSoundFirst, gameSoundBank, gameSoundReset, gameTaboo };
+        gameSoundTable, gameSoundFirst, gameSoundBank, gameSoundReset, gameTaboo,
+        gameWordParse, gameWordAppend, gameFonts };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;

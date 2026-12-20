@@ -88,6 +88,7 @@ struct OriginalGameMain::Impl {
     OriginalGameNetwork localNetwork;
     OriginalBm2d graphics;
     std::unique_ptr<OriginalSystemSound> sound;
+    OriginalWordFilter filter;
     std::unique_ptr<Application> app;
     std::shared_ptr<OriginalDisplay> display;
     DefaultMemory *published = nullptr;
@@ -137,6 +138,8 @@ struct OriginalGameMain::Impl {
         info.targetsReady = true;
     }
     void close() noexcept {
+        filter = {};
+        info.filter = {};
         sound.reset();
         info.sound = {};
         graphics.stop();
@@ -386,6 +389,24 @@ void OriginalGameMain::startSound(const OriginalSoundTable &table, AvsMountRegis
         s.close();
         throw;
     }
+}
+bool OriginalGameMain::loadWordFilter(AvsMountRegistry &files,
+                                      const OriginalWordFilter::Removals &removals,
+                                      const OriginalWordFilter::Before &before) {
+    auto &s = *impl_;
+    if (!s.app || !s.sound) throw Error("Game word filter initialization is out of order");
+    try {
+        const auto rc = s.filter.load(files, removals, before);
+        s.info.filter = s.filter.state();
+        return rc;
+    } catch (...) {
+        s.close();
+        throw;
+    }
+}
+bool OriginalGameMain::matchesFilteredName(std::string_view cp932) const {
+    if (!impl_->info.filter.ready()) throw Error("Game word filter is not ready");
+    return impl_->filter.matches(cp932);
 }
 void OriginalGameMain::stop() noexcept {
     impl_->close();

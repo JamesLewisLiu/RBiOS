@@ -3,6 +3,7 @@
 #include "../ios/RBLauncherPlatform.hpp"
 #include "../tests/ResidentFixture.hpp"
 #include "../tests/SoundFixture.hpp"
+#include "../tests/WordFilterFixture.hpp"
 #include "../ios/RBSystemSound.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsNativeRuntime.hpp"
@@ -17,6 +18,27 @@
 @end
 
 @implementation RBLauncherTests
+- (void)testOriginalWordFilter {
+    try {
+        rb::OriginalWordFilter words;
+        const auto removals = rb::test::WordFilterFixture::removals();
+        auto data = rb::test::WordFilterFixture::file();
+        XCTAssertTrue(words.loadBytes(data, removals));
+        XCTAssertTrue(words.matches("R" + removals.front() + "aNk"));
+        XCTAssertFalse(words.matches("ranks"));
+        XCTAssertTrue(words.matches("SAMPLE123"));
+        XCTAssertTrue(words.matches("start2"));
+        XCTAssertTrue(words.matches("theend"));
+        XCTAssertFalse(words.matches("endpoint"));
+        XCTAssertTrue(words.normalize("\x82\x50\x82\x60\x83\x40") == "1a\x82\x9f");
+        data.back() ^= 1;
+        XCTAssertFalse(words.loadBytes(data, removals));
+        XCTAssertTrue(words.state().result == rb::OriginalWordFilter::Result::checksum);
+        XCTAssertEqual(words.state().counts[6],29u);
+    } catch (const std::exception &error) {
+        XCTFail(@"Original word filter: %s",error.what());
+    }
+}
 - (void)testAppleTlsPeerPreparation {
     try {
         auto provider = rb::appleLauncherPlatform().makeTls();
@@ -107,6 +129,7 @@
     try {
         rb::test::ResidentFixture::install(root.fileSystemRepresentation);
         rb::test::SoundFixture::install(root.fileSystemRepresentation);
+        rb::test::WordFilterFixture::install(root.fileSystemRepresentation);
         const auto bank = rb::Ea3BookkeepingData{}.document(2).encode();
         NSData *originalBank = [NSData dataWithBytes:bank.data() length:bank.size()];
         NSURL *bankURL = [root URLByAppendingPathComponent:@"dev/nvram/bookkeep2.xml"];
@@ -150,6 +173,7 @@
                 tables.itemCounts.fill(2);
                 rb::test::ResidentFixture::tables(tables);
                 tables.sounds = rb::test::SoundFixture::table();
+                tables.wordRemovals = rb::test::WordFilterFixture::removals();
                 tables.catalog[41] = {41,3,{1,2,3,4},false,1,41};
                 return tables;
             };
@@ -173,7 +197,10 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameTaboo, @"%s", result.message.c_str());
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameFonts, @"%s", result.message.c_str());
+            XCTAssertTrue(result.game.filter.ready());
+            XCTAssertEqual(result.game.filter.bytes,75u);
+            XCTAssertTrue((result.game.filter.counts==std::array<uint32_t,7>{2,1,1,1,1,1,29}));
             const auto &sound=result.game.sound;
             XCTAssertTrue(audio.running && sound.device && sound.taskRunning && sound.task);
             XCTAssertFalse(sound.cabinetMixer);
@@ -349,6 +376,8 @@
             XCTAssertFalse(runtime.report().game.graphics.initialized || runtime.report().game.graphics.allocatorMutex || runtime.report().game.graphics.resourceMutex);
             XCTAssertFalse(runtime.report().game.resident.listReady);
             XCTAssertFalse(audio.running || runtime.report().game.sound.device || runtime.report().game.sound.task);
+            XCTAssertFalse(runtime.report().game.filter.ready());
+            XCTAssertEqual(runtime.report().game.filter.counts[6],0u);
             XCTAssertTrue(runtime.report().game.resident.streamIds.empty());
             XCTAssertFalse(runtime.report().game.network.attempted || runtime.report().game.network.allocations);
             XCTAssertFalse(runtime.report().game.networkAllocated || runtime.report().handles.gameRamfs || runtime.report().handles.gameDrive);

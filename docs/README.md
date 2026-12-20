@@ -115,3 +115,4 @@ Authored documentation, interface strings and comments are English. Original gam
 - [BM2D cold start](ORIGINAL_BM2D.md): animation heaps and stream slots, first package, seven Metal effects and the original pool resets.
 - [Resident graphics](ORIGINAL_RESIDENT.md): imagefs, two AVS task scans, six AFPU packages, Metal sheets, geometry and 15 AFP streams.
 - [System sound](ORIGINAL_SYSTEM_SOUND.md): 234 SD9 slots, the AVS music task, 2DX playback, AVAudioEngine and full-bank sample checks.
+- [Word filter](ORIGINAL_WORD_FILTER.md): the seven original vectors, CRC, CP932 normalization and name predicates.

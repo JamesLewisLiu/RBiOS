@@ -41,6 +41,7 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         tables.residents.push_back({std::move(name), files.u32(), files.u32(), files.u32()});
     }
     tables.sounds = OriginalSoundTable::read(pe);
+    tables.wordRemovals = OriginalWordFilter::readRemovals(pe);
     const uint32_t names[] = {0x10240704, 0x10240714, 0x10240724, 0x1024073c, 0x1024075c};
     const size_t capacities[] = {17, 25, 33, 33, 33};
     for (size_t i = 0; i < tables.names.size(); ++i)
