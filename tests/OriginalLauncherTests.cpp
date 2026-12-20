@@ -182,9 +182,18 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         const auto state=runtime.report();
         CHECK(state.serviceBootPhase==1 && state.serviceBootCode==2002 && state.statusPending==-1);
-        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gameDeviceTask:Stage::gameWindow));
+        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gameDeviceWait:Stage::gameWindow));
+    }
+    if(display && !result.failed && result.stage==Stage::gameDeviceWait){
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+        while(runtime.report().game.frames.presented<result.game.frames.presented+2 && std::chrono::steady_clock::now()<deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        auto next=runtime.report();
+        CHECK(next.game.processes.dialogDraws>=result.game.processes.dialogDraws+2);
+        CHECK(next.game.graphics.afp.allocations==result.game.graphics.afp.allocations);
     }
     runtime.stop();
+    if(result.stage==Stage::gameDeviceWait && !result.failed) CHECK(!runtime.report().failed);
     CHECK(!runtime.report().game.graphics.initialized && !runtime.report().game.graphics.allocatorMutex);
     CHECK(!runtime.report().game.resident.listReady && runtime.report().game.resident.streamIds.empty());
     CHECK(!runtime.report().game.sound.task && !runtime.report().game.sound.device);
@@ -193,6 +202,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     CHECK(!runtime.report().game.initializationComplete && !runtime.report().game.loopEntered);
     CHECK(!runtime.report().game.processes.active && !runtime.report().game.frameClock.samples);
     CHECK(!runtime.report().game.frames.presented && !runtime.report().game.frames.update.task);
+    CHECK(!runtime.report().game.processes.device.task && !runtime.report().game.processes.errorHandler);
     CHECK(!audio->source && audio->starts==audio->closes);
     if (display) CHECK(display->sheets.empty() && display->uploaded==display->released);
     CHECK(!runtime.report().game.network.attempted && !runtime.report().game.network.allocations);
@@ -354,20 +364,28 @@ void startup(const Fixture &f) {
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
         auto data=launch(f.root,f.backup,writable,nullptr,{},false,recorder);
         if (data.failed) throw Error(data.message);
-        CHECK(data.stage==Stage::gameDeviceTask && data.game.data.initialized==33);
+        CHECK(data.stage==Stage::gameDeviceWait && data.game.data.initialized==33);
         CHECK(data.game.initializationComplete && data.game.loopEntered && !data.game.returnCode);
         CHECK(data.game.processes.tableValid && data.game.processes.admitted && data.game.processes.active==1);
         CHECK(data.game.processes.bootLayer==4 && data.game.processes.bootSlot==0 && data.game.processes.bootFlags==3);
-        CHECK(data.game.frameClock.samples==6 && data.game.frameClock.index==6);
         const auto &frames=data.game.frames;
-        CHECK(frames.dispatched && frames.polls==6 && frames.presented==5 && frames.soundTicks==5);
-        CHECK(frames.labels==30 && frames.vertices==recorder->lastFrame.size() && frames.vertices>=180);
-        CHECK(recorder->polls==6 && recorder->frames==5 && frames.update.task && frames.update.waiting);
+        CHECK(data.game.frameClock.samples==frames.presented && data.game.frameClock.index==frames.presented%30);
+        CHECK(frames.dispatched && frames.polls==frames.presented && frames.presented>=72 && frames.soundTicks==frames.presented);
+        CHECK(frames.labels==33 && frames.vertices==recorder->lastFrame.size() && frames.vertices>=210);
+        CHECK(recorder->frames>frames.presented && recorder->panels>=4 && frames.update.task && frames.update.waiting);
         CHECK(frames.update.removalDeclined && frames.update.directoryOpened && frames.update.enabled);
         CHECK(frames.update.step==3 && frames.update.attempts && !frames.update.transferRequested);
-        CHECK(data.game.processes.sceneDraws==5 && data.game.processes.progressTicks==6);
-        CHECK(data.game.processes.step==1 && !data.game.processes.stepTicks && data.game.processes.deviceTaskRequested);
-        CHECK(data.game.graphics.advances==6 && data.game.graphics.submissions==5);
+        const auto &dispatch=data.game.processes;
+        CHECK(dispatch.sceneDraws==frames.presented && dispatch.progressTicks==frames.presented);
+        CHECK(dispatch.step==1 && dispatch.stepTicks==1 && dispatch.deviceTaskRequested);
+        CHECK(dispatch.waitingForInput && dispatch.errorHandler && dispatch.errorNumber==1 && dispatch.handlerTicks==2);
+        CHECK(dispatch.dialogDraws==2 && dispatch.device.joined && !dispatch.device.task && dispatch.device.workerError);
+        CHECK(dispatch.device.phase==26 && dispatch.device.status==3 && dispatch.device.detail==3);
+        CHECK(dispatch.device.deviceResult==-1 && dispatch.device.timeout==600 && dispatch.device.openAttempts==2);
+        CHECK(dispatch.device.delays==3 && !dispatch.device.failed && dispatch.device.factoryMount<0);
+        CHECK(data.game.graphics.advances==frames.presented && data.game.graphics.submissions==frames.presented);
+        CHECK(data.game.graphics.dialogWidth==2 && data.game.graphics.dialogHeight==2);
+        CHECK(data.game.graphics.dialogLayer==0x10030002 && data.game.graphics.dialogSheet==recorder->panelSheet);
         CHECK(data.game.graphics.progressLayers[0]==0x10010000 && data.game.graphics.progressLayers[1]==0x10020001);
         CHECK(data.game.cabinetIo==OriginalGameMain::CabinetIo::unavailable);
         CHECK(data.bootLog.find("app: LOG_INFO test")!=std::string::npos);
@@ -392,7 +410,7 @@ void startup(const Fixture &f) {
         CHECK(data.game.graphics.reset && data.game.graphics.colorWrite && data.game.graphics.slots==101);
         const auto &gameNet=data.game.network;
         CHECK(gameNet.attempted && !gameNet.initialized && !gameNet.pairReady && gameNet.endpointAllocated);
-        CHECK(gameNet.offlineTicks==6 && gameNet.serviceState==5 && gameNet.heartbeatAttempts==1);
+        CHECK(gameNet.offlineTicks==frames.presented && gameNet.serviceState==5 && gameNet.heartbeatAttempts==1);
         CHECK(gameNet.heartbeatResult==int32_t(0x80080009u) && !gameNet.forwardingReady);
         CHECK(gameNet.receiveLists==4 && gameNet.streamBindings==12 && gameNet.datagramBindings==8);
         CHECK(!gameNet.tcp && !gameNet.udp && !data.game.returnCode);
@@ -425,7 +443,8 @@ void startup(const Fixture &f) {
                    Stage::gameBootScene,Stage::gameCabinetIo,Stage::gameLoop,Stage::gamePump,
                    Stage::gameFrameErrors,Stage::gameFrameNetwork,Stage::gameFrameGraphics,Stage::gameFrameProcesses,
                    Stage::gameSceneEnter,Stage::gameUpdate,Stage::gameProgress,Stage::gameFrameDisplay,
-                   Stage::gameBootLabels,Stage::gameFramePresent,Stage::gameFrameSound,Stage::gameDeviceTask}) {
+                   Stage::gameBootLabels,Stage::gameFramePresent,Stage::gameFrameSound,Stage::gameDeviceTask,
+                   Stage::gameDeviceCollect,Stage::gameDeviceError,Stage::gameDevicePanel,Stage::gameDeviceWait}) {
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
         const auto interrupted=launch(f.root,f.backup,writable,nullptr,[&](Stage k){
             if(k==stop)throw Error("Cancel during late game initialization");
@@ -607,15 +626,19 @@ void original(const fs::path &root,bool record) {
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
     CHECK(r.bootComplete() && r.gameInitRan && r.ea3ConfigReady && r.ea3TimeReady);
     if (record) {
-        CHECK(r.stage==Stage::gameDeviceTask && r.game.data.owners==33 && r.game.data.initialized==33);
+        CHECK(r.stage==Stage::gameDeviceWait && r.game.data.owners==33 && r.game.data.initialized==33);
         const auto &processes=r.game.processes;
         CHECK(processes.errorReady && processes.errorVisible && processes.tableValid && processes.registrations==74);
         CHECK(processes.admitted && processes.active==1 && processes.bootLayer==4 && !processes.bootSlot);
         CHECK(processes.allocations==40 && processes.bytes==3692 && processes.bootFlags==3);
-        CHECK(r.game.loopEntered && r.game.frameClock.samples==6 && r.game.cabinetIo==OriginalGameMain::CabinetIo::unavailable);
-        CHECK(r.game.frames.presented==5 && display->frames==5 && r.game.frames.labels==30 && r.game.frames.vertices==960);
+        CHECK(r.game.loopEntered && r.game.frameClock.samples==r.game.frames.presented && r.game.cabinetIo==OriginalGameMain::CabinetIo::unavailable);
+        CHECK(r.game.frames.presented>=72 && display->frames>r.game.frames.presented && r.game.frames.labels==33 && display->firstVertices==960);
+        CHECK(display->panels>=4 && display->panel[5].x==733.5f && display->panel[5].y==766.5f);
+        CHECK(display->panel[0].u==1.f/1024 && display->panel[0].v==229.f/1024 && display->panel[5].u==701.f/1024 && display->panel[5].v==415.f/1024);
         CHECK(r.game.frames.update.directoryOpened && r.game.frames.update.task && r.game.frames.update.waiting);
-        CHECK(processes.deviceTaskRequested && processes.step==1 && processes.sceneUpdates==5 && processes.sceneDraws==5);
+        CHECK(processes.deviceTaskRequested && processes.step==1 && processes.sceneUpdates==r.game.frames.presented && processes.sceneDraws==r.game.frames.presented);
+        CHECK(processes.waitingForInput && processes.errorNumber==1 && processes.device.workerError && processes.device.joined);
+        CHECK(processes.device.factoryChecked && processes.device.factoryMount<0 && !processes.device.factoryMarker);
         const auto &fonts=r.game.fonts;
         CHECK(fonts.fileCount==4 && fonts.faceCount==10 && fonts.bytes==12040048);
         CHECK(fonts.loaded && fonts.uploaded && fonts.styleCount==15 && fonts.regionalCalls==267 && !fonts.regionalFailures);
@@ -638,11 +661,13 @@ void original(const fs::path &root,bool record) {
         const auto &graphics=r.game.graphics;
         CHECK(graphics.initialized && graphics.reset && graphics.streams==2048 && graphics.renderCapacity==4096);
         CHECK(graphics.effects==7 && graphics.sprites==8192 && graphics.layers==2048 && graphics.drawBuffers==2);
-        CHECK(graphics.allocatorMutex && graphics.resourceMutex && graphics.afp.used==50144 && graphics.utility.used==98816);
+        CHECK(graphics.allocatorMutex && graphics.resourceMutex && graphics.afp.used==50656 && graphics.utility.used==98816);
+        CHECK(graphics.dialogLayer==0x10110002 && graphics.dialogWidth==700 && graphics.dialogHeight==186);
+        CHECK(graphics.dialogSheet==display->panelSheet && graphics.dialogImage);
         CHECK(graphics.primitiveBytes==286720 && graphics.progressLayers[0]==0x100f0000 && graphics.progressLayers[1]==0x10100001);
         const auto &gameNet=r.game.network;
         CHECK(gameNet.attempted && !gameNet.initialized && !gameNet.pairReady && gameNet.endpointAllocated);
-        CHECK(gameNet.heartbeatAttempts==1 && gameNet.offlineTicks==6 && gameNet.serviceState==5);
+        CHECK(gameNet.heartbeatAttempts==1 && gameNet.offlineTicks==r.game.frames.presented && gameNet.serviceState==5);
         CHECK(gameNet.receiveLists==4 && gameNet.streamBindings==12 && gameNet.datagramBindings==8);
         CHECK(!gameNet.udp && !gameNet.tcp && !r.game.returnCode);
         CHECK(r.registeredFilesystems==7 && r.mountedFilesystems==4);

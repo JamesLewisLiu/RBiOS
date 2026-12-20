@@ -1,6 +1,6 @@
 # First CBootScene frames
 
-The [dispatcher](ORIGINAL_PROCESSES.md) admits process zero during game initialization. `OriginalGameMain::runBootFrames` resumes `10169D00` at the first message poll. On the selected offline profile it presents five startup checks. The sixth update stops **before** `reflecbeat.dll:1005CD40`. This is a call boundary, not a frame limit or a simulated device result.
+The [dispatcher](ORIGINAL_PROCESSES.md) admits process zero during game initialization. `OriginalGameMain::runBootFrames` resumes `10169D00` at the first message poll. The selected offline profile draws five frames before `reflecbeat.dll:1005CD40`. This page documents that prefix. The live owner now continues through the [device task and USB error scene](ORIGINAL_DEVICE_BOOT.md).
 
 ## Dispatcher and platform calls
 
@@ -15,7 +15,7 @@ The [dispatcher](ORIGINAL_PROCESSES.md) admits process zero during game initiali
 | `10069920`, `1006A340`, `10169891` | The first completed slot advances from state 1 to 2. Leave the empty mailbox unswapped. Use the signed wrapping deadline, clamp the remaining delay to 12 ms and reserve 2 ms for presentation. Rearm the deadline after Present. |
 | `1006BCE0`, `1006B3A0`, `1006B4A0`, `1006B220` | No queued stream changes or active fades. Four module sound IDs select two distinct control rows, 189 and 16. Publish the 80 variation values for each dirty row and clear its dirty flag. Clear ten frame flags and take the next counter sample. |
 
-At the stop, the slot is active, callback +40 is 1, +52 is 5, +56 is 0, the progress counter is 6 and scene +48 is 5. The sixth pass has not drawn a frame. The check statuses still indicate the initial state. The diagnostic view is available via **Diagnostics**; **Game** shows the last submitted frame. Neither control sends a cabinet event.
+At the sixth update, just before submitting the device task, the slot is active, callback +40 is 1, +52 is 5, +56 is 0, the progress counter is 6 and scene +48 is 5. The sixth pass has not drawn a frame. The check statuses still indicate the initial state. The diagnostic view is available via **Diagnostics**; **Game** shows the live surface. Neither control sends a cabinet event.
 
 ## Read-only update path
 
@@ -38,4 +38,4 @@ The native encoder samples the atlas with a point sampler into the 768 x 1360 ta
 - `verify_original_game_network.py`: compare six more passes, including the AVS checksum and the invalid-descriptor return. No host send operation is supplied.
 - `verify_original_launcher.py`: on a read-only root, the recording display checks five identical batches. The generated test separately covers missing-directory refusal, close, presentation failure and interruption at each new boundary. `RBLauncherTests` uses generated private fonts and checks pixels on two simulator launches at 100% and 50%.
 
-The original device worker, service error scene, TEST, title and full application loop are not claimed. The next original call requests `1005C5E0` with stack 4,096 and priority 3. Follow the factory check and unavailable hardware path without inventing a successful cabinet.
+The [next call](ORIGINAL_DEVICE_BOOT.md) requests `1005C5E0` with stack 4,096 and priority 3. The factory probe and unavailable-device path now run. This does not establish TEST, title or successful cabinet initialization.

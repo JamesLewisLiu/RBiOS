@@ -49,6 +49,9 @@ struct DisplayRecorder final : OriginalDisplay {
     }
     bool bmBound = false;
     unsigned polls = 0, frames = 0;
+    unsigned panels = 0;
+    uint32_t firstVertices = 0, panelSheet = 0;
+    std::array<FontVertex, 6> panel{};
     bool closeAtPoll = false, failFrame = false;
     std::vector<FontVertex> lastFrame;
     bool pollGameEvents() override {
@@ -56,15 +59,30 @@ struct DisplayRecorder final : OriginalDisplay {
         ++polls;
         return !closeAtPoll;
     }
-    void presentGameFrame(const std::vector<FontVertex> &vertices) override {
+    void presentGameFrame(const BootFrame &frame) override {
+        const auto &vertices = frame.glyphs;
         require(bmBound && polls == frames + 1 && !vertices.empty() && vertices.size() % 6 == 0);
         require(sheets.count(OriginalFonts::textureId) == 1);
         if (failFrame)
             throw Error("Boot display failed");
-        if (frames)
+        if (!frames)
+            firstVertices = uint32_t(vertices.size());
+        if (frames && frames < 5)
             require(vertices.size() == lastFrame.size() &&
                     !std::memcmp(vertices.data(), lastFrame.data(),
                                  vertices.size() * sizeof(FontVertex)));
+        if (frame.sheet) {
+            require(frames >= 5 && sheets.count(frame.sheet) == 1 &&
+                    frame.sheet != OriginalFonts::textureId);
+            require(frame.sprite[0].x == 33.5f && frame.sprite[0].y == 580.5f);
+            if (panels)
+                require(panelSheet == frame.sheet &&
+                        !std::memcmp(panel.data(), frame.sprite.data(), sizeof(panel)));
+            panel = frame.sprite;
+            panelSheet = frame.sheet;
+            ++panels;
+        } else
+            require(!panels);
         lastFrame = vertices;
         ++frames;
     }

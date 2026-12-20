@@ -276,10 +276,10 @@ def compare(args, raw):
     # linking and vertex construction. No rendered font bytes enter the report.
     heads, links = get(owner + 1131 * 4), get(owner + 1132 * 4)
     u.mem_write(heads, bytes(10007 * 4))
-    for k, row in enumerate(native[2:-1], 1):
+    for k, row in enumerate(native[3:-1], 1):
         kind, code, *values = row.split()
         code = int(code)
-        assert kind == 'metric' and 32 <= code < 127 and len(values) == 8 and k <= 95
+        assert kind == 'metric' and 32 <= code <= 0xFFFF and len(values) == 8 and k <= 512
         bucket = heads + 4 * ((2 * 257 + code) % 10007)
         put(links + 4 * k, get(bucket))
         put(bucket, k)
@@ -316,6 +316,31 @@ def compare(args, raw):
         assert u.mem_read(get(owner + 12) + 24 * i, 24) == struct.pack('<6I', 0, 0, 768, 1360, 0, 0)
     fingerprint = digest(u.mem_read(get(owner + 4) + 168, quads * 168))
     assert native[1] == 'geometry ' + fingerprint, 'Boot glyph vertex or submission order mismatch'
+    # The first failed check changes both text and color. Let the original
+    # font instructions place the module-sourced, localized error labels.
+    lines[4] = (276, 85, text(get(0x103764D8 + 3 * 4)))
+    error_table = 0x10272D88
+    for i, field in enumerate((0, 8, 12)):
+        x = 34 + get(0x10273128 + i * 8)
+        y = 581 + get(0x1027312C + i * 8)
+        label = text(get(error_table + field))
+        if field == 8:
+            label = label % 0
+        lines.append((x, y, label))
+    put(owner + 1141 * 4, 1)
+    for p in (get(owner + 16), get(owner + 1138 * 4), get(owner + 1139 * 4)):
+        put(p, 0)
+    for index, (x, y, value) in enumerate(lines):
+        u.mem_write(
+            style + 20, struct.pack('<4f', 1, 0, 0, 1) if index in (4, 5) else struct.pack('<4f', 1, 1, 1, 1)
+        )
+        u.mem_write(probe, (value.decode('cp932') + '\0').encode('utf-16le'))
+        u.reg_write(CX, owner)
+        call(0x10027BF0, 2, x, y, probe, 0, style, 0)
+    dialog_quads = get(owner + 1141 * 4) - 1
+    assert dialog_quads > quads and get(0x40066000) == dialog_quads
+    dialog_hash = digest(u.mem_read(get(owner + 4) + 168, dialog_quads * 168))
+    assert native[2] == f'dialog {6*dialog_quads} {dialog_hash}', (native[2], dialog_quads, dialog_hash)
     # Exercise wrap and no-fit branches independently of the small raster probe.
     rng = random.Random(0x10026170)
     inputs = []
@@ -363,6 +388,8 @@ def compare(args, raw):
         packing_cases=len(answers),
         boot_vertices=6 * quads,
         boot_vertex_bytes=168 * quads,
+        dialog_vertices=6 * dialog_quads,
+        dialog_vertex_bytes=168 * dialog_quads,
     )
 
 

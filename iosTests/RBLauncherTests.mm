@@ -163,7 +163,9 @@
                                                   root.fileSystemRepresentation, backup.fileSystemRepresentation};
             context.launcher = platform;
             dispatch_sync(dispatch_get_main_queue(), ^{ display.displayFraction = i ? 0.5 : 1.0; });
-            unsigned inspected=0;
+            std::atomic<unsigned> inspected{0}, panels{0};
+            __block unsigned firstFrames=0;
+            dispatch_sync(dispatch_get_main_queue(), ^{ display.onFirstGameFrame=^{ ++firstFrames; }; });
             context.game.display = rb::appleGameDisplay(display,std::make_shared<std::atomic<bool>>(false),
                 [&](const uint32_t *pixels) {
                     // Read back the actual BM2D render target, not the CPU atlas.
@@ -175,6 +177,14 @@
                     };
                     if (!lit(49,57) || !lit(56,85) || !lit(276,211) || lit(500,900))
                         throw rb::Error("Unexpected glyph pixels on the Metal target");
+                    if (lit(115,587)) {
+                        // Generated 2x2 BGRA bitmap from the mounted resident,
+                        // plus all three CTxt children in the error panel.
+                        if (!lit(115,615) || !lit(43,642) || pixels[581*768+34]!=0xff030201u ||
+                            pixels[582*768+35]!=0xff0c0b0au || !lit(276,85))
+                            throw rb::Error("Boot error sprite or labels missing on the Metal target");
+                        ++panels;
+                    }
                     ++inspected;
                 });
             AVAudioEngine *audio = [AVAudioEngine new];
@@ -218,14 +228,15 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameDeviceTask, @"%s", result.message.c_str());
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameDeviceWait, @"%s", result.message.c_str());
             const auto &frames=result.game.frames;
-            XCTAssertEqual(inspected,5u);
-            XCTAssertEqual(frames.polls,6u);
-            XCTAssertEqual(frames.presented,5u);
-            XCTAssertEqual(frames.soundTicks,5u);
-            XCTAssertEqual(frames.labels,30u);
-            XCTAssertGreaterThanOrEqual(frames.vertices,180u);
+            XCTAssertGreaterThanOrEqual(inspected.load(),frames.presented);
+            XCTAssertGreaterThanOrEqual(panels.load(),2u);
+            XCTAssertEqual(frames.polls,frames.presented);
+            XCTAssertGreaterThanOrEqual(frames.presented,72u);
+            XCTAssertEqual(frames.soundTicks,frames.presented);
+            XCTAssertEqual(frames.labels,33u);
+            XCTAssertGreaterThanOrEqual(frames.vertices,210u);
             XCTAssertTrue(frames.update.task && frames.update.enabled && frames.update.directoryOpened);
             XCTAssertTrue(frames.update.removalDeclined && frames.update.waiting && !frames.update.failed);
             XCTAssertEqual(frames.update.step,3u);
@@ -238,15 +249,25 @@
             XCTAssertEqual(proc.bytes,3692u);
             XCTAssertTrue(proc.deviceTaskRequested && proc.callbackBound);
             XCTAssertEqual(proc.step,1u);
-            XCTAssertEqual(proc.stepTicks,0u);
-            XCTAssertEqual(proc.progressTicks,6u);
-            XCTAssertEqual(proc.sceneUpdates,5u);
-            XCTAssertEqual(proc.sceneDraws,5u);
+            XCTAssertTrue(proc.errorHandler && proc.waitingForInput && proc.device.joined && proc.device.workerError);
+            XCTAssertFalse(proc.device.running || proc.device.task || proc.device.failed);
+            XCTAssertTrue(proc.device.factoryChecked && proc.device.factoryMount<0 && !proc.device.factoryMarker);
+            XCTAssertEqual(proc.device.deviceResult,-1);
+            XCTAssertEqual(proc.device.openAttempts,2u);
+            XCTAssertEqual(proc.device.phase,26u);
+            XCTAssertEqual(proc.device.status,3);
+            XCTAssertEqual(proc.device.detail,3);
+            XCTAssertEqual(proc.errorNumber,1u);
+            XCTAssertEqual(proc.dialogDraws,2u);
+            XCTAssertEqual(proc.stepTicks,1u);
+            XCTAssertEqual(proc.progressTicks,frames.presented);
+            XCTAssertEqual(proc.sceneUpdates,frames.presented);
+            XCTAssertEqual(proc.sceneDraws,frames.presented);
             XCTAssertEqual(proc.bootLayer,4u);
             XCTAssertEqual(proc.bootSlot,0u);
             XCTAssertEqual(proc.bootFlags,3u);
-            XCTAssertEqual(result.game.frameClock.samples,6ull);
-            XCTAssertEqual(result.game.frameClock.index,6u);
+            XCTAssertEqual(result.game.frameClock.samples,frames.presented);
+            XCTAssertEqual(result.game.frameClock.index,frames.presented%30);
             XCTAssertTrue(result.game.cabinetIo == rb::OriginalGameMain::CabinetIo::unavailable);
             const auto &fonts = result.game.fonts;
             XCTAssertTrue(fonts.loaded && fonts.uploaded, @"Font failure: %u", unsigned(fonts.failure));
@@ -286,9 +307,13 @@
             const auto &bm=result.game.graphics;
             XCTAssertTrue(bm.initialized && bm.reset && bm.colorWrite);
             XCTAssertTrue(bm.allocatorMutex && bm.resourceMutex && bm.allocatorMutex!=bm.resourceMutex);
-            XCTAssertEqual(bm.afp.used,50144u);
-            XCTAssertEqual(bm.advances,6u);
-            XCTAssertEqual(bm.submissions,5u);
+            XCTAssertEqual(bm.afp.used,50656u);
+            XCTAssertEqual(bm.advances,frames.presented);
+            XCTAssertEqual(bm.submissions,frames.presented);
+            XCTAssertTrue(bm.dialogImage && bm.dialogSheet);
+            XCTAssertEqual(bm.dialogLayer,0x10030002u);
+            XCTAssertEqual(bm.dialogWidth,2u);
+            XCTAssertEqual(bm.dialogHeight,2u);
             XCTAssertEqual(bm.primitiveBytes,286720u);
             XCTAssertEqual(bm.progressLayers[0],0x10010000u);
             XCTAssertEqual(bm.progressLayers[1],0x10020001u);
@@ -317,7 +342,7 @@
             XCTAssertTrue(gameNet.endpointAllocated);
             XCTAssertEqual(gameNet.heartbeatAttempts,1u);
             XCTAssertEqual(gameNet.heartbeatResult,int32_t(0x80080009u));
-            XCTAssertEqual(gameNet.offlineTicks,6u);
+            XCTAssertEqual(gameNet.offlineTicks,frames.presented);
             XCTAssertEqual(gameNet.receiveLists,4u);
             XCTAssertEqual(gameNet.streamBindings,12u);
             XCTAssertEqual(gameNet.datagramBindings,8u);
@@ -353,6 +378,7 @@
             XCTAssertTrue(Clock::now()-start >= std::chrono::milliseconds(3000));
             dispatch_sync(dispatch_get_main_queue(), ^{
                 XCTAssertTrue(display.applicationBound);
+                XCTAssertEqual(firstFrames,1u);
                 XCTAssertTrue(CGSizeEqualToSize(display.gameDrawableSize,CGSizeMake(768,1360)));
                 XCTAssertEqual(display.requestedFramesPerSecond,MIN(120,window.screen.maximumFramesPerSecond));
                 const auto rect=[RBBridge displayRectIn:display.safeAreaLayoutGuide.layoutFrame fraction:display.displayFraction];
@@ -438,6 +464,12 @@
             XCTAssertEqual(runtime.report().serviceBootPhase,1u);
             XCTAssertEqual(runtime.report().serviceBootCode,2002u);
             mark("offline-status");
+            const auto end=Clock::now()+std::chrono::seconds(5);
+            while (runtime.report().game.processes.dialogDraws<4 && !runtime.report().failed && Clock::now()<end)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            XCTAssertGreaterThanOrEqual(runtime.report().game.processes.dialogDraws,4u);
+            XCTAssertGreaterThanOrEqual(panels.load(),4u);
+            XCTAssertEqual(runtime.report().game.graphics.afp.allocations,bm.afp.allocations);
             runtime.stop();
             dispatch_sync(dispatch_get_main_queue(), ^{
                 XCTAssertFalse(display.applicationBound);
@@ -452,6 +484,7 @@
             XCTAssertEqual(runtime.report().game.processes.active,0u);
             XCTAssertEqual(runtime.report().game.frames.update.task,0u);
             XCTAssertEqual(runtime.report().game.frames.presented,0u);
+            XCTAssertFalse(runtime.report().game.processes.device.task || runtime.report().game.processes.errorHandler);
             XCTAssertEqual(runtime.report().game.filter.counts[6],0u);
             XCTAssertTrue(runtime.report().game.resident.streamIds.empty());
             XCTAssertFalse(runtime.report().game.network.attempted || runtime.report().game.network.allocations);

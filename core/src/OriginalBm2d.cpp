@@ -1,5 +1,6 @@
 #include "rb/OriginalBm2d.hpp"
 #include "rb/Binary.hpp"
+#include "rb/OriginalProcesses.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -90,6 +91,7 @@ struct OriginalBm2d::Impl {
         Bm2dMemory::Block vertices;
     };
     std::array<UserLayer, 2> progress{};
+    uint32_t spriteRecord = 0, spriteHelper = 0, spriteBitmap = 0;
     uint32_t layerTable = 0;
     enum class Binding { none, direct, utilities };
     Binding renderBinding = Binding::none;
@@ -290,10 +292,79 @@ struct OriginalBm2d::Impl {
         info.drawBuffers = 2;
         info.reset = true;
     }
+    void submitPanel(const BootPanel &panel, BootFrame &frame) {
+        // 1002AC30 consumes the first temporary CSprite. 1002AF20 creates
+        // once and 1002AFE0 changes the image on subsequent display passes.
+        if (panel.level > 100)
+            throw Error("Invalid boot panel layer");
+        const auto bitmap = residents->bitmap(panel.image);
+        if (!bitmap.width || !bitmap.height)
+            throw Error("Empty boot error sprite");
+        if (!spriteRecord) {
+            // AFP 100033A0 / 10003470. Reuse the current eight-slot table
+            // and the same generation sequence as streams and user layers.
+            spriteRecord = afp->allocate(264);
+            spriteHelper = afp->allocate(188);
+            spriteBitmap = afp->allocate(32);
+            auto *p = afp->view(spriteRecord).data;
+            std::memset(p, 0, 264);
+            auto *helper = afp->view(spriteHelper).data;
+            std::memset(helper, 0, 188);
+            put(helper + 36, 0x12);
+            put(afp->view(layerTable).data + 8, spriteRecord);
+            const uint16_t gen = uint16_t(word(system.data() + 4)), next = uint16_t(gen + 1);
+            std::memcpy(system.data() + 4, &next, 2);
+            info.dialogLayer = 0x10000002u | ((gen & 2047u) << 16);
+            put(p + 16, 0x20000000);
+            put(p + 20, info.dialogLayer);
+            put(p + 48, 0x3f800000);
+            put(p + 68, 1807);
+            put(p + 72, 575);
+            put(p + 100, 1487872781);
+            put(p + 164, spriteHelper);
+            put(p + 208, spriteBitmap);
+            put(spritesB.data() + 4, info.dialogLayer);
+            info.afp = afp->stats();
+        }
+        auto *p = afp->view(spriteRecord).data;
+        put(p + 24, 0x608);
+        put(p + 28, 1);
+        put(p + 32, (bitmap.height << 16) | bitmap.width);
+        put(p + 36, 100 - panel.level);
+        const float x = float(panel.x), y = float(panel.y);
+        std::memcpy(p + 124, &x, 4);
+        std::memcpy(p + 128, &y, 4);
+        auto *data = afp->view(spriteBitmap).data;
+        put(data, bitmap.sheet);
+        put(data + 4, bitmap.width);
+        put(data + 8, bitmap.height);
+        std::memcpy(data + 12, bitmap.uv.data(), 16);
+        put(data + 28, bitmap.name);
+        info.dialogImage = bitmap.id;
+        info.dialogSheet = frame.sheet = bitmap.sheet;
+        info.dialogWidth = bitmap.width;
+        info.dialogHeight = bitmap.height;
+        // Pretransformed screen vertices: the screen shader restores the
+        // D3D9 half-pixel offset. Keep the original sheet UVs, not a crop.
+        const auto vertex = [&](unsigned right, unsigned bottom) {
+            return FontVertex{x - 0.5f + right * bitmap.width,
+                              y - 0.5f + bottom * bitmap.height,
+                              0,
+                              1,
+                              0xffffffff,
+                              bitmap.uv[right],
+                              bitmap.uv[2 + bottom]};
+        };
+        frame.sprite = {vertex(0, 0), vertex(1, 0), vertex(0, 1),
+                        vertex(1, 0), vertex(0, 1), vertex(1, 1)};
+    }
     void stop() noexcept {
         if (closed)
             return;
         closed = true;
+        for (auto offset : {spriteBitmap, spriteHelper, spriteRecord})
+            if (offset)
+                afp->release(offset);
         for (auto i = progress.rbegin(); i != progress.rend(); ++i) {
             i->vertices.reset();
             if (i->helper)
@@ -378,10 +449,9 @@ void OriginalBm2d::advanceBootFrame(float seconds) {
         !(seconds > 0))
         throw Error("Invalid BM2D boot frame");
     // 10024600: registered resident streams have no playing movie layers yet.
-    // The only live layers here are non-script user primitives.
-    for (size_t i = 0; i < 4096; ++i)
-        if (word(s.spritesB.data() + 548 * i + 4))
-            throw Error("Active temporary boot sprite is not bound");
+    // 1002AB80 hides, but does not destroy, the previous temporary sprite.
+    if (s.spriteRecord)
+        put(s.afp->view(s.spriteRecord).data + 28, 0);
     s.info.elapsed += seconds;
     s.resetNames();
     std::memset(s.blocks[1].get(), 0, 202);
@@ -433,7 +503,8 @@ std::array<uint32_t, 2> OriginalBm2d::createProgressLayers() {
     s.info.counters = s.memory->counters();
     return s.info.progressLayers;
 }
-std::vector<FontVertex> OriginalBm2d::composeBootFrame(const std::vector<BootLabel> &lines) {
+BootFrame OriginalBm2d::composeBootFrame(const std::vector<BootLabel> &lines,
+                                         const BootPanel &panel) {
     auto &s = *impl_;
     if (s.info.advances != s.info.submissions + 1 || !s.layerTable)
         throw Error("Missing boot layer list");
@@ -444,7 +515,10 @@ std::vector<FontVertex> OriginalBm2d::composeBootFrame(const std::vector<BootLab
             throw Error("Unbound progress primitive");
         layer.params = {0, i + 1};
     }
-    auto result = s.fonts->compose(lines, s.blocks[1].get());
+    BootFrame result;
+    if (!panel.image.empty())
+        s.submitPanel(panel, result);
+    result.glyphs = s.fonts->compose(lines, s.blocks[1].get());
     ++s.info.submissions;
     return result;
 }

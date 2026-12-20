@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <future>
+#include <thread>
 
 // Only this object touches UIKit. Each run gets a fresh token so a queued
 // close from an older startup cannot remove the next run's surface.
@@ -118,6 +119,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
     id<MTLBuffer> readback_;
     std::unique_ptr<rb::AppleBm2d> bm_;
     bool closed_=false;
+    bool presented_=false;
     Inspect inspect_;
 
     bool onMain(BOOL (^work)(RBOriginalDisplay *,NSObject *)) {
@@ -252,16 +254,26 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
         // UIKit dispatches events on the main run loop. Check the window
         // after that queue has had a chance to process a close or cancellation.
         @autoreleasepool {
-            return onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){
-                return host.applicationBound && [host surface:token]!=nil;
-            });
+            for (;;) {
+                __block BOOL background=NO;
+                const bool bound=onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){
+                    background=UIApplication.sharedApplication.applicationState==UIApplicationStateBackground;
+                    return host.applicationBound && [host surface:token]!=nil;
+                });
+                if (!bound || !background) return bound;
+                // Never submit a new drawable while the app is in the background.
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            }
         }
     }
-    void presentGameFrame(const std::vector<rb::FontVertex> &vertices) override {
+    void presentGameFrame(const rb::BootFrame &frame) override {
         @autoreleasepool {
+            const auto &vertices=frame.glyphs;
             if (!bm_ || cancelled_->load() || vertices.empty() || vertices.size()%6)
                 throw rb::Error("Invalid or cancelled boot frame");
             auto atlas=bm_->sheet(rb::OriginalFonts::textureId);
+            id<MTLTexture> sprite=frame.sheet ? bm_->sheet(frame.sheet) : nil;
+            if (frame.sheet && !sprite) throw rb::Error("Error sprite texture is not resident");
             auto buffer=[device_ newBufferWithBytes:vertices.data() length:vertices.size()*sizeof(rb::FontVertex)
                                             options:MTLResourceStorageModeShared];
             id<CAMetalDrawable> drawable=[surface_ nextDrawable];
@@ -283,6 +295,13 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                 [encoder setRenderPipelineState:pipeline];
                 [encoder setCullMode:MTLCullModeNone];
                 [encoder setDepthStencilState:depthState_];
+                if (!screen && sprite) {
+                    // Priority 99 is behind the level-zero glyphs. Sample the
+                    // existing resident sheet; never create a replacement image.
+                    [encoder setVertexBytes:frame.sprite.data() length:sizeof(frame.sprite) atIndex:0];
+                    [encoder setFragmentTexture:sprite atIndex:0];
+                    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:frame.sprite.size()];
+                }
                 [encoder setVertexBuffer:data offset:0 atIndex:0];
                 [encoder setFragmentTexture:source atIndex:0];
                 if (screen) {
@@ -314,6 +333,14 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
             [command waitUntilCompleted];
             if (command.status!=MTLCommandBufferStatusCompleted) throw rb::Error("Metal boot frame failed");
             if (inspect_) inspect_(static_cast<const uint32_t *>(readback_.contents));
+            if (!presented_) {
+                presented_=onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){
+                    if (![host surface:token]) return NO;
+                    if (host.onFirstGameFrame) host.onFirstGameFrame();
+                    return YES;
+                });
+                if (!presented_) throw rb::Error("Game surface detached after first presentation");
+            }
         }
     }
     std::array<uint32_t,2> bmViewport() const override {

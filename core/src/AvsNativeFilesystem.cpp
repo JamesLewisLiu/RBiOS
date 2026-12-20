@@ -173,6 +173,21 @@ int32_t AvsNativeFilesystem::mount(const AvsMountRequest &request) {
     auto scoped = request;
     // e:/ is used by the later game startup, not an additional AVS boot mount.
     if (scoped.path == "/e_drive" && scoped.device == "e:/") scoped.device = "./dev/vfs/drive_e";
+    if (scoped.path == "/factory" && scoped.device == "g:/") {
+        // Optional cabinet media must exist inside the selected root. The
+        // original worker ignores a failed mount and continues to USB checks.
+        auto cursor = root_;
+        for (const char *part : {"dev", "vfs", "drive_g"}) {
+            cursor /= part;
+            std::error_code ec;
+            const auto stat = fs::symlink_status(cursor, ec);
+            if (fs::is_symlink(stat))
+                return error(13);
+            if (ec || !fs::is_directory(stat))
+                return error(2);
+        }
+        scoped.device = "./dev/vfs/drive_g";
+    }
     if (scoped.device.empty() || scoped.device.front() == '/' ||
         scoped.device.find_first_of(":\\") != std::string::npos) return error(13);
     for (const auto &part : fs::path(scoped.device)) if (part == "..") return error(13);

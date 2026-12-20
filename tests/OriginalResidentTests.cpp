@@ -151,6 +151,36 @@ void records(const OriginalBm2d &bm, const rb::test::DisplayRecorder &gpu, bool 
         auto found = std::find_if(gpu.sheets.begin(), gpu.sheets.end(),
                                   [&](const auto &e) { return ((e.first >> 15) & 255) == i + 1; });
         CHECK(found != gpu.sheets.end() && found->second == sheet.bgra);
+        if (i == 0) {
+            const auto image = owner.bitmap(original ? "error_line1" : "tile");
+            CHECK(image.sheet == found->first && image.id && image.name);
+            CHECK(image.width == (original ? 700u : 2u) && image.height == (original ? 186u : 2u));
+            CHECK(image.uv[0] == (original ? 1.f / 1024 : 0.f) &&
+                  image.uv[3] == (original ? 415.f / 1024 : 1.f));
+            if (original) {
+                const auto &t = package.texture("error_line1");
+                const auto source = std::find_if(
+                    package.textures().begin(), package.textures().end(),
+                    [&](const auto &candidate) { return candidate.nameCP932 == t.nameCP932; });
+                CHECK(source != package.textures().end());
+                std::cout << "bitmap " << (source - package.textures().begin()) << ' '
+                          << sheet.width << ' ' << sheet.height;
+                for (auto value : t.uvRect)
+                    std::cout << ' ' << value * 2;
+                std::cout << ' ' << image.id << ' ' << image.sheet << ' ' << image.width << ' '
+                          << image.height;
+                for (const auto &coord : image.uv)
+                    std::cout << ' ' << word(reinterpret_cast<const uint8_t *>(&coord));
+                std::cout << '\n';
+            }
+            bool missing = false;
+            try {
+                owner.bitmap("not-a-resident-name");
+            } catch (const Error &) {
+                missing = true;
+            }
+            CHECK(missing);
+        }
         if (original)
             std::cout << "row " << state.rows[i] << ' ' << group << ' ' << id << ' ' << found->first
                       << ' ' << package.textures().size() << ' ' << package.movies().size();

@@ -2,6 +2,7 @@
 #include "rb/AfpHeap.hpp"
 #include <functional>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 namespace rb {
@@ -34,6 +35,11 @@ class OriginalResident {
     OriginalResident &operator=(const OriginalResident &) = delete;
     const State &state() const;
     const AfpPackage &package(uint32_t packageId) const;
+    struct Bitmap {
+        uint32_t id = 0, sheet = 0, width = 0, height = 0, name = 0;
+        std::array<float, 4> uv{};
+    };
+    Bitmap bitmap(std::string_view name) const;
     const AfpTimeline &timeline(uint32_t streamId) const;
     void updateBootList();
 

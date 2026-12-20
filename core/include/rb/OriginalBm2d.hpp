@@ -7,6 +7,12 @@
 #include <string_view>
 
 namespace rb {
+struct BootPanel;
+struct BootFrame {
+    std::vector<FontVertex> glyphs;
+    uint32_t sheet = 0;
+    std::array<FontVertex, 6> sprite{};
+};
 // The original owner asks its existing graphics device for the viewport,
 // shaders, white texture and write-mask capability. No second UI or device.
 class Bm2dDevice {
@@ -76,6 +82,8 @@ class OriginalBm2d {
         uint32_t sprites = 0, layers = 0, names = 0, drawBuffers = 0;
         uint32_t advances = 0, submissions = 0, primitiveBytes = 0;
         std::array<uint32_t, 2> progressLayers{};
+        uint32_t dialogLayer = 0, dialogImage = 0, dialogSheet = 0, dialogWidth = 0,
+                 dialogHeight = 0;
         float elapsed = 0;
         AfpHeap::Stats afp, utility;
         std::array<uint32_t, 6> counters{};
@@ -95,7 +103,7 @@ class OriginalBm2d {
     OriginalFonts &fonts();
     void advanceBootFrame(float seconds);
     std::array<uint32_t, 2> createProgressLayers();
-    std::vector<FontVertex> composeBootFrame(const std::vector<BootLabel> &);
+    BootFrame composeBootFrame(const std::vector<BootLabel> &, const BootPanel &);
     void stop() noexcept;
     const State &state() const;
     const AfpHeap &heap(bool utility) const;

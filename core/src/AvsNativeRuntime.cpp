@@ -999,22 +999,52 @@ struct AvsNativeRuntime::Impl {
                                     report.trace.push_back("CApp initialized; main loop entered and first performance counter sampled");
                                     report.bootLog=logger->flush();
                                     enter(Stage::gamePump);
-                                    game->runBootFrames(tables.bootText,filesystem.registry(),tasks,packages,
+                                    game->runBootFrames(tables.bootText,*backend,tasks,packages,
                                         [&](unsigned n){ea3->clearGameDeadline(n);},[&](OriginalGameMain::FramePart part){
                                             static constexpr Stage stages[]={Stage::gameFrameErrors,Stage::gameFrameNetwork,
                                                 Stage::gameFrameGraphics,Stage::gameFrameProcesses,Stage::gameSceneEnter,
                                                 Stage::gameUpdate,Stage::gameProgress,Stage::gameFrameDisplay,Stage::gameBootLabels,
-                                                Stage::gameFramePresent,Stage::gameFrameSound,Stage::gameDeviceTask};
-                                            static_assert(std::size(stages)==size_t(OriginalGameMain::FramePart::deviceTask)+1);
+                                                Stage::gameFramePresent,Stage::gameFrameSound,Stage::gameDeviceTask,
+                                                Stage::gameDeviceCollect,Stage::gameDeviceError,Stage::gameDevicePanel,
+                                                Stage::gameDeviceWait};
+                                            static_assert(std::size(stages)==size_t(OriginalGameMain::FramePart::deviceWait)+1);
                                             enter(stages[size_t(part)]);
-                                        },checkCancellation);
-                                    report.game=game->state();
-                                    const auto &frames=report.game.frames;
-                                    if(frames.update.removalDeclined)
-                                        report.trace.push_back("Update directory: removal declined (read-only); opened existing /e_drive/up");
-                                    report.trace.push_back("Boot scene: "+std::to_string(frames.presented)+" frames presented, "+
-                                        std::to_string(frames.labels)+" labels and "+std::to_string(frames.vertices)+" vertices on last frame");
-                                    report.message="The boot scene has requested the device task. Its worker is not implemented.";
+                                        },checkCancellation,[&](const OriginalGameMain::State &running) {
+                                            // Publish the first actual error wait without parking the game thread.
+                                            // The original callback, mailbox and Metal passes continue on the owner.
+                                            const auto status=ea3->statusSnapshot();
+                                            if(!published){
+                                                report.game=running;
+                                                const auto &frames=running.frames;
+                                                const auto &device=running.processes.device;
+                                                if(frames.update.removalDeclined)
+                                                    report.trace.push_back("Update directory: removal declined (read-only); opened existing /e_drive/up");
+                                                if(device.factoryChecked)report.trace.push_back(device.factoryMount>0?
+                                                    "Factory mount checked and released":"Optional factory mount unavailable");
+                                                if(device.joined)report.trace.push_back("Device task joined; USB I/O status "+
+                                                    std::to_string(device.status)+", detail "+std::to_string(device.detail));
+                                                report.trace.push_back("Boot scene: "+std::to_string(frames.presented)+" frames presented, "+
+                                                    std::to_string(frames.labels)+" labels and "+std::to_string(frames.vertices)+" glyph vertices on last frame");
+                                                report.message=device.joined?"Original USB I/O error: cabinet hardware unavailable. The scene is waiting for input.":
+                                                    "Device task admission failed. The boot error handler is waiting for input.";
+                                                report.statusPending=status.pending;
+                                                report.serviceBootPhase=status.boot.phase;
+                                                report.serviceBootCode=status.boot.code;
+                                                { std::lock_guard<std::mutex> lock(mutex); state=report; }
+                                                ready.set_value(report);published=true;
+                                                before={};
+                                            }
+                                            std::lock_guard<std::mutex> lock(mutex);
+                                            state.game.frames=running.frames;
+                                            state.game.frameClock=running.frameClock;
+                                            state.game.graphics=running.graphics;
+                                            state.game.network=running.network;
+                                            state.game.processes=running.processes;
+                                            state.statusPending=status.pending;
+                                            state.serviceBootPhase=status.boot.phase;
+                                            state.serviceBootCode=status.boot.code;
+                                            return !stopping;
+                                        });
                                 }
                             }
                         }
@@ -1022,8 +1052,10 @@ struct AvsNativeRuntime::Impl {
                 }
             }
             if (report.status == Status::starting) report.status = Status::blocked;
-            { std::lock_guard<std::mutex> lock(mutex); state = report; }
-            ready.set_value(report); published = true;
+            if(!published){
+                { std::lock_guard<std::mutex> lock(mutex); state = report; }
+                ready.set_value(report); published = true;
+            }
             // Observe the asynchronous service status on the registered AVS
             // owner. Never call an AVS service mutex from the UI thread.
             {
@@ -1053,7 +1085,8 @@ struct AvsNativeRuntime::Impl {
             backend.reset();
             mutexes.stopDescriptorService();
         } catch (const std::exception &error) {
-            report.failed = true; report.threadPrefixReady = false; report.message = error.what();
+            std::lock_guard<std::mutex> lock(mutex);
+            report.failed = !published || !stopping; report.threadPrefixReady = false; report.message = error.what();
         } catch (...) {
             report.failed = true; report.threadPrefixReady = false; report.message = "Unknown native startup failure";
         }
@@ -1399,6 +1432,10 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::gameFramePresent: return "reflecbeat.dll:0x10169891";
     case Stage::gameFrameSound: return "reflecbeat.dll:0x1006BCE0";
     case Stage::gameDeviceTask: return "reflecbeat.dll:0x1005CD40";
+    case Stage::gameDeviceCollect: return "reflecbeat.dll:0x1005C230";
+    case Stage::gameDeviceError: return "reflecbeat.dll:0x100EAC50";
+    case Stage::gameDevicePanel: return "reflecbeat.dll:0x100F5300";
+    case Stage::gameDeviceWait: return "reflecbeat.dll:0x100EAC8B";
     }
     return "Unknown AVS stage";
 }

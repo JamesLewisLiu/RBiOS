@@ -18,6 +18,7 @@ def compare(args, module, raw):
     from unicorn.x86_const import (
         UC_X86_REG_EAX as AX,
         UC_X86_REG_EBX as BX,
+        UC_X86_REG_EDI as DI,
         UC_X86_REG_ECX as CX,
         UC_X86_REG_ESP as SP,
         UC_X86_REG_EIP as IP,
@@ -106,10 +107,17 @@ def compare(args, module, raw):
             u.mem_write(a(1), bytes([a(2) & 255]) * a(3))
         return a(1)
 
+    def wide(ptr):
+        data = bytes(u.mem_read(ptr, 1024))
+        end = next(k for k in range(0, len(data), 2) if data[k : k + 2] == bytes(2))
+        return data[:end]
+
     def fmt(a):
-        assert a(3) == 0x10272C4C and not text(a(3)) and a(2) == 512
-        u.mem_write(a(1), bytes(2))
-        return 0
+        assert a(3) in (0x10272C4C, 0x124A8070) and a(2) == 512
+        source = wide(a(3))
+        assert b'%\0' not in source
+        u.mem_write(a(1), source + bytes(2))
+        return len(source) // 2
 
     def label(a):
         b = text(a(3)) % a(4)
@@ -245,7 +253,7 @@ def compare(args, module, raw):
     hook(0x10189704, lambda a: directory.append(('remove', text(a(1)))) or -1, iat=True)
     hook(0x10189700, lambda a: directory.append(('open', text(a(1)))) or 55, iat=True)
     hook(0x101896FC, lambda a: directory.append(('close', a(1))), iat=True)
-    hook(0x101896A8, lambda a: tasks.append(tuple(a(k) for k in range(1, 5))) or 121, iat=True)
+    hook(0x101896A8, lambda a: tasks.append(tuple(a(k) for k in range(1, 5))) or 120 + len(tasks), iat=True)
     hook(0x10189544, lambda a: commands_seen.append((a(1), a(2))), iat=True)
     hook(0x10189430, lambda a: layers.append(a(1)) or 0x10000000 + len(layers), iat=True)
     hook(0x1018944C, lambda a: 0, iat=True)
@@ -320,6 +328,115 @@ def compare(args, module, raw):
     for i, (original, actual) in enumerate(zip(source, native_frames, strict=True)):
         if original != actual:
             raise AssertionError(f'Boot frame record mismatch at {i}: {original} != {actual}')
+    frame_records = len(source)
+    source.clear()
+    # The sixth update was suspended at 1005CD40. Complete it, then run the
+    # real worker with an absent factory mount between displays six and seven.
+    # The independent device comparison checks the negative USB return.
+    native_error = subprocess.check_output(
+        [args.executable, '--device', module], text=True, timeout=30
+    ).splitlines()
+    put(0x40098000, 0x40098100)
+    u.mem_write(0x40098100, b'fs\0')
+    put(0x10A57DD8, 0x40099000)
+    put(0x10A71078, 0x40099800)
+    blank = bytes(u.mem_read(status, 11192))
+    delays, joins, panels = [], [], []
+    hook(0x10189774, lambda a: 0x40098000, iat=True)
+    hook(0x10189778, lambda a: -1, iat=True)
+    hook(0x10189758, lambda a: delays.append(a(1)), iat=True)
+    hook(0x10189364, lambda a: -1, iat=True)
+    hook(0x101896A4, lambda a: joins.append(('join', a(1), a(2))), iat=True)
+    hook(0x101896A0, lambda a: joins.append(('destroy', a(1))), iat=True)
+
+    def number(a):
+        template = text(a(3))
+        assert template.endswith(b'%04d') and a(4) == 0 and a(2) == 256
+        v = template % a(4)
+        u.mem_write(a(1), v + b'\0')
+        return len(v)
+
+    def plain(a):
+        v = text(a(3))
+        assert b'%' not in v and len(v) < a(2)
+        u.mem_write(a(1), v + b'\0')
+        return len(v)
+
+    def convert(a):
+        assert a(1) == 3 and a(2) == 0
+        v = (text(a(3)).decode('cp932') + '\0').encode('utf-16le')
+        if a(5):
+            assert len(v) == 2 * a(6)
+            u.mem_write(a(5), v)
+        return len(v) // 2
+
+    def name(a):
+        # Small-string storage for the eleven-byte panel key.
+        ptr = u.reg_read(CX)
+        raw = text(a(1))
+        assert len(raw) == a(2) == 11
+        u.mem_write(ptr + 4, raw + b'\0')
+        put(ptr + 20, len(raw))
+        put(ptr + 24, 15)
+        return ptr
+
+    def sprite(a):
+        assert a(4) == 0x3F800000 and a(6) == 0
+        key = text(a(1))
+        panels.append(struct.pack('<4I', a(2), a(3), a(5), len(key)) + key)
+
+    def wide_label(a):
+        assert a(3) == 2 and a(4) == a(5) == 0
+        value = wide(a(6)).decode('utf-16le').encode('cp932')
+        assert struct.unpack('<4f', u.mem_read(u.reg_read(DI), 16)) == (1.0, 1.0, 1.0, 1.0)
+        prints.append(struct.pack('<4I', a(1), a(2), 0xFFFFFFFF, len(value)) + value)
+
+    hook(0x10189730, number, iat=True)
+    hook(0x1002F9B6, plain)
+    hook(0x101891EC, convert, 24, True)
+    hook(0x10003E30, name, 8)
+    hook(0x1002AC30, sprite, 24)
+    hook(0x100765F0, wide_label)
+    device_batches = 0
+    for tick in range(6, 75):
+        prints.clear()
+        panels.clear()
+        if tick == 6:
+            segment(0x1005CD40, end)
+        else:
+            u.reg_write(BX, proc)
+            call(0x10069CB0)
+        call(0x100699F0, proc)
+        u.reg_write(BX, proc)
+        call(0x10069920)
+        u.reg_write(AX, proc)
+        call(0x1006A340)
+        if tick == 6:
+            assert tasks[-1] == (0x1005C5E0, 0, 4096, 3)
+        assert len(prints) == (33 if tick >= 72 else 30) and len(panels) == int(tick >= 72)
+        record(b''.join(prints + panels))
+        record(u.mem_read(get(scene + 44) + 4, 68))
+        record(u.mem_read(0x12497AF8, 7 * 268))
+        record(u.mem_read(status, 11192))
+        device_batches += 1
+        if tick == 6:
+            assert call(0x1005C5E0) == 0
+    assert delays == [16, 16, 16] and joins == [('join', 122, 0), ('destroy', 122)]
+    # Drive the other cabinet language independently using the same vtable.
+    prints.clear()
+    panels.clear()
+    put(0x40099800 + 12, 1)
+    u.mem_write(status, blank)
+    u.reg_write(CX, status)
+    call(get(get(status) + 64))
+    u.reg_write(CX, status)
+    call(get(get(status) + 56), 0x3F800000)
+    assert len(prints) == 3 and len(panels) == 1
+    record(b''.join(prints + panels))
+    record(u.mem_read(status, 11192))
+    for i, (original, actual) in enumerate(zip(source, native_error, strict=True)):
+        if original != actual:
+            raise AssertionError(f'Device scene record {i}: {original} != {actual}')
     # Run the original list validator on synthetic, bounded data. Never call
     # any fixture factory. The supplied image was not modified on disk.
     rng = random.Random(0x1016A46F)
@@ -385,10 +502,13 @@ def compare(args, module, raw):
         allocated_bytes=sum(map(len, blocks)),
         boot_passes=6,
         boot_displays=5,
-        frame_records=len(source),
+        frame_records=frame_records,
         print_calls=150,
         primitive_submissions=len(parameters),
         task_requests=len(tasks),
+        device_frame_records=len(source),
+        device_batches=device_batches,
+        error_languages=2,
         deadline_commands=len(commands_seen),
         validator_cases=len(validations),
         valid=sum(validations),
@@ -421,7 +541,7 @@ def main():
         status='passed',
         game_sha256=GAME,
         **counts,
-        limits='Original status, admission, clock and five CBootScene passes through the next device-task call. Isolated CRT, heap, logging, directory, task, EA3 command, font submission and AFP primitive boundaries. No platform or physical cabinet execution.',
+        limits='Original owner state, cold boot and USB error dispatch under deterministic task scheduling. Isolated CRT, heap, log, directory, unavailable USB, EA3 commands, sprite and font submission boundaries. No physical cabinet execution.',
     )
     with args.report.open('x', encoding='utf8') as f:
         json.dump(report, f, indent=2)

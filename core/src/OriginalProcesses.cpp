@@ -51,6 +51,30 @@ OriginalBootText OriginalBootText::read(const Bytes &module) {
     strings(out.captions, 0x3764bc);
     strings(out.status, 0x3764d8);
     strings(out.animation, 0x3758d4);
+    // 100F4E90 selects row 1 in the 32-byte CErrorStatus table. Both
+    // languages, the numbered format and background key belong to the PE.
+    auto &usb = out.usb;
+    for (uint32_t i = 0; i < 2; ++i) {
+        usb.title[i] = text(number(0x272d88 + 4 * i));
+        usb.description[i] = text(number(0x272d94 + 4 * i));
+    }
+    const auto code = text(number(0x272d90));
+    const auto digits = code.find('%');
+    if (digits == std::string::npos || code.substr(digits) != "%04d" || number(0x272d9c) ||
+        number(0x272da0) || number(0x272da4))
+        throw Error("Unsupported USB error layout");
+    // The second argument to 100F4CF0 is zero for this error only.
+    usb.number = code.substr(0, digits) + "0000";
+    usb.sprite = text(0x10272d5c);
+    if (usb.sprite.empty())
+        throw Error("Missing USB error sprite name");
+    for (uint32_t i = 0; i < 3; ++i)
+        for (uint32_t j = 0; j < 2; ++j) {
+            const int32_t offset = int32_t(number(0x273128 + i * 8 + j * 4));
+            if (offset < -1360 || offset > 1360)
+                throw Error("Invalid error label placement");
+            usb.offsets[i][j] = offset;
+        }
     out.volumeIds = {number(0x2aedfc), number(0x2aee00), number(0x2aee04), number(0x2aedf0)};
     out.maximumVolume = module[gameTableOffset(module, 0x2aee08 + 127, 1)];
     return out;
@@ -119,6 +143,46 @@ void OriginalErrorStatus::visible(bool value) {
     for (size_t i = 0; i < labels; ++i)
         bytes_[32 + stride * i + 12] = uint8_t(value);
 }
+void OriginalErrorStatus::usbError(const OriginalBootText::Dialog &dialog, bool alternate,
+                                   const Decode &decode) {
+    if (word(bytes_.data() + 24) == 1)
+        return;
+    if (!decode)
+        throw Error("Game error label decoder unavailable");
+    text_ = {dialog.title[alternate], dialog.number, dialog.description[alternate]};
+    // 100755F0 -> 100755D0: the child stores a terminated 512-unit
+    // UTF-16 string. Never hand PE data to a host printf implementation.
+    for (size_t i = 0; i < text_.size(); ++i) {
+        const auto wide = decode(text_[i]);
+        if (wide.empty() || wide.size() >= 512)
+            throw Error("Invalid USB error label");
+        std::memcpy(bytes_.data() + 32 + i * stride + 28, wide.c_str(), (wide.size() + 1) * 2);
+    }
+    put(bytes_.data() + 20, 0);
+    put(bytes_.data() + 24, 1);
+}
+BootPanel OriginalErrorStatus::draw(const OriginalBootText::Dialog &dialog,
+                                    std::vector<BootLabel> &lines) {
+    const auto *base = bytes_.data();
+    if (!base[12] || !word(base + 24))
+        return {};
+    if (word(base + 24) != 1 || word(base + 20) != 0)
+        throw Error("Unsupported boot error panel");
+    const auto x = int32_t(word(base + 4)), y = int32_t(word(base + 8));
+    // 100F5300 and 100F4C30 position children 0, 1 and 2 relative to
+    // the panel, then submit them at the parent's level, above its sprite.
+    for (unsigned i = 0; i < 3; ++i) {
+        auto *child = bytes_.data() + 32 + i * stride;
+        const int32_t left = x + dialog.offsets[i][0], top = y + dialog.offsets[i][1];
+        put(child + 1052, uint32_t(left));
+        put(child + 1056, uint32_t(top));
+        put(child + 16, word(base + 16));
+        put(child + 1080, 0x3f800000);
+        if (child[12])
+            lines.push_back({left, top, 0xffffffff, text_[i]});
+    }
+    return {dialog.sprite, x, y, word(base + 16) + 1};
+}
 void OriginalFrameClock::reset(uint64_t counterFrequency) {
     if (!uint32_t(counterFrequency))
         throw Error("Invalid game performance counter frequency");
@@ -145,6 +209,7 @@ struct OriginalProcesses::Impl {
     OriginalProcessTable table;
     OriginalErrorStatus errors;
     std::array<BootCheck, 7> checks{};
+    BootPanel panel;
     uint32_t callback = 0, currentScene = emptyId, previousScene = emptyId;
     bool drawing = false;
     State info;
@@ -368,7 +433,7 @@ struct OriginalProcesses::Impl {
         progress[12] = 0;
     }
     bool update(const BootServices &services) {
-        if (drawing || info.deviceTaskRequested)
+        if (drawing || (info.deviceTaskRequested && !services.startDevice))
             throw Error("Boot scene callback already pending");
         auto *entry = selectBoot();
         if (word(entry + 4) == 1)
@@ -379,8 +444,16 @@ struct OriginalProcesses::Impl {
         put(progress + 20, ++info.progressTicks);
         // 1000DEC0 consumes the pending substate before invoking 100EB320.
         auto *cb = at(callback);
-        if (word(cb + 32))
-            throw Error("Unsupported boot handler transition");
+        if (word(cb + 32)) {
+            put(cb + 16, word(cb + 8));
+            put(cb + 20, word(cb + 12));
+            put(cb + 8, word(cb + 32));
+            put(cb + 12, word(cb + 36));
+            put(cb + 32, 0);
+            put(cb + 36, 0);
+            put(cb + 52, 0);
+            put(cb + 60, 0);
+        }
         if (cb[48]) {
             put(cb + 40, word(cb + 44));
             cb[48] = 0;
@@ -389,18 +462,82 @@ struct OriginalProcesses::Impl {
         }
         info.step = word(cb + 40);
         info.stepTicks = word(cb + 56);
-        if (info.step == 1) {
-            info.deviceTaskRequested = true;
-            return false;
-        }
-        if (info.step != 0 || word(cb + 8) != 0x100eb320 || !cb[49])
-            throw Error("Unexpected initial boot substate");
-        if (info.stepTicks > 3) {
-            put(cb + 44, 1);
+        if (!cb[49] || word(cb + 12))
+            throw Error("Invalid active boot handler");
+        auto queue = [&](uint32_t step) {
+            put(cb + 44, step);
             cb[48] = 1;
-        }
-        // No device task exists yet for 1005C230 to join.
-        put(cb + 52, ++info.sceneUpdates);
+        };
+        auto fail = [&] {
+            queue(0);
+            put(cb + 32, 0x100eac50);
+            put(cb + 36, 0);
+        };
+        if (word(cb + 8) == 0x100eb320) {
+            switch (info.step) {
+            case 0:
+                if (info.stepTicks > 3)
+                    queue(1);
+                break;
+            case 1:
+                info.deviceTaskRequested = true;
+                if (!services.startDevice)
+                    return false;
+                if (services.startDevice())
+                    queue(2);
+                else
+                    fail();
+                break;
+            case 2:
+                // 102AEB94 clears only at the end of the join pass. It is
+                // consumed by this switch on the *following* update.
+                if (info.device.joined)
+                    queue(4);
+                break;
+            case 4:
+                if (info.stepTicks > 60)
+                    queue(3);
+                break;
+            case 3:
+                if (!info.device.workerError)
+                    throw Error("Device-success scene transition is not bound");
+                fail();
+                break;
+            default:
+                throw Error("Unexpected boot substate");
+            }
+            if (info.deviceTaskRequested) {
+                if (!services.collectDevice)
+                    throw Error("Device task owner missing");
+                info.device = services.collectDevice();
+                if (info.device.failed)
+                    throw Error("Device task interrupted during startup");
+                checks[0].status = info.device.status;
+                checks[0].detail = info.device.detail;
+            }
+        } else if (word(cb + 8) == 0x100eac50) {
+            info.errorHandler = true;
+            if (!info.step) {
+                auto row = std::find_if(checks.begin(), checks.end(),
+                                        [](const auto &r) { return r.status == 3; });
+                if (row != checks.end()) {
+                    if (row->id != 0 || !services.showUsbError)
+                        throw Error("Unsupported boot check error");
+                    services.showUsbError(errors);
+                    info.errorNumber = word(errors.image().data() + 24);
+                }
+                queue(1);
+            } else if (info.step == 1) {
+                // 100EAC8B reads zero keys with no device owner. Continue
+                // dispatching; a failed boot is not a request to open TEST.
+                info.waitingForInput = true;
+            } else
+                throw Error("Unexpected boot error substate");
+        } else
+            throw Error("Unsupported boot handler");
+        ++info.sceneUpdates;
+        info.handlerTicks = word(cb + 52) + 1;
+        put(cb + 52, info.handlerTicks);
         put(cb + 56, ++info.stepTicks);
         endPass();
         drawing = true;
@@ -441,6 +578,12 @@ struct OriginalProcesses::Impl {
             y += 21;
         }
         put(at(boot, 48), ++info.sceneDraws);
+        panel = {};
+        if (info.errorHandler) {
+            panel = errors.draw(text.usb, lines);
+            if (!panel.image.empty())
+                ++info.dialogDraws;
+        }
         // 10136FD0 publishes the empty primitive spans even when hidden.
         auto *progress = at(boot, 684);
         if (progress[12])
@@ -474,6 +617,7 @@ struct OriginalProcesses::Impl {
         table = {};
         errors = OriginalErrorStatus{};
         checks = {};
+        panel = {};
         drawing = false;
         callback = 0;
         info = {};
@@ -526,6 +670,9 @@ std::vector<BootLabel> OriginalProcesses::drawBoot(const OriginalBootText &text,
 }
 void OriginalProcesses::finishBootFrame() {
     impl_->complete();
+}
+BootPanel OriginalProcesses::panel() const {
+    return impl_->panel;
 }
 const std::array<BootCheck, 7> &OriginalProcesses::checks() const {
     return impl_->checks;

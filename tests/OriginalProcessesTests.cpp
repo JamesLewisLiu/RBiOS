@@ -1,3 +1,4 @@
+#include "WindowsFontDevice.hpp"
 #include "rb/Assets.hpp"
 #include "rb/OriginalProcesses.hpp"
 #include <algorithm>
@@ -159,6 +160,109 @@ void frames(const Table &table, const OriginalBootText &text, bool output) {
     d.stop();
     CHECK(!d.state().callbackBound && !d.state().deviceTaskRequested);
 }
+void emitDraw(const std::vector<BootLabel> &labels, const BootPanel &sprite) {
+    Bytes stream;
+    auto add = [&](uint32_t value) {
+        for (unsigned shift = 0; shift < 32; shift += 8)
+            stream.push_back(uint8_t(value >> shift));
+    };
+    for (const auto &line : labels) {
+        add(line.x);
+        add(line.y);
+        add(line.color);
+        add(uint32_t(line.text.size()));
+        stream.insert(stream.end(), line.text.begin(), line.text.end());
+    }
+    if (!sprite.image.empty()) {
+        add(sprite.x);
+        add(sprite.y);
+        add(sprite.level);
+        add(uint32_t(sprite.image.size()));
+        stream.insert(stream.end(), sprite.image.begin(), sprite.image.end());
+    }
+    emit(stream.data(), stream.size());
+}
+void deviceFrames(const Table &table, const OriginalBootText &text, bool output,
+                  unsigned finishAt = 7, bool refused = false) {
+    Dispatch d;
+    d.start(table, memory);
+    auto fonts = output ? test::windowsFonts() : nullptr;
+    auto decode = [&](std::string_view s) {
+        return fonts ? fonts->decode932(s) : std::u16string(s.begin(), s.end());
+    };
+    uint32_t tick = 0, requests = 0, errors = 0;
+    Dispatch::BootServices services{[] {}, [](unsigned) {},
+                                    [] { return std::array<uint32_t, 2>{0x10000001, 0x10000002}; }};
+    services.startDevice = [&] {
+        ++requests;
+        return !refused;
+    };
+    services.collectDevice = [&] {
+        OriginalDeviceBoot::State s;
+        if (refused) {
+            s.admission = -1;
+            return s;
+        }
+        s.admission = 122;
+        if (tick < finishAt) {
+            s.running = true;
+            s.task = 122;
+            if (tick > 6)
+                s.status = 2;
+        } else {
+            s.phase = 26;
+            s.joined = s.workerError = true;
+            s.status = s.detail = 3;
+        }
+        return s;
+    };
+    services.showUsbError = [&](auto &status) {
+        ++errors;
+        status.usbError(text.usb, false, decode);
+    };
+    OriginalEntryIdentity identity;
+    identity.apply(
+        {'M', 'B', 'R', 'J', 'A', 'A', '2', '0', '1', '9', '1', '2', '1', '1', '0', '0'});
+    const unsigned firstError = refused ? 7 : finishAt + 65;
+    for (tick = 1; tick <= firstError + 2; ++tick) {
+        CHECK(d.updateBoot(services));
+        const auto lines = d.drawBoot(text, identity);
+        d.finishBootFrame();
+        const auto &s = d.state();
+        CHECK(s.sceneDraws == tick && s.sceneUpdates == tick && s.progressTicks == tick);
+        CHECK(s.errorHandler == (tick >= firstError) && s.waitingForInput == (tick > firstError));
+        CHECK(requests == unsigned(tick >= 6));
+        const bool panel = !refused && tick >= firstError;
+        CHECK(s.errorNumber == unsigned(panel) && errors == unsigned(panel));
+        CHECK(lines.size() == (panel ? 33u : 30u));
+        if (panel) {
+            CHECK(s.handlerTicks == tick - firstError + 1 && s.dialogDraws == s.handlerTicks);
+            CHECK(lines[30].text == text.usb.title[0] && lines[31].text == text.usb.number &&
+                  lines[32].text == text.usb.description[0]);
+            CHECK(d.panel().x == 34 && d.panel().y == 581 && d.panel().level == 1 &&
+                  d.panel().image == text.usb.sprite);
+        } else
+            CHECK(d.panel().image.empty());
+        if (output && tick >= 6) {
+            emitDraw(lines, d.panel());
+            emit(d.block(39).data + 4, 68);
+            emit(reinterpret_cast<const uint8_t *>(d.checks().data()), sizeof(d.checks()));
+            emit(d.errors().image().data(), d.errors().image().size());
+        }
+    }
+    if (output) {
+        OriginalErrorStatus alternate;
+        alternate.initialize(0);
+        alternate.visible(true);
+        alternate.usbError(text.usb, true, decode);
+        std::vector<BootLabel> lines;
+        const auto panel = alternate.draw(text.usb, lines);
+        emitDraw(lines, panel);
+        emit(alternate.image().data(), alternate.image().size());
+    }
+    d.stop();
+    CHECK(!d.state().deviceTaskRequested && !d.checks()[0].status && d.panel().image.empty());
+}
 void failures() {
     for (uint32_t i = 0; i < 39; ++i) {
         Dispatch d;
@@ -265,6 +369,11 @@ int main(int argc, char **argv) {
             frames(Table::read(data), OriginalBootText::read(data), true);
             return 0;
         }
+        if (argc == 3 && std::string(argv[1]) == "--device") {
+            const auto data = readFile(argv[2]);
+            deviceFrames(Table::read(data), OriginalBootText::read(data), true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--batch") {
             batch();
             return 0;
@@ -273,6 +382,14 @@ int main(int argc, char **argv) {
         labels(false);
         cold(fixture(), false);
         frames(fixture(), {}, false);
+        OriginalBootText t;
+        t.usb.title = {"A", "B"};
+        t.usb.number = "N";
+        t.usb.description = {"D", "E"};
+        t.usb.sprite = "tile";
+        for (auto joined : {7u, 8u, 14u, 75u})
+            deviceFrames(fixture(), t, false, joined);
+        deviceFrames(fixture(), t, false, 0, true);
         failures();
         clockChecks();
         std::cout << "PASS error labels, process registration, boot scene, allocation rollback and "

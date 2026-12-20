@@ -225,6 +225,11 @@ void tableBounds() {
     bytes[0x26fa6c-delta]='A'; bytes[0x26fab0-delta]=':';
     for(unsigned i=0;i<15;++i)set(0x3764bc-delta+i*4,0x101b0010);
     for(unsigned i=0;i<6;++i)set(0x3758d4-delta+i*4,0x101b0010);
+    for(unsigned i=0;i<5;++i)set(0x272d88-delta+i*4,0x101b0010);
+    std::memcpy(bytes.data()+0x1b0080-delta,"A%04d",6);
+    set(0x272d90-delta,0x101b0080);
+    std::memcpy(bytes.data()+0x272d5c-delta,"tile",5);
+    set(0x27312c-delta,6);
     // The synthetic PE supplies bounded analogues for all font pointers.
     std::memcpy(bytes.data()+0x1b00c0-delta,"/data/test.ttf",15);
     for(size_t i=0;i<4;++i) set(0x2aee8c+4*i-delta,0x101b00c0);
@@ -238,6 +243,13 @@ void tableBounds() {
     auto tables = OriginalGameTables::read(bytes);
     CHECK(tables.processes.rows.size()==74 && tables.processes.valid());
     CHECK(tables.bootText.title=="A demo" && tables.bootText.separator==":" && tables.bootText.captions[6]=="a");
+    CHECK(tables.bootText.usb.number=="A0000" && tables.bootText.usb.sprite=="tile" && tables.bootText.usb.offsets[0][1]==6);
+    set(0x272d90-delta,0x101b0010);
+    rejects([&] { OriginalGameTables::read(bytes); });
+    set(0x272d90-delta,0x101b0080);
+    set(0x27312c-delta,65536);
+    rejects([&] { OriginalGameTables::read(bytes); });
+    set(0x27312c-delta,6);
     set(0x3764bc-delta,UINT32_MAX);
     rejects([&] { OriginalGameTables::read(bytes); });
     set(0x3764bc-delta,0x101b0010);

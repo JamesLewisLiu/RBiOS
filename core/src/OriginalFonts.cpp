@@ -402,6 +402,11 @@ const OriginalFonts::Rect &OriginalFonts::rectangle(uint32_t index) const {
 const std::vector<uint32_t> &OriginalFonts::pixels() const {
     return impl_->pixels;
 }
+std::u16string OriginalFonts::decode932(std::string_view text) const {
+    if (!impl_->device)
+        throw Error("Unbound game font device");
+    return impl_->device->decode932(text);
+}
 void OriginalFonts::beginFrame() {
     auto &s = *impl_;
     if (!s.info.uploaded)

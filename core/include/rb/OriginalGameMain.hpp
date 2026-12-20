@@ -55,7 +55,7 @@ class OriginalDisplay : public Bm2dDevice {
     virtual void createTargets(const OriginalDeviceSetup &) = 0;
     virtual void bindApplication() = 0;
     virtual bool pollGameEvents() = 0;
-    virtual void presentGameFrame(const std::vector<FontVertex> &) = 0;
+    virtual void presentGameFrame(const BootFrame &) = 0;
     virtual void close() noexcept = 0;
 };
 
@@ -98,7 +98,11 @@ class OriginalGameMain {
         labels,
         present,
         sound,
-        deviceTask
+        deviceTask,
+        deviceCollect,
+        deviceError,
+        devicePanel,
+        deviceWait
     };
     using BeforeFrame = std::function<void(FramePart)>;
     struct Frames {
@@ -118,6 +122,7 @@ class OriginalGameMain {
         Tick tick;
         Wait delay;
         uint32_t windowMode = 0;
+        OriginalDeviceBoot::OpenPort cabinetPort = {};
     };
     struct State {
         OriginalWindow window;
@@ -167,9 +172,10 @@ class OriginalGameMain {
                     const OriginalFonts::Before &, const OriginalFonts::Cancel &);
     void finishBoot(const OriginalProcessTable &, const WriteLog &, const OriginalProcesses::Before &,
                     const BeforeFinal &);
-    void runBootFrames(const OriginalBootText &, AvsMountRegistry &, AvsTasks &, Ea3Packages &,
+    void runBootFrames(const OriginalBootText &, AvsNativeFilesystem &, AvsTasks &, Ea3Packages &,
                        const std::function<void(unsigned)> &resetDeadline, const BeforeFrame &,
-                       const std::function<void()> &cancel);
+                       const std::function<void()> &cancel,
+                       const std::function<bool(const State &)> &publish);
     void stop() noexcept;
     const State &state() const;
     OriginalUpdate::State updateState() const;

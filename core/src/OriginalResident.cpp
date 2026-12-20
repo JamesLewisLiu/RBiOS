@@ -48,7 +48,7 @@ struct Movie {
 };
 struct Package {
     AfpPackage source;
-    uint32_t id = 0, sheet = 0;
+    uint32_t id = 0, sheet = 0, imageTable = 0, texture = 0;
     std::vector<Movie> movies;
     explicit Package(IfsArchive archive) : source(std::move(archive)) {}
 };
@@ -139,6 +139,8 @@ struct OriginalResident::Impl {
         // 10005968/10005D60 allocate sheet and image tables first. 10005F1D
         // stores source UV half-pixel units and links the image to its sheet.
         const auto texture = work.allocate(28), imageTable = work.allocate(20 * images);
+        package->imageTable = imageTable;
+        package->texture = texture;
         half(head + 8, 1);
         half(head + 10, uint16_t(images));
         put(head + 28, texture);
@@ -398,6 +400,40 @@ const AfpPackage &OriginalResident::package(uint32_t id) const {
         if (p->id == id)
             return p->source;
     throw Error("Unknown resident package");
+}
+OriginalResident::Bitmap OriginalResident::bitmap(std::string_view name) const {
+    // AFPU 10007E98 -> 10007E1C searches packages and image records in
+    // registration order. Resolve the actual published image and sheet IDs.
+    auto &heap = impl_->binding.utility;
+    for (const auto &package : impl_->packages) {
+        const auto &textures = package->source.textures();
+        for (size_t i = 0; i < textures.size(); ++i) {
+            if (textures[i].nameCP932 != name)
+                continue;
+            const auto *image = heap.view(package->imageTable).data + 20 * i;
+            const auto *texture = heap.view(package->texture).data;
+            const uint32_t w = word(texture + 8), h = word(texture + 12);
+            if (!w || !h || word(image + 4) != word(texture))
+                throw Error("Invalid resident sprite binding");
+            Bitmap b;
+            b.id = word(image);
+            b.sheet = word(texture + 4);
+            b.name = word(image + 16);
+            // 10006150 normalizes half-pixel coordinates, then truncates
+            // the visible width and height from the floating-point UVs.
+            for (unsigned k = 0; k < 4; ++k) {
+                uint16_t coordinate;
+                std::memcpy(&coordinate, image + 8 + 2 * k, 2);
+                b.uv[k] = float(coordinate) * (0.5f / float(k < 2 ? w : h));
+            }
+            if (b.uv[0] >= b.uv[1] || b.uv[2] >= b.uv[3] || b.uv[1] > 1 || b.uv[3] > 1)
+                throw Error("Invalid resident sprite UVs");
+            b.width = uint32_t(float(w) * (b.uv[1] - b.uv[0]));
+            b.height = uint32_t(float(h) * (b.uv[3] - b.uv[2]));
+            return b;
+        }
+    }
+    throw Error("Missing resident sprite for boot error");
 }
 const AfpTimeline &OriginalResident::timeline(uint32_t id) const {
     for (const auto &p : impl_->packages)

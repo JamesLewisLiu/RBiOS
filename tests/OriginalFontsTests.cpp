@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
+#include <set>
 #include <tuple>
 
 namespace {
@@ -127,26 +128,60 @@ void inspect(const fs::path &root) {
         OriginalProcesses processes;
         processes.start(OriginalProcessTable::read(module),
                         [](size_t n) { return std::make_unique<uint8_t[]>(n); });
-        CHECK(processes.updateBoot(
-            {[] {}, [](unsigned) {}, [] { return std::array<uint32_t, 2>{1, 2}; }}));
+        OriginalProcesses::BootServices services{[] {}, [](unsigned) {},
+                                                 [] { return std::array<uint32_t, 2>{1, 2}; }};
+        const auto text = OriginalBootText::read(module);
+        CHECK(processes.updateBoot(services));
         OriginalEntryIdentity id;
         id.apply({'M', 'B', 'R', 'J', 'A', 'A', '2', '0', '1', '9', '1', '2', '1', '1', '0', '0'});
-        const auto lines = processes.drawBoot(OriginalBootText::read(module), id);
+        const auto lines = processes.drawBoot(text, id);
         std::array<uint8_t, 202> flags{};
         f.beginFrame();
         const auto vertices = f.compose(lines, flags.data());
         CHECK(vertices.size() == 960 && flags[0] == 160 && !flags[1]);
         std::cout << "geometry "
                   << fingerprint(vertices.data(), vertices.size() * sizeof(FontVertex)) << '\n';
-        // Only metrics for the printable ASCII subset cross the test pipe.
-        for (uint32_t c = 32; c < 127; ++c) {
+        processes.finishBootFrame();
+        // Join the deterministic unavailable-device fixture on the first
+        // polling pass. The independent worker test uses actual AVS tasks.
+        services.startDevice = [] { return true; };
+        services.collectDevice = [] {
+            OriginalDeviceBoot::State result;
+            result.joined = result.workerError = true;
+            result.status = result.detail = 3;
+            return result;
+        };
+        services.showUsbError = [&](OriginalErrorStatus &errors) {
+            errors.usbError(text.usb, false, [&](std::string_view v) { return f.decode932(v); });
+        };
+        std::vector<BootLabel> errorLines;
+        for (unsigned tick = 1; tick < 80 && !processes.state().waitingForInput; ++tick) {
+            CHECK(processes.updateBoot(services));
+            errorLines = processes.drawBoot(text, id);
+            processes.finishBootFrame();
+        }
+        CHECK(errorLines.size() == 33 && processes.state().waitingForInput);
+        f.beginFrame();
+        const auto popup = f.compose(errorLines, flags.data());
+        CHECK(!popup.empty() && popup.size() % 6 == 0);
+        std::cout << "dialog " << popup.size() << ' '
+                  << fingerprint(popup.data(), popup.size() * sizeof(FontVertex)) << '\n';
+        // No atlas pixels cross the test pipe. Only the metrics used by the
+        // two instruction comparisons are required.
+        std::set<uint32_t> characters;
+        for (const auto &batch : {&lines, static_cast<const std::vector<BootLabel> *>(&errorLines)})
+            for (const auto &line : *batch)
+                if (!line.text.empty()) {
+                    const auto codes = f.decode932(line.text);
+                    characters.insert(codes.begin(), codes.end());
+                }
+        for (auto c : characters) {
             auto *g = f.lookup(2, char16_t(c));
             if (g)
                 std::cout << "metric " << c << ' ' << g->x << ' ' << g->y << ' ' << g->width << ' '
                           << g->height << ' ' << g->originX << ' ' << g->top << ' ' << g->advance
                           << ' ' << g->lineHeight << '\n';
         }
-        processes.finishBootFrame();
         rig.cleanup();
     }
     // The instruction harness narrows each raster call to this small probe,

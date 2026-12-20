@@ -27,7 +27,7 @@ GameRoot/
       ...
 ~~~
 
-Keep original names, extensions, formats and bytes. Preserve the update directory even when empty. The [boot watcher](ORIGINAL_BOOT_FRAMES.md) does not remove or recreate it. Select the common parent of data and modules using Original directory. A security-scoped bookmark retains access; import does not pre-extract, copy or transcode the game directory.
+Keep original names, extensions, formats and bytes. Preserve the update directory even when empty. The [boot watcher](ORIGINAL_BOOT_FRAMES.md) does not remove or recreate it. The [optional factory drive](ORIGINAL_DEVICE_BOOT.md) is scoped to `dev/vfs/drive_g` if already present. It is not required. Do not add a marker to work around an unavailable device. Select the common parent of data and modules using Original directory. A security-scoped bookmark retains access; import does not pre-extract, copy or transcode the game directory.
 
 The catalog bridge verifies this exact build:
 

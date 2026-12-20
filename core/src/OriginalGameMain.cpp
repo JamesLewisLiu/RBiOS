@@ -1,5 +1,6 @@
 #include "rb/OriginalGameMain.hpp"
 #include "rb/AvsMount.hpp"
+#include "rb/AvsNativeFilesystem.hpp"
 #include "rb/Binary.hpp"
 #include <chrono>
 #include <cstring>
@@ -85,6 +86,7 @@ struct OriginalGameMain::Impl {
         OriginalRandom stream{};
         Tick ticks;
         OriginalEntryIdentity identity;
+        OriginalDeviceBoot::OpenPort cabinetPort;
         std::array<uint32_t, 256> keyCounters{};
         std::array<uint32_t, 10> frameFlags{};
         uint32_t crt = 0;
@@ -95,6 +97,7 @@ struct OriginalGameMain::Impl {
     OriginalGameNetwork localNetwork;
     OriginalGameNetwork::Inputs queries;
     std::unique_ptr<OriginalUpdate> update;
+    std::unique_ptr<OriginalDeviceBoot> deviceBoot;
     OriginalBm2d graphics;
     std::unique_ptr<OriginalSystemSound> sound;
     OriginalWordFilter filter;
@@ -147,6 +150,7 @@ struct OriginalGameMain::Impl {
         info.targetsReady = true;
     }
     void close() noexcept {
+        deviceBoot.reset();
         update.reset();
         info.frames = {};
         queries = {};
@@ -224,6 +228,7 @@ struct OriginalGameMain::Impl {
         enter(Part::seed);
         seed(identity, in.tick);
         app->identity = identity;
+        app->cabinetPort = std::move(in.cabinetPort);
         app->ticks = std::move(in.tick);
         info.window = OriginalWindow::forMode(in.windowMode);
         enter(Part::delay);
@@ -484,13 +489,14 @@ void OriginalGameMain::finishBoot(const OriginalProcessTable &table, const Write
         throw;
     }
 }
-void OriginalGameMain::runBootFrames(const OriginalBootText &text, AvsMountRegistry &files,
+void OriginalGameMain::runBootFrames(const OriginalBootText &text, AvsNativeFilesystem &files,
                                      AvsTasks &tasks, Ea3Packages &packages,
                                      const std::function<void(unsigned)> &resetDeadline,
-                                     const BeforeFrame &before,
-                                     const std::function<void()> &cancel) {
+                                     const BeforeFrame &before, const std::function<void()> &cancel,
+                                     const std::function<bool(const State &)> &publish) {
     auto &s = *impl_;
-    if (!s.info.loopEntered || !s.app || !s.app->initialized || s.info.frames.polls || !s.sound)
+    if (!s.info.loopEntered || !s.app || !s.app->initialized || s.info.frames.polls || !s.sound ||
+        !publish)
         throw Error("Invalid boot frame lifetime");
     auto &app = *s.app;
     auto &frames = s.info.frames;
@@ -499,21 +505,54 @@ void OriginalGameMain::runBootFrames(const OriginalBootText &text, AvsMountRegis
         if (before)
             before(part);
     };
-    const OriginalProcesses::BootServices services{[&] {
-                                                       enter(FramePart::update);
-                                                       s.update = std::make_unique<OriginalUpdate>(
-                                                           files, tasks, packages);
-                                                   },
-                                                   resetDeadline,
-                                                   [&] {
-                                                       enter(FramePart::progress);
-                                                       return s.graphics.createProgressLayers();
-                                                   }};
+    bool collecting = false, waiting = false;
+    OriginalProcesses::BootServices services;
+    services.startUpdate = [&] {
+        enter(FramePart::update);
+        s.update = std::make_unique<OriginalUpdate>(files.registry(), tasks, packages);
+    };
+    services.resetDeadline = resetDeadline;
+    services.createPrimitives = [&] {
+        enter(FramePart::progress);
+        return s.graphics.createProgressLayers();
+    };
+    services.startDevice = [&] {
+        enter(FramePart::deviceTask);
+        s.deviceBoot =
+            std::make_unique<OriginalDeviceBoot>(files, tasks, std::move(app.cabinetPort));
+        return s.deviceBoot->start();
+    };
+    services.collectDevice = [&] {
+        if (!collecting) {
+            enter(FramePart::deviceCollect);
+            collecting = true;
+        }
+        return s.deviceBoot->collect();
+    };
+    services.showUsbError = [&](OriginalErrorStatus &errors) {
+        enter(FramePart::deviceError);
+        // 10A71078+12 is the initialized cabinet's language flag, not the
+        // language of the iPad and not just the software region byte.
+        const auto cabinet =
+            app.gameData->block(app.gameData->owner(OriginalGameData::Kind::cabinet));
+        if (cabinet.size < 16)
+            throw Error("Cabinet language field unavailable");
+        uint32_t alternate;
+        std::memcpy(&alternate, cabinet.bytes + 12, 4);
+        errors.usbError(text.usb, alternate != 0, [&](std::string_view value) {
+            return s.graphics.fonts().decode932(value);
+        });
+    };
     try {
         for (;;) {
             if (cancel)
                 cancel();
             const bool first = frames.polls == 0;
+            if (!first) {
+                const auto now = std::chrono::steady_clock::now().time_since_epoch();
+                clock.sample(
+                    uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count()));
+            }
             if (!s.display->pollGameEvents())
                 throw Error("Game window closed during startup");
             ++frames.polls;
@@ -535,26 +574,21 @@ void OriginalGameMain::runBootFrames(const OriginalBootText &text, AvsMountRegis
                 enter(FramePart::processes);
             if (first)
                 enter(FramePart::boot);
-            if (!app.processes->updateBoot(services)) {
-                s.info.processes = app.processes->state();
-                s.info.graphics = s.graphics.state();
-                s.info.network = s.localNetwork.state();
-                frames.update = s.update->state();
-                if (frames.update.failed || frames.update.transferRequested)
-                    throw Error("Game package watcher cannot continue on this mount");
-                enter(FramePart::deviceTask);
-                return;
-            }
+            if (!app.processes->updateBoot(services))
+                throw Error("Missing device boot service");
             frames.dispatched = true;
             std::this_thread::yield();
             if (first)
                 enter(FramePart::display);
             if (first)
                 enter(FramePart::labels);
+            const auto &process = app.processes->state();
+            if (process.errorNumber && !process.dialogDraws)
+                enter(FramePart::devicePanel);
             const auto lines = app.processes->drawBoot(text, app.identity);
-            auto vertices = s.graphics.composeBootFrame(lines);
+            const auto frame = s.graphics.composeBootFrame(lines, app.processes->panel());
             frames.labels = uint32_t(lines.size());
-            frames.vertices = uint32_t(vertices.size());
+            frames.vertices = uint32_t(frame.glyphs.size());
             std::this_thread::yield();
             app.processes->finishBootFrame();
             // 10169670: signed, wrapping timeGetTime delta; allow two ms
@@ -566,7 +600,7 @@ void OriginalGameMain::runBootFrames(const OriginalBootText &text, AvsMountRegis
                 cancel();
             if (first)
                 enter(FramePart::present);
-            s.display->presentGameFrame(vertices);
+            s.display->presentGameFrame(frame);
             ++frames.presented;
             clock.arm(app.ticks());
             if (first)
@@ -574,9 +608,20 @@ void OriginalGameMain::runBootFrames(const OriginalBootText &text, AvsMountRegis
             s.sound->updateBootFrame(text.volumeIds, text.maximumVolume);
             ++frames.soundTicks;
             app.frameFlags.fill(0);
-            const auto now = std::chrono::steady_clock::now().time_since_epoch();
-            clock.sample(
-                uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count()));
+            frames.update = s.update->state();
+            if (frames.update.failed || frames.update.transferRequested)
+                throw Error("Game package watcher cannot continue on this mount");
+            if (process.waitingForInput) {
+                if (!waiting) {
+                    enter(FramePart::deviceWait);
+                    waiting = true;
+                }
+                s.info.processes = process;
+                s.info.graphics = s.graphics.state();
+                s.info.network = s.localNetwork.state();
+                if (!publish(s.info))
+                    return;
+            }
         }
     } catch (...) {
         s.close();

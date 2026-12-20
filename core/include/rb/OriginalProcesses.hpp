@@ -1,5 +1,6 @@
 #pragma once
 #include "rb/Binary.hpp"
+#include "rb/OriginalDeviceBoot.hpp"
 #include "rb/OriginalEntryIdentity.hpp"
 #include <array>
 #include <functional>
@@ -8,6 +9,11 @@
 
 namespace rb {
 struct OriginalBootText {
+    struct Dialog {
+        std::array<std::string, 2> title, description;
+        std::string number, sprite;
+        std::array<std::array<int32_t, 2>, 3> offsets{};
+    } usb;
     std::string title, separator;
     std::array<std::string, 7> captions;
     std::array<std::string, 8> status;
@@ -20,6 +26,11 @@ struct BootLabel {
     int32_t x, y;
     uint32_t color;
     std::string text;
+};
+struct BootPanel {
+    std::string image;
+    int32_t x = 0, y = 0;
+    uint32_t level = 0;
 };
 struct BootCheck {
     int32_t id = 0, status = 0, detail = 0;
@@ -45,12 +56,16 @@ class OriginalErrorStatus {
     OriginalErrorStatus();
     void initialize(uint32_t layer);
     void visible(bool value);
+    using Decode = std::function<std::u16string(std::string_view)>;
+    void usbError(const OriginalBootText::Dialog &, bool alternate, const Decode &);
+    BootPanel draw(const OriginalBootText::Dialog &, std::vector<BootLabel> &);
     const Image &image() const {
         return bytes_;
     }
 
   private:
     Image bytes_{};
+    std::array<std::string, 3> text_;
 };
 
 // The performance counter and the wrapping millisecond tick are separate
@@ -72,6 +87,9 @@ class OriginalProcesses {
         std::function<void()> startUpdate;
         std::function<void(unsigned)> resetDeadline;
         std::function<std::array<uint32_t, 2>()> createPrimitives;
+        std::function<bool()> startDevice = {};
+        std::function<OriginalDeviceBoot::State()> collectDevice = {};
+        std::function<void(OriginalErrorStatus &)> showUsbError = {};
     };
     enum class Part { errors, show, dispatcher, access, mail, validate, admit, bootScene, bind };
     using Before = std::function<void(Part)>;
@@ -83,6 +101,9 @@ class OriginalProcesses {
         uint32_t bootLayer = UINT32_MAX, bootSlot = UINT32_MAX, bootFlags = 0;
         uint32_t sceneUpdates = 0, sceneDraws = 0, step = 0, stepTicks = 0, progressTicks = 0;
         bool callbackBound = false, deviceTaskRequested = false;
+        bool errorHandler = false, waitingForInput = false;
+        uint32_t errorNumber = 0, handlerTicks = 0, dialogDraws = 0;
+        OriginalDeviceBoot::State device;
     };
     struct View {
         const uint8_t *data;
@@ -102,6 +123,7 @@ class OriginalProcesses {
     bool contains(uint32_t id) const;
     bool updateBoot(const BootServices &);
     std::vector<BootLabel> drawBoot(const OriginalBootText &, const OriginalEntryIdentity &);
+    BootPanel panel() const;
     void finishBootFrame();
     const std::array<BootCheck, 7> &checks() const;
 

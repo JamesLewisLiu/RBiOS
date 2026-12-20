@@ -6,6 +6,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) CGSize gameDrawableSize;
 @property(nonatomic, readonly) NSInteger requestedFramesPerSecond;
 @property(nonatomic, readonly) BOOL applicationBound;
+@property(nonatomic, copy, nullable) void (^onFirstGameFrame)(void);
 @end
 @interface RBOriginalStartup : NSObject
 @property(nonatomic, weak, nullable) RBOriginalDisplay *display;

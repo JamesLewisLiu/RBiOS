@@ -187,6 +187,11 @@ struct FontFixture {
         text.separator = "A";
         text.captions.fill("AB");
         text.status.fill("B");
+        text.usb.title = {"AB", "BA"};
+        text.usb.description = {"BA", "AB"};
+        text.usb.number = "A";
+        text.usb.sprite = "tile";
+        text.usb.offsets = {{{81, 6}, {81, 34}, {9, 61}}};
         text.volumeIds = {23318, 9472, 9472, 23318};
         text.maximumVolume = 127;
         return text;

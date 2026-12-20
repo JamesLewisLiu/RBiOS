@@ -10,10 +10,11 @@ import sys
 from verify_original_bm2d import hashes
 
 
-def compare(root, rows):
+def compare(root, rows, bitmap):
     from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
     from unicorn.x86_const import UC_X86_REG_EAX as AX, UC_X86_REG_EBX as BX, UC_X86_REG_ECX as CX
     from unicorn.x86_const import UC_X86_REG_EDI as DI, UC_X86_REG_EIP as IP, UC_X86_REG_ESP as SP
+    from unicorn.x86_const import UC_X86_REG_EDX as DX
     import pefile
 
     stack, end = 0x40010000, 0x40020000
@@ -217,6 +218,7 @@ def compare(root, rows):
         return a(1)
 
     util.indirect(0x1001E208, fill)
+    util.indirect(0x1001E1F0, lambda a: int(util.text(a(1)) != util.text(a(2))))
     assert util.get(util.call(0x10003490)) == 0x30000000
     afp = Image('libafp-win32.dll')
     table = afp.alloc(8192)
@@ -231,6 +233,33 @@ def compare(root, rows):
         assert util.get(util.call(0x10005960, package, 1)) == sheet
         assert util.call(0x10005D40, package, images)
         assert util.get(p + 8) == 1 + (images << 16)
+        if index == 0:
+            # Bind just the source UV row for the USB panel. The real AFPU
+            # name search, handle checks and half-texel conversion still run.
+            at, width, height, *fields = bitmap
+            assert 0 <= at < images
+            key = util.alloc(128)
+            util.u.mem_write(key, game.text(0x10272D5C) + b'\0')
+            other = util.alloc(128)
+            util.u.mem_write(other, b'unrelated\0')
+            image_rows = util.get(p + 32)
+            for k in range(images):
+                util.put(image_rows + 20 * k + 16, other)
+            entry = image_rows + 20 * at
+            util.put(entry + 16, key)
+            util.put(entry + 4, sheet)
+            util.u.mem_write(entry + 8, struct.pack('<4H', *fields[:4]))
+            tex = util.get(p + 28)
+            util.put(tex + 4, sheet)
+            util.put(tex + 8, width)
+            util.put(tex + 12, height)
+            output = util.alloc(48)
+            util.u.reg_write(AX, output)
+            util.u.reg_write(DX, key)
+            assert util.call(0x10006128) == 0
+            info = struct.unpack('<12I', util.u.mem_read(output, 48))
+            assert info[1:5] == (sheet, sheet, width, height) and info[-1] == key
+            assert list(info[:2] + info[5:11]) == fields[4:], (info, fields)
         assert len(pairs) == movies * 2
         shapes = 0
         for count, stream in zip(pairs[::2], pairs[1::2], strict=True):
@@ -254,6 +283,7 @@ def compare(root, rows):
         seek_cases=len(seeks),
         stat_cases=1,
         packages=len(rows),
+        boot_sprite_fields=8,
         streams=streams,
     )
 
@@ -274,9 +304,9 @@ def main():
     for name, digest in hashes.items():
         assert hashlib.sha256((root / 'modules' / name).read_bytes()).hexdigest() == digest
     native = subprocess.check_output([args.executable, '--inspect', root], text=True, timeout=60).splitlines()
-    assert len(native) == 7 and native[-1].startswith('totals ')
+    assert len(native) == 8 and native[0].startswith('bitmap ') and native[-1].startswith('totals ')
     rows = [list(map(int, line.split()[1:])) for line in native[:-1] if line.startswith('row ')]
-    counts = compare(root, rows)
+    counts = compare(root, rows, list(map(int, native[0].split()[1:])))
     members, images, geometry, frames, sheet_bytes, used = map(int, native[-1].split()[1:])
     assert (members, images, geometry, frames, sheet_bytes) == (482, 241, 191, 1882, 22020096)
     counts.update(

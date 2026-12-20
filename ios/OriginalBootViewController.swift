@@ -23,6 +23,10 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         display.displayFraction = UserDefaults.standard.double(forKey: "displayFraction")
         view.addSubview(display)
         startup.display = display
+        display.onFirstGameFrame = { [weak self] in
+            guard let self = self, self.running, !self.cancelling else { return }
+            self.output.isHidden = true
+        }
         output.isEditable = false
         output.font = .monospacedSystemFont(ofSize: 15, weight: .regular)
         output.textColor = .white
@@ -65,6 +69,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         if running {
             cancelling = true
             retryButton.isEnabled = false
+            output.isHidden = false
             output.text = "Stopping startup…"
             startup.requestStop()
         } else if let resource = resource { begin(resource) }
@@ -94,6 +99,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
             let bookmark = try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
             DispatchQueue.main.async { [self] in
                 running = false
+                output.isHidden = false
                 retryButton.title = "Retry"
                 navigationItem.leftBarButtonItem?.isEnabled = true
                 retryButton.isEnabled = true
@@ -110,12 +116,13 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
                     let reason = state["message"] as? String ?? "Startup has not completed."
                     let avsReady = state["bootComplete"] as? Bool == true
                     let ea3Returned = state["ea3BootReturned"] as? Bool == true
-                    let status = state["failed"] as? Bool == true ? "Startup failed" :
+                    let waiting = state["gameWaitingForInput"] as? Bool == true
+                    let status = waiting ? "Boot error handler" : state["failed"] as? Bool == true ? "Startup failed" :
                         (ea3Returned ? "Game entry stopped" : (avsReady ? "Launcher stopped" : "AVS startup stopped"))
                     output.text = "\(status) at \(address)\n\n\(reason)\n\n\(trace)"
                     output.setContentOffset(.zero, animated: false)
                     if state["failed"] as? Bool != true, (state["gameFramesPresented"] as? NSNumber)?.intValue ?? 0 > 0 {
-                        title = "Startup paused"
+                        title = waiting ? "Cabinet check" : "Original startup"
                         navigationItem.rightBarButtonItems = [retryButton, diagnosticsButton]
                         toggleDiagnostics()
                     }
