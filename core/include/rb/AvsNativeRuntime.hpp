@@ -50,7 +50,8 @@ public:
         gameResidentFirst, gameResidentSecond, gameSound, gameSoundConstruct, gameSoundDevice,
         gameSoundMixer, gameSoundMaster, gameSoundTask, gameSoundSelection, gameSoundPath,
         gameSoundTable, gameSoundFirst, gameSoundBank, gameSoundReset, gameTaboo,
-        gameWordParse, gameWordAppend, gameFonts };
+        gameWordParse, gameWordAppend, gameFonts, gameFontFiles, gameFontWorkspace, gameFontAtlas,
+        gameFontInitial, gameFontStyles, gameFontRegional, gameErrorStatus };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -66,6 +67,7 @@ public:
         // Read the verified module only once the application binds its allocator.
         std::function<OriginalGameTables()> gameTables = {};
         std::shared_ptr<OriginalSoundOutput> sound = {};
+        std::shared_ptr<OriginalFontDevice> fonts = {};
     };
     struct ServiceHandles {
         uint32_t filesystemMutex = 0;

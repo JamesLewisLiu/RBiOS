@@ -1,5 +1,6 @@
 #pragma once
 #include "rb/AfpHeap.hpp"
+#include "rb/OriginalFonts.hpp"
 #include "rb/OriginalResident.hpp"
 #include <functional>
 #include <memory>
@@ -15,6 +16,8 @@ class Bm2dDevice {
     virtual uint32_t bmInstallEffects() = 0;
     virtual bool bmColorWrite() const = 0;
     virtual bool bmUploadSheet(uint32_t id, uint32_t width, uint32_t height,
+                               const uint8_t *bgra) = 0;
+    virtual bool bmUpdateSheet(uint32_t id, uint32_t width, uint32_t height,
                                const uint8_t *bgra) = 0;
     virtual void bmReleaseSheet(uint32_t id) noexcept = 0;
     virtual void bmReleaseEffects() noexcept = 0;
@@ -83,6 +86,9 @@ class OriginalBm2d {
     void startResidents(const OriginalGameTables &, AvsNativeFilesystem &, AvsTasks &,
                         const OriginalResident::Before & = {}, const std::function<void()> &cancel = {});
     const OriginalResident &residents() const;
+    void startFonts(const OriginalFontTables &, AvsMountRegistry &, std::shared_ptr<OriginalFontDevice>,
+                    const OriginalFonts::Before &before = {}, const OriginalFonts::Cancel &cancel = {});
+    const OriginalFonts &fonts() const;
     void stop() noexcept;
     const State &state() const;
     const AfpHeap &heap(bool utility) const;

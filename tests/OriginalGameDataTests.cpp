@@ -215,7 +215,21 @@ void tableBounds() {
     bytes[0x1b0040 - delta] = 0x81;
     bytes[0x1b0041 - delta] = 0x40;
     set(0x364e58 - delta, 2);
+    // The synthetic PE supplies bounded analogues for all font pointers.
+    std::memcpy(bytes.data()+0x1b00c0-delta,"/data/test.ttf",15);
+    for(size_t i=0;i<4;++i) set(0x2aee8c+4*i-delta,0x101b00c0);
+    for(size_t i=0;i<20;++i){
+        const auto row=0x1ab028+20*i-delta;
+        set(row,uint32_t(i));set(row+4,0x101b0010);set(row+8,16);set(row+16,UINT32_MAX);
+    }
+    set(0x2ad07c-delta,0x101b0010);
+    for(size_t i=0;i<112;++i)set(0x1b06e4+28*i-delta,0x101b0010);
+    for(size_t i=0;i<178;++i)set(0x24cf44+8*i-delta,0x101b0010);
     auto tables = OriginalGameTables::read(bytes);
+    CHECK(tables.fonts.phrases.size()==267 && tables.fonts.initial==u"a");
+    set(0x2aee8c-delta,0x101b0010);
+    rejects([&] { OriginalGameTables::read(bytes); });
+    set(0x2aee8c-delta,0x101b00c0);
     CHECK(tables.wordRemovals.back().size() == 2);
     set(0x373868 - delta, 0x101b0010);
     rejects([&] { OriginalGameTables::read(bytes); });

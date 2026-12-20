@@ -247,6 +247,15 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
     bool bmUploadSheet(uint32_t key,uint32_t w,uint32_t h,const uint8_t *bgra) override {
         return bm_ && !cancelled_->load() && bm_->uploadSheet(key,w,h,bgra);
     }
+    bool bmUpdateSheet(uint32_t key,uint32_t w,uint32_t h,const uint8_t *bgra) override {
+        @autoreleasepool {
+            if (!bm_ || cancelled_->load() || !bgra) return false;
+            id<MTLTexture> texture=bm_->sheet(key);
+            if (!texture || texture.width!=w || texture.height!=h) return false;
+            [texture replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 withBytes:bgra bytesPerRow:4*w];
+            return true;
+        }
+    }
     void bmReleaseSheet(uint32_t key) noexcept override {
         if (bm_) bm_->releaseSheet(key);
     }

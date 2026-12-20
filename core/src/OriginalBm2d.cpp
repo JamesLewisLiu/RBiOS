@@ -74,6 +74,7 @@ struct OriginalBm2d::Impl {
     std::unique_ptr<AvsServiceMutex> resourcesLock;
     std::unique_ptr<AfpHeap> afp, utility;
     std::unique_ptr<OriginalResident> residents;
+    std::unique_ptr<OriginalFonts> fonts;
     // AFP and AFPU use 32-bit offsets in their local arenas. Render backends
     // and order-table owners live on the native side of the boundary.
     std::array<uint8_t, 140> system{};
@@ -286,6 +287,7 @@ struct OriginalBm2d::Impl {
         if (closed)
             return;
         closed = true;
+        fonts.reset();
         residents.reset();
         blocks.reset();
         resourcesLock.reset();
@@ -330,6 +332,24 @@ void OriginalBm2d::startResidents(const OriginalGameTables &tables, AvsNativeFil
 const OriginalResident &OriginalBm2d::residents() const {
     if (!impl_->residents) throw Error("BM2D resident files are not bound");
     return *impl_->residents;
+}
+void OriginalBm2d::startFonts(const OriginalFontTables &tables, AvsMountRegistry &files,
+                              std::shared_ptr<OriginalFontDevice> device,
+                              const OriginalFonts::Before &before, const OriginalFonts::Cancel &cancel) {
+    auto &s = *impl_;
+    if (!s.info.reset || s.fonts) throw Error("BM2D font initialization is out of order");
+    s.fonts = std::make_unique<OriginalFonts>();
+    try {
+        s.fonts->start(tables, files, std::move(device), *s.memory, *s.device,
+                       s.blocks[2].get(), s.work.data(), before, cancel);
+    } catch (...) {
+        s.fonts.reset();
+        throw;
+    }
+}
+const OriginalFonts &OriginalBm2d::fonts() const {
+    if (!impl_->fonts) throw Error("BM2D font manager is not bound");
+    return *impl_->fonts;
 }
 void OriginalBm2d::stop() noexcept {
     impl_->stop();

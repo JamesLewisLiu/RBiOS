@@ -143,6 +143,7 @@ struct OriginalGameMain::Impl {
         sound.reset();
         info.sound = {};
         graphics.stop();
+        info.fonts = {};
         info.resident = {};
         info.graphics = {};
         localNetwork.stop();
@@ -407,6 +408,20 @@ bool OriginalGameMain::loadWordFilter(AvsMountRegistry &files,
 bool OriginalGameMain::matchesFilteredName(std::string_view cp932) const {
     if (!impl_->info.filter.ready()) throw Error("Game word filter is not ready");
     return impl_->filter.matches(cp932);
+}
+void OriginalGameMain::startFonts(const OriginalFontTables &tables, AvsMountRegistry &files,
+                                  std::shared_ptr<OriginalFontDevice> device,
+                                  const OriginalFonts::Before &before, const OriginalFonts::Cancel &cancel) {
+    auto &s = *impl_;
+    if (!s.app || s.info.filter.result == OriginalWordFilter::Result::idle || s.info.fonts.entered)
+        throw Error("Game font initialization is out of order");
+    try {
+        s.graphics.startFonts(tables, files, std::move(device), before, cancel);
+        s.info.fonts = s.graphics.fonts().state();
+    } catch (...) {
+        s.close();
+        throw;
+    }
 }
 void OriginalGameMain::stop() noexcept {
     impl_->close();

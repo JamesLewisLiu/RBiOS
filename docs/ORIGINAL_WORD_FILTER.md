@@ -1,6 +1,6 @@
 # Word filter startup, normalization and matching
 
-`reflecbeat.dll:1016A422` calls `10169980` after [system sound](ORIGINAL_SYSTEM_SOUND.md). The caller does not branch on AL before emitting `[09]Boot/Taboo`. The next call is font initialization at `100769B0`. The native report keeps the loader result separate from this milestone. It contains counts and status, never names or word data.
+`reflecbeat.dll:1016A422` calls `10169980` after [system sound](ORIGINAL_SYSTEM_SOUND.md). The caller does not branch on AL before emitting `[09]Boot/Taboo`. The next call is [font initialization](ORIGINAL_FONTS.md) at `100769B0`. The native report keeps the loader result separate from this milestone. It contains counts and status, never names or word data.
 
 ## Original layout and order
 
@@ -29,4 +29,4 @@ The two original consumers at `10065A90` and `10143120` call `100587E0`. `100582
 python -B tools/verify_original_word_filter.py --game-root <root> --dependencies <pefile-and-unicorn-directory> --executable <rboriginalwordfilter> --report <fresh-json>
 ```
 
-The check runs the four-byte-pointer program in isolated test memory with CRT allocation, string tokenization and AVS I/O boundaries supplied by the host. The original CRC, parsing, vector changes, code-page transformations and predicates run as instructions. Compare all seven ordered lists, normalized bytes by digest, and the Boolean result. Ten loads include repeats and malformed inputs. The 3,954 comparisons include each of 860 entries alone and with three surrounding-text arrangements; 2,139 matched and 1,815 did not. The test only exchanges candidates in a local process pipe. Native safety guards reject oversized files above 16 MiB, invalid module pointers and unsafe string extents rather than reproducing invalid native accesses. Full game input, fonts and interactive name entry still require integration.
+The check runs the four-byte-pointer program in isolated test memory with CRT allocation, string tokenization and AVS I/O boundaries supplied by the host. The original CRC, parsing, vector changes, code-page transformations and predicates run as instructions. Compare all seven ordered lists, normalized bytes by digest, and the Boolean result. Ten loads include repeats and malformed inputs. The 3,954 comparisons include each of 860 entries alone and with three surrounding-text arrangements; 2,139 matched and 1,815 did not. The test only exchanges candidates in a local process pipe. Native safety guards reject oversized files above 16 MiB, invalid module pointers and unsafe string extents rather than reproducing invalid native accesses. Full game input, on-screen text and interactive name entry still require integration.

@@ -136,3 +136,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Resident graphics](ORIGINAL_RESIDENT.md): imagefs, two AVS task scans, six AFPU packages, Metal sheets, geometry and 15 AFP streams.
 - [System sound](ORIGINAL_SYSTEM_SOUND.md): 234 SD9 slots, the AVS music task, 2DX playback, AVAudioEngine and full-bank sample checks.
 - [Word filter](ORIGINAL_WORD_FILTER.md): the seven original vectors, CRC, CP932 normalization and name predicates.
+- [Font initialization](ORIGINAL_FONTS.md): private font collections, localized face selection, glyph cache, GDI comparison, CoreText and Metal atlas.

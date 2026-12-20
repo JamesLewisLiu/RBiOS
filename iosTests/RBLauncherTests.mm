@@ -4,6 +4,8 @@
 #include "../tests/ResidentFixture.hpp"
 #include "../tests/SoundFixture.hpp"
 #include "../tests/WordFilterFixture.hpp"
+#include "../tests/FontFixture.hpp"
+#include "../ios/RBGameFonts.hpp"
 #include "../ios/RBSystemSound.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsNativeRuntime.hpp"
@@ -130,6 +132,7 @@
         rb::test::ResidentFixture::install(root.fileSystemRepresentation);
         rb::test::SoundFixture::install(root.fileSystemRepresentation);
         rb::test::WordFilterFixture::install(root.fileSystemRepresentation);
+        rb::test::FontFixture::install(root.fileSystemRepresentation);
         const auto bank = rb::Ea3BookkeepingData{}.document(2).encode();
         NSData *originalBank = [NSData dataWithBytes:bank.data() length:bank.size()];
         NSURL *bankURL = [root URLByAppendingPathComponent:@"dev/nvram/bookkeep2.xml"];
@@ -167,6 +170,7 @@
             XCTAssertTrue([audio enableManualRenderingMode:AVAudioEngineManualRenderingModeOffline
                                                     format:format maximumFrameCount:512 error:&audioError], @"%@", audioError);
             context.sound = rb::appleGameAudio(audio);
+            context.fonts = rb::appleGameFonts();
             // Generated tables exercise initialization without bundling the original module.
             context.gameTables = [] {
                 rb::OriginalGameTables tables;
@@ -174,6 +178,7 @@
                 rb::test::ResidentFixture::tables(tables);
                 tables.sounds = rb::test::SoundFixture::table();
                 tables.wordRemovals = rb::test::WordFilterFixture::removals();
+                tables.fonts = rb::test::FontFixture::table();
                 tables.catalog[41] = {41,3,{1,2,3,4},false,1,41};
                 return tables;
             };
@@ -197,7 +202,17 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameFonts, @"%s", result.message.c_str());
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameErrorStatus, @"%s", result.message.c_str());
+            const auto &fonts = result.game.fonts;
+            XCTAssertTrue(fonts.loaded && fonts.uploaded, @"Font failure: %u", unsigned(fonts.failure));
+            XCTAssertEqual(fonts.fileCount,4u);
+            XCTAssertEqual(fonts.faceCount,4u);
+            XCTAssertEqual(fonts.styleCount,15u);
+            XCTAssertEqual(fonts.regionalCalls,267u);
+            XCTAssertEqual(fonts.regionalFailures,0u);
+            XCTAssertEqual(fonts.glyphs,37u);
+            XCTAssertEqual(fonts.rectangles,36u);
+            XCTAssertEqual(fonts.missing,0u);
             XCTAssertTrue(result.game.filter.ready());
             XCTAssertEqual(result.game.filter.bytes,75u);
             XCTAssertTrue((result.game.filter.counts==std::array<uint32_t,7>{2,1,1,1,1,1,29}));
@@ -377,6 +392,7 @@
             XCTAssertFalse(runtime.report().game.resident.listReady);
             XCTAssertFalse(audio.running || runtime.report().game.sound.device || runtime.report().game.sound.task);
             XCTAssertFalse(runtime.report().game.filter.ready());
+            XCTAssertFalse(runtime.report().game.fonts.entered || runtime.report().game.fonts.atlas);
             XCTAssertEqual(runtime.report().game.filter.counts[6],0u);
             XCTAssertTrue(runtime.report().game.resident.streamIds.empty());
             XCTAssertFalse(runtime.report().game.network.attempted || runtime.report().game.network.allocations);

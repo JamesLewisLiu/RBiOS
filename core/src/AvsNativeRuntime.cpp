@@ -949,8 +949,25 @@ struct AvsNativeRuntime::Impl {
                                         std::to_string(unsigned(filter.result)));
                                     // 1016A427 reports the caller milestone even when AL was zero.
                                     report.trace.push_back("[09]Boot/Taboo");
-                                    enter(Stage::gameFonts);
-                                    report.message="The game font system is not initialized.";
+                                    game->startFonts(tables.fonts,filesystem.registry(),std::move(context.fonts),
+                                        [&](OriginalFonts::Part part){
+                                            static constexpr Stage stages[]={Stage::gameFonts,Stage::gameFontFiles,
+                                                Stage::gameFontWorkspace,Stage::gameFontAtlas,Stage::gameFontInitial,
+                                                Stage::gameFontStyles,Stage::gameFontRegional};
+                                            static_assert(std::size(stages)==size_t(OriginalFonts::Part::regional)+1);
+                                            enter(stages[size_t(part)]);
+                                        },checkCancellation);
+                                    report.game=game->state();
+                                    const auto &font=report.game.fonts;
+                                    report.trace.push_back("Game fonts: "+std::to_string(font.fileCount)+" files, "+
+                                        std::to_string(font.faceCount)+" faces, "+std::to_string(font.glyphs)+" cached glyphs");
+                                    if(font.missing) report.trace.push_back("Unavailable glyph requests: "+std::to_string(font.missing));
+                                    if(!font.loaded || font.regionalFailures) report.trace.push_back(
+                                        "Font load result: "+std::to_string(unsigned(font.failure))+"; failed phrases: "+
+                                        std::to_string(font.regionalFailures));
+                                    report.trace.push_back("[10]Boot/Font");
+                                    enter(Stage::gameErrorStatus);
+                                    report.message="The game error status owner is not initialized.";
                                 }
                             }
                         }
@@ -1018,6 +1035,7 @@ struct AvsNativeRuntime::Impl {
         report.game.resident = {};
         report.game.sound = {};
         report.game.filter = {};
+        report.game.fonts = {};
         if(report.game.driveResult>0)report.game.driveResult=0;
         if(report.game.fileCacheResult>0)report.game.fileCacheResult=0;
         report.game.timerActive = report.game.allocatorPublished = report.game.allocatorBound = false;
@@ -1292,6 +1310,13 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::gameWordParse: return "reflecbeat.dll:0x100589F0";
     case Stage::gameWordAppend: return "reflecbeat.dll:0x10058740";
     case Stage::gameFonts: return "reflecbeat.dll:0x100769B0";
+    case Stage::gameFontFiles: return "reflecbeat.dll:0x10075E10";
+    case Stage::gameFontWorkspace: return "reflecbeat.dll:0x100286E0";
+    case Stage::gameFontAtlas: return "reflecbeat.dll:0x10026060";
+    case Stage::gameFontInitial: return "reflecbeat.dll:0x10027C70";
+    case Stage::gameFontStyles: return "reflecbeat.dll:0x10076420";
+    case Stage::gameFontRegional: return "reflecbeat.dll:0x100B0530";
+    case Stage::gameErrorStatus: return "reflecbeat.dll:0x1016A46F";
     }
     return "Unknown AVS stage";
 }

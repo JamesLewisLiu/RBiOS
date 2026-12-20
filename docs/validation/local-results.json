@@ -1553,5 +1553,34 @@
       "Isolated CRT and AVS read hooks. Original parser, CRC, vectors, candidate transformations and comparison instructions. No live identity or name submission.",
       "No physical iPad or scene execution."
     ]
+  },
+  "original_fonts": {
+    "date": "2026-12-20",
+    "host_test_programs": 85,
+    "python_tests": 9,
+    "external_suites": 30,
+    "startup_programs": 24,
+    "runs_per_program": 12,
+    "files": 4,
+    "faces": 10,
+    "bytes": 12040048,
+    "calls": 282,
+    "requests": 85111,
+    "glyphs": 27523,
+    "rectangles": 27491,
+    "highest_row": 2008,
+    "cache_hits": 57588,
+    "probe_glyphs": 54,
+    "probe_rectangles": 36,
+    "probe_pixel_bytes": 67108864,
+    "packing_cases": 300,
+    "unchanged_cabinet_files": 24,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "next_call_after_display": "Error status dispatch 1016A46F",
+    "limits": [
+      "Full preload ordering from isolated game instructions; Windows native GDI uses the supplied private fonts. Source texture, device, character conversion and AVS calls are fixtures. Atlas pixel comparison uses fixed masks only, not CoreText versus GDI pixel parity.",
+      "Physical device behavior, actual Apple glyph metrics and scene rendering are not established."
+    ]
   }
 }

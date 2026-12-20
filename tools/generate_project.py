@@ -33,7 +33,7 @@ for p in sorted(ROOT.glob('ios/*.h')) + sorted(ROOT.glob('ios/*.hpp')) + sorted(
     rel = p.relative_to(ROOT).as_posix(); kind = 'text.plist.xml' if p.suffix == '.plist' else 'sourcecode.cpp.h' if p.suffix == '.hpp' else 'sourcecode.c.h'
     all_refs.append(Raw(obj('file:'+rel, 'PBXFileReference', lastKnownFileType=kind, path=rel, sourceTree='SOURCE_ROOT')))
 framework_build = []
-for name in ['UIKit', 'Foundation', 'Network', 'SpriteKit', 'MetalKit', 'Metal', 'AVFoundation', 'QuartzCore', 'UniformTypeIdentifiers']:
+for name in ['UIKit', 'Foundation', 'Network', 'SpriteKit', 'MetalKit', 'Metal', 'AVFoundation', 'QuartzCore', 'CoreText', 'CoreGraphics', 'UniformTypeIdentifiers']:
     f = obj('framework:'+name, 'PBXFileReference', lastKnownFileType='wrapper.framework', name=name+'.framework', path=f'System/Library/Frameworks/{name}.framework', sourceTree='SDKROOT')
     all_refs.append(Raw(f)); framework_build.append(Raw(obj('frameworkBuild:'+name,'PBXBuildFile',fileRef=Raw(f))))
 obj('appFrameworks','PBXFrameworksBuildPhase',buildActionMask=2147483647,files=framework_build,runOnlyForDeploymentPostprocessing=0)

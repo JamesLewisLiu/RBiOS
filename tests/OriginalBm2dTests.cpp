@@ -53,6 +53,7 @@ struct Device final : Bm2dDevice {
         return writes;
     }
     bool bmUploadSheet(uint32_t, uint32_t, uint32_t, const uint8_t *) override { return false; }
+    bool bmUpdateSheet(uint32_t, uint32_t, uint32_t, const uint8_t *) override { return false; }
     void bmReleaseSheet(uint32_t) noexcept override {}
     void bmReleaseEffects() noexcept override {
         ++closed;

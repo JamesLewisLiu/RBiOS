@@ -102,6 +102,7 @@ class OriginalGameMain {
         OriginalResident::State resident;
         OriginalSystemSound::State sound;
         OriginalWordFilter::State filter;
+        OriginalFonts::State fonts;
         uint32_t region = 0, regionSetting = 3, deviceAttempts = 0, error = 0;
         bool timerActive = false, allocatorPublished = false, constructed = false, seeded = false;
         bool windowOpen = false, deviceReady = false, presented = false, targetsReady = false;
@@ -130,6 +131,8 @@ class OriginalGameMain {
     bool loadWordFilter(AvsMountRegistry &, const OriginalWordFilter::Removals &,
                         const OriginalWordFilter::Before &);
     bool matchesFilteredName(std::string_view cp932) const;
+    void startFonts(const OriginalFontTables &, AvsMountRegistry &, std::shared_ptr<OriginalFontDevice>,
+                    const OriginalFonts::Before &, const OriginalFonts::Cancel &);
     void stop() noexcept;
     const State &state() const;
     const OriginalRandom &random() const;

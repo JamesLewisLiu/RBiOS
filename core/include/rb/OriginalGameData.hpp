@@ -4,6 +4,7 @@
 #include "rb/OriginalCabinet.hpp"
 #include "rb/OriginalSystemSound.hpp"
 #include "rb/OriginalWordFilter.hpp"
+#include "rb/OriginalFonts.hpp"
 #include <array>
 #include <functional>
 #include <memory>
@@ -20,6 +21,7 @@ struct OriginalGameTables {
     std::vector<Resident> residents;
     OriginalSoundTable sounds;
     OriginalWordFilter::Removals wordRemovals;
+    OriginalFontTables fonts;
     struct SongRule {
         uint32_t id = 0, category = 0;
         std::array<uint8_t, 4> levels{};

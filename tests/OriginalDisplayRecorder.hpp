@@ -56,6 +56,12 @@ struct DisplayRecorder final : OriginalDisplay {
         ++uploaded;
         return true;
     }
+    bool bmUpdateSheet(uint32_t id, uint32_t w, uint32_t h, const uint8_t *src) override {
+        auto found = sheets.find(id);
+        require(bmBound && src && found != sheets.end() && found->second.size() == size_t(w)*h*4);
+        std::memcpy(found->second.data(), src, found->second.size());
+        return true;
+    }
     void bmReleaseSheet(uint32_t id) noexcept override {
         released += uint32_t(sheets.erase(id));
     }
