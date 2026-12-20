@@ -248,7 +248,8 @@ OriginalGameMain::Outcome OriginalGameMain::enter(const OriginalEntryIdentity &i
 void OriginalGameMain::prepareGameData(const OriginalGameTables &tables,
                                        const OriginalGameData::Clock &clock,
                                        const OriginalGameData::Location &location,
-                                       const OriginalGameData::Before &before) {
+                                       const OriginalGameData::Before &before,
+                                       const OriginalCabinet::Services *cabinet) {
     auto *app = impl_->app.get();
     if (!app || !app->activeMemory || app->gameData)
         throw Error("Invalid CApp game data lifetime");
@@ -256,7 +257,7 @@ void OriginalGameMain::prepareGameData(const OriginalGameTables &tables,
         app->gameData = std::make_unique<OriginalGameData>(
             [memory = app->activeMemory](size_t n) { return memory->allocate(n); });
         app->gameData->construct(tables, impl_->info.region, clock);
-        app->gameData->initialize(tables, clock, location, before);
+        app->gameData->initialize(tables, clock, location, before, cabinet);
         impl_->info.data = app->gameData->progress();
     } catch (...) {
         impl_->close();

@@ -207,12 +207,16 @@ void metadata(Rig &r) {
     CHECK(args.text[4] == "MBR:J:A:A:2019121100" && args.words[12] == 4096 &&
           args.words[13] == 60000);
     CHECK(!s.facilityString("location/id", 9));
-    s.publishFacility(node("facility", {node("example", {str("label", "test"),word("count", 1)})}));
+    CHECK(!s.facilityCalendar());
+    const Ea3ClientSetup::Calendar dates{{2026, 2, 0, 7}};
+    s.publishFacility(node("facility", {node("example", {str("label", "test"), word("count", 1)})}),
+                      dates);
+    CHECK(s.facilityCalendar() == dates);
     CHECK(s.facilityString("example/label", 5) == "test");
     CHECK(!s.facilityString("example/label", 4) && !s.facilityString("example/count", 5));
     CHECK(!s.facilityString("location/id", 9));
     s.releaseFacility();
-    CHECK(!s.facilityString("example/label", 5));
+    CHECK(!s.facilityString("example/label", 5) && !s.facilityCalendar());
     s.releaseServices();
     s.clearLocalTag();
     CHECK(!s.localTag() && !s.info().count());

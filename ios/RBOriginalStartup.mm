@@ -333,6 +333,8 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"shareBindCalls": @(state.shareBindCalls), @"shareListening": @(state.shareListening),
             @"shareOptionFailures": @(state.shareOptionFailures), @"shareCircleWorkBytes": @(state.shareCircleWorkBytes),
             @"shareInterfaceUnavailable": @(state.shareInterfaceUnavailable),
+            @"cabinetLoadedMask": @(state.game.data.cabinet.loaded), @"cabinetInvalidMask": @(state.game.data.cabinet.invalid),
+            @"cabinetOptionsWritten": @(state.game.data.cabinet.written), @"cabinetLogLoaded": @(state.game.data.cabinet.playLogLoaded),
             @"gameDataOwners": @(state.game.data.owners), @"gameDataInitialized": @(state.game.data.initialized),
             @"gameDataBytes": @(state.game.data.bytes), @"gameItemCount": @(state.game.data.itemCount),
             @"gameConstructed": @(state.game.constructed), @"gameRegion": @(state.game.region),

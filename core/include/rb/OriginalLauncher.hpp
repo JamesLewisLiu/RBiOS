@@ -4,6 +4,7 @@
 #include "rb/AvsStandardServices.hpp"
 #include "rb/AvsTls.hpp"
 #include "rb/OriginalEntryIdentity.hpp"
+#include "rb/OriginalCabinet.hpp"
 #include <functional>
 #include <optional>
 
@@ -39,6 +40,8 @@ public:
     std::optional<PropertyDocument> readCoinOptions(AvsArenaSpan) const;
     std::optional<PropertyDocument> readEacoinOptions(AvsArenaSpan) const;
     std::optional<Bytes> readBookkeeping(unsigned bank) const;
+    std::optional<PropertyDocument> readGameRecord(OriginalCabinet::Record) const;
+    bool writeGameOptions(OriginalCabinet::Prices);
     std::optional<PropertyDocument> readShareConfig(std::string_view path) const;
     const Results &results() const { return results_; }
     const OriginalEntryIdentity &identity() const { return identity_; }

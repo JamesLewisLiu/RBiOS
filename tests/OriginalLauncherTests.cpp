@@ -102,7 +102,7 @@ struct Fixture {
         std::error_code ec;
         for (const auto &dir : {root/"prop/defaults",root/"dev/nvram",backup/"dev/nvram",root/"prop"}) {
             for (auto name : {"clock.xml","coin.xml","ea3-config.xml","ea3-cfg.xml","eacoin.xml","testmode-v.xml",
-                              "app-config.xml","ea3-ident.xml","bootstrap.xml","share-config.xml"}) fs::remove(dir/name,ec);
+                              "app-config.xml","ea3-ident.xml","bootstrap.xml","share-config.xml","rb_tax.xml"}) fs::remove(dir/name,ec);
             fs::remove(dir,ec);
         }
         for (auto dir : {root/"dev",backup/"dev",backup,root,base}) fs::remove(dir,ec);
@@ -123,10 +123,12 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     Runtime::Context context{AvsArena(0x1000000),AvsArena(0x1000000),28800,root.string(),backup.string()};
     context.launcher = std::move(platform);
     if (display) {
-        CHECK(config);
         context.game.display = display;
-        context.gameTables = [&root] {
-            return OriginalGameTables::read(readFile((root/"modules/reflecbeat.dll").string()));
+        context.gameTables = [&root,config] {
+            if (config) return OriginalGameTables::read(readFile((root/"modules/reflecbeat.dll").string()));
+            OriginalGameTables tables;
+            tables.itemCounts.fill(2);
+            return tables;
         };
     }
     // Keep the actual three-second delay on the mounted integration path.
@@ -155,7 +157,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         const auto state=runtime.report();
         CHECK(state.serviceBootPhase==1 && state.serviceBootCode==2002 && state.statusPending==-1);
-        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gameCabinetSettings:Stage::gameWindow));
+        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gameHitChart:Stage::gameWindow));
     }
     runtime.stop();
     CHECK(!runtime.report().game.data.allocations && !runtime.report().game.data.owners);
@@ -283,6 +285,46 @@ void startup(const Fixture &f) {
         CHECK(r.failed && r.stage==stage && !r.handles.eacoinTask && !r.handles.packageListTask);
     }
     CHECK(readFile((f.root/"dev/nvram/eacoin.xml").string())==ecFile);
+    // Isolated, writable cabinet. Bind the platform XML tokens to the exact
+    // serialized option file and count actual reads, including the restart.
+    const auto firstFile=encode(node("opt",{node("eacoin",{ec,node("slot1",{player}),node("game",{price})})}));
+    ecPos.children.back().children.front().children[2]=text("player_ref","/opt/eacoin/slot1/player");
+    f.write("prop/ea3-config.xml",encode(node("ea3",{soft(),ecPos,ecConfig,node("network"),node("id",{text("pcbid","00")})})));
+    f.write("dev/nvram/eacoin.xml",firstFile);
+    const OriginalCabinet::Prices first{247,206},second{240,200};
+    unsigned parses=0;
+    auto writable=platform();
+    writable.decodeXml=[&](const Bytes &bytes){
+        ++parses;
+        CHECK(bytes==first.xml() || bytes==second.xml());
+        auto amount=price;
+        amount.value={0,uint8_t(bytes==first.xml()?206:200)};
+        PropertyDocument result;
+        result.root=node("opt",{node("eacoin",{ec,node("slot1",{player}),node("game",{amount})})});
+        return result;
+    };
+    for(auto stop:{Stage::gameData,Stage::gameCabinetSettings}){
+        auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
+        const auto interrupted=launch(f.root,f.backup,writable,nullptr,[&](Stage k){
+            if(k==stop)throw Error("Cancel before cabinet dispatch");
+        },false,recorder);
+        CHECK(interrupted.failed && interrupted.stage==stop && !interrupted.game.data.allocations);
+        CHECK(readFile((f.root/"dev/nvram/eacoin.xml").string())==firstFile);
+    }
+    for(int pass=0;pass<2;++pass){
+        if(pass){auto tax=node("tax");tax.type=10;tax.value={2,0,0,0,0,0,0,0};
+            f.write("dev/nvram/rb_tax.xml",encode(node("cabinet",{tax})));}
+        auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
+        auto data=launch(f.root,f.backup,writable,nullptr,{},false,recorder);
+        CHECK(!data.failed && data.stage==Stage::gameHitChart && data.game.data.initialized==12);
+        CHECK(data.game.data.cabinet.loaded==(pass?16u:0u) && data.game.data.cabinet.written);
+        CHECK(data.game.data.cabinet.playLogWriteDeclined && !fs::exists(f.root/"dev/nvram/rb_clog.xml"));
+        CHECK(data.game.data.cabinet.reloadResult==0 && data.eacoinOptions && data.eacoinRules==1);
+        CHECK(readFile((f.root/"dev/nvram/eacoin.xml").string())==(pass?second:first).xml());
+        CHECK(readFile((f.backup/"dev/nvram/eacoin.xml").string())==firstFile);
+    }
+    CHECK(parses>=4);
+    CHECK(fs::remove(f.backup/"dev/nvram/eacoin.xml"));
     f.write("dev/nvram/eacoin.xml",coin);
     auto off = node("enable_server"); off.type=52; off.value={0};
     auto nr = node("nr_files"); nr.type=5; nr.value={0,6};
@@ -455,7 +497,11 @@ void original(const fs::path &root,bool record) {
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
     CHECK(r.bootComplete() && r.gameInitRan && r.ea3ConfigReady && r.ea3TimeReady);
     if (record) {
-        CHECK(r.stage==Stage::gameCabinetSettings && r.game.data.owners==33 && r.game.data.initialized==10);
+        CHECK(r.stage==Stage::gameHitChart && r.game.data.owners==33 && r.game.data.initialized==12);
+        const auto &cabinet=r.game.data.cabinet;
+        CHECK(cabinet.loaded==325 && !cabinet.invalid && !cabinet.written && cabinet.writeAttempted);
+        CHECK(cabinet.reloadResult==0 && r.eacoinOptions && r.eacoinRules==2);
+        CHECK(cabinet.playLogLoaded && !cabinet.playLogWriteDeclined);
         CHECK(r.game.data.allocations==80 && r.game.data.bytes==7689512 && r.game.data.itemCount==3040);
         CHECK(!r.game.initializationComplete && !r.game.data.locationRead && r.game.data.availableCharts==273);
     } else CHECK(r.stage==Stage::gameWindow && !r.game.data.owners);

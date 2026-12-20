@@ -50,20 +50,6 @@ void playerRow(Byte *p, uint32_t number) {
     put(p + 80, UINT32_MAX);
     p[124] = 1;
 }
-void cabinetDefaults(Byte *p, uint32_t region) {
-    // Constructor defaults only: the later persistent cabinet reads are a
-    // separate virtual call and may supersede these values.
-    const uint32_t stages = region == 2 ? 4 : 3;
-    fields(p + 4, {0, 0, uint32_t(region == 1 || region == 2), 3, 2, 2, stages, stages,
-                   region == 2 ? 2u : 0u, 0, 1380, 3});
-    put(p + 56, region == 0 ? 32400 : 0);
-    fields(p + 68, {1, 3});
-    for (size_t i = 0; i < 3; ++i)
-        fields(p + 76 + 28 * i, {100, 1, 0, 10, 10, 420, 660});
-    fields(p + 192, {2, 1, 10, 20, 20, 0, 0, 768, 1360, 38, 0, 730, 1360, 0, 1});
-    for (size_t i = 0; i < 4; ++i)
-        put(p + 284 + 8 * i, 1440);
-}
 } // namespace
 struct OriginalGameData::Impl {
     struct Block {
@@ -155,7 +141,7 @@ struct OriginalGameData::Impl {
                 clearRecord(p + 4 + i * recordStride);
             break;
         case Kind::cabinet:
-            cabinetDefaults(p, region);
+            OriginalCabinet::defaults({p, sizes[size_t(kind)]}, region);
             break;
         case Kind::hitChart:
             for (uint32_t i = 0; i < 3; ++i)
@@ -379,18 +365,29 @@ void OriginalGameData::construct(const Tables &t, uint32_t region, const Clock &
         d.constructOne(Kind(i), t, clock);
 }
 void OriginalGameData::initialize(const Tables &t, const Clock &clock, const Location &location,
-                                  const Before &before) {
+                                  const Before &before, const OriginalCabinet::Services *cabinet) {
     auto &d = *impl_;
     if (d.info.owners != count || d.dispatching || !clock || !location)
         throw Error("Invalid game data dispatch");
     d.dispatching = true;
-    for (size_t i = 0; i <= size_t(Kind::cabinet); ++i) {
+    for (size_t i = 0; i < count; ++i) {
         const auto k = Kind(i);
         if (before)
             before(k);
-        if (k == Kind::cabinet)
+        if (k < Kind::cabinet) {
+            d.resetOne(k, t, clock, location);
+            continue;
+        }
+        if (!cabinet || k == Kind::hitChart)
             break;
-        d.resetOne(k, t, clock, location);
+        AvsArenaSpan area{d.bytes(k), sizes[i]};
+        if (k == Kind::cabinet)
+            d.info.cabinet = OriginalCabinet::initialize(area, d.region, *cabinet);
+        else if (k == Kind::playLog)
+            OriginalCabinet::readPlayLog(area, *cabinet, d.info.cabinet);
+        else
+            throw Error("Unrecovered game data dispatch");
+        ++d.info.initialized;
     }
 }
 OriginalGameData::Progress OriginalGameData::progress() const {

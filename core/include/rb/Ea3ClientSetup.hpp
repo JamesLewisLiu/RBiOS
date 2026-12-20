@@ -21,7 +21,9 @@ class Ea3ClientSetup {
     void startFacility(AvsDescriptors &, AvsMutexes &, const Ea3ConfigImage &);
     Arguments arguments(const Ea3ConfigImage &);
     // EA3 ordinal 32, selector 4. There is no location until an actual reply.
-    void publishFacility(Property);
+    using Calendar = std::array<int16_t, 64>;
+    void publishFacility(Property, std::optional<Calendar> = {});
+    std::optional<Calendar> facilityCalendar() const;
     std::optional<std::string> facilityString(const std::string &path, size_t capacity) const;
     void releaseFacility() noexcept;
     void releaseServices() noexcept;
@@ -55,6 +57,7 @@ class Ea3ClientSetup {
     std::array<uint8_t, 1976> storage_{};
     AvsStringBuffer info_{{storage_.data(), storage_.size()}};
     std::optional<Property> facility_;
+    std::optional<Calendar> calendar_;
     std::string encoding_, software_;
 };
 } // namespace rb

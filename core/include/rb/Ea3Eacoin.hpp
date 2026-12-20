@@ -41,7 +41,8 @@ class Ea3Eacoin {
     Ea3Eacoin &operator=(const Ea3Eacoin &) = delete;
     State state() const;
     const std::array<uint8_t, 80> &configuration() const;
-    const std::vector<Rule> &rules() const;
+    std::vector<Rule> rules() const;
+    int32_t reloadOptions(Ea3PrimaryClient &, const Loader &);
     Slot slot(uint32_t index) const;
     bool waitForServiceCheck(uint32_t minimum, uint32_t milliseconds) const;
 

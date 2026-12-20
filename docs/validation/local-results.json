@@ -1354,5 +1354,29 @@
     "limits": [
       "Headless and recording-display launches used the original module and configuration. The paired instruction runs used a zeroed test heap with synthetic clocks, AVS string and copy primitives, and no facility reply. No full game data completion, scene, remote server or physical device test."
     ]
+  },
+  "original_cabinet": {
+    "date": "2026-12-20",
+    "host_test_programs": 79,
+    "python_tests": 9,
+    "external_suites": 23,
+    "startup_programs": 17,
+    "runs_per_program": 12,
+    "cases": 3790,
+    "masks": 2048,
+    "calendar": 252,
+    "pricing": 1400,
+    "fields": 72,
+    "logs": 12,
+    "property_failures": 5,
+    "mounted": 1,
+    "unchanged_cabinet_files": 24,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "next_call_after_display": "Hit chart 1008F520",
+    "limits": [
+      "Original game and AVS in isolated memory; file, allocation, EA3 bookkeeping and reload adapters only. One mounted settings input. All play logs synthetic. No cabinet writes, service traffic, gameplay or physical hardware.",
+      "Writable restart tests used generated cabinets only. The original mounted run used a recording display and did not replace options or player history."
+    ]
   }
 }

@@ -81,19 +81,19 @@ struct Ea3Eacoin::Impl {
             visit(client, entry, full);
         }
     }
-    void readOptions(const Loader &load, uint32_t bytes) {
+    std::optional<Property> readOptions(const Loader &load, uint32_t bytes) {
         if (!load)
             throw Error("Missing EA3 eacoin option adapter");
         try {
             auto tree = load({optionWork.get(), bytes});
             // AVS 1000B700 rejects even a small document under 848 bytes.
             if (!tree || bytes < 848 || packedPropertyStat(tree->root).minimumBytes > bytes)
-                return;
-            options.children.push_back(std::move(tree->root));
-            info.optionsLoaded = true;
+                return std::nullopt;
+            return std::move(tree->root);
         } catch (const Error &) {
             // 10006D30: no options is nonfatal. A bad reference in a
             // successfully opened document is handled outside this catch.
+            return std::nullopt;
         }
     }
     void start(AvsDescriptors &d, AvsMutexes &m, AvsResourcePool &events, AvsBlockHeap &heap,
@@ -136,8 +136,9 @@ struct Ea3Eacoin::Impl {
             put(table.get() + 4 * i, i + 1);
         }
         enter(Part::options);
-        readOptions(load, bytes);
-        if (info.optionsLoaded) {
+        if (auto loaded = readOptions(load, bytes)) {
+            options.children.push_back(std::move(*loaded));
+            info.optionsLoaded = true;
             enter(Part::rules);
             visit(client, configuration, "/eacoin");
             const auto control = referAvsProperty(options, field(image.data() + 1, 64));
@@ -236,8 +237,38 @@ Ea3Eacoin::State Ea3Eacoin::state() const {
 const std::array<uint8_t, 80> &Ea3Eacoin::configuration() const {
     return impl_->image;
 }
-const std::vector<Ea3Eacoin::Rule> &Ea3Eacoin::rules() const {
+std::vector<Ea3Eacoin::Rule> Ea3Eacoin::rules() const {
+    std::lock_guard<std::mutex> guard(impl_->lifecycle);
     return impl_->rules;
+}
+int32_t Ea3Eacoin::reloadOptions(Ea3PrimaryClient &client, const Loader &load) {
+    // 100083B0 -> 10006D30: release the old document before opening the
+    // mounted file. A reload does not reset slots or re-run tracker setup.
+    auto &s = *impl_;
+    if (!s.info.enabled)
+        return -15;
+    std::lock_guard<AvsServiceMutex> guard(*s.mutex);
+    {
+        std::lock_guard<std::mutex> lock(s.lifecycle);
+        s.options.children.clear();
+        s.rules.clear();
+        s.info.optionsLoaded = false;
+    }
+    auto tree = s.readOptions(load, read(s.image.data() + 72));
+    if (tree) {
+        std::lock_guard<std::mutex> lock(s.lifecycle);
+        s.options.children.push_back(std::move(*tree));
+        try {
+            s.visit(client, s.configuration, "/eacoin");
+        } catch (...) {
+            s.rules.clear();
+            s.options.children.clear();
+            throw;
+        }
+        s.info.optionsLoaded = true;
+    }
+    // The original returns zero on dispatch even if the file was absent.
+    return 0;
 }
 Ea3Eacoin::Slot Ea3Eacoin::slot(uint32_t index) const {
     auto &s = *impl_;

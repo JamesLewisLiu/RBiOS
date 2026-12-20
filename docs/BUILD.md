@@ -50,7 +50,7 @@ Keep analysis dependencies in .tools, caches in .cache and outputs in .build. Do
 
 ## Current runtime entry
 
-The Release package currently starts [game main](ORIGINAL_GAME_MAIN.md) after offline EA3 boot. On a working Apple display it waits three seconds, presents the initial Metal clear and uses the verified module for [game data](ORIGINAL_GAME_DATA.md). Startup reports the cabinet settings boundary, not a playable screen. Keep `OriginalScreen.metal` in the application target; the pipeline uses the bundled default library. It does not enter TEST or gameplay. Resource selection requires the [original directory layout](RESOURCES.md), including cabinet configuration. This package is for recovery diagnostics, not a completed game build.
+The Release package currently starts [game main](ORIGINAL_GAME_MAIN.md) after offline EA3 boot. On a working Apple display it waits three seconds, presents the initial Metal clear and uses the verified module for [game data](ORIGINAL_GAME_DATA.md). Use a separate test copy. The [cabinet settings callback](ORIGINAL_CABINET.md) backs up and replaces `dev/nvram/eacoin.xml` on the recovered trigger. Startup reports the hit chart boundary, not a playable screen. Keep `OriginalScreen.metal` in the application target; the pipeline uses the bundled default library. It does not enter TEST or gameplay. Resource selection requires the [original directory layout](RESOURCES.md), including cabinet configuration. This package is for recovery diagnostics, not a completed game build.
 
 For component regression work, run a Debug build from Xcode with --component-harness in the scheme launch arguments. That explicit route is not compiled as a selectable Release entry and is not evidence of recovered original menus.
 

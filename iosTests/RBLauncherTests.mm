@@ -60,7 +60,7 @@
                     @"<type>consume</type><event>sample</event><player_ref>/coin/player</player_ref>"
                     @"<credit_ref>/coin/start</credit_ref></start></coin>"
                     @"<eacoin><start><type>consume</type><event>fixture.ec</event>"
-                    @"<player_ref>/opt/eacoin/player</player_ref><price_ref>/opt/eacoin/game/nstart</price_ref>"
+                    @"<player_ref>/opt/eacoin/slot1/player</player_ref><price_ref>/opt/eacoin/game/nstart</price_ref>"
                     @"</start></eacoin></pos><eacoin><enable __type=\"u8\">1</enable>"
                     @"<control_ref>/opt/eacoin/enable</control_ref><nr_vslot __type=\"u32\">1</nr_vslot></eacoin>"
                     @"<soft><model __type=\"str\">MBR</model><dest>J</dest><spec>A</spec><rev>A</rev>"
@@ -77,7 +77,7 @@
             @"<fast_start __type=\"bool\">1</fast_start><pool_dir>/dev/raw/fscache</pool_dir></share>",
         @"prop/ea3-config.xml":ea3,
         @"prop/defaults/ea3-config.xml":nvram,
-        @"prop/defaults/eacoin.xml":@"<opt><eacoin><enable __type=\"u8\">1</enable><player __type=\"u8\">1</player>"
+        @"prop/defaults/eacoin.xml":@"<opt><eacoin><enable __type=\"u8\">1</enable><slot1><player __type=\"u8\">1</player></slot1>"
             @"<game><nstart __type=\"u16\">150</nstart></game></eacoin></opt>",
         @"prop/app-config.xml":@"<param/>"
     };
@@ -115,6 +115,17 @@
         std::copy_n("./dev/nvram",12,image.begin()+686);
         rb::AvsNativeRuntime runtime;
         for (int i=0; i<2; ++i) {
+            if(i) {
+                // Change one binary setting between starts. The new prices must
+                // replace the live file without replacing the first backup.
+                rb::PropertyDocument setting;
+                setting.root.name="cabinet";
+                auto &tax=setting.root.children.emplace_back();
+                tax.name="tax"; tax.type=10; tax.value={2,0,0,0,0,0,0,0};
+                const auto raw=setting.encode();
+                NSData *record=[NSData dataWithBytes:raw.data() length:raw.size()];
+                XCTAssertTrue([record writeToURL:[root URLByAppendingPathComponent:@"dev/nvram/rb_tax.xml"] atomically:YES]);
+            }
             rb::AvsNativeRuntime::Context context{rb::AvsArena(0x1000000),rb::AvsArena(0x1000000),0,
                                                   root.fileSystemRepresentation, backup.fileSystemRepresentation};
             context.launcher = platform;
@@ -144,14 +155,28 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameCabinetSettings, @"%s", result.message.c_str());
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameHitChart, @"%s", result.message.c_str());
             XCTAssertEqual(result.game.data.owners,33u);
-            XCTAssertEqual(result.game.data.initialized,10u);
+            XCTAssertEqual(result.game.data.initialized,12u);
             XCTAssertEqual(result.game.data.allocations,80u);
             XCTAssertEqual(result.game.data.bytes,7569112u);
             XCTAssertEqual(result.game.data.itemCount,30u);
             XCTAssertEqual(result.game.data.availableCharts,3u);
             XCTAssertFalse(result.game.data.locationRead);
+            const auto &cabinet=result.game.data.cabinet;
+            XCTAssertEqual(cabinet.loaded,i ? 16u : 0u);
+            XCTAssertEqual(cabinet.invalid,0u);
+            XCTAssertTrue(cabinet.writeAttempted && cabinet.written && cabinet.reloadResult==0);
+            XCTAssertTrue(cabinet.playLogWriteDeclined && !cabinet.playLogLoaded);
+            XCTAssertEqual(cabinet.prices.start,i ? 240u : 247u);
+            XCTAssertEqual(cabinet.prices.normal,i ? 200u : 206u);
+            const auto encoded=cabinet.prices.xml();
+            NSData *expected=[NSData dataWithBytes:encoded.data() length:encoded.size()];
+            NSString *path=@"dev/nvram/eacoin.xml";
+            XCTAssertEqualObjects([NSData dataWithContentsOfURL:[root URLByAppendingPathComponent:path]],expected);
+            NSData *first=[inputs[@"prop/defaults/eacoin.xml"] dataUsingEncoding:NSUTF8StringEncoding];
+            XCTAssertEqualObjects([NSData dataWithContentsOfURL:[backup URLByAppendingPathComponent:path]],first);
+            XCTAssertFalse([files fileExistsAtPath:[root URLByAppendingPathComponent:@"dev/nvram/rb_clog.xml"].path]);
             XCTAssertTrue(result.game.constructed && result.game.timerActive && result.game.allocatorPublished);
             XCTAssertTrue(result.game.seeded && !result.game.region && result.game.windowOpen);
             XCTAssertTrue(result.game.deviceReady && result.game.presented && result.game.targetsReady);

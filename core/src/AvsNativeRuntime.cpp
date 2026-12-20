@@ -595,7 +595,7 @@ struct AvsNativeRuntime::Impl {
                             if (package.unavailableWorkers) report.trace.push_back("A package task returned early: memory unavailable");
                             else if (package.waiting) report.trace.push_back("Package list task waiting for service; no download or progress upload");
                             enter(Stage::ea3Coin);
-                            const auto &coin = ea3->startEacoin(descriptors,mutexes,synchronization.event(),tasks,root,
+                            auto &coin = ea3->startEacoin(descriptors,mutexes,synchronization.event(),tasks,root,
                                 [&launcher](AvsArenaSpan span){ return launcher->readEacoinOptions(span); },
                                 [&](Ea3Eacoin::Part part) {
                                     switch (part) {
@@ -745,17 +745,36 @@ struct AvsNativeRuntime::Impl {
                                     if (!context.gameTables) throw Error("Game data tables are missing");
                                     auto tables = context.gameTables();
                                     context.gameTables = {};
-                                    game->prepareGameData(tables, [&clock]{return clock.milliseconds(1);},
+                                    OriginalCabinet::Services cabinet;
+                                    cabinet.read = [&](auto key) {
+                                        checkCancellation();
+                                        return launcher->readGameRecord(key);
+                                    };
+                                    cabinet.book = [&](auto cmd,uint32_t a,uint32_t b){books.command(cmd,a,b);};
+                                    cabinet.clock = [&clock]{return clock.milliseconds(1);};
+                                    cabinet.gmtOffset = clock.current().gmt;
+                                    cabinet.calendar = [&]{return ea3->clientSetup().facilityCalendar();};
+                                    cabinet.writeOptions = [&](auto prices){
+                                        checkCancellation();
+                                        return launcher->writeGameOptions(prices);
+                                    };
+                                    cabinet.reloadOptions = [&]{
+                                        return coin.reloadOptions(client,[&](AvsArenaSpan span){
+                                            return launcher->readEacoinOptions(span);
+                                        });
+                                    };
+                                    game->prepareGameData(tables, cabinet.clock,
                                         [&]{return ea3->clientSetup().facilityString("location/id",9);},
                                         [&](OriginalGameData::Kind k) {
                                             static constexpr Stage stages[] = {
                                                 Stage::gameCommon, Stage::gamePhase, Stage::gameStageResult,
                                                 Stage::gameAccount, Stage::gameItems, Stage::gameAnnouncements,
                                                 Stage::gamePlayerInfo, Stage::gamePlayerConfig, Stage::gameMusicInfo,
-                                                Stage::gameMusicRecord, Stage::gameCabinetSettings};
-                                            static_assert(std::size(stages)==size_t(OriginalGameData::Kind::cabinet)+1);
+                                                Stage::gameMusicRecord, Stage::gameCabinetSettings,
+                                                Stage::gameCabinetLog, Stage::gameHitChart};
+                                            static_assert(std::size(stages)==size_t(OriginalGameData::Kind::hitChart)+1);
                                             enter(stages[size_t(k)]);
-                                        });
+                                        },&cabinet);
                                     report.game = game->state();
                                     const auto &data = report.game.data;
                                     report.trace.push_back("Game data: " + std::to_string(data.owners) +
@@ -763,7 +782,21 @@ struct AvsNativeRuntime::Impl {
                                         std::to_string(data.bytes) + " bytes");
                                     report.trace.push_back("Items: " + std::to_string(data.itemCount) +
                                         "; initial chart state 2: " + std::to_string(data.availableCharts));
-                                    report.message = "Game data is waiting for cabinet settings initialization.";
+                                    const auto &settings=data.cabinet;
+                                    report.trace.push_back("Cabinet settings: loaded mask " + std::to_string(settings.loaded) +
+                                        "; invalid mask " + std::to_string(settings.invalid));
+                                    report.trace.push_back(settings.written ? "Cabinet eacoin options replaced" :
+                                        (settings.writeAttempted ? "Cabinet eacoin write declined (read-only)" :
+                                         "Cabinet option document creation failed"));
+                                    report.eacoinOptions=coin.state().optionsLoaded;
+                                    report.eacoinRules=uint32_t(coin.rules().size());
+                                    report.eacoinNames=uint32_t(client.eventNameCount())-report.posNames;
+                                    report.trace.push_back(!report.eacoinEnabled ? "EA3 option reload unavailable (disabled)" :
+                                        (report.eacoinOptions ? "EA3 eacoin options reloaded from mounted file" :
+                                         "EA3 eacoin options unavailable after reload"));
+                                    report.trace.push_back(settings.playLogLoaded ? "Cabinet play log loaded in memory" :
+                                        "Cabinet play log unavailable; history write declined");
+                                    report.message = "Game data is waiting for hit chart initialization.";
                                 }
                             }
                         }
@@ -1019,6 +1052,8 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::gameMusicInfo: return "reflecbeat.dll:0x1008D4C0";
     case Stage::gameMusicRecord: return "reflecbeat.dll:0x1008BB60";
     case Stage::gameCabinetSettings: return "reflecbeat.dll:0x10095240";
+    case Stage::gameCabinetLog: return "reflecbeat.dll:0x10095B50";
+    case Stage::gameHitChart: return "reflecbeat.dll:0x1008F520";
     }
     return "Unknown AVS stage";
 }

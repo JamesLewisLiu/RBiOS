@@ -97,7 +97,8 @@ class OriginalGameMain {
     OriginalGameMain &operator=(const OriginalGameMain &) = delete;
     Outcome enter(const OriginalEntryIdentity &, Input, const BeforePart & = {});
     void prepareGameData(const OriginalGameTables &, const OriginalGameData::Clock &,
-                         const OriginalGameData::Location &, const OriginalGameData::Before & = {});
+                         const OriginalGameData::Location &, const OriginalGameData::Before & = {},
+                         const OriginalCabinet::Services * = nullptr);
     void stop() noexcept;
     const State &state() const;
     const OriginalRandom &random() const;

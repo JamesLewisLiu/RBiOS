@@ -1,0 +1,45 @@
+#pragma once
+#include "rb/Ea3Bookkeeping.hpp"
+#include <array>
+#include <functional>
+#include <optional>
+
+namespace rb {
+// MBR game-data callbacks 10 and 11. All offsets below refer to the local
+// little-endian payload; no Windows address or cabinet identity is persisted.
+class OriginalCabinet {
+  public:
+    enum class Record { game, clock, coin, vcoin, tax, sound, net, eco, book, playLog };
+    enum class OptionPart { document, enable, start, normal, player };
+    using Calendar = std::array<int16_t, 64>;
+    using Command = Ea3BookkeepingData::Command;
+    struct Prices {
+        uint16_t start = 0, normal = 0;
+        Bytes xml() const;
+    };
+    struct Services {
+        std::function<std::optional<PropertyDocument>(Record)> read;
+        std::function<void(Command, uint32_t, uint32_t)> book;
+        std::function<uint64_t()> clock;
+        int32_t gmtOffset = 0;
+        std::function<std::optional<Calendar>()> calendar;
+        std::function<bool(Prices)> writeOptions;
+        std::function<int32_t()> reloadOptions;
+        // Optional failure injection before the five original property calls.
+        std::function<bool(OptionPart)> admit;
+    };
+    struct State {
+        uint32_t loaded = 0, invalid = 0, firstSeconds = 0, scheduleSeconds = 0;
+        uint32_t schedule = 0, limit = 0;
+        bool active = false, writeAttempted = false, written = false;
+        bool playLogLoaded = false, playLogWriteDeclined = false;
+        std::optional<int32_t> reloadResult;
+        Prices prices;
+    };
+    static constexpr size_t size = 340, logSize = 2812;
+    static const char *key(Record);
+    static void defaults(AvsArenaSpan, uint32_t region);
+    static State initialize(AvsArenaSpan, uint32_t region, const Services &);
+    static void readPlayLog(AvsArenaSpan, const Services &, State &);
+};
+} // namespace rb

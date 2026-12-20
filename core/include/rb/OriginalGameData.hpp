@@ -1,5 +1,6 @@
 #pragma once
 #include "rb/Binary.hpp"
+#include "rb/OriginalCabinet.hpp"
 #include <array>
 #include <functional>
 #include <memory>
@@ -80,6 +81,7 @@ class OriginalGameData {
         uint32_t owners = 0, initialized = 0, allocations = 0, bytes = 0;
         uint32_t itemCount = 0, availableCharts = 0;
         bool locationRead = false;
+        OriginalCabinet::State cabinet;
     };
     struct Reference {
         uint32_t field, target, offset;
@@ -99,7 +101,7 @@ class OriginalGameData {
     OriginalGameData &operator=(const OriginalGameData &) = delete;
     void construct(const OriginalGameTables &, uint32_t region, const Clock &);
     void initialize(const OriginalGameTables &, const Clock &, const Location &,
-                    const Before & = {});
+                    const Before & = {}, const OriginalCabinet::Services * = nullptr);
     Progress progress() const;
     View block(size_t) const;
     size_t owner(Kind) const;

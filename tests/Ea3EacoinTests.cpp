@@ -177,7 +177,50 @@ std::string run(Fixture &r, const Property &cfg, const std::optional<PropertyDoc
         out << ' ' << r.trace.sizes[i];
     return out.str();
 }
+void reload(Fixture &r, bool enabled) {
+    Client client(r, true);
+    auto opt = options();
+    uint8_t *buffer = nullptr;
+    auto loader = [&](AvsArenaSpan span) {
+        if (buffer)
+            CHECK(span.data == buffer);
+        buffer = span.data;
+        return opt;
+    };
+    Coin coin(r.descriptors, r.mutexes, r.events, r.tasks, r.heap, *client.primary,
+              *client.registry, enabled ? settings() : node("ea3"), loader, [] { return false; });
+    if (!enabled) {
+        CHECK(coin.reloadOptions(*client.primary, loader) == -15 && !buffer);
+        return;
+    }
+    auto state = coin.state();
+    CHECK(state.control && coin.rules().at(0).price == 300);
+    opt.root.children[0].value = {0};
+    opt.root.children[2].value = {0, 37};
+    CHECK(coin.reloadOptions(*client.primary, loader) == 0);
+    CHECK(coin.rules().size() == 1 && coin.rules().front().price == 37 &&
+          coin.state().task == state.task);
+    CHECK(client.primary->eventNameCount() == 1 && coin.state().control &&
+          coin.slot(1).pending == 0);
+    CHECK(coin.reloadOptions(*client.primary, [](AvsArenaSpan) { return std::nullopt; }) == 0);
+    CHECK(!coin.state().optionsLoaded && coin.rules().empty());
+    opt.root.children[1].value = {0};
+    bool refused = false;
+    try {
+        coin.reloadOptions(*client.primary, loader);
+    } catch (const Error &) {
+        refused = true;
+    }
+    CHECK(refused && !coin.state().optionsLoaded && coin.rules().empty());
+    opt = options();
+    CHECK(coin.reloadOptions(*client.primary, loader) == 0 && coin.state().optionsLoaded);
+    CHECK(coin.rules().front().price == 300 && client.primary->eventNameCount() == 1);
+}
 void test(Fixture &r) {
+    reload(r, false);
+    r.clean();
+    reload(r, true);
+    r.clean();
     auto row = run(r, settings(), options(), true, true);
     CHECK(row.find(" 3 1 1 1 1 73616d706c65:1:300 | 58 ") != row.npos);
     r.clean();

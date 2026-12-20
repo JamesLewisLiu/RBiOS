@@ -35,7 +35,7 @@ public:
         ea3Watchers, ea3Fix, gameMain, gameWrapper, gameConstruct, gameInitialize, gameSeed,
         gameDelay, gameWindow, gameDevice, gamePresent, gameTargets, gameBind, gamePaths, gameBoot, gameData,
         gameCommon, gamePhase, gameStageResult, gameAccount, gameItems, gameAnnouncements,
-        gamePlayerInfo, gamePlayerConfig, gameMusicInfo, gameMusicRecord, gameCabinetSettings };
+        gamePlayerInfo, gamePlayerConfig, gameMusicInfo, gameMusicRecord, gameCabinetSettings, gameCabinetLog, gameHitChart };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;

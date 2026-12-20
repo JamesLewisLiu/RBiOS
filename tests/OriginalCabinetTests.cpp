@@ -1,0 +1,231 @@
+#include "PropertyWire.hpp"
+#include "rb/OriginalCabinet.hpp"
+#include <array>
+#include <iostream>
+#include <sstream>
+
+namespace {
+using namespace rb;
+using C = OriginalCabinet;
+using R = C::Record;
+void check(bool ok, int n) {
+    if (!ok)
+        throw std::runtime_error("Original cabinet assertion at " + std::to_string(n));
+}
+#define CHECK(x) check(bool(x), __LINE__)
+template <class F> void rejects(F f) {
+    try {
+        f();
+    } catch (const Error &) {
+        return;
+    }
+    CHECK(false);
+}
+std::string hex(const uint8_t *p, size_t n) {
+    return property_wire::hex({reinterpret_cast<const char *>(p), n});
+}
+uint32_t word(const uint8_t *p) {
+    uint32_t n;
+    std::memcpy(&n, p, 4);
+    return n;
+}
+Property group(std::string name, std::vector<Property> children = {}) {
+    Property node;
+    node.name = std::move(name);
+    node.children = std::move(children);
+    return node;
+}
+Property binary(std::string name, Bytes data, uint8_t type = 10) {
+    auto p = group(std::move(name));
+    p.type = type;
+    p.value = std::move(data);
+    return p;
+}
+PropertyDocument doc(std::vector<Property> children) {
+    PropertyDocument d;
+    d.root = group("cabinet", std::move(children));
+    return d;
+}
+struct Fixture {
+    std::array<uint8_t, C::size> memory{};
+    std::array<std::optional<PropertyDocument>, 10> source;
+    C::Services io;
+    uint64_t now = 1700000000999ull;
+    int failed = -1;
+    int reads = 0, ticks = 0, reloads = 0, writes = 0, calendarQueries = 0;
+    bool writable = false;
+    std::optional<C::Calendar> calendar;
+    std::string xml;
+    std::ostringstream sequence;
+    Fixture() {
+        io.read = [&](R r) {
+            ++reads;
+            sequence << " R" << int(r);
+            return source.at(size_t(r));
+        };
+        io.clock = [&] {
+            sequence << " T";
+            return now + ticks++;
+        };
+        io.calendar = [&] {
+            ++calendarQueries;
+            return calendar;
+        };
+        io.book = [&](C::Command command, uint32_t a, uint32_t b) {
+            sequence << " B" << int(command) << ':' << a << ':' << b;
+        };
+        io.admit = [&](C::OptionPart part) {
+            sequence << " P" << int(part);
+            return int(part) != failed;
+        };
+        io.writeOptions = [&](C::Prices prices) {
+            sequence << " W";
+            ++writes;
+            auto data = prices.xml();
+            xml = hex(data.data(), data.size());
+            return writable;
+        };
+        io.reloadOptions = [&] {
+            ++reloads;
+            sequence << " L";
+            return -15;
+        };
+    }
+    C::State run(uint32_t region = 0) {
+        return C::initialize({memory.data(), memory.size()}, region, io);
+    }
+};
+void batch() {
+    std::string kind;
+    while (std::cin >> kind) {
+        Fixture f;
+        if (kind == "L") {
+            std::string source;
+            CHECK(std::cin >> source);
+            if (source != "-")
+                f.source[9] = PropertyDocument::decode(property_wire::unhex(source));
+            std::array<uint8_t, C::logSize> data{};
+            C::State state;
+            C::readPlayLog({data.data(), data.size()}, f.io, state);
+            std::cout << state.playLogLoaded << ' ' << state.playLogWriteDeclined << ' '
+                      << hex(data.data() + 4, data.size() - 4) << '\n';
+            continue;
+        }
+        CHECK(kind == "S");
+        uint32_t region;
+        int year, count;
+        CHECK(std::cin >> region >> f.now >> f.io.gmtOffset >> year >> count >> f.failed);
+        if (year) {
+            C::Calendar table{};
+            table[0] = int16_t(year);
+            table[1] = int16_t(count);
+            for (int i = 0; i < count; ++i)
+                CHECK(std::cin >> table.at(size_t(2 + i)));
+            f.calendar = table;
+        }
+        for (size_t i = 0; i < 9; ++i) {
+            std::string s;
+            CHECK(std::cin >> s);
+            if (s != "-")
+                f.source[i] = PropertyDocument::decode(property_wire::unhex(s));
+        }
+        auto result = f.run(region);
+        CHECK(f.reads == 9 && f.ticks == 2 && f.reloads == 1 && result.reloadResult == -15 &&
+              !result.written);
+        std::cout << hex(f.memory.data() + 4, 336) << ' ' << result.firstSeconds << ' '
+                  << result.scheduleSeconds << ' ' << result.limit << ' ' << result.active << ' '
+                  << f.calendarQueries << ' ' << (f.xml.empty() ? "-" : f.xml) << f.sequence.str()
+                  << '\n';
+    }
+}
+void options() {
+    for (unsigned region = 0; region < 4; ++region) {
+        Fixture f;
+        auto result = f.run(region);
+        CHECK(!result.loaded && !result.invalid && !result.written && result.writeAttempted);
+        CHECK(result.limit == 10 && !result.active && result.prices.start == 247 &&
+              result.prices.normal == 206);
+        CHECK(word(f.memory.data() + 56) == (region == 0 ? 32400 : 0));
+        CHECK(f.sequence.str().find(" R0 R1 B0:0:0 B1:") == 0);
+        CHECK(f.sequence.str().find(" R8 B2:0:1 B4:0:0 T T P0 P1 P2 P3 P4 W L") !=
+              std::string::npos);
+        CHECK(f.writes == 1 && f.reloads == 1 && result.reloadResult == -15);
+    }
+    for (int fail = 0; fail <= 4; ++fail) {
+        Fixture f;
+        f.failed = fail;
+        auto result = f.run();
+        CHECK(f.reloads == 1 && !f.writes && !result.written && !result.writeAttempted);
+    }
+    Fixture f;
+    f.source[1] = doc({binary("clock", {1})});
+    f.source[2] = doc({binary("coin", Bytes(17, 4))});
+    f.source[3] = doc({binary("vcoin", Bytes(5, 4), 11)});
+    f.source[4] = doc({binary("tax", {1, 0, 0, 0, 0, 0, 0, 0})});
+    f.source[5] = doc({binary("wrong", {})});
+    f.source[7] = doc({binary("eco", {7}), binary("large", Bytes(10240))});
+    f.source[8] = doc({binary("book", {})});
+    f.writable = true;
+    const auto state = f.run();
+    CHECK(state.written && state.loaded == (2 + 16 + 256) && state.invalid == (4 + 8 + 32 + 128));
+    CHECK(state.prices.start == 240 && state.prices.normal == 200 &&
+          word(f.memory.data() + 56) == 32400);
+    CHECK(f.sequence.str().find(" B2:") == std::string::npos &&
+          f.sequence.str().find(" B4:") == std::string::npos);
+    Fixture bad;
+    bad.io.writeOptions = [](auto) -> bool { throw Error("Backup refused"); };
+    rejects([&] { bad.run(); });
+    CHECK(bad.reloads == 1);
+    Fixture invalid;
+    invalid.source[4] = doc({binary("tax", {1, 0, 0, 0, 2, 0, 0, 0})});
+    rejects([&] { invalid.run(); });
+    CHECK(!invalid.writes);
+    Fixture malformed;
+    malformed.calendar.emplace();
+    (*malformed.calendar)[0] = 2025;
+    (*malformed.calendar)[1] = 63;
+    rejects([&] { malformed.run(); });
+    CHECK(!malformed.writes);
+    rejects([&] { C::Prices{}.xml(); });
+    rejects([&] { C::defaults({f.memory.data(), 339}, 0); });
+}
+void playLog() {
+    Fixture f;
+    std::array<uint8_t, C::logSize> memory{};
+    auto run = [&] {
+        C::State state;
+        C::readPlayLog({memory.data(), memory.size()}, f.io, state);
+        return state;
+    };
+    auto missing = run();
+    CHECK(missing.playLogWriteDeclined && !missing.playLogLoaded && !f.writes);
+    CHECK(word(memory.data() + 4) == UINT32_MAX && word(memory.data() + 2800) == UINT32_MAX);
+    f.source[9] = doc({binary("pindex", {0, 0, 0, 7}, 6),
+                       group("player", {binary("playid", {0, 0, 0, 4}, 6)}),
+                       group("music", {binary("musicid", {0, 0, 1, 0}, 6)}),
+                       group("player", {binary("iconid", {0, 0, 0, 2}, 6)})});
+    auto loaded = run();
+    CHECK(loaded.playLogLoaded && !loaded.playLogWriteDeclined);
+    CHECK(word(memory.data() + 2804) == 7 && word(memory.data() + 4) == 4 &&
+          word(memory.data() + 44) == 2 && word(memory.data() + 1612) == 256);
+    f.source[9] = doc({group("player", {binary("name", Bytes(18, 1), 11)})});
+    CHECK(run().playLogWriteDeclined && !f.writes);
+    CHECK(word(memory.data() + 2804) == 0 && word(memory.data() + 4) == UINT32_MAX &&
+          memory[16] == 0);
+}
+} // namespace
+int main(int argc, char **argv) {
+    try {
+        if (argc == 2 && std::string(argv[1]) == "--batch") {
+            batch();
+            return 0;
+        }
+        options();
+        playLog();
+        std::cout << "PASS game cabinet defaults, NVRAM bounds, bookkeeping, XML output, failure "
+                     "reload and memory-only log\n";
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

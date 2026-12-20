@@ -91,11 +91,19 @@ Ea3ClientSetup::Arguments Ea3ClientSetup::arguments(const Ea3ConfigImage &image)
                   word(464), word(468), 86400,     21600,     0,         word(336), word(332)};
     return args;
 }
-void Ea3ClientSetup::publishFacility(Property root) {
+void Ea3ClientSetup::publishFacility(Property root, std::optional<Calendar> calendar) {
     if (!facilityLock_)
         throw Error("EA3 facility is not initialized");
     std::lock_guard<AvsServiceMutex> lock(*facilityLock_);
     facility_ = std::move(root);
+    calendar_ = std::move(calendar);
+}
+std::optional<Ea3ClientSetup::Calendar> Ea3ClientSetup::facilityCalendar() const {
+    // Selector 10 returns the separate 128-byte record only after publication.
+    if (!facilityLock_)
+        return std::nullopt;
+    std::lock_guard<AvsServiceMutex> lock(*facilityLock_);
+    return calendar_;
 }
 std::optional<std::string> Ea3ClientSetup::facilityString(const std::string &path,
                                                           size_t capacity) const {
@@ -114,6 +122,7 @@ std::optional<std::string> Ea3ClientSetup::facilityString(const std::string &pat
 }
 void Ea3ClientSetup::releaseFacility() noexcept {
     facility_.reset();
+    calendar_.reset();
     facilityLock_.reset();
     encoding_.clear();
     software_.clear();

@@ -243,6 +243,17 @@ std::optional<PropertyDocument> OriginalLauncher::readEacoinOptions(AvsArenaSpan
     if (!data) return std::nullopt;
     return parse(*data);
 }
+std::optional<PropertyDocument> OriginalLauncher::readGameRecord(OriginalCabinet::Record key) const {
+    const auto data=read(std::string("/dev/nvram/rb_")+OriginalCabinet::key(key)+".xml");
+    if(!data)return std::nullopt;
+    return parse(*data);
+}
+bool OriginalLauncher::writeGameOptions(OriginalCabinet::Prices prices) {
+    // No backup root means read-only verification. Never substitute a cached
+    // copy or feed the requested bytes directly into the reload path.
+    if(backupRoot_.empty())return false;
+    return save("eacoin.xml",prices.xml(),false);
+}
 std::optional<PropertyDocument> OriginalLauncher::readCoinOptions(AvsArenaSpan work) const {
     // The POS arena bounds the decoded tree, not the byte count of a
     // whitespace-padded XML stream. read() retains the launcher input cap.
