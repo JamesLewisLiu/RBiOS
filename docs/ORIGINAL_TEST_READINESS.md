@@ -85,9 +85,9 @@ python tools/verify_original_test_readiness.py `
 
 ## Remaining boundary
 
-The actual implementations behind the two EA3 exports, original scene-owner
-transition dispatch, TEST button rendering, hardware subscenes, and full TEST
-initializer are not supplied by this module. It does not execute AVS2 boot,
+The [main TEST owner](ORIGINAL_TEST_MAIN.md) now binds these two EA3 exports
+to the existing eacoin worker, implements the delayed handler change and
+submits the active buttons. The parent flow and hardware subscenes remain open. It does not execute AVS2 boot,
 open a network connection, touch NVRAM, or expose a fabricated TEST menu.
 The oracle validates the recovered decision against the original instruction
 stream; it does not establish complete game startup or device behavior.

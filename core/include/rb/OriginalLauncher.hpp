@@ -42,6 +42,7 @@ public:
     std::optional<Bytes> readBookkeeping(unsigned bank) const;
     std::optional<PropertyDocument> readGameRecord(OriginalCabinet::Record) const;
     bool writeGameOptions(OriginalCabinet::Prices);
+    bool writeTestBook(const OriginalCabinet::BookRecord &);
     std::optional<PropertyDocument> readShareConfig(std::string_view path) const;
     const Results &results() const { return results_; }
     const OriginalEntryIdentity &identity() const { return identity_; }

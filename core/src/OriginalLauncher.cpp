@@ -254,6 +254,11 @@ bool OriginalLauncher::writeGameOptions(OriginalCabinet::Prices prices) {
     if(backupRoot_.empty())return false;
     return save("eacoin.xml",prices.xml(),false);
 }
+bool OriginalLauncher::writeTestBook(const OriginalCabinet::BookRecord &record) {
+    if (backupRoot_.empty())
+        return false;
+    return save("rb_book.xml", OriginalCabinet::encodeBook(record), false);
+}
 std::optional<PropertyDocument> OriginalLauncher::readCoinOptions(AvsArenaSpan work) const {
     // The POS arena bounds the decoded tree, not the byte count of a
     // whitespace-padded XML stream. read() retains the launcher input cap.

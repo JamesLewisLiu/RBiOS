@@ -1686,5 +1686,31 @@
       "Isolated original driver, touch and TEST merge instructions. Port bytes, stock deltas, contact slots and dispatch sinks are test fixtures. No cabinet hardware, credits, card, server or scene transition.",
       "The panel supplies input, not physical hardware. The actual USB error row does not permit either exit. No card authentication or physical iPad testing."
     ]
+  },
+  "original_test_main": {
+    "date": "2026-12-20",
+    "host_test_programs": 89,
+    "python_tests": 9,
+    "external_suites": 36,
+    "startup_programs": 28,
+    "runs_per_program": 12,
+    "owners": 24,
+    "frames": 2304,
+    "resumes": 72,
+    "children": 835,
+    "exits": 61,
+    "event_exits": 35,
+    "mounted_frames": 8,
+    "mounted_sprites": 24,
+    "mounted_vertices": 13248,
+    "unchanged_cabinet_files": 24,
+    "test_abort_cases": 256,
+    "test_slot_images": 2688,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "limits": [
+      "Original constructor, TEST init/update/draw and exit with CRT, clock, EA3, write, progress, rendering and transition boundaries isolated. Separate mounted test of the native owner uses local service fixtures, original tables and graphics. No cabinet writes, subscene dispatch, server or physical device.",
+      "Normal boot binds process 38 but remains at USB error row 1. The read-only main page uses existing local services and original assets in a separate test. No successful parent admission, hardware or network claim."
+    ]
   }
 }

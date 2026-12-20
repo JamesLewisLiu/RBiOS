@@ -1,0 +1,262 @@
+#pragma once
+#include "FontFixture.hpp"
+#include "ResidentFixture.hpp"
+#include "rb/AvsConfigImport.hpp"
+#include "rb/AvsThreadLocal.hpp"
+#include "rb/Ea3Bootstrap.hpp"
+#include "rb/OriginalGameMain.hpp"
+#include "rb/OriginalLauncher.hpp"
+#include "rb/OriginalTestMain.hpp"
+#include <filesystem>
+
+namespace rb::test {
+// A service-level test of process 38 only. Not an alternate application route.
+// Only the generated fixture gets a backup root and therefore a writer.
+class TestMainRig {
+    using Path = std::filesystem::path;
+    static void check(bool value, int line) {
+        if (!value)
+            throw Error("TEST service binding failed at line " + std::to_string(line));
+    }
+    struct Thread {
+        AvsDescriptors d{256};
+        AvsMutexes m{d, 48};
+        Thread() {
+            const auto id = reinterpret_cast<uintptr_t>(this);
+            AvsThreadLocal::bind(id);
+            m.registerCurrentThread(id);
+        }
+        ~Thread() {
+            m.unregisterCurrentThread();
+            AvsThreadLocal::unbind(reinterpret_cast<uintptr_t>(this));
+        }
+    };
+    static Property node(std::string name, std::vector<Property> children = {}) {
+        Property p;
+        p.name = std::move(name);
+        p.children = std::move(children);
+        return p;
+    }
+    static Property text(std::string name, std::string value) {
+        auto p = node(std::move(name));
+        p.type = 11;
+        p.value.assign(value.begin(), value.end());
+        p.value.push_back(0);
+        return p;
+    }
+    static OriginalGameTables generated() {
+        OriginalGameTables t;
+        t.itemCounts.fill(1);
+        ResidentFixture::tables(t);
+        t.fonts = FontFixture::table();
+        populate(t);
+        return t;
+    }
+
+  public:
+    static void populate(OriginalGameTables &t) {
+        t.processes.rows = {{0, 4, OriginalProcessTable::bootFactory},
+                            {38, 4, OriginalProcessTable::mainTestFactory}};
+        t.test.menus = {originalTestEntries(0), originalTestEntries(1)};
+        t.test.title = t.test.resumedTitle = "AB";
+        t.test.help.fill("AB");
+        for (auto &rows : t.test.menus)
+            for (auto &r : rows)
+                if (!r.label.empty())
+                    r.label = "AB";
+        t.controls.mainMenuEnabled = 19;
+        for (unsigned n = 0; n < 5; ++n)
+            t.controls.buttons[n] = {"tile", int32_t(120 + 64 * n), 700};
+    }
+    struct Result {
+        uint32_t frames = 0, glyphs = 0, buttons = 0;
+    };
+    using Inspect = std::function<void(const BootFrame &)>;
+    static Result readOnly(const Path &root, OriginalDisplay &display,
+                           std::shared_ptr<OriginalFontDevice> fonts, Inspect inspect) {
+        return exercise(root, {}, display, std::move(fonts), std::move(inspect));
+    }
+    static Result temporary(const Path &base, OriginalDisplay &display,
+                            std::shared_ptr<OriginalFontDevice> fonts, Inspect inspect) {
+        namespace fs = std::filesystem;
+        check(fs::create_directory(base), __LINE__);
+        const auto root = base / "game", backup = base / "backup";
+        struct Files {
+            Path root, backup;
+            ~Files() {
+                std::error_code ec;
+                FontFixture::remove(root);
+                ResidentFixture::remove(root);
+                for (const auto &p : {root, backup})
+                    for (const auto &file :
+                         {p / "dev/nvram/rb_book.xml", p / "dev/nvram", p / "dev", p})
+                        fs::remove(file, ec);
+                fs::remove(root.parent_path(), ec);
+            }
+        } files{root, backup};
+        check(fs::create_directories(root / "dev/nvram"), __LINE__);
+        FontFixture::install(root);
+        ResidentFixture::install(root);
+        const auto original = OriginalCabinet::encodeBook({1, 2, 3, 4});
+        {
+            std::ofstream f(root / "dev/nvram/rb_book.xml", std::ios::binary);
+            f.write(reinterpret_cast<const char *>(original.data()), original.size());
+            check(f.good(), __LINE__);
+        }
+        auto result = exercise(root, backup, display, std::move(fonts), std::move(inspect));
+        check(readFile((backup / "dev/nvram/rb_book.xml").string()) == original, __LINE__);
+        check(readFile((root / "dev/nvram/rb_book.xml").string()) ==
+                  OriginalCabinet::encodeBook({9, 0, 0, 0}),
+              __LINE__);
+        check(!fs::exists(root / "dev/nvram/rb_clog.xml"), __LINE__);
+        return result;
+    }
+
+  private:
+    static Result exercise(const Path &root, const Path &backup, OriginalDisplay &display,
+                           std::shared_ptr<OriginalFontDevice> fonts, Inspect inspect) {
+        const bool original = backup.empty();
+        Thread thread;
+        auto &d = thread.d;
+        auto &m = thread.m;
+        auto image = importAvsBootConfig();
+        image[88] = 2;
+        std::copy_n("posix=0", 8, image.begin() + 412);
+        std::copy_n("fs", 3, image.begin() + 669);
+        std::copy_n("./dev/nvram", 12, image.begin() + 686);
+        image[1217] = 0;
+        auto plan = planAvsThreadBootstrap(image, 3);
+        AvsArena arena(0x1000000);
+        AvsFilesystemResources resources(d, m, image, arena);
+        AvsBlockHeap heap(d, m, arena.tail(), AvsBlockHeap::Kind::privateHeap);
+        AvsAlarms alarms(d, 8, 8);
+        AvsNativeWorkerPool workers(plan, m);
+        AvsTasks tasks(d, workers, plan);
+        AvsResourcePool events(d, 24, 10);
+        AvsBootClock clock(d, m, alarms, image, AvsBootClock::nativeSources(0));
+        AvsNativeFilesystem files(resources, d, m, alarms, heap, root);
+        check(runAvsFilesystemBoot(image, files) == 0, __LINE__);
+        AvsBootEnvironment env(heap, false);
+        OriginalLauncher launcher(files, env, {}, backup);
+        auto now = [&clock] { return clock.milliseconds(1); };
+        Ea3Bookkeeping::IO io;
+        io.read = [](unsigned) -> std::optional<Bytes> { return std::nullopt; };
+        Ea3Bookkeeping books(d, m, events, heap, tasks, now, std::move(io));
+        Ea3Bootstrap boot(heap);
+        auto cfg =
+            node("ea3", {node("soft", {text("model", "MBR"), text("dest", "J"), text("spec", "A"),
+                                       text("rev", "A"), text("ext", "2019121100")}),
+                         node("id", {text("pcbid", "00"), text("hardid", "fixture"),
+                                     text("accountid", "fixture")})});
+        boot.configure(cfg, env);
+        boot.loadDebugLists(cfg);
+        boot.publishProfile(env);
+        boot.prepareServiceUrl();
+        auto &registry = boot.startXrpc(d, m, now);
+        registry.registerProtocol();
+        registry.registerModules();
+        Ea3ClientSetup::Arguments args{};
+        args.text[0] = "00";
+        args.text[10] = "ascii";
+        args.words[5] = 256;
+        Ea3PrimaryClient client(d, m, events, tasks, heap, args, true, now);
+        auto enable = node("enable");
+        enable.type = 3;
+        enable.value = {1};
+        const auto settings =
+            node("ea3", {node("eacoin", {enable}), node("pos", {node("eacoin")})});
+        Ea3Eacoin coin(
+            d, m, events, tasks, heap, client, registry, settings,
+            [](AvsArenaSpan) -> std::optional<PropertyDocument> { return std::nullopt; },
+            [] { return false; }, true);
+        const auto tables =
+            original
+                ? OriginalGameTables::read(readFile((root / "modules/reflecbeat.dll").string()))
+                : generated();
+        OriginalGameData data([](size_t n) { return std::make_unique<uint8_t[]>(n); });
+        OriginalCabinet::Services cabinet;
+        cabinet.clock = now;
+        cabinet.calendar = []() { return std::nullopt; };
+        cabinet.book = [&](auto cmd, uint32_t a, uint32_t b) { books.command(cmd, a, b); };
+        cabinet.read = [&](auto key) -> std::optional<PropertyDocument> {
+            if (key == OriginalCabinet::Record::book)
+                return launcher.readGameRecord(key);
+            return std::nullopt;
+        };
+        cabinet.writeOptions = [](auto) { return false; };
+        cabinet.reloadOptions = [] { return -15; };
+        data.construct(tables, 0, now);
+        data.initialize(tables, now, [] { return std::nullopt; }, {}, &cabinet);
+        auto stream = OriginalRandom::seeded(32);
+        data.finish(tables, stream);
+        const auto path = (root / "dev/nvram/rb_book.xml").string();
+        const auto before = readFile(path);
+        auto access = data.testCabinet();
+        OriginalCabinet::BookRecord record;
+        std::copy_n(access.record.data + 244, 4, record.begin());
+        check(before == OriginalCabinet::encodeBook(record), __LINE__);
+        OriginalBm2d bm;
+        bm.start(d, m, display, {});
+        bm.startResidents(tables, files, tasks);
+        check(!bm.residents().state().error, __LINE__);
+        bm.startFonts(tables.fonts, files.registry(), std::move(fonts));
+        check(bm.fonts().state().uploaded, __LINE__);
+        Result result;
+        const auto create =
+            OriginalTestMain::bind(tables, 0, data, clock, books, coin, launcher, bm);
+        check(bool(create) && readFile(path) == before && !bm.state().primitiveBytes, __LINE__);
+        for (unsigned run = 0; run < 2; ++run) {
+            if (!original) {
+                std::fill_n(access.record.data + 244, 4, 0);
+                access.record.data[244] = uint8_t(8 + run);
+            }
+            auto owner = create();
+            auto &page = *owner;
+            page.initialize({});
+            check(page.state().bookWritten == !original && access.logWriteDeclined &&
+                      !page.state().resetResult,
+                  __LINE__);
+            check(bm.state().primitiveBytes == 286720, __LINE__);
+            const auto initial = bm.state().progressLayers;
+            OriginalCabinetInput input;
+            auto frame = [&](uint8_t bits, bool resume) {
+                bm.advanceBootFrame(0.016676668f);
+                const auto request = page.update(input.advance({bits, false, false}), {}, resume);
+                const auto commands = page.draw({}, false);
+                auto batch = bm.composeTestFrame(commands.labels, commands.sprites);
+                check(batch.sprites.size() == 3 && !batch.glyphs.empty(), __LINE__);
+                for (const auto &sprite : batch.sprites) {
+                    check(sprite.sheet == batch.sprites.front().sheet, __LINE__);
+                    check(sprite.vertices[5].x - sprite.vertices[0].x == (original ? 64.f : 2.f),
+                          __LINE__);
+                }
+                if (inspect)
+                    inspect(batch);
+                ++result.frames;
+                result.glyphs += uint32_t(batch.glyphs.size());
+                result.buttons += uint32_t(batch.sprites.size());
+                return request;
+            };
+            check(frame(0, false).action == OriginalTestAction::none &&
+                      page.state().queued == OriginalTestMain::Handler::menu,
+                  __LINE__);
+            check(coin.state().test.lastAdmission == -15 && coin.state().waiting &&
+                      !coin.state().test.pending,
+                  __LINE__);
+            check(frame(1, false).action == OriginalTestAction::none && page.state().selected == 1,
+                  __LINE__);
+            check(frame(2, false).scene == 44 && !bm.state().primitiveBytes, __LINE__);
+            check(frame(2, true).action == OriginalTestAction::none &&
+                      bm.state().primitiveBytes == 286720,
+                  __LINE__);
+            check(bm.state().progressLayers != initial, __LINE__);
+            page.exit();
+            check(!bm.state().primitiveBytes, __LINE__);
+        }
+        if (original)
+            check(readFile(path) == before, __LINE__);
+        bm.stop();
+        return result;
+    }
+};
+} // namespace rb::test

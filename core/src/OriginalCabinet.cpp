@@ -259,6 +259,18 @@ const char *OriginalCabinet::key(Record k) {
         throw Error("Invalid cabinet record");
     return entries[size_t(k)].name;
 }
+Bytes OriginalCabinet::encodeBook(const BookRecord &record) {
+    // 10064760 supplies a binary field, not a decimal XML string. AVS
+    // selector 8 / 2056 writes the packed names and encoding byte zero.
+    PropertyDocument doc;
+    doc.encoding = 0;
+    doc.root.name = "cabinet";
+    auto &field = doc.root.children.emplace_back();
+    field.name = key(Record::book);
+    field.type = 10;
+    field.value.assign(record.begin(), record.end());
+    return doc.encode();
+}
 Bytes OriginalCabinet::Prices::xml() const {
     if (start < 10 || start > 1000 || normal < 10 || normal > 1000)
         throw Error("Invalid cabinet price");

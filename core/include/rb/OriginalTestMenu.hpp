@@ -5,6 +5,12 @@
 #include <vector>
 namespace rb {
 struct OriginalTestEntry { int32_t scene; std::string label; uint32_t flags = 0; };
+struct OriginalTestContent {
+    std::array<std::vector<OriginalTestEntry>, 2> menus;
+    std::array<std::string, 4> help;
+    std::string title, resumedTitle, markerLeft, markerRight;
+    static OriginalTestContent read(const Bytes &module);
+};
 enum class OriginalTestAction { none, enterScene, exit };
 struct OriginalTestDecision {
     OriginalTestAction action = OriginalTestAction::none;

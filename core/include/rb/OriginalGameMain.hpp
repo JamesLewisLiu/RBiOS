@@ -13,6 +13,9 @@
 
 namespace rb {
 class AvsFilesystemBackend;
+class AvsBootClock;
+class Ea3Eacoin;
+class OriginalLauncher;
 struct OriginalWindow {
     uint32_t width = 768, height = 1360;
     bool fullscreen = true, fitWorkArea = false;
@@ -149,7 +152,7 @@ class OriginalGameMain {
         OriginalFrameClock frameClock;
         Frames frames;
         CabinetIo cabinetIo = CabinetIo::notRequested;
-        bool loopEntered = false;
+        bool loopEntered = false, mainTestBound = false;
         uint32_t region = 0, regionSetting = 3, deviceAttempts = 0, error = 0;
         bool timerActive = false, allocatorPublished = false, constructed = false, seeded = false;
         bool windowOpen = false, deviceReady = false, presented = false, targetsReady = false;
@@ -182,7 +185,8 @@ class OriginalGameMain {
                     const OriginalFonts::Before &, const OriginalFonts::Cancel &);
     void finishBoot(const OriginalProcessTable &, const WriteLog &, const OriginalProcesses::Before &,
                     const BeforeFinal &);
-    void runBootFrames(const OriginalBootText &, AvsNativeFilesystem &, AvsTasks &, Ea3Packages &,
+    void runBootFrames(const OriginalGameTables &, AvsNativeFilesystem &, AvsTasks &, Ea3Packages &,
+                       AvsBootClock &, Ea3Bookkeeping &, Ea3Eacoin &, OriginalLauncher &,
                        const std::function<void(unsigned)> &resetDeadline, const BeforeFrame &,
                        const std::function<void()> &cancel,
                        const std::function<bool(const State &)> &publish);

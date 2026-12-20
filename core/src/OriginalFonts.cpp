@@ -435,7 +435,12 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
             throw Error("Invalid game label encoding");
         rgba(s.owner.data() + 12, label.color);
         float pen = float(label.x);
-        for (const auto c : codes) {
+        const auto start = s.drawCursor;
+        for (size_t i = 0; i < codes.size(); ++i) {
+            const auto c = codes[i];
+            // 10026E30 consumes a doubled '<' as one literal character.
+            if (c == u'<' && i + 1 < codes.size() && codes[i + 1] == u'<')
+                ++i;
             const auto *g = s.lookup(2, c);
             if (!g)
                 continue;
@@ -471,6 +476,19 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
                 last = k;
             }
             pen += float(g->advance);
+        }
+        if (label.centered) {
+            // Apply the signed integer offset *after* per-glyph rounding,
+            // including blank glyph advance (10026E30 -> 100265E0).
+            const auto shift = int32_t((double(pen) - label.x) * -0.5);
+            for (uint32_t k = start; k < s.drawCursor; ++k) {
+                for (unsigned v = 0; v < 6; ++v) {
+                    auto *point = s.blocks[0].get() + 168 * k + v * sizeof(FontVertex);
+                    float x;
+                    std::memcpy(&x, point, sizeof(x));
+                    put(point, x + float(shift));
+                }
+            }
         }
     }
     // 10025C80 uses the linked draw order. All boot labels share one state.

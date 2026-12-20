@@ -13,6 +13,15 @@ class OriginalCabinet {
     enum class OptionPart { document, enable, start, normal, player };
     using Calendar = std::array<int16_t, 64>;
     using Command = Ea3BookkeepingData::Command;
+    // A TEST scene borrows these from the live game-data owner. There is no
+    // second settings file, play history or private copy of the machine state.
+    struct TestAccess {
+        AvsArenaSpan record;
+        uint32_t &timer;
+        bool &logWriteDeclined;
+    };
+    using BookRecord = std::array<uint8_t, 4>;
+    static Bytes encodeBook(const BookRecord &);
     struct Prices {
         uint16_t start = 0, normal = 0;
         Bytes xml() const;

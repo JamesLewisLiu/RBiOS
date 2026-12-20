@@ -71,15 +71,17 @@ struct DisplayRecorder final : OriginalDisplay {
             require(vertices.size() == lastFrame.size() &&
                     !std::memcmp(vertices.data(), lastFrame.data(),
                                  vertices.size() * sizeof(FontVertex)));
-        if (frame.sheet) {
-            require(frames >= 5 && sheets.count(frame.sheet) == 1 &&
-                    frame.sheet != OriginalFonts::textureId);
-            require(frame.sprite[0].x == 33.5f && frame.sprite[0].y == 580.5f);
+        if (!frame.sprites.empty()) {
+            require(frame.sprites.size() == 1);
+            const auto &item = frame.sprites[0];
+            require(frames >= 5 && sheets.count(item.sheet) == 1 &&
+                    item.sheet != OriginalFonts::textureId);
+            require(item.vertices[0].x == 33.5f && item.vertices[0].y == 580.5f);
             if (panels)
-                require(panelSheet == frame.sheet &&
-                        !std::memcmp(panel.data(), frame.sprite.data(), sizeof(panel)));
-            panel = frame.sprite;
-            panelSheet = frame.sheet;
+                require(panelSheet == item.sheet &&
+                        !std::memcmp(panel.data(), item.vertices.data(), sizeof(panel)));
+            panel = item.vertices;
+            panelSheet = item.sheet;
             ++panels;
         } else
             require(!panels);

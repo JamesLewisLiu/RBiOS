@@ -1,8 +1,44 @@
 #include "rb/OriginalTestMenu.hpp"
+#include "rb/Assets.hpp"
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
 namespace rb {
+OriginalTestContent OriginalTestContent::read(const Bytes &module) {
+    const auto stringAt = [&](uint32_t va) {
+        if (va < 0x10000000)
+            throw Error("Invalid TEST text address");
+        return cstring(module, gameTableOffset(module, va - 0x10000000, 128), 128);
+    };
+    OriginalTestContent result;
+    for (unsigned choice = 0; choice < 2; ++choice) {
+        const auto count = choice ? 16u : 18u;
+        Reader r(module, gameTableOffset(module, choice ? 0x3672d8 : 0x3671e8, (count + 1) * 12));
+        auto &menu = result.menus[choice];
+        for (unsigned i = 0; i < count; ++i) {
+            auto scene = int32_t(r.u32());
+            const auto label = stringAt(r.u32());
+            const auto flags = r.u32();
+            if (scene == -8 || (label.empty() && scene != INT32_MIN))
+                throw Error("Invalid TEST menu entry");
+            menu.push_back({scene, label, flags});
+        }
+        if (int32_t(r.u32()) != -8 || menu[count - 2].scene != -4 || menu.back().scene != -5)
+            throw Error("Invalid TEST menu terminator");
+    }
+    Reader help(module, gameTableOffset(module, 0x367174, 20));
+    for (auto &line : result.help)
+        line = stringAt(help.u32());
+    if (help.u32() != 0)
+        throw Error("Unterminated TEST instructions");
+    result.title = stringAt(0x10254d30);
+    result.resumedTitle = stringAt(0x10254d3c);
+    result.markerLeft = stringAt(0x10256234);
+    result.markerRight = stringAt(0x10256238);
+    return result;
+}
+// Reference fixture for callers without a module. A real scene consumes
+// OriginalTestContent from the verified PE, including mutable flag copies.
 std::vector<OriginalTestEntry> originalTestEntries(unsigned region) {
     if (region > 3) throw std::invalid_argument("original TEST region outside table");
     std::vector<OriginalTestEntry> result{{39,"I/O CHECK"},{44,"SCREEN CHECK"},

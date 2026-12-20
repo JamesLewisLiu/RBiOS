@@ -323,8 +323,10 @@ Ea3Eacoin &Ea3Bootstrap::startEacoin(AvsDescriptors &d, AvsMutexes &m, AvsResour
                                       AvsTasks &tasks, const Property &root,
                                       const Ea3Eacoin::Loader &load, const Ea3Eacoin::BeforePart &before) {
     require(Phase::share);
-    auto coin = std::make_unique<Ea3Eacoin>(d, m, events, tasks, heap_, *primary_, *registry_,
-        root, load, [this] { return services_->lookup("eacoin").has_value(); }, before);
+    auto coin = std::make_unique<Ea3Eacoin>(
+        d, m, events, tasks, heap_, *primary_, *registry_, root, load,
+        [this] { return services_->lookup("eacoin").has_value(); }, setup_.options()[0] != 0,
+        before);
     // The disabled branch also installs 10006840, which returns immediately.
     if (!finalizers_.push([](void *p) noexcept { static_cast<Ea3Bootstrap *>(p)->eacoin_.reset(); }, this))
         throw Error("EA3 finalizer full at eacoin");

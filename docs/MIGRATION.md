@@ -141,3 +141,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [First CBootScene frames](ORIGINAL_BOOT_FRAMES.md): offline heartbeat, AVS package watcher, hidden layers, label batches, sound control and Metal presentation up to the device task.
 - [Device boot and original USB error](ORIGINAL_DEVICE_BOOT.md): optional factory media, AVS task, P4IO unavailability, error callback, resident sprite and continued Metal rendering.
 - [Cabinet input](ORIGINAL_CABINET_INPUT.md): display-scoped control port, original switch and touch timing, TEST priority, right-edge UIKit panel, error gating, session-only card requests and teardown.
+- [Main TEST owner](ORIGINAL_TEST_MAIN.md): process 38, verified regional tables and labels, service bindings, EA3 abort/reset, child requests, multiple temporary sprites and the original book setting.

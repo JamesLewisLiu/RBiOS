@@ -999,7 +999,7 @@ struct AvsNativeRuntime::Impl {
                                     report.trace.push_back("CApp initialized; main loop entered and first performance counter sampled");
                                     report.bootLog=logger->flush();
                                     enter(Stage::gamePump);
-                                    game->runBootFrames(tables.bootText,*backend,tasks,packages,
+                                    game->runBootFrames(tables,*backend,tasks,packages,clock,books,coin,*launcher,
                                         [&](unsigned n){ea3->clearGameDeadline(n);},[&](OriginalGameMain::FramePart part){
                                             static constexpr Stage stages[]={Stage::gameFrameErrors,Stage::gameFrameNetwork,
                                                 Stage::gameFrameGraphics,Stage::gameFrameProcesses,Stage::gameSceneEnter,
@@ -1017,6 +1017,7 @@ struct AvsNativeRuntime::Impl {
                                                 report.game=running;
                                                 const auto &frames=running.frames;
                                                 const auto &device=running.processes.device;
+                                                if(running.mainTestBound)report.trace.push_back("Main TEST factory bound; no TEST entry requested");
                                                 if(frames.update.removalDeclined)
                                                     report.trace.push_back("Update directory: removal declined (read-only); opened existing /e_drive/up");
                                                 if(device.factoryChecked)report.trace.push_back(device.factoryMount>0?
@@ -1120,6 +1121,7 @@ struct AvsNativeRuntime::Impl {
         report.game.fonts = {};
         report.game.processes = {};
         report.game.frameClock = {};
+        report.game.mainTestBound=false;
         report.game.frames = {};
         report.game.cabinetIo = OriginalGameMain::CabinetIo::notRequested;
         report.game.loopEntered = report.game.initializationComplete = false;

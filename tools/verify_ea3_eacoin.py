@@ -390,11 +390,62 @@ def main():
         if left != right:
             at = next((j for j, (a, b) in enumerate(zip(left, right)) if a != b), min(len(left), len(right)))
             raise AssertionError(f'Eacoin case {i} differs at output column {at} ({len(left)}, {len(right)})')
+    # The TEST caller uses exports 98 and 99, not login or service readiness.
+    # The actual guard, idle and in-flight branches, plus the independent
+    # /eacoin/reset operation, run against synthetic slot images only.
+    controls = []
+    reference = []
+    work = base + 0x300000
+    table = work + 256
+    u.mem_write(work, b'/eacoin/reset\0')
+    put(ea + 0x55F64, table)
+    put(ea + 0x55F68, 0x60004)
+
+    def signed(v):
+        return struct.unpack('<i', struct.pack('<I', v))[0]
+
+    for flags, prior, busy, n in itertools.product(range(16), range(2), range(2), (1, 2, 3, 8)):
+        seed = len(controls)
+        controls.append(f'{flags} {prior} {busy} {n} {seed}')
+        slots = work + 512 + 4 * (seed % 4)
+        for i in range(n):
+            put(table + 4 * i, slots + i * 556)
+        u.mem_write(slots, bytes((37 * j + seed) & 255 for j in range(n * 556)))
+        put(ea + 0x56190, flags & 1)
+        put(ea + 0x56298, (flags >> 3) & 1)
+        put(ea + 0x55F48, n - 1)
+        u.mem_write(ea + 0x55F04, bytes([(flags >> 1) & 1]))
+        u.mem_write(ea + 0x55F7C, bytes([(flags >> 2) & 1, prior]))
+        put(ea + 0x55F78, slots if busy else 0)
+
+        def pending():
+            return u.mem_read(ea + 0x55F7D, 1)[0]
+
+        def records():
+            return bytes(u.mem_read(slots, n * 556)).hex()
+
+        begin = signed(call(ea + 0x7340))
+        row = [begin, pending()]
+        assert begin == (0 if flags == 7 else -15)
+        row.extend([call(ea + 0x7280), pending(), records()])
+        put(ea + 0x55F78, 0)
+        row.extend([call(ea + 0x7280), pending(), records()])
+        row.extend([signed(call(ea + 0x83B0, work)), records()])
+        assert not fatal
+        reference.append(' '.join(map(str, row)))
+    observed = subprocess.check_output(
+        [str(args.executable), '--test-control'], input='\n'.join(controls) + '\n', text=True, timeout=30
+    ).splitlines()
+    for i, (a, b) in enumerate(zip(reference, observed, strict=True)):
+        if a != b:
+            field = next(j for j, (x, y) in enumerate(zip(a.split(), b.split(), strict=True)) if x != y)
+            raise AssertionError(f'TEST abort sample {i}, field {field} differs')
+    counts.update(test_abort_cases=len(controls), test_slot_images=3 * sum((1, 2, 3, 8)) * 16 * 2 * 2)
     report = dict(
         status='passed',
         dll_sha256=hashes,
         **counts,
-        limits='Original AVS property operations and isolated EA3 registration, rule, slot, idle worker and teardown paths. Memory input, option open, allocations, service, tasks, waits, locks and logs are fixtures. No live calls or payment operations.',
+        limits='Original AVS property operations, EA3 registration, rules, slots, idle worker, TEST abort and local reset. Memory, service, tasks, waits, locks and logs are fixtures. Busy command cases have a non-null marker only. No live calls or payments.',
     )
     args.report.write_text(json.dumps(report, indent=2) + '\n', encoding='utf8')
     print('PASS original EA3 eacoin comparisons', counts)

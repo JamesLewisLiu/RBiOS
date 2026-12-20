@@ -132,7 +132,7 @@ std::string run(Fixture &r, const Property &cfg, const std::optional<PropertyDoc
             ++loads;
             return opt;
         },
-        [&] { return ready.load(); });
+        [&] { return ready.load(); }, true);
     auto state = ec.state();
     CHECK(loads == unsigned(state.enabled) && !state.failed);
     CHECK(state.control == client.primary->eacoinTrackingRequested());
@@ -187,8 +187,9 @@ void reload(Fixture &r, bool enabled) {
         buffer = span.data;
         return opt;
     };
-    Coin coin(r.descriptors, r.mutexes, r.events, r.tasks, r.heap, *client.primary,
-              *client.registry, enabled ? settings() : node("ea3"), loader, [] { return false; });
+    Coin coin(
+        r.descriptors, r.mutexes, r.events, r.tasks, r.heap, *client.primary, *client.registry,
+        enabled ? settings() : node("ea3"), loader, [] { return false; }, true);
     if (!enabled) {
         CHECK(coin.reloadOptions(*client.primary, loader) == -15 && !buffer);
         return;
@@ -249,6 +250,7 @@ void test(Fixture &r) {
             Coin coin(
                 r.descriptors, r.mutexes, r.events, r.tasks, r.heap, *client.primary,
                 *client.registry, cfg, [&](AvsArenaSpan) { return opt; }, [] { return false; },
+                true,
                 [&](auto part) {
                     if (n == unsigned(part))
                         throw Error("cancelled");
@@ -260,6 +262,76 @@ void test(Fixture &r) {
         }
         CHECK(failed);
         r.clean();
+    }
+}
+void readiness(Fixture &r, bool enabled, bool available, bool service) {
+    Client client(r, true);
+    Coin coin(
+        r.descriptors, r.mutexes, r.events, r.tasks, r.heap, *client.primary, *client.registry,
+        enabled ? settings() : node("ea3"), [](AvsArenaSpan) { return options(); },
+        [&] { return available; }, service);
+    const auto initial = coin.state();
+    CHECK(!initial.test.pending && !initial.test.lastAdmission);
+    CHECK(coin.resetPending() == (enabled ? 0 : -15));
+    CHECK(coin.readTestWaitStatus() == 0);
+    const auto first = pollOriginalTestReadiness(0, coin);
+    // Only an outstanding abort can make the caller wait. An unavailable
+    // service refuses the first call and the independent idle poll is zero.
+    const auto admitted = enabled && available && service;
+    CHECK(first.queueMainMenu && !first.normalizedStatus);
+    const auto state = coin.state();
+    CHECK(state.test.lastAdmission == (admitted ? 0 : -15) && !state.test.pending);
+    CHECK(state.test.completions == unsigned(admitted));
+    for (uint32_t n = 0; n < state.slotCount; ++n) {
+        const auto slot = coin.slot(n);
+        CHECK(slot.index == n && !slot.pending && !slot.state && slot.result == -1);
+        CHECK(std::all_of(slot.commandStatus.begin(), slot.commandStatus.end(),
+                          [&](int v) { return v == (admitted ? -22 : 0); }));
+    }
+    CHECK(pollOriginalTestReadiness(1, coin).queueMainMenu);
+    CHECK(coin.state().test.completions == state.test.completions);
+    coin.beginTestWait();
+    CHECK(coin.state().test.pending == admitted);
+    CHECK(coin.resetPending() == (enabled ? 0 : -15));
+    CHECK(coin.state().test.pending == admitted && !coin.readTestWaitStatus());
+    CHECK(coin.state().test.completions == 2 * unsigned(admitted));
+    CHECK(coin.state().serviceChecks >= initial.serviceChecks && coin.state().task == initial.task);
+}
+void controls() {
+    using Control = Coin::TestControl;
+    unsigned flags, prior, busy, count, seed;
+    while (std::cin >> flags >> prior >> busy >> count >> seed) {
+        CHECK(flags < 16 && prior < 2 && busy < 2 && count > 0 && count <= 8);
+        Control c;
+        c.pending = prior != 0;
+        Bytes slots(count * Control::slotBytes);
+        for (size_t n = 0; n < slots.size(); ++n)
+            slots[n] = uint8_t(37 * n + seed);
+        auto apply = [&](Control::Operation op) {
+            for (unsigned i = 0; i < count; ++i)
+                Control::apply({slots.data() + i * Control::slotBytes, Control::slotBytes}, op);
+        };
+        const auto emit = [&] {
+            std::cout << ' '
+                      << property_wire::hex(
+                             {reinterpret_cast<const char *>(slots.data()), slots.size()});
+        };
+        const auto rc = c.begin(flags & 1, flags & 2, flags & 4, flags & 8);
+        std::cout << rc << ' ' << c.pending;
+        auto poll = [&](bool active) {
+            const auto action = c.poll(active);
+            if (action == Control::Poll::completed)
+                apply(Control::Operation::finishAbort);
+            std::cout << ' ' << (action == Control::Poll::busy) << ' ' << c.pending;
+            emit();
+        };
+        poll(busy != 0);
+        poll(false);
+        if (flags & 2)
+            apply(Control::Operation::resetPending);
+        std::cout << ' ' << ((flags & 2) ? 0 : -15);
+        emit();
+        std::cout << '\n';
     }
 }
 void batch(Fixture &r) {
@@ -280,12 +352,20 @@ void batch(Fixture &r) {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--test-control") {
+            controls();
+            return 0;
+        }
         Fixture r;
         if (argc == 2 && std::string(argv[1]) == "--batch") {
             batch(r);
             return 0;
         }
         test(r);
+        for (unsigned mode = 0; mode < 8; ++mode) {
+            readiness(r, mode & 1, mode & 2, mode & 4);
+            r.clean();
+        }
         std::cout << "PASS EA3 eacoin import, rules, slot records, tracker flag, idle service "
                      "transitions and rollback\n";
     } catch (const std::exception &e) {

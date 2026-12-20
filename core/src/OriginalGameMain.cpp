@@ -2,6 +2,7 @@
 #include "rb/AvsMount.hpp"
 #include "rb/AvsNativeFilesystem.hpp"
 #include "rb/Binary.hpp"
+#include "rb/OriginalTestMain.hpp"
 #include <chrono>
 #include <cstring>
 #include <thread>
@@ -89,6 +90,7 @@ struct OriginalGameMain::Impl {
         OriginalDeviceBoot::OpenPort cabinetPort;
         OriginalControlTable controlTable;
         OriginalCabinetInput input;
+        OriginalTestMain::Factory mainTest;
         std::array<uint32_t, 256> keyCounters{};
         std::array<uint32_t, 10> frameFlags{};
         uint32_t crt = 0;
@@ -160,8 +162,10 @@ struct OriginalGameMain::Impl {
         queries = {};
         if (app) {
             app->initialized = false;
+            app->mainTest = {};
             app->processes.reset();
         }
+        info.mainTestBound = false;
         info.processes = {};
         info.frameClock = {};
         info.cabinetIo = CabinetIo::notRequested;
@@ -494,8 +498,10 @@ void OriginalGameMain::finishBoot(const OriginalProcessTable &table, const Write
         throw;
     }
 }
-void OriginalGameMain::runBootFrames(const OriginalBootText &text, AvsNativeFilesystem &files,
-                                     AvsTasks &tasks, Ea3Packages &packages,
+void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNativeFilesystem &files,
+                                     AvsTasks &tasks, Ea3Packages &packages, AvsBootClock &avsClock,
+                                     Ea3Bookkeeping &books, Ea3Eacoin &coin,
+                                     OriginalLauncher &launcher,
                                      const std::function<void(unsigned)> &resetDeadline,
                                      const BeforeFrame &before, const std::function<void()> &cancel,
                                      const std::function<bool(const State &)> &publish) {
@@ -505,6 +511,12 @@ void OriginalGameMain::runBootFrames(const OriginalBootText &text, AvsNativeFile
         throw Error("Invalid boot frame lifetime");
     auto &app = *s.app;
     auto &frames = s.info.frames;
+    const auto &text = tables.bootText;
+    // Bind process 38 for the lifetime of the game-loop services. The
+    // factory is deliberately not a route around the current boot owner.
+    app.mainTest = OriginalTestMain::bind(tables, s.info.region, *app.gameData, avsClock, books,
+                                          coin, launcher, s.graphics);
+    s.info.mainTestBound = bool(app.mainTest);
     auto &clock = s.info.frameClock;
     const auto enter = [&](FramePart part) {
         if (before)
@@ -632,8 +644,11 @@ void OriginalGameMain::runBootFrames(const OriginalBootText &text, AvsNativeFile
                 s.info.processes = process;
                 s.info.graphics = s.graphics.state();
                 s.info.network = s.localNetwork.state();
-                if (!publish(s.info))
+                if (!publish(s.info)) {
+                    app.mainTest = {};
+                    s.info.mainTestBound = false;
                     return;
+                }
             }
         }
     } catch (...) {

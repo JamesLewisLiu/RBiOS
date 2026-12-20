@@ -356,6 +356,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"gameAllocatorBound": @(state.game.allocatorBound), @"gameError": @(state.game.error),
             @"gameInitializationComplete": @(state.game.initializationComplete),
             @"gameLoopEntered": @(state.game.loopEntered),
+            @"mainTestBound": @(state.game.mainTestBound),
             @"gameFramesPresented": @(state.game.frames.presented),
             @"gameFrameVertices": @(state.game.frames.vertices),
             @"gameBootStep": @(state.game.processes.step),

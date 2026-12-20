@@ -230,6 +230,17 @@ void tableBounds() {
     set(0x272d90-delta,0x101b0080);
     std::memcpy(bytes.data()+0x272d5c-delta,"tile",5);
     set(0x27312c-delta,6);
+    for(unsigned choice=0;choice<2;++choice){
+        const size_t begin=(choice?0x3672d8:0x3671e8)-delta;
+        const unsigned n=choice?16:18;
+        for(unsigned i=0;i<n;++i){
+            set(begin+12*i,i==n-2?uint32_t(-4):i==n-1?uint32_t(-5):i+39);
+            set(begin+12*i+4,0x101b0010);
+        }
+        set(begin+n*12,uint32_t(-8));
+    }
+    for(unsigned i=0;i<4;++i)set(0x367174+4*i-delta,0x101b0010);
+    for(unsigned rva:{0x254d30,0x254d3c,0x256234,0x256238})bytes[rva-delta]='A';
     for(unsigned i=0;i<5;++i){
         set(0x367614+12*i-delta,0x101b0010);
         set(0x367618+12*i-delta,8*i);
@@ -246,6 +257,13 @@ void tableBounds() {
     for(size_t i=0;i<112;++i)set(0x1b06e4+28*i-delta,0x101b0010);
     for(size_t i=0;i<178;++i)set(0x24cf44+8*i-delta,0x101b0010);
     auto tables = OriginalGameTables::read(bytes);
+    CHECK(tables.test.menus[0].size()==18 && tables.test.menus[1].size()==16 && tables.test.help[1]=="a");
+    set(0x3672d8-delta+12*16,0);
+    rejects([&] { OriginalGameTables::read(bytes); });
+    set(0x3672d8-delta+12*16,uint32_t(-8));
+    set(0x367174-delta,UINT32_MAX);
+    rejects([&] { OriginalGameTables::read(bytes); });
+    set(0x367174-delta,0x101b0010);
     CHECK(tables.controls.mainMenuEnabled==19 && tables.controls.buttons[4].x==572);
     set(0x367614-delta,0);
     rejects([&] { OriginalGameTables::read(bytes); });

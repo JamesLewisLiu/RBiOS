@@ -1,4 +1,5 @@
 #include "OriginalDisplayRecorder.hpp"
+#include "TestMainRig.hpp"
 #include "ResidentFixture.hpp"
 #include "SoundFixture.hpp"
 #include "WordFilterFixture.hpp"
@@ -152,7 +153,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             tables.wordRemovals=rb::test::WordFilterFixture::removals();
             tables.fonts=rb::test::FontFixture::table();
             tables.bootText=rb::test::FontFixture::labels();
-            tables.processes.rows={{0,4,OriginalProcessTable::bootFactory}};
+            rb::test::TestMainRig::populate(tables);
             return tables;
         };
     }
@@ -210,7 +211,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     CHECK(!runtime.report().game.sound.task && !runtime.report().game.sound.device);
     CHECK(!runtime.report().game.filter.ready() && !runtime.report().game.filter.counts[6]);
     CHECK(!runtime.report().game.fonts.entered && !runtime.report().game.fonts.atlas);
-    CHECK(!runtime.report().game.initializationComplete && !runtime.report().game.loopEntered);
+    CHECK(!runtime.report().game.initializationComplete && !runtime.report().game.loopEntered && !runtime.report().game.mainTestBound);
     CHECK(!runtime.report().game.processes.active && !runtime.report().game.frameClock.samples);
     CHECK(!runtime.report().game.frames.presented && !runtime.report().game.frames.update.task);
     CHECK(!runtime.report().game.processes.device.task && !runtime.report().game.processes.errorHandler);
@@ -376,6 +377,7 @@ void startup(const Fixture &f) {
         auto data=launch(f.root,f.backup,writable,nullptr,{},false,recorder);
         if (data.failed) throw Error(data.message);
         CHECK(data.stage==Stage::gameDeviceWait && data.game.data.initialized==33);
+        CHECK(data.game.mainTestBound && !fs::exists(f.root/"dev/nvram/rb_book.xml"));
         CHECK(data.game.initializationComplete && data.game.loopEntered && !data.game.returnCode);
         CHECK(data.game.processes.tableValid && data.game.processes.admitted && data.game.processes.active==1);
         CHECK(data.game.processes.bootLayer==4 && data.game.processes.bootSlot==0 && data.game.processes.bootFlags==3);
@@ -638,6 +640,7 @@ void original(const fs::path &root,bool record) {
     CHECK(r.bootComplete() && r.gameInitRan && r.ea3ConfigReady && r.ea3TimeReady);
     if (record) {
         CHECK(r.stage==Stage::gameDeviceWait && r.game.data.owners==33 && r.game.data.initialized==33);
+        CHECK(r.game.mainTestBound);
         const auto &processes=r.game.processes;
         CHECK(processes.errorReady && processes.errorVisible && processes.tableValid && processes.registrations==74);
         CHECK(processes.admitted && processes.active==1 && processes.bootLayer==4 && !processes.bootSlot);

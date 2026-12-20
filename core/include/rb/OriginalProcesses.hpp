@@ -27,6 +27,7 @@ struct BootLabel {
     int32_t x, y;
     uint32_t color;
     std::string text;
+    bool centered = false;
 };
 struct BootPanel {
     std::string image;
@@ -40,6 +41,7 @@ struct BootCheck {
 static_assert(sizeof(BootCheck) == 268);
 struct OriginalProcessTable {
     static constexpr uint32_t end = 0x7fffffff, bootFactory = 0x10001120;
+    static constexpr uint32_t mainTestFactory = 0x10002280;
     struct Row {
         uint32_t id, level, factory;
     };

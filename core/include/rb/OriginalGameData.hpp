@@ -3,10 +3,11 @@
 #include "rb/CPU.hpp"
 #include "rb/OriginalCabinet.hpp"
 #include "rb/OriginalCabinetInput.hpp"
-#include "rb/OriginalSystemSound.hpp"
-#include "rb/OriginalWordFilter.hpp"
 #include "rb/OriginalFonts.hpp"
 #include "rb/OriginalProcesses.hpp"
+#include "rb/OriginalSystemSound.hpp"
+#include "rb/OriginalTestMenu.hpp"
+#include "rb/OriginalWordFilter.hpp"
 #include <array>
 #include <functional>
 #include <memory>
@@ -27,6 +28,7 @@ struct OriginalGameTables {
     OriginalProcessTable processes;
     OriginalBootText bootText;
     OriginalControlTable controls;
+    OriginalTestContent test;
     struct SongRule {
         uint32_t id = 0, category = 0;
         std::array<uint8_t, 4> levels{};
@@ -144,6 +146,7 @@ class OriginalGameData {
     size_t owner(Kind) const;
     const std::array<int32_t, 16> &playfield() const;
     uint32_t chartState(uint32_t song, uint32_t difficulty) const;
+    OriginalCabinet::TestAccess testCabinet();
 
   private:
     static uint32_t populateHitChart(AvsArenaSpan, Rankings &, const OriginalGameTables &,

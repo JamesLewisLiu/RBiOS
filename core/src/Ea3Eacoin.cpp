@@ -35,9 +35,54 @@ void put(uint8_t *ptr, uint32_t n) {
     std::memcpy(ptr, &n, 4);
 }
 } // namespace
+int32_t Ea3Eacoin::TestControl::begin(bool service, bool enabled, bool workerReady, bool fatal) {
+    // 10007340 sets EAX=0 for 10007390. No positive-level tracker or
+    // maintenance checks run at this level.
+    const bool admitted = service && enabled && workerReady && !fatal;
+    lastAdmission = admitted ? 0 : -15;
+    if (admitted)
+        pending = true;
+    return *lastAdmission;
+}
+Ea3Eacoin::TestControl::Poll Ea3Eacoin::TestControl::poll(bool commandInFlight) {
+    if (!pending)
+        return Poll::idle;
+    if (commandInFlight)
+        return Poll::busy;
+    pending = false;
+    ++completions;
+    return Poll::completed;
+}
+void Ea3Eacoin::TestControl::apply(AvsArenaSpan slot, Operation operation) {
+    if (!slot.data || slot.size != slotBytes)
+        throw Error("Invalid eacoin virtual slot");
+    auto *p = slot.data;
+    if (operation == Operation::resetPending) {
+        // 100083B0 /eacoin/reset is not the abort completion path.
+        put(p + 28, 0);
+        return;
+    }
+    // 10009310 does not clear the whole record. In particular it preserves
+    // the index, +28, and the tails of its fixed-size string fields.
+    put(p + 4, 0);
+    std::memset(p + 8, 0xff, 20);
+    std::memset(p + 32, 0, 52);
+    for (auto offset : {84, 88, 92, 133, 150, 176, 241, 304, 345, 426})
+        p[offset] = 0;
+    std::memset(p + 168, 0, 8);
+    std::memset(p + 292, 0, 8);
+    put(p + 300, UINT32_MAX);
+    if (operation == Operation::finishAbort)
+        for (auto offset : {48, 52, 56, 60})
+            put(p + offset, uint32_t(-22));
+}
 struct Ea3Eacoin::Impl {
     AvsTasks &tasks;
     Available available;
+    const bool servicesEnabled;
+    // 10055F78: the current command owner, independent of per-slot +28.
+    // The offline client has no posted commands.
+    std::optional<uint32_t> currentCommand;
     State info;
     std::array<uint8_t, 80> image{};
     Property configuration, options;
@@ -49,7 +94,13 @@ struct Ea3Eacoin::Impl {
     std::atomic<bool> active{false};
     mutable std::mutex lifecycle;
     std::condition_variable changed;
-    Impl(AvsTasks &tasks, Available query) : tasks(tasks), available(std::move(query)) {}
+    Impl(AvsTasks &tasks, Available query, bool service)
+        : tasks(tasks), available(std::move(query)), servicesEnabled(service) {}
+    AvsArenaSpan slot(uint32_t i) const {
+        if (i >= info.slotCount)
+            throw std::out_of_range("Invalid eacoin slot index");
+        return {slots.at(read(table.get() + 4 * i) - 1).get(), TestControl::slotBytes};
+    }
     void visit(Ea3PrimaryClient &client, const Property &parent, const std::string &path) {
         for (const auto &entry : parent.children) {
             const auto full = path + "/" + entry.name;
@@ -128,10 +179,10 @@ struct Ea3Eacoin::Impl {
         // Slot zero is allocated, but cannot be selected by a consume rule.
         // Store one-based bindings in the table rather than ARM64 pointers.
         for (uint32_t i = 0; i < info.slotCount; ++i) {
-            auto slot = heap.reservePrivate(556);
+            auto slot = heap.reservePrivate(TestControl::slotBytes);
             put(slot.get(), i);
-            std::memset(slot.get() + 8, 0xff, 20);
-            put(slot.get() + 300, UINT32_MAX);
+            TestControl::apply({slot.get(), TestControl::slotBytes},
+                               TestControl::Operation::initialize);
             slots.push_back(std::move(slot));
             put(table.get() + 4 * i, i + 1);
         }
@@ -225,8 +276,8 @@ struct Ea3Eacoin::Impl {
 Ea3Eacoin::Ea3Eacoin(AvsDescriptors &d, AvsMutexes &m, AvsResourcePool &events, AvsTasks &tasks,
                      AvsBlockHeap &heap, Ea3PrimaryClient &client, Ea3Xrpc &registry,
                      const Property &root, const Loader &load, Available available,
-                     const BeforePart &before)
-    : impl_(std::make_unique<Impl>(tasks, std::move(available))) {
+                     bool servicesEnabled, const BeforePart &before)
+    : impl_(std::make_unique<Impl>(tasks, std::move(available), servicesEnabled)) {
     impl_->start(d, m, events, heap, client, registry, root, load, before);
 }
 Ea3Eacoin::~Ea3Eacoin() = default;
@@ -270,18 +321,59 @@ int32_t Ea3Eacoin::reloadOptions(Ea3PrimaryClient &client, const Loader &load) {
     // The original returns zero on dispatch even if the file was absent.
     return 0;
 }
+int32_t Ea3Eacoin::resetPending() {
+    auto &s = *impl_;
+    if (!s.info.enabled)
+        return -15;
+    std::lock_guard<AvsServiceMutex> guard(*s.mutex);
+    for (uint32_t i = 0; i < s.info.slotCount; ++i)
+        TestControl::apply(s.slot(i), TestControl::Operation::resetPending);
+    return 0;
+}
+void Ea3Eacoin::beginTestWait() {
+    auto &s = *impl_;
+    {
+        std::lock_guard<std::mutex> lock(s.lifecycle);
+        if (!s.servicesEnabled || !s.info.enabled || !s.info.ready || s.info.failed) {
+            s.info.test.begin(s.servicesEnabled, s.info.enabled, s.info.ready, s.info.failed);
+            return;
+        }
+    }
+    // Never hold the lifecycle lock while waiting for an AVS service mutex.
+    std::lock_guard<AvsServiceMutex> guard(*s.mutex);
+    std::lock_guard<std::mutex> lock(s.lifecycle);
+    s.info.test.begin(s.servicesEnabled, s.info.enabled, s.info.ready, s.info.failed);
+}
+int32_t Ea3Eacoin::readTestWaitStatus() {
+    auto &s = *impl_;
+    {
+        std::lock_guard<std::mutex> lock(s.lifecycle);
+        if (!s.info.test.pending)
+            return 0;
+    }
+    std::lock_guard<AvsServiceMutex> guard(*s.mutex);
+    std::lock_guard<std::mutex> lock(s.lifecycle);
+    const auto result = s.info.test.poll(s.currentCommand.has_value());
+    if (result == TestControl::Poll::busy)
+        return 1;
+    if (result == TestControl::Poll::completed)
+        for (uint32_t i = 0; i < s.info.slotCount; ++i)
+            TestControl::apply(s.slot(i), TestControl::Operation::finishAbort);
+    return 0;
+}
 Ea3Eacoin::Slot Ea3Eacoin::slot(uint32_t index) const {
     auto &s = *impl_;
     if (index >= s.info.slotCount)
         throw std::out_of_range("Invalid eacoin slot index");
     std::lock_guard<AvsServiceMutex> guard(*s.mutex);
-    const auto *record = s.slots.at(read(s.table.get() + 4 * index) - 1).get();
+    const auto *record = s.slot(index).data;
     Slot out{};
     out.index = read(record);
     out.state = read(record + 4);
     out.pending = read(record + 28);
     out.result = int32_t(read(record + 300));
     std::memcpy(out.commands.data(), record + 8, 20);
+    std::memcpy(out.commandStatus.data(), record + 48, 16);
     return out;
 }
 bool Ea3Eacoin::waitForServiceCheck(uint32_t minimum, uint32_t milliseconds) const {

@@ -9,9 +9,12 @@
 namespace rb {
 struct BootPanel;
 struct BootFrame {
+    struct Sprite {
+        uint32_t sheet = 0;
+        std::array<FontVertex, 6> vertices{};
+    };
     std::vector<FontVertex> glyphs;
-    uint32_t sheet = 0;
-    std::array<FontVertex, 6> sprite{};
+    std::vector<Sprite> sprites;
 };
 // The original owner asks its existing graphics device for the viewport,
 // shaders, white texture and write-mask capability. No second UI or device.
@@ -103,7 +106,9 @@ class OriginalBm2d {
     OriginalFonts &fonts();
     void advanceBootFrame(float seconds);
     std::array<uint32_t, 2> createProgressLayers();
+    void setProgressEnabled(bool);
     BootFrame composeBootFrame(const std::vector<BootLabel> &, const BootPanel &);
+    BootFrame composeTestFrame(const std::vector<BootLabel> &, const std::vector<BootPanel> &);
     void stop() noexcept;
     const State &state() const;
     const AfpHeap &heap(bool utility) const;

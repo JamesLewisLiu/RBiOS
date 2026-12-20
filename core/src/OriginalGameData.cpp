@@ -67,6 +67,7 @@ struct OriginalGameData::Impl {
     std::optional<Tables::Shop> itemShop;
     bool finishing = false;
     uint32_t region = 0;
+    uint32_t testSeconds = 0;
     bool started = false, dispatching = false;
     explicit Impl(Allocate alloc) : allocate(std::move(alloc)) {
         if (!allocate)
@@ -559,6 +560,14 @@ void OriginalGameData::finish(const Tables &t, OriginalRandom &stream, const Bef
             beforeAux(Auxiliary(i));
         d.extra(Auxiliary(i));
     }
+}
+OriginalCabinet::TestAccess OriginalGameData::testCabinet() {
+    auto &s = *impl_;
+    if (s.info.initialized != count)
+        throw Error("TEST requires initialized cabinet data");
+    return {{s.bytes(Kind::cabinet), OriginalCabinet::size},
+            s.testSeconds,
+            s.info.cabinet.playLogWriteDeclined};
 }
 const OriginalGameData::Rankings &OriginalGameData::rankings() const {
     if (impl_->info.initialized <= size_t(Kind::hitChart))

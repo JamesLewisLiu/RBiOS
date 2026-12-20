@@ -1,6 +1,6 @@
 # Original TEST main-menu recovery
 
-This module restores the original main TEST menu table and its decision logic. It accepts the [original switch and virtual button masks](ORIGINAL_CABINET_INPUT.md) from native input frames. It is not an iPad settings screen or a replacement TEST implementation. It is not connected to the current harness navigation, and it does not claim that any TEST subscene is functional.
+The [main TEST controller](ORIGINAL_TEST_MAIN.md) now consumes the verified module tables and the decisions below. This page describes the original decision-level checks. It accepts the [original switch and virtual button masks](ORIGINAL_CABINET_INPUT.md) from native input frames. It is not an iPad settings screen or a replacement TEST implementation. It is not connected to the current harness navigation, and it does not claim that any TEST subscene is functional.
 
 ## Evidence
 
@@ -10,13 +10,13 @@ Fresh Official IDA MCP pseudocode for `0x100D5600`, `0x100D5AF0`, `0x100DD7C0`, 
 
 | Address | Behavior | Recovery status |
 | --- | --- | --- |
-| `0x100D5AF0` | MAIN MENU initialization; choose region table, count records until scene -8; reset selection; initialize EA3, input/audio and exit state | Tables/count/initial selection identified; service and scene initialization remain unported |
+| `0x100D5AF0` | MAIN MENU initialization; choose region table, count records until scene -8; reset selection; initialize EA3, input/audio and exit state | Bound to the main TEST owner and checked with isolated services |
 | `0x103671E8` | Region 0 table, 18 records | Scene IDs, labels and initial flags matched to PE bytes |
 | `0x103672D8` | Regions 1, 2, 3 table, 16 records | Scene IDs, labels and initial flags matched to PE bytes |
 | `0x100D5600` | Confirm, navigation, subscene/exit dispatch decisions | Restored and compared against original instructions |
 | `0x100D5780` | Update EVENT MODE / GAME MODE disabled flags from original external state | Restored and compared against original instructions |
-| `0x100D5710` | Wait for EA3-derived entry state before activating the main update | Inspected only; no successful readiness is fabricated |
-| `0x100DD7C0` | Allocate original UI buttons and reset pressed input | Inspected only; original UI/hardware input binding remains unported |
+| `0x100D5710` | Wait for EA3-derived entry state before activating the main update | [Eacoin abort and poll](ORIGINAL_TEST_READINESS.md); no successful readiness is fabricated |
+| `0x100DD7C0` | Allocate original UI buttons and reset pressed input | Five original button descriptors read, enabled sprites and input masks verified; physical I/O unverified |
 
 ## Exact decision behavior
 

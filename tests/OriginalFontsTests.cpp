@@ -232,6 +232,11 @@ void synthetic(const fs::path &root) {
         CHECK(vertices[5].x == 11 && vertices[5].y == 17 &&
               vertices[1].u - vertices[0].u == 3.f / 4096.f);
         batch.beginFrame();
+        const auto centered = batch.compose(
+            {{384, 16, 0xffffffff, "A?B", true}, {384, 34, 0xffffffff, "A", true}}, flags.data());
+        CHECK(centered.size() == 18 && centered[0].x == 380 && centered[6].x == 385 &&
+              centered[12].x == 383);
+        batch.beginFrame();
         CHECK(batch.compose({}, flags.data()).empty() && !flags[0]);
         batch.beginFrame();
         rejects([&] { batch.compose({{0, 0, 0, std::string(3000, 'A')}}, flags.data()); });

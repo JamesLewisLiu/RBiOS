@@ -324,8 +324,8 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
             if (!bm_ || cancelled_->load() || vertices.empty() || vertices.size()%6)
                 throw rb::Error("Invalid or cancelled boot frame");
             auto atlas=bm_->sheet(rb::OriginalFonts::textureId);
-            id<MTLTexture> sprite=frame.sheet ? bm_->sheet(frame.sheet) : nil;
-            if (frame.sheet && !sprite) throw rb::Error("Error sprite texture is not resident");
+            for(const auto &sprite:frame.sprites)
+                if (!bm_->sheet(sprite.sheet)) throw rb::Error("BM2D sprite texture is not resident");
             auto buffer=[device_ newBufferWithBytes:vertices.data() length:vertices.size()*sizeof(rb::FontVertex)
                                             options:MTLResourceStorageModeShared];
             id<CAMetalDrawable> drawable=[surface_ nextDrawable];
@@ -347,12 +347,14 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                 [encoder setRenderPipelineState:pipeline];
                 [encoder setCullMode:MTLCullModeNone];
                 [encoder setDepthStencilState:depthState_];
-                if (!screen && sprite) {
-                    // Priority 99 is behind the level-zero glyphs. Sample the
-                    // existing resident sheet; never create a replacement image.
-                    [encoder setVertexBytes:frame.sprite.data() length:sizeof(frame.sprite) atIndex:0];
-                    [encoder setFragmentTexture:sprite atIndex:0];
-                    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:frame.sprite.size()];
+                if (!screen) {
+                    // Both boot and main TEST submit their temporary sprites
+                    // behind the level-zero glyphs on existing resident sheets.
+                    for(const auto &sprite:frame.sprites){
+                        [encoder setVertexBytes:sprite.vertices.data() length:sizeof(sprite.vertices) atIndex:0];
+                        [encoder setFragmentTexture:bm_->sheet(sprite.sheet) atIndex:0];
+                        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:sprite.vertices.size()];
+                    }
                 }
                 [encoder setVertexBuffer:data offset:0 atIndex:0];
                 [encoder setFragmentTexture:source atIndex:0];

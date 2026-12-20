@@ -5,6 +5,7 @@
 #include "../tests/SoundFixture.hpp"
 #include "../tests/WordFilterFixture.hpp"
 #include "../tests/FontFixture.hpp"
+#include "../tests/TestMainRig.hpp"
 #include "../ios/RBGameFonts.hpp"
 #include "../ios/RBSystemSound.hpp"
 #include "rb/AvsConfigImport.hpp"
@@ -50,6 +51,70 @@
     } catch (const std::exception &e) {
         XCTFail(@"Offline TLS peer: %s",e.what());
     }
+}
+
+- (void)testMainTestOwnerOnMetal {
+    // This fixture instantiates process 38 independently. It does not change
+    // the startup path or deliver a successful USB result to the game.
+    XCTestExpectation *done=[self expectationWithDescription:@"Main TEST service and rendering fixture"];
+    dispatch_async(dispatch_queue_create("rb.tests.test-owner",DISPATCH_QUEUE_SERIAL), ^{
+        @autoreleasepool {
+            __block UIWindow *previous=nil;
+            __block UIWindow *window=nil;
+            __block RBOriginalDisplay *display=nil;
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                for(UIWindow *candidate in UIApplication.sharedApplication.windows)
+                    if(candidate.isKeyWindow)previous=candidate;
+                window=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+                window.rootViewController=[UIViewController new];
+                [window makeKeyAndVisible];
+                UIView *host=window.rootViewController.view;
+                display=[[RBOriginalDisplay alloc] initWithFrame:host.bounds];
+                [host addSubview:display];
+                [host layoutIfNeeded];
+            });
+            try {
+                unsigned passes=0;
+                auto gpu=rb::appleGameDisplay(display,std::make_shared<std::atomic<bool>>(false),
+                    [&](const uint32_t *pixels){
+                        auto hasInk=[&](int left,int top,int width,bool red){
+                            for(int y=top;y<top+18;++y)for(int x=left;x<left+width;++x){
+                                const auto p=pixels[y*768+x];
+                                if((p&0xff0000u) && (red?!(p&0xffffu):bool(p&0xffu)))return true;
+                            }
+                            return false;
+                        };
+                        if(!hasInk(364,16,40,false) || !hasInk(364,1218,40,false) ||
+                           !hasInk(70,passes%4==0?70:88,32,true))
+                            throw rb::Error("Main TEST text layout or selection color did not reach Metal");
+                        for(unsigned i=0;i<5;++i){
+                            const uint32_t sample=pixels[700*768+120+i*64];
+                            if((i==0 || i==1 || i==4)?sample!=0xff030201u:bool(sample&0xffffffu))
+                                throw rb::Error("Unexpected main TEST sprite visibility");
+                        }
+                        ++passes;
+                    });
+                const auto setup=rb::OriginalDeviceSetup::prepare(true,0);
+                if(!gpu->openWindow(rb::OriginalWindow::forMode(0)) || !gpu->openGraphics() ||
+                   !gpu->createDevice(setup,rb::OriginalDeviceSetup::attempts[0]))throw rb::Error("TEST display unavailable");
+                gpu->clearAndPresent(setup);gpu->createTargets(setup);gpu->bindApplication();
+                const auto path=std::filesystem::path(NSTemporaryDirectory().fileSystemRepresentation)/NSUUID.UUID.UUIDString.UTF8String;
+                const auto result=rb::test::TestMainRig::temporary(path,*gpu,rb::appleGameFonts(),
+                    [&](const rb::BootFrame &frame){gpu->presentGameFrame(frame);});
+                XCTAssertEqual(result.frames,8u);
+                XCTAssertEqual(result.buttons,24u);
+                XCTAssertEqual(passes,8u);
+                gpu->close();
+            } catch(const std::exception &e){XCTFail(@"Isolated TEST display: %s",e.what());}
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                XCTAssertFalse(display.applicationBound);
+                window.hidden=YES;
+                [previous makeKeyAndVisible];
+            });
+            [done fulfill];
+        }
+    });
+    [self waitForExpectationsWithTimeout:120 handler:nil];
 }
 
 - (void)testOfflineLauncherThroughGameEntry {
@@ -203,7 +268,7 @@
                 tables.wordRemovals = rb::test::WordFilterFixture::removals();
                 tables.fonts = rb::test::FontFixture::table();
                 tables.bootText = rb::test::FontFixture::labels();
-                tables.processes.rows = {{0,4,rb::OriginalProcessTable::bootFactory}};
+                rb::test::TestMainRig::populate(tables);
                 tables.catalog[41] = {41,3,{1,2,3,4},false,1,41};
                 return tables;
             };
@@ -373,6 +438,8 @@
             XCTAssertTrue(result.game.deviceReady && result.game.presented && result.game.targetsReady);
             XCTAssertTrue(result.game.applicationBound && result.game.allocatorBound && result.game.pathsReady);
             XCTAssertTrue(result.game.initializationComplete && result.game.loopEntered);
+            XCTAssertTrue(result.game.mainTestBound);
+            XCTAssertFalse([files fileExistsAtPath:[root URLByAppendingPathComponent:@"dev/nvram/rb_book.xml"].path]);
             XCTAssertFalse(result.game.returnCode.has_value());
             XCTAssertEqual(result.game.deviceAttempts,1u);
             XCTAssertTrue(Clock::now()-start >= std::chrono::milliseconds(3000));
@@ -511,6 +578,7 @@
             XCTAssertFalse(runtime.report().game.filter.ready());
             XCTAssertFalse(runtime.report().game.fonts.entered || runtime.report().game.fonts.atlas);
             XCTAssertFalse(runtime.report().game.loopEntered || runtime.report().game.initializationComplete);
+            XCTAssertFalse(runtime.report().game.mainTestBound);
             XCTAssertEqual(runtime.report().game.processes.active,0u);
             XCTAssertEqual(runtime.report().game.frames.update.task,0u);
             XCTAssertEqual(runtime.report().game.frames.presented,0u);
