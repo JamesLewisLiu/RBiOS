@@ -124,6 +124,8 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     CHECK(!runtime.report().tlsRegistered && !runtime.report().threadPrefixReady);
     CHECK(!runtime.report().handles.shareTask && !runtime.report().handles.shareAlarm && !runtime.report().shareFinalizers);
     CHECK(!runtime.report().handles.shareEntryPool && !runtime.report().handles.shareCommandPool);
+    CHECK(!runtime.report().handles.shareSocket && !runtime.report().handles.shareListenerTask && !runtime.report().shareListening);
+    CHECK(!runtime.report().handles.shareAllowMutex && !runtime.report().handles.shareCommMutex);
     CHECK(!runtime.report().handles.bookkeepingTask && !runtime.report().handles.bookkeepingEvent);
     if (result.handles.bookkeepingTask) CHECK((runtime.report().bookkeepingWriteFailures & 3u)==3u);
     CHECK(!runtime.report().handles.posMutex && !runtime.report().posConfigBytes && !runtime.report().posRules);
@@ -159,14 +161,17 @@ void startup(const Fixture &f) {
           Stage::ea3ClientWorker, Stage::ea3CoreMachines, Stage::ea3OptionalModules, Stage::ea3Pos,
           Stage::ea3PosConfiguration, Stage::ea3PosOptions, Stage::ea3PosRules, Stage::ea3Bookkeeping, Stage::ea3Share,
           Stage::ea3ShareConfiguration, Stage::ea3ShareDirectory, Stage::ea3ShareEntries, Stage::ea3ShareFiles,
-          Stage::ea3ShareControl, Stage::ea3ShareCommands, Stage::ea3ShareServer, Stage::ea3ShareListener}));
+          Stage::ea3ShareControl, Stage::ea3ShareCommands, Stage::ea3ShareServer, Stage::ea3ShareListener,
+          Stage::ea3ShareCircle, Stage::ea3ShareCircleConfig, Stage::ea3ShareInterface, Stage::ea3SharePackages}));
     if (r.failed) throw Error(r.message);
-    CHECK(r.stage == Stage::ea3ShareListener && r.gameInitRan && r.tlsRegistered && r.bootComplete());
+    CHECK(r.stage == Stage::ea3SharePackages && r.gameInitRan && r.tlsRegistered && r.bootComplete());
     CHECK(r.launcher.appFallback && !r.launcher.identFallback && r.launcher.accountFound);
     CHECK(r.ea3ConfigReady && r.ea3TimeReady && r.ea3Finalizers == 12 && !r.ea3FilterCount);
     CHECK(r.handles.bookkeepingMutex && r.handles.bookkeepingEvent && r.handles.bookkeepingTask);
     CHECK(!r.bookkeepingLoaded && !r.bookkeepingInvalid);
-    CHECK(!r.shareConfigLoaded && r.shareFinalizers==6 && r.shareWriteFailures==1);
+    CHECK(!r.shareConfigLoaded && r.shareFinalizers==8 && r.shareWriteFailures==1);
+    CHECK(r.shareListening && r.shareBindCalls && r.shareInterfaceUnavailable && r.shareCircleWorkBytes==24360);
+    CHECK(r.handles.shareSocket && r.handles.shareListenerTask && r.handles.shareAllowMutex && r.handles.shareCommMutex);
     CHECK(r.shareEntryCapacity==10 && r.shareCommandCapacity==4 && !r.shareDirectoryOpened);
     CHECK(r.handles.shareMutex && r.handles.shareEntryPool && r.handles.shareCommandPool && r.handles.shareAlarm);
     CHECK(r.handles.shareEvent && r.handles.shareTask && r.handles.shareEntryMutex && r.handles.shareCommandMutex);
@@ -195,7 +200,9 @@ void startup(const Fixture &f) {
     f.write("prop/ea3-config.xml",noServer);
     f.write("prop/share-config.xml",encode(node("share",{nr,node("a"),node("b"),node("c")})));
     r = launch(f.root,{},platform());
-    CHECK(!r.failed && r.stage==Stage::ea3ShareCircle && r.shareConfigLoaded && r.shareEntryCapacity==6);
+    CHECK(!r.failed && r.stage==Stage::ea3SharePackages && r.shareConfigLoaded && r.shareEntryCapacity==6);
+    CHECK(!r.shareListening && !r.handles.shareSocket && !r.handles.shareListenerTask && !r.shareBindCalls);
+    CHECK(r.shareFinalizers==7 && r.shareInterfaceUnavailable && r.shareCircleWorkBytes==24360);
     nr.type=4;
     f.write("prop/share-config.xml",encode(node("share",{nr,node("a"),node("b"),node("c")})));
     r = launch(f.root,{},platform());
@@ -255,7 +262,8 @@ void startup(const Fixture &f) {
                         Stage::ea3PosRules,Stage::ea3Bookkeeping,Stage::ea3Share,
                         Stage::ea3ShareConfiguration,Stage::ea3ShareDirectory,Stage::ea3ShareEntries,
                         Stage::ea3ShareFiles,Stage::ea3ShareControl,Stage::ea3ShareCommands,
-                        Stage::ea3ShareServer,Stage::ea3ShareListener}) {
+                        Stage::ea3ShareServer,Stage::ea3ShareListener,Stage::ea3ShareCircle,
+                        Stage::ea3ShareCircleConfig,Stage::ea3ShareInterface,Stage::ea3SharePackages}) {
         r = launch(f.root,{},platform(),nullptr,[=](Stage current) {
             if (stage == current) throw Error("Cancelled launcher stage");
         });
@@ -323,7 +331,7 @@ void original(const fs::path &root) {
     const auto r = launch(root,{},std::move(host),&avs.root);
     for (const auto &line : r.trace) std::cout << line << '\n';
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
-    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3ShareListener && r.ea3ConfigReady && r.ea3TimeReady);
+    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3SharePackages && r.ea3ConfigReady && r.ea3TimeReady);
     CHECK(!r.launcher.installedDefaults && !r.launcher.rebuiltFiles && !r.clockCreated);
 }
 } // namespace

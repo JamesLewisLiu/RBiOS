@@ -5,6 +5,7 @@
 #include "rb/AvsMountRegistry.hpp"
 #include "rb/AvsStandardServices.hpp"
 #include "rb/AvsTasks.hpp"
+#include "rb/Ea3CachePeers.hpp"
 #include <functional>
 #include <optional>
 
@@ -41,11 +42,14 @@ struct Ea3ShareFiles {
 class Ea3Share {
   public:
     enum class Part { config, directory, entries, files, control, commands, server };
+    enum class PeerPart { listener, selection, configuration, interfaceQuery };
     using BeforePart = std::function<void(Part)>;
     struct State {
         uint32_t mutex, entryMutex, entryPool, alarm, commandMutex, commandPool, event, task;
         uint32_t now, clockOffset, passes, finalizers;
         bool entered, failed;
+        Ea3CacheListener::State listener;
+        Ea3ShareCircle::State circle;
     };
     struct Input {
         const AvsBootEnvironment &environment;
@@ -63,6 +67,9 @@ class Ea3Share {
     ~Ea3Share();
     Ea3Share(const Ea3Share &) = delete;
     Ea3Share &operator=(const Ea3Share &) = delete;
+    void startPeers(AvsPrivateNetwork &, AvsNetworkBootstrap &, AvsSynchronizationPools &,
+                    uint32_t semaphoreLimit, const Ea3CacheListener::Retry &,
+                    const std::function<void(PeerPart)> & = {});
     const Ea3ShareConfig &config() const;
     const Ea3ShareFiles &files() const;
     State state() const;

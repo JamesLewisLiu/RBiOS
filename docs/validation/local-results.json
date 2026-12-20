@@ -1196,5 +1196,24 @@
     "limits": [
       "Read-only cache scan and idle task. The selected directory was empty. No listener, peer discovery, download, game main or physical device test."
     ]
+  },
+  "ea3_cache_peers": {
+    "date": "2026-12-20",
+    "host_test_programs": 71,
+    "python_tests": 9,
+    "listener_cases": 80,
+    "admitted": 36,
+    "circle_cases": 12,
+    "filter_cases": 301,
+    "invalid_filters": 47,
+    "unchanged_cabinet_files": 24,
+    "nested_finalizers": 8,
+    "offline_circle_bytes": 24360,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "default_entry": "EA3 package list entry 10019500",
+    "limits": [
+      "Loopback only; no active peer discovery, file transfer, remote login, game main or physical device validation."
+    ]
   }
 }

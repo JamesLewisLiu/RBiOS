@@ -1,6 +1,6 @@
 # EA3 shared file cache: offline startup
 
-The supplied cabinet reaches `libavs-win32-ea3.dll:10035A30`, the call that would bind a TCP listener for the cabinet cache. The app has **not** opened it. This is part of the original client's file-sharing subsystem, not a replacement EA3 backend. With the original non-product debug setting `enable_server=false`, the caller instead reaches `10034EF0` (peer selection and communication). Neither branch completes EA3 boot or enters `dll_entry_main`.
+The supplied cabinet proceeds from `libavs-win32-ea3.dll:10035A30` to [loopback-only cache peers](EA3_CACHE_PEERS.md) and the package list entry. This is part of the original client's file-sharing subsystem, not a replacement EA3 backend. With the original non-product debug setting `enable_server=false`, the caller instead reaches `10034EF0` (peer selection and communication). Neither branch completes EA3 boot or enters `dll_entry_main`.
 
 ## Call and ownership map
 
@@ -28,4 +28,4 @@ Run `python -B tools/verify_ea3_share.py --game-root <root> --dependencies <pefi
 - 164 cache file cases yielded 82 accepted and 82 rejected entries. These include short headers, altered bytes, partial bodies, boundaries around one digest block and 16 KiB reads. Portable tests also check memory pressure, an occupied alarm, error unwinding, unchanged invalid files and cancellation at every startup stage.
 - The selected `share-config.xml` requests 1,128 bytes of work. It specifies `nr_file` (singular); the original map recognizes only `nr_files`, leaving **10** entries, not 50. The command pool has four slots. The actual read-only directory opened and was empty.
 
-The directory iterator uses the native host API after AVS mount resolution; original directory descriptor accounting is not yet reproduced. Other differences include unavailable cache mutation, safe rejection of oversized host files, and explicit rejection of a zero divisor rather than a processor fault. Active commands, dirty-entry notification, peer sockets, discovery, package lists, the remaining finalizers, live service verification and physical iPad testing remain open.
+The directory iterator uses the native host API after AVS mount resolution; original directory descriptor accounting is not yet reproduced. Other differences include unavailable cache mutation, safe rejection of oversized host files, and explicit rejection of a zero divisor rather than a processor fault. Active commands, dirty-entry notification, live peer transfers, active discovery, package lists, the remaining finalizers, live service verification and physical iPad testing remain open.

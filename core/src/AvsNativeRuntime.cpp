@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <chrono>
 #include <future>
 #include <mutex>
 #include <stdexcept>
@@ -502,6 +503,18 @@ struct AvsNativeRuntime::Impl {
                                     case Ea3Share::Part::server: enter(Stage::ea3ShareServer); break;
                                     }
                                 });
+                            share.startPeers(network,*systemNetwork,synchronization,plan.semaphoreLimit,
+                                [this] {
+                                    std::unique_lock<std::mutex> guard(mutex);
+                                    return !wake.wait_for(guard,std::chrono::seconds(1),[&]{return stopping;});
+                                }, [&](Ea3Share::PeerPart part) {
+                                    switch (part) {
+                                    case Ea3Share::PeerPart::listener: enter(Stage::ea3ShareListener); break;
+                                    case Ea3Share::PeerPart::selection: enter(Stage::ea3ShareCircle); break;
+                                    case Ea3Share::PeerPart::configuration: enter(Stage::ea3ShareCircleConfig); break;
+                                    case Ea3Share::PeerPart::interfaceQuery: enter(Stage::ea3ShareInterface); break;
+                                    }
+                                });
                             const auto cache = share.state();
                             const auto &cfg = share.config();
                             handles.shareMutex = cache.mutex;
@@ -532,13 +545,25 @@ struct AvsNativeRuntime::Impl {
                                 std::to_string(report.shareBytes) + " payload bytes" :
                                 "Cache directory unavailable; no files loaded");
                             report.trace.push_back("Cache maintenance unavailable on read-only mount; no files changed");
-                            if (cfg.image[202]) {
-                                enter(Stage::ea3ShareListener);
-                                report.message = "EA3 cache listener not started. No socket was opened for sharing.";
-                            } else {
-                                enter(Stage::ea3ShareCircle);
-                                report.message = "EA3 cache discovery is incomplete. No peer was contacted.";
-                            }
+                            handles.shareSocket = cache.listener.socket;
+                            handles.shareListenerTask = cache.listener.task;
+                            handles.shareAllowMutex = cache.circle.allowMutex;
+                            handles.shareCommMutex = cache.circle.commMutex;
+                            report.shareBindCalls = cache.listener.bindCalls;
+                            report.shareOptionFailures = cache.listener.optionFailures;
+                            report.shareListening = cache.listener.listening;
+                            report.shareCircleWorkBytes = cache.circle.workBytes;
+                            report.shareInterfaceUnavailable = cache.circle.failure == Ea3ShareCircle::Failure::interfaceUnavailable;
+                            if (cache.listener.failed) throw Error("EA3 cache listener task failed");
+                            report.trace.push_back(!cfg.image[202] ? "EA3 cache listener disabled by configuration" :
+                                report.shareListening ? "EA3 cache listener restricted to loopback; no peers authorized" :
+                                "EA3 cache listen failed; original task continues with backoff");
+                            if (report.shareOptionFailures) report.trace.push_back("An EA3 cache socket option was unavailable");
+                            report.trace.push_back(report.shareInterfaceUnavailable ?
+                                "EA3 discovery interface unavailable offline; original local fallback selected" :
+                                "EA3 circle creation failed before interface selection; using local fallback");
+                            enter(Stage::ea3SharePackages);
+                            report.message = "EA3 package list initialization is incomplete. No remote service was contacted.";
                         }
                     }
                 }
@@ -580,6 +605,7 @@ struct AvsNativeRuntime::Impl {
         if (report.bookkeepingWriteFailures)
             report.trace.push_back("Bookkeeping closed with unsaved accounting requests (read-only)");
         report.shareFinalizers = report.shareEntryCapacity = report.shareCommandCapacity = 0;
+        report.shareListening = false;
         report.shareWriteFailures = shareWriteFailures.load();
         report.keepalivePeers = 0;
         report.keepaliveRestored = false;
@@ -711,6 +737,9 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::ea3ShareServer: return "libavs-win32-ea3.dll:0x10035BC0";
     case Stage::ea3ShareListener: return "libavs-win32-ea3.dll:0x10035A30";
     case Stage::ea3ShareCircle: return "libavs-win32-ea3.dll:0x10034EF0";
+    case Stage::ea3ShareCircleConfig: return "libavs-win32-ea3.dll:0x10034F60";
+    case Stage::ea3ShareInterface: return "libavs-win32-ea3.dll:0x100366A0";
+    case Stage::ea3SharePackages: return "libavs-win32-ea3.dll:0x10019500";
     }
     return "Unknown AVS stage";
 }

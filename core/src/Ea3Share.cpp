@@ -149,18 +149,26 @@ struct Commands {
 };
 } // namespace
 struct Ea3Share::Impl {
+    AvsDescriptors &descriptors;
+    AvsMutexes &mutexes;
+    AvsBlockHeap &privateHeap;
+    AvsTasks &taskService;
+    std::string software;
     AvsServiceMutex mutex;
     Ea3ShareConfig cfg;
     Ea3ShareFiles scan;
     std::unique_ptr<Entries> entries;
     std::unique_ptr<Commands> commands;
     std::array<uint8_t, 24> control{};
-    std::array<uint8_t, 12> server{};
+    Ea3ShareCircle circle;
+    std::unique_ptr<Ea3CacheListener> listener;
+    bool peersStarted = false;
     std::function<void(uint32_t)> denied;
     alignas(4) std::array<uint8_t, 144> storage{};
     AvsFinalizer finalizers;
-    Impl(AvsDescriptors &d, AvsMutexes &m, const Input &input)
-        : mutex(d, m, "EA3 share"), denied(input.denied),
+    Impl(AvsDescriptors &d, AvsMutexes &m, AvsBlockHeap &heap, AvsTasks &tasks, const Input &input)
+        : descriptors(d), mutexes(m), privateHeap(heap), taskService(tasks),
+          mutex(d, m, "EA3 share"), denied(input.denied),
           finalizers({storage.data(), storage.size()}, 16) {}
     void decline(uint32_t count) noexcept {
         if (denied && count) {
@@ -182,9 +190,9 @@ struct Ea3Share::Impl {
                 before(part);
         };
         enter(Part::config);
-        cfg = Ea3ShareConfig::load(heap, input.load, input.path,
-                                   profile(input.environment, "/env/profile/soft_id_code", 24),
-                                   input.debug, input.product);
+        software = profile(input.environment, "/env/profile/soft_id_code", 24);
+        cfg = Ea3ShareConfig::load(heap, input.load, input.path, software, input.debug,
+                                   input.product);
         enter(Part::directory);
         // 10029720 ignores the mkdir return. A purge also attempts remove
         // and mkdir, both here and on exit. This mount never grants either.
@@ -220,8 +228,9 @@ struct Ea3Share::Impl {
         add([](void *p) noexcept { static_cast<Impl *>(p)->commands.reset(); });
         commands = std::move(worker);
         enter(Part::server);
-        server.fill(0);
-        add([](void *p) noexcept { static_cast<Impl *>(p)->server.fill(0); });
+        // 10035A00 repeats the idempotent teardown of the optional listener.
+        listener.reset();
+        add([](void *p) noexcept { static_cast<Impl *>(p)->listener.reset(); });
         // The nested stack is fixed only after the remaining owners start.
     }
     ~Impl() {
@@ -232,10 +241,38 @@ struct Ea3Share::Impl {
 Ea3Share::Ea3Share(AvsDescriptors &d, AvsMutexes &m, AvsResourcePool &events, AvsTasks &tasks,
                    AvsAlarms &alarms, AvsBlockHeap &heap, AvsMountRegistry &mounts,
                    const Input &input, const BeforePart &before)
-    : impl_(std::make_unique<Impl>(d, m, input)) {
+    : impl_(std::make_unique<Impl>(d, m, heap, tasks, input)) {
     impl_->start(d, m, events, tasks, alarms, heap, mounts, input, before);
 }
 Ea3Share::~Ea3Share() = default;
+void Ea3Share::startPeers(AvsPrivateNetwork &net, AvsNetworkBootstrap &protocols,
+                          AvsSynchronizationPools &sync, uint32_t limit,
+                          const Ea3CacheListener::Retry &retry,
+                          const std::function<void(PeerPart)> &before) {
+    auto &s = *impl_;
+    if (s.peersStarted)
+        throw Error("EA3 share peers already initialized");
+    s.peersStarted = true;
+    if (s.cfg.image[202]) {
+        if (before)
+            before(PeerPart::listener);
+        s.listener = std::make_unique<Ea3CacheListener>(
+            s.taskService, Ea3CacheListener::loopback(s.descriptors, net, protocols, s.privateHeap),
+            s.cfg.word(200), retry,
+            [&s](uint32_t ip) { return s.circle.permits(ip, s.entries->now->load()); });
+        s.add([](void *p) noexcept { static_cast<Impl *>(p)->listener.reset(); });
+    }
+    if (before)
+        before(PeerPart::selection);
+    s.circle.start(s.descriptors, s.mutexes, s.privateHeap, sync.conditionState(), limit, s.cfg,
+                   s.software, {}, [&](Ea3ShareCircle::Stage stage) {
+                       if (before)
+                           before(stage == Ea3ShareCircle::Stage::configuration
+                                      ? PeerPart::configuration
+                                      : PeerPart::interfaceQuery);
+                   });
+    s.add([](void *p) noexcept { static_cast<Impl *>(p)->circle.stop(); });
+}
 const Ea3ShareConfig &Ea3Share::config() const {
     return impl_->cfg;
 }
@@ -259,7 +296,9 @@ Ea3Share::State Ea3Share::state() const {
             cmd.passes,
             uint32_t(impl_->finalizers.size()),
             cmd.entered,
-            cmd.failed};
+            cmd.failed,
+            impl_->listener ? impl_->listener->state() : Ea3CacheListener::State{},
+            impl_->circle.state()};
 }
 bool Ea3Share::wakeCommands() {
     return impl_->commands->event.signal(2);

@@ -25,7 +25,8 @@ public:
         ea3ClientWorker, ea3CoreMachines, ea3OptionalModules, ea3Pos,
         ea3PosConfiguration, ea3PosOptions, ea3PosRules, ea3Bookkeeping, ea3Share,
         ea3ShareConfiguration, ea3ShareDirectory, ea3ShareEntries, ea3ShareFiles, ea3ShareControl,
-        ea3ShareCommands, ea3ShareServer, ea3ShareListener, ea3ShareCircle };
+        ea3ShareCommands, ea3ShareServer, ea3ShareListener, ea3ShareCircle,
+        ea3ShareCircleConfig, ea3ShareInterface, ea3SharePackages };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -48,6 +49,7 @@ public:
         uint32_t posMutex = 0, bookkeepingMutex = 0, bookkeepingEvent = 0, bookkeepingTask = 0;
         uint32_t shareMutex = 0, shareEntryMutex = 0, shareEntryPool = 0, shareAlarm = 0;
         uint32_t shareCommandMutex = 0, shareCommandPool = 0, shareEvent = 0, shareTask = 0;
+        uint32_t shareSocket = 0, shareListenerTask = 0, shareAllowMutex = 0, shareCommMutex = 0;
         uint32_t keepaliveMutex = 0, keepaliveEvent = 0;
         uint32_t sessionMutex = 0, sessionWake = 0, sessionCompletion = 0, sessionTask = 0;
         uint32_t servicesMutex = 0, facilityMutex = 0;
@@ -85,6 +87,8 @@ public:
         uint32_t shareFinalizers = 0, shareEntryCapacity = 0, shareCommandCapacity = 0;
         uint32_t shareFiles = 0, shareWriteFailures = 0;
         uint64_t shareBytes = 0;
+        uint32_t shareBindCalls = 0, shareOptionFailures = 0, shareCircleWorkBytes = 0;
+        bool shareListening = false, shareInterfaceUnavailable = false;
         bool shareConfigLoaded = false, shareDirectoryOpened = false;
         uint32_t keepalivePeers = 0;
         bool keepaliveRestored = false;

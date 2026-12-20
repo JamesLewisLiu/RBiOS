@@ -121,3 +121,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [EA3 POS configuration](EA3_POS.md): packed subtree sizing, mounted option references, event names and slot validation.
 - [EA3 bookkeeping](EA3_BOOKKEEPING.md): packed cabinet records, time buckets, command and worker lifecycles, read-only policy and isolated write checks.
 - [EA3 shared cache](EA3_SHARE.md): mounted configuration and overlay, cache file checks, two finite arrays, alarm and idle command worker.
+- [EA3 cache peers](EA3_CACHE_PEERS.md): loopback listener, retry and accept behavior, filter records, node pool and unavailable-interface cleanup.

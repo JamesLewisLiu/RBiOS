@@ -106,9 +106,15 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3ShareListener);
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3SharePackages);
             XCTAssertTrue(result.shareConfigLoaded);
-            XCTAssertEqual(result.shareFinalizers,6u);
+            XCTAssertEqual(result.shareFinalizers,8u);
+            XCTAssertTrue(result.shareListening && result.shareInterfaceUnavailable);
+            XCTAssertEqual(result.shareCircleWorkBytes,24360u);
+            XCTAssertNotEqual(result.handles.shareListenerTask,0u);
+            XCTAssertNotEqual(result.handles.shareSocket,0u);
+            XCTAssertNotEqual(result.handles.shareAllowMutex,0u);
+            XCTAssertNotEqual(result.handles.shareCommMutex,0u);
             XCTAssertEqual(result.shareEntryCapacity,7u);
             XCTAssertEqual(result.shareCommandCapacity,2u);
             XCTAssertEqual(result.shareWriteFailures,1u);
@@ -156,6 +162,9 @@
             XCTAssertEqual(runtime.report().handles.shareTask,0u);
             XCTAssertEqual(runtime.report().handles.shareAlarm,0u);
             XCTAssertEqual(runtime.report().shareFinalizers,0u);
+            XCTAssertFalse(runtime.report().shareListening);
+            XCTAssertEqual(runtime.report().handles.shareListenerTask,0u);
+            XCTAssertEqual(runtime.report().handles.shareSocket,0u);
             XCTAssertEqual(runtime.report().handles.bookkeepingTask,0u);
             XCTAssertEqual(runtime.report().bookkeepingWriteFailures & 3u,3u);
             XCTAssertEqualObjects([NSData dataWithContentsOfURL:bankURL],originalBank);
