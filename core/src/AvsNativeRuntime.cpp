@@ -675,7 +675,34 @@ struct AvsNativeRuntime::Impl {
                             report.trace.push_back("EA3 secondary client workspaces: " +
                                 std::to_string(report.secondaryClients) + "; primary owner retained");
                             enter(Stage::ea3Start);
-                            report.message = "EA3 primary event processing has not started. No remote service was contacted.";
+                            const auto active = ea3->startDispatch(tasks,[&clock]{return clock.milliseconds(0);},
+                                [&]{enter(Stage::ea3RegisterPrimary);}).state();
+                            handles.primaryEventTask = active.task;
+                            report.primaryDispatches = active.dispatches;
+                            report.primaryGroup = active.group;
+                            report.serviceAdmission = active.admission;
+                            report.trace.push_back("Primary EA3 event task admitted; first services.get attempted");
+                            if (active.boundary != Ea3EventLoop::Boundary::none) {
+                                enter(Stage::ea3ServiceRequest);
+                                report.message = "EA3 request encoding is unavailable for a resolved endpoint. No request was sent.";
+                            } else {
+                                if (active.admission && *active.admission < 0)
+                                    report.trace.push_back("services.get rejected before submission: " +
+                                        std::to_string(*active.admission) + "; no network response");
+                                enter(Stage::ea3Watchers);
+                                ea3->registerWatchers(*sntp);
+                                report.ea3Watchers = services.state().watchers;
+                                report.trace.push_back("EA3 service notifiers registered: " + std::to_string(report.ea3Watchers));
+                                enter(Stage::ea3Fix);
+                                ea3->finishBoot();
+                                report.ea3BootReturned = ea3->bootReturned();
+                                report.ea3Finalizers = uint32_t(ea3->finalizerCount());
+                                report.privateUsedBytes = heap.usage().usedBytes;
+                                report.trace.push_back("Offline EA3 boot returned; no service connection established");
+                                launcher->releaseBootDocuments();
+                                enter(Stage::gameMain);
+                                report.message = "The original game main entry is not yet implemented.";
+                            }
                         }
                     }
                 }
@@ -683,7 +710,20 @@ struct AvsNativeRuntime::Impl {
             if (report.status == Status::starting) report.status = Status::blocked;
             { std::lock_guard<std::mutex> lock(mutex); state = report; }
             ready.set_value(report); published = true;
-            { std::unique_lock<std::mutex> lock(mutex); wake.wait(lock,[&]{return stopping;}); }
+            // Observe the asynchronous service status on the registered AVS
+            // owner. Never call an AVS service mutex from the UI thread.
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                if (!report.ea3BootReturned) wake.wait(lock,[&]{return stopping;});
+                while (!stopping && !wake.wait_for(lock,std::chrono::milliseconds(100),[&]{return stopping;})) {
+                    lock.unlock();
+                    const auto snapshot = ea3->statusSnapshot();
+                    lock.lock();
+                    state.statusPending = snapshot.pending;
+                    state.serviceBootPhase = snapshot.boot.phase;
+                    state.serviceBootCode = snapshot.boot.code;
+                }
+            }
             // Native cancellation at an unrecovered boundary. Do not call main
             // complete(0): the original main/game lifecycle has not completed.
             ea3.reset();
@@ -720,6 +760,9 @@ struct AvsNativeRuntime::Impl {
         report.shareListening = false;
         report.packageWaiting = false;
         report.secondaryClients = 0;
+        report.ea3BootReturned = false;
+        report.primaryDispatches = report.primaryGroup = report.ea3Watchers = 0;
+        report.serviceAdmission.reset();
         report.diagnosticsWaiting = false;
         report.statusPending = -1;
         report.serviceBootPhase = report.serviceBootCode = 0;
@@ -880,6 +923,11 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::ea3SecondaryPos: return "libavs-win32-ea3.dll:0x1001DDC0";
     case Stage::ea3SecondaryPackages: return "libavs-win32-ea3.dll:0x1001B910";
     case Stage::ea3Start: return "libavs-win32-ea3.dll:0x1000C0E4";
+    case Stage::ea3RegisterPrimary: return "libavs-win32-ea3.dll:0x100256E0";
+    case Stage::ea3ServiceRequest: return "libavs-win32-ea3.dll:0x1000D56D";
+    case Stage::ea3Watchers: return "libavs-win32-ea3.dll:0x1000C150";
+    case Stage::ea3Fix: return "libavs-win32-ea3.dll:0x1000B185";
+    case Stage::gameMain: return "reflecbeat.dll:0x10168AA0";
     }
     return "Unknown AVS stage";
 }

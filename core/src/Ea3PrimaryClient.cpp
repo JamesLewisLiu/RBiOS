@@ -1,4 +1,5 @@
 #include "rb/Ea3PrimaryClient.hpp"
+#include "rb/Ea3ServiceList.hpp"
 #include "rb/AvsThreadLocal.hpp"
 #include <algorithm>
 #include <atomic>
@@ -78,6 +79,29 @@ class RpcWorker {
         completion_.reset();
         mutex_.reset();
         wake_.reset();
+    }
+    std::optional<int32_t> submitServices(Ea3Xrpc &registry,Ea3ServiceList &services,
+                                          AvsBlockHeap &heap,bool enabled,bool halted) {
+        // 1000DA40 -> 1000D29C. The temporary work is released on every
+        // rejected request, including a lookup without a resolved address.
+        if (!mutex_ || !mutex_->token()) return -2;
+        AvsBlockHeap::Lease call(static_cast<uint8_t *>(heap.allocatePrivate(440)),AvsBlockHeap::Free{&heap});
+        if (!call) return -1;
+        std::lock_guard<AvsServiceMutex> lock(*mutex_);
+        if (work_.get()[60]) return -2;
+        if (!enabled) return -3;
+        const auto *method=registry.lookup("services","get");
+        if (!method || method->binding!=Ea3Xrpc::Binding::servicesGet) return -4;
+        const auto &module=registry.module(0);
+        if (halted && !module.internal) return -5;
+        if (module.name.empty()) return -6;
+        const auto endpoint=services.lookup(module.name);
+        if (!endpoint) return -7;
+        if (endpoint->path.empty()) return -8;
+        if (endpoint->path.back()=='+' && module.name.size()>=177-endpoint->path.size()) return -9;
+        // A numeric, resolved endpoint reaches the request encoder. There
+        // is no fabricated queue admission or response at that boundary.
+        return std::nullopt;
     }
     void describe(Ea3PrimaryClient::State &s) const {
         s.worker = task_;
@@ -166,6 +190,7 @@ struct Ea3PrimaryClient::Impl {
     std::array<Machine, 6> machines;
     AvsBlockHeap::Lease eventSlots, eventQueue;
     std::vector<AvsBlockHeap::Lease> names;
+    uint32_t group = 0;
     Impl(AvsDescriptors &d, AvsResourcePool &events, AvsBlockHeap &h,
          const Ea3ClientSetup::Arguments &args)
         : arguments(args), heap(h), work(high(h, 156)), event(d, events) {
@@ -304,7 +329,39 @@ void Ea3PrimaryClient::resumeServices() {
             put(record+40,0);
         }
     }
-    impl_->event.signal(0x10000000u);
+    if (impl_->group!=2 && impl_->group!=5) impl_->event.signal(0x10000000u);
+}
+void Ea3PrimaryClient::bindEventTask(uint32_t task) {
+    std::lock_guard<AvsServiceMutex> lock(*impl_->core);
+    auto *token=impl_->work.get()+124;
+    if (task && get(token)) throw Error("EA3 primary task already registered");
+    put(token,task);
+    if (!task) impl_->group=0;
+}
+uint32_t Ea3PrimaryClient::waitEvents(uint64_t timeout,bool &expired) {
+    uint32_t mask,bits=0;
+    {
+        std::lock_guard<AvsServiceMutex> lock(*impl_->core);
+        mask=get(impl_->work.get()+112)|0x80000000u;
+    }
+    const auto code=impl_->event.wait(mask,AvsEvent::any,&bits,timeout);
+    expired=code==AvsEvent::timeout;
+    if (code && !expired) throw Error("EA3 primary event wait failed");
+    return bits;
+}
+bool Ea3PrimaryClient::signalEvents(uint32_t bits) {return impl_->event.signal(bits);}
+void Ea3PrimaryClient::updateGroup(uint32_t group,std::optional<Kind> owner,uint32_t bits) {
+    std::lock_guard<AvsServiceMutex> lock(*impl_->core);
+    if (owner) {
+        auto *record=impl_->machines.at(size_t(*owner)).record.get();
+        if (!record || !bits || !impl_->event.signal(bits)) throw Error("Invalid EA3 group dispatch");
+        put(record+36,2);
+    }
+    impl_->group=group;
+}
+std::optional<int32_t> Ea3PrimaryClient::submitServices(Ea3Xrpc &registry,Ea3ServiceList &services,bool enabled) {
+    // Called from dispatch with the original core lock held.
+    return impl_->rpc->submitServices(registry,services,impl_->heap,enabled,impl_->work.get()[128]!=0);
 }
 void Ea3PrimaryClient::haltServices() {
     std::lock_guard<AvsServiceMutex> guard(*impl_->core);

@@ -187,4 +187,56 @@ Ea3ShareSchedule Ea3ShareSchedule::initial(const Ea3ShareConfig &cfg, std::strin
     schedule.nextAccess += std::min(limit, std::max(3u, delay));
     return schedule;
 }
+// 10029480 and the 10053C40 map. Apply fields in order: a later bad
+// value does not undo fields that the original callbacks already consumed.
+bool Ea3ShareConfig::applyService(std::string_view path,bool product,uint32_t &generation,
+                                  const std::function<void()> &decline) {
+    const auto put=[&](size_t at,uint64_t value,unsigned width=4) {
+        for (unsigned i=0;i<width;++i) image[at+i]=uint8_t(value>>(8*i));
+    };
+    if (!path.empty() && path.front()=='/') path.remove_prefix(1);
+    if (!path.empty() && path.front()=='?') path.remove_prefix(1);
+    constexpr std::string_view names[]={"discard_cache","period","auto_download","nouse_rest_cache",
+        "max_size","min_force","retry_time_server","retry_time_direct","max_bps_server","max_bps_direct"};
+    while (!path.empty()) {
+        const auto split=path.find('&');
+        const auto item=path.substr(0,split);
+        path=split==path.npos ? std::string_view{} : path.substr(split+1);
+        if (item.empty()) continue;
+        const auto eq=item.find('=');
+        const auto key=item.substr(0,eq);
+        if (std::find(std::begin(names),std::end(names),key)==std::end(names)) continue;
+        if (eq==item.npos) return false;
+        auto text=item.substr(eq+1);
+        bool negative=!text.empty() && text.front()=='-';
+        if (negative || (!text.empty() && text.front()=='+')) text.remove_prefix(1);
+        unsigned radix=10;
+        if (text.substr(0,2)=="0x" || text.substr(0,2)=="0X") {radix=16;text.remove_prefix(2);}
+        else if (!text.empty() && text.front()=='0') radix=8;
+        uint64_t value=0;
+        for (char c:text) {
+            const unsigned digit=c>='0'&&c<='9'?unsigned(c-'0'):c>='A'&&c<='F'?unsigned(c-'A'+10):
+                                 c>='a'&&c<='f'?unsigned(c-'a'+10):16u;
+            if(digit>=radix)return false;
+            value=value*radix+digit;
+        }
+        if (negative) value=uint64_t(0)-value;
+        const auto n=uint32_t(value);
+        if (key=="discard_cache") {
+            if (n!=generation) {if (decline) decline();generation=n;}
+        } else if (key=="period") put(168,n);
+        else if (key=="auto_download") image[87]=n!=0;
+        else if (key=="nouse_rest_cache") image[88]=n!=0;
+        else if (key=="max_size") put(0,value,8);
+        else if (key=="min_force") put(172,n);
+        else if (key=="retry_time_server") put(180,n);
+        else if (key=="retry_time_direct") put(184,n);
+        else if (key=="max_bps_server") put(188,product?std::min(n,10000000u):n);
+        else if (key=="max_bps_direct") {
+            put(196,n);image[203]=0;
+            put(192,product?std::min(n,rates[2]):n); // no facility class in the offline profile
+        }
+    }
+    return true;
+}
 } // namespace rb

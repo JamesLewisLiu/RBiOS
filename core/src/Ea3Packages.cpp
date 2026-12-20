@@ -46,6 +46,8 @@ struct Ea3Packages::Impl {
     uint32_t generation = 0;
     std::vector<Cursor> cursors;
     std::atomic<bool> stopping{false};
+    std::atomic<uint32_t> period{0};
+    std::atomic<bool> automatic{false};
     std::mutex lifecycle;
     std::condition_variable changed;
     State info;
@@ -62,6 +64,8 @@ struct Ea3Packages::Impl {
         const auto high = [&](int32_t bytes) {
             return heap.reservePrivate(bytes, AvsBlockHeap::End::high);
         };
+        period.store(input.period);
+        automatic.store(input.autoDownload);
         const uint32_t listBytes = 32u * input.files + 44, fileBytes = 640u * input.open + 44;
         listArena = high(int32_t(listBytes));
         fileArena = high(int32_t(fileBytes));
@@ -183,7 +187,8 @@ struct Ea3Packages::Impl {
             timer.mark(input.clock());
             pages[current ^ 1u].count = -1;
             const bool received = input.request && publish(input.request(input.files));
-            const auto cycle = received ? input.period : std::min(input.period, retry * 2u);
+            const auto cap = period.load();
+            const auto cycle = received ? cap : std::min(cap, retry * 2u);
             if (cycle != retry)
                 timer.setCycle(int32_t(cycle), input.clock());
             retry = cycle;
@@ -215,7 +220,7 @@ struct Ea3Packages::Impl {
                                  [&] { return stopping.load(); })) {
             lock.unlock();
             bool checked = false, missing = false, report = false, accepted = false;
-            if (input.autoDownload) {
+            if (automatic.load()) {
                 if (checks.due(input.clock())) {
                     checks.mark(input.clock());
                     checked = true;
@@ -371,6 +376,10 @@ bool Ea3Packages::waitFor(uint32_t checks, uint32_t lists, uint32_t downloads, u
         return s.failed ||
                (s.serviceChecks >= checks && s.listCalls >= lists && s.downloadPasses >= downloads);
     }) && !impl_->info.failed;
+}
+void Ea3Packages::updatePolicy(uint32_t period, bool autoDownload) {
+    impl_->period.store(period);
+    impl_->automatic.store(autoDownload);
 }
 bool Ea3Packages::wakeList() {
     return impl_->event->signal(1);

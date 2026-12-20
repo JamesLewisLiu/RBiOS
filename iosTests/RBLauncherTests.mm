@@ -5,6 +5,7 @@
 #include "rb/Ea3Bookkeeping.hpp"
 #include <algorithm>
 #include <chrono>
+#include <thread>
 #include <sstream>
 
 @interface RBLauncherTests : XCTestCase
@@ -113,7 +114,7 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Start);
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameMain);
             XCTAssertTrue(result.shareConfigLoaded);
             XCTAssertEqual(result.shareFinalizers,9u);
             XCTAssertTrue(result.packageWaiting);
@@ -135,7 +136,13 @@
             XCTAssertNotEqual(result.handles.shareTask,0u);
             XCTAssertTrue(result.ea3ConfigReady && result.ea3TimeReady);
             XCTAssertTrue(result.launcher.usedOfflineCabinetDefaults);
-            XCTAssertEqual(result.ea3Finalizers,17u);
+            XCTAssertEqual(result.ea3Finalizers,18u);
+            XCTAssertTrue(result.ea3BootReturned);
+            XCTAssertNotEqual(result.handles.primaryEventTask,0u);
+            XCTAssertEqual(result.primaryDispatches,3u);
+            XCTAssertEqual(result.primaryGroup,1u);
+            XCTAssertEqual(result.serviceAdmission.value_or(0),-7);
+            XCTAssertEqual(result.ea3Watchers,2u);
             XCTAssertEqual(result.secondaryClients,2u);
             XCTAssertTrue(result.diagnosticsWaiting);
             XCTAssertNotEqual(result.handles.diagnosticsIcmp,0u);
@@ -181,6 +188,12 @@
             XCTAssertEqual(result.ea3Methods,34u);
             XCTAssertEqual(result.launcher.installedDefaults,i ? 0u : 2u);
             XCTAssertEqual(result.launcher.rebuiltFiles,0u);
+            const auto deadline = Clock::now()+std::chrono::seconds(4);
+            while (!runtime.report().serviceBootPhase && Clock::now()<deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            XCTAssertEqual(runtime.report().serviceBootPhase,1u);
+            XCTAssertEqual(runtime.report().serviceBootCode,2002u);
+            mark("offline-status");
             runtime.stop();
             mark("joined");
             NSLog(@"RBiOS launcher run %d milestones (ms):%s",i+1,timing.str().c_str());
@@ -194,6 +207,9 @@
             XCTAssertEqual(runtime.report().handles.diagnosticsUdp,0u);
             XCTAssertEqual(runtime.report().statusPending,-1);
             XCTAssertEqual(runtime.report().secondaryClients,0u);
+            XCTAssertFalse(runtime.report().ea3BootReturned);
+            XCTAssertEqual(runtime.report().handles.primaryEventTask,0u);
+            XCTAssertEqual(runtime.report().ea3Watchers,0u);
             XCTAssertEqual(runtime.report().handles.eacoinTask,0u);
             XCTAssertEqual(runtime.report().handles.eacoinEvent,0u);
             XCTAssertFalse(runtime.report().eacoinEnabled || runtime.report().eacoinWaiting);

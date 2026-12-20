@@ -30,7 +30,8 @@ public:
         ea3PackageMachine, ea3PackageListTask, ea3PackageDownloadTask, ea3ShareFix, ea3Coin,
         ea3CoinModule, ea3CoinConfiguration, ea3CoinSlots, ea3CoinOptions, ea3CoinRules, ea3CoinTask,
         ea3Traceroute, ea3Icmp, ea3Udp, ea3DiagnosticTask, ea3Status, ea3Clients,
-        ea3SecondaryPos, ea3SecondaryPackages, ea3Start };
+        ea3SecondaryPos, ea3SecondaryPackages, ea3Start, ea3RegisterPrimary, ea3ServiceRequest,
+        ea3Watchers, ea3Fix, gameMain };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -57,6 +58,7 @@ public:
         uint32_t packageListPool = 0, packageFilePool = 0, packageMutex = 0, packageSwapMutex = 0;
         uint32_t packageEvent = 0, packageListTask = 0, packageDownloadTask = 0;
         uint32_t eacoinMutex = 0, eacoinEvent = 0, eacoinTask = 0;
+        uint32_t primaryEventTask = 0;
         uint32_t diagnosticsIcmp = 0, diagnosticsUdp = 0, diagnosticsMutex = 0, diagnosticsTask = 0;
         uint32_t statusMutex = 0, statusTask = 0, statusServer = 0;
         uint32_t keepaliveMutex = 0, keepaliveEvent = 0;
@@ -101,6 +103,10 @@ public:
         uint32_t packageUnavailableWorkers = 0;
         bool packageWaiting = false;
         uint32_t secondaryClients = 0;
+        // Returning from EA3 boot is separate from a positive service response.
+        bool ea3BootReturned = false;
+        uint32_t ea3Watchers = 0, primaryDispatches = 0, primaryGroup = 0;
+        std::optional<int32_t> serviceAdmission;
         bool diagnosticsWaiting = false;
         int32_t statusPending = -1;
         uint32_t serviceBootPhase = 0, serviceBootCode = 0;

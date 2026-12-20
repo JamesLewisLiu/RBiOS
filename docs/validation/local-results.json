@@ -1287,5 +1287,26 @@
     "limits": [
       "Allocation and retirement only. No secondary attachment, external service, game main or device testing."
     ]
+  },
+  "ea3_active_dispatch": {
+    "date": "2026-12-20",
+    "host_test_programs": 76,
+    "python_tests": 9,
+    "event_sequences": 8,
+    "group_cases": 16384,
+    "timer_sequences": 80,
+    "override_cases": 204,
+    "unchanged_cabinet_files": 24,
+    "outer_finalizers": 18,
+    "service_notifiers": 2,
+    "offline_admission": -7,
+    "observed_boot_phase": 1,
+    "observed_service_code": 2002,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "default_entry": "Game main boundary 10168AA0",
+    "limits": [
+      "The selected unresolved-host branch returned from EA3. No positive XRPC transaction, game main execution, remote service or physical device test."
+    ]
   }
 }

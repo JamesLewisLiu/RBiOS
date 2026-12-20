@@ -34,6 +34,7 @@ public:
     // Refresh the MBR software fields after entry_init. Cabinet defaults are
     // confined to this offline session, never a remote or player identity.
     Property &prepareOfflineEa3();
+    void releaseBootDocuments();
     std::optional<PropertyDocument> readKeepalive(AvsArenaSpan) const;
     std::optional<PropertyDocument> readCoinOptions(AvsArenaSpan) const;
     std::optional<PropertyDocument> readEacoinOptions(AvsArenaSpan) const;

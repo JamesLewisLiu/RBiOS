@@ -115,7 +115,7 @@ struct AvsSntp::Impl {
         auto &self = *reinterpret_cast<Impl *>(argument);
         std::unique_lock<std::mutex> lock(self.lifecycle);
         // 100120B0, no resolved servers. The initial scan ends without a
-        // successful adjustment. No EA3 address can arrive in offline mode.
+        // successful adjustment. Address publication does not authorize I/O.
         self.entered = true;
         self.info.waiting = AvsThreadLocal::currentDescriptor() != 0;
         self.wake.notify_all();
@@ -168,6 +168,11 @@ bool AvsSntp::waitForInitialScan() const {
     std::unique_lock<std::mutex> lock(impl_->lifecycle);
     impl_->wake.wait(lock,[&]{ return impl_->info.waiting || impl_->stopping; });
     return impl_->info.waiting && !impl_->stopping;
+}
+void AvsSntp::publishService(uint32_t address, uint16_t port) {
+    std::lock_guard<std::mutex> lock(impl_->lifecycle);
+    impl_->info.serviceAddress = address;
+    impl_->info.servicePort = port ? port : 123;
 }
 AvsSntp::State AvsSntp::state() const {
     std::lock_guard<std::mutex> lock(impl_->lifecycle);

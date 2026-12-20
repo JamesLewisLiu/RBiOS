@@ -6,6 +6,9 @@
 #include <functional>
 
 namespace rb {
+class Ea3EventLoop;
+class Ea3ServiceList;
+class Ea3Xrpc;
 // Primary (no parent) branch of 1000BE98. Registered machine state and a
 // waiting XRPC worker do not constitute an active EA3 connection.
 class Ea3PrimaryClient {
@@ -52,6 +55,12 @@ class Ea3PrimaryClient {
     static uint32_t format(std::string_view encoding);
 
   private:
+    friend class Ea3EventLoop;
+    void bindEventTask(uint32_t task);
+    uint32_t waitEvents(uint64_t timeout, bool &expired);
+    bool signalEvents(uint32_t mask);
+    void updateGroup(uint32_t group,std::optional<Kind> owner,uint32_t mask);
+    std::optional<int32_t> submitServices(Ea3Xrpc &,Ea3ServiceList &,bool enabled);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

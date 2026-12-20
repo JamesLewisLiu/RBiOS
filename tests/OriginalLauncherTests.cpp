@@ -4,6 +4,8 @@
 #include "rb/AvsThreadLocal.hpp"
 #include "rb/AvsXmlProperty.hpp"
 #include "rb/OriginalLauncher.hpp"
+#include <chrono>
+#include <thread>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -121,7 +123,16 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     if (config && config->child("sntp")) context.sntp = *config->child("sntp");
     Runtime runtime;
     const auto result = runtime.start(image,3,std::move(context),std::move(before));
+    if (config && result.ea3BootReturned && result.serviceAdmission== -7) {
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(4);
+        while (!runtime.report().serviceBootPhase && std::chrono::steady_clock::now()<deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        const auto state=runtime.report();
+        CHECK(state.serviceBootPhase==1 && state.serviceBootCode==2002 && state.statusPending==-1);
+        CHECK(state.ea3BootReturned && state.stage==Stage::gameMain);
+    }
     runtime.stop();
+    CHECK(!runtime.report().ea3BootReturned && !runtime.report().handles.primaryEventTask && !runtime.report().ea3Watchers);
     CHECK(!runtime.report().tlsRegistered && !runtime.report().threadPrefixReady);
     CHECK(!runtime.report().handles.diagnosticsTask && !runtime.report().handles.diagnosticsIcmp && !runtime.report().handles.diagnosticsUdp);
     CHECK(!runtime.report().secondaryClients);
@@ -174,11 +185,14 @@ void startup(const Fixture &f) {
           Stage::ea3PackageBuffers, Stage::ea3PackageMachine, Stage::ea3PackageListTask, Stage::ea3PackageDownloadTask,
           Stage::ea3ShareFix, Stage::ea3Coin, Stage::ea3Traceroute, Stage::ea3Icmp, Stage::ea3Udp,
           Stage::ea3DiagnosticTask, Stage::ea3Status, Stage::ea3Clients,
-          Stage::ea3SecondaryPos, Stage::ea3SecondaryPackages, Stage::ea3Start}));
+          Stage::ea3SecondaryPos, Stage::ea3SecondaryPackages, Stage::ea3Start, Stage::ea3RegisterPrimary,
+          Stage::ea3Watchers, Stage::ea3Fix, Stage::gameMain}));
     if (r.failed) throw Error(r.message);
-    CHECK(r.stage == Stage::ea3Start && r.gameInitRan && r.tlsRegistered && r.bootComplete());
+    CHECK(r.stage == Stage::gameMain && r.gameInitRan && r.tlsRegistered && r.bootComplete());
     CHECK(r.launcher.appFallback && !r.launcher.identFallback && r.launcher.accountFound);
-    CHECK(r.ea3ConfigReady && r.ea3TimeReady && r.ea3Finalizers == 17 && !r.secondaryClients && !r.ea3FilterCount);
+    CHECK(r.ea3ConfigReady && r.ea3TimeReady && r.ea3Finalizers == 18 && !r.secondaryClients && !r.ea3FilterCount);
+    CHECK(r.ea3BootReturned && r.handles.primaryEventTask && r.ea3Watchers==2);
+    CHECK(r.serviceAdmission== -7 && r.primaryDispatches==3 && r.primaryGroup==1);
     CHECK(r.diagnosticsWaiting && r.handles.diagnosticsIcmp && r.handles.diagnosticsUdp && r.handles.diagnosticsTask);
     CHECK(r.handles.statusTask && r.handles.statusServer && r.handles.statusMutex && !r.statusPending && !r.serviceBootPhase);
     CHECK(!r.eacoinEnabled && !r.eacoinSlots && !r.handles.eacoinTask && !r.eacoinTracking);
@@ -221,10 +235,10 @@ void startup(const Fixture &f) {
     f.write("prop/ea3-config.xml",encode(node("ea3",{soft(),ecPos,ecConfig,node("network"),node("id",{text("pcbid","00")})})));
     f.write("dev/nvram/eacoin.xml",ecFile);
     r = launch(f.root,{},platform());
-    CHECK(!r.failed && r.stage==Stage::ea3Start && r.eacoinEnabled && r.eacoinOptions && r.eacoinTracking);
+    CHECK(!r.failed && r.stage==Stage::gameMain && r.eacoinEnabled && r.eacoinOptions && r.eacoinTracking);
     CHECK(r.eacoinWaiting && r.eacoinConfigBytes && r.eacoinSlots==3 && r.eacoinRules==1 && r.eacoinNames==1);
     CHECK(r.handles.eacoinTask && r.handles.eacoinMutex && r.handles.eacoinEvent);
-    CHECK(r.ea3Modules==10 && r.ea3Methods==24 && r.ea3Finalizers==17);
+    CHECK(r.ea3Modules==10 && r.ea3Methods==24 && r.ea3Finalizers==18);
     for (auto stage : {Stage::ea3CoinModule,Stage::ea3CoinConfiguration,Stage::ea3CoinSlots,
                        Stage::ea3CoinOptions,Stage::ea3CoinRules,Stage::ea3CoinTask,Stage::ea3Traceroute}) {
         r=launch(f.root,{},platform(),nullptr,[stage](Stage current) {
@@ -243,9 +257,10 @@ void startup(const Fixture &f) {
     f.write("prop/ea3-config.xml",noServer);
     f.write("prop/share-config.xml",encode(node("share",{nr,node("a"),node("b"),node("c")})));
     r = launch(f.root,{},platform());
-    CHECK(!r.failed && r.stage==Stage::ea3Start && r.shareConfigLoaded && r.shareEntryCapacity==6);
-    CHECK(r.secondaryClients==2 && r.ea3Finalizers==17);
-    for(auto stage:{Stage::ea3SecondaryPos,Stage::ea3SecondaryPackages,Stage::ea3Start}) {
+    CHECK(!r.failed && r.stage==Stage::gameMain && r.shareConfigLoaded && r.shareEntryCapacity==6);
+    CHECK(r.secondaryClients==2 && r.ea3Finalizers==18);
+    for(auto stage:{Stage::ea3SecondaryPos,Stage::ea3SecondaryPackages,Stage::ea3Start,
+                        Stage::ea3RegisterPrimary,Stage::ea3Watchers,Stage::ea3Fix,Stage::gameMain}) {
         const auto stopped=launch(f.root,{},platform(),nullptr,[stage](Stage current) {
             if(current==stage) throw Error("Cancel secondary setup");
         });
@@ -257,6 +272,17 @@ void startup(const Fixture &f) {
     f.write("prop/share-config.xml",encode(node("share",{nr,node("a"),node("b"),node("c")})));
     r = launch(f.root,{},platform());
     CHECK(r.failed && r.stage==Stage::ea3ShareConfiguration && !r.handles.shareTask && !r.handles.bookkeepingTask);
+    auto offline=node("service");offline.type=3;offline.value={0};
+    f.write("prop/ea3-config.xml",encode(node("ea3",{soft(),pos,node("network"),node("id",{text("pcbid","00")}),
+        node("option",{offline})})));
+    r=launch(f.root,{},platform());
+    CHECK(r.stage==Stage::gameMain && r.ea3BootReturned && r.serviceAdmission== -3 && r.primaryGroup==1);
+    const auto numeric = encode(node("ea3",{soft(),pos,node("id",{text("pcbid","00")}),
+        node("network",{text("services","http://192.0.2.1/services/")})}));
+    f.write("prop/ea3-config.xml",numeric);
+    r=launch(f.root,{},platform());
+    CHECK(!r.failed && r.stage==Stage::ea3ServiceRequest && !r.ea3BootReturned && !r.serviceAdmission);
+    CHECK(!r.ea3Watchers && r.ea3Finalizers==17);
     const auto invalid = encode(node("ea3", {soft(), node("id", {text("pcbid","00")}),
         node("network", {text("services","https://private_fixture.invalid/")})}));
     f.write("prop/ea3-config.xml", invalid);
@@ -317,7 +343,8 @@ void startup(const Fixture &f) {
                         Stage::ea3PackageBuffers,Stage::ea3PackageMachine,Stage::ea3PackageListTask,
                         Stage::ea3PackageDownloadTask,Stage::ea3ShareFix,Stage::ea3Coin,Stage::ea3Traceroute,
                         Stage::ea3Icmp,Stage::ea3Udp,Stage::ea3DiagnosticTask,Stage::ea3Status,Stage::ea3Clients,
-                        Stage::ea3SecondaryPos,Stage::ea3SecondaryPackages,Stage::ea3Start}) {
+                        Stage::ea3SecondaryPos,Stage::ea3SecondaryPackages,Stage::ea3Start,
+                        Stage::ea3RegisterPrimary,Stage::ea3Watchers,Stage::ea3Fix,Stage::gameMain}) {
         r = launch(f.root,{},platform(),nullptr,[=](Stage current) {
             if (stage == current) throw Error("Cancelled launcher stage");
         });
@@ -385,8 +412,9 @@ void original(const fs::path &root) {
     const auto r = launch(root,{},std::move(host),&avs.root);
     for (const auto &line : r.trace) std::cout << line << '\n';
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
-    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::ea3Start && r.ea3ConfigReady && r.ea3TimeReady);
+    CHECK(r.bootComplete() && r.gameInitRan && r.stage==Stage::gameMain && r.ea3ConfigReady && r.ea3TimeReady);
     CHECK(!r.launcher.installedDefaults && !r.launcher.rebuiltFiles && !r.clockCreated);
+    CHECK(r.ea3BootReturned && r.primaryDispatches==3 && r.primaryGroup==1 && r.serviceAdmission== -7);
 }
 } // namespace
 int main(int argc, char **argv) {try {

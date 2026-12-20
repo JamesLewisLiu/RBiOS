@@ -166,16 +166,7 @@ void Ea3Bootstrap::releaseMessages(void *context) noexcept {
 }
 void Ea3Bootstrap::prepareRoutes() {
     require(Phase::messages);
-    // 100469A0 -> 100561B4. The last nonempty range has a dedicated
-    // dispatcher taking the global index, not the first six local indexes.
-    struct Range {
-        uint8_t first, limit, owner;
-    };
-    constexpr Range ranges[] = {{0, 6, 0x8c},   {6, 12, 0x88},  {12, 17, 0x84}, {17, 21, 0x90},
-                                {21, 25, 0x94}, {25, 28, 0x98}, {28, 31, 0},    {32, 32, 0}};
-    for (const auto &r : ranges)
-        for (uint8_t i = r.first; i < r.limit; ++i)
-            routes_[i] = Route{r.owner, uint8_t(r.owner ? i - r.first : i), !r.owner};
+    routes_ = Ea3EventLoop::routes();
     phase_ = Phase::routes;
 }
 Ea3Keepalive &Ea3Bootstrap::startKeepalive(AvsDescriptors &d, AvsMutexes &m,
@@ -252,6 +243,8 @@ Ea3PrimaryClient &Ea3Bootstrap::startPrimary(AvsDescriptors &d, AvsMutexes &m,
                 // Before bookkeeping starts there is no 100252C0 callback.
                 // Cancel partial POS ownership before its primary dependency.
                 owner.pos_.reset();
+                // 1000C364 joins the event task before the XRPC owner.
+                owner.dispatch_.reset();
                 owner.primary_.reset();
             },
             this))
@@ -377,5 +370,61 @@ Ea3SecondaryClients &Ea3Bootstrap::startClients(AvsDescriptors &d, AvsMutexes &m
     clients_ = std::move(clients);
     phase_ = Phase::clients;
     return *clients_;
+}
+Ea3EventLoop &Ea3Bootstrap::startDispatch(AvsTasks &tasks, Ea3PrimaryClient::Clock clock,
+                                            const Ea3EventLoop::BeforeRegister &before) {
+    require(Phase::clients);
+    const auto &options=setup_.options();
+    const Ea3EventLoop::Flags flags{options[0]!=0,options[6]!=0,options[8]!=0};
+    dispatch_=std::make_unique<Ea3EventLoop>(tasks,clients_->primary(),*registry_,*services_,
+                                              routes_,flags,std::move(clock),before);
+    phase_=Phase::dispatching;
+    return *dispatch_;
+}
+bool Ea3Bootstrap::ntpPublished(const Ea3ServiceList::Endpoint &endpoint, void *context) {
+    auto &owner=*static_cast<Ea3Bootstrap *>(context);
+    owner.ntp_->publishService(endpoint.address,endpoint.port);
+    return true;
+}
+bool Ea3Bootstrap::sharePublished(const Ea3ServiceList::Endpoint &endpoint, void *context) {
+    // 10029480 retains the notifier even on a malformed update.
+    auto &owner=*static_cast<Ea3Bootstrap *>(context);
+    owner.share_->applyService(endpoint.path);
+    return true;
+}
+void Ea3Bootstrap::releaseWatchers(void *context) noexcept {
+    auto &owner=*static_cast<Ea3Bootstrap *>(context);
+    owner.services_->unwatch("avs_share",sharePublished,context);
+    owner.services_->unwatch("ntp",ntpPublished,context);
+    owner.ntp_=nullptr;
+}
+void Ea3Bootstrap::registerWatchers(AvsSntp &ntp) {
+    require(Phase::dispatching);
+    const auto state=dispatch_->state();
+    if (state.failed || state.boundary!=Ea3EventLoop::Boundary::none)
+        throw Error("EA3 event processing stopped before notifier registration");
+    ntp_=&ntp;
+    try {
+        // 10011660 logs notifier pool exhaustion without aborting the caller.
+        services_->watch("ntp",ntpPublished,this);
+        services_->watch("avs_share",sharePublished,this);
+        if (!finalizers_.push(releaseWatchers,this)) throw Error("EA3 notifier finalizer full");
+    } catch (...) {
+        releaseWatchers(this);
+        throw;
+    }
+    phase_=Phase::observing;
+}
+void Ea3Bootstrap::finishBoot() {
+    require(Phase::observing);
+    if (!finalizers_.fix(heap_)) throw Error("EA3 boot finalizer fixation failed");
+    phase_=Phase::booted;
+}
+bool Ea3Bootstrap::bootReturned() const {
+    return phase_==Phase::booted && finalizers_.state()==AvsFinalizer::State::fixed;
+}
+Ea3ServiceStatus::State Ea3Bootstrap::statusSnapshot() const {
+    if (!status_) throw Error("EA3 status owner unavailable");
+    return status_->state();
 }
 } // namespace rb

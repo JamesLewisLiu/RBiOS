@@ -1,5 +1,7 @@
 #pragma once
 #include "rb/AvsFinalizer.hpp"
+#include "rb/AvsSntp.hpp"
+#include "rb/Ea3EventLoop.hpp"
 #include "rb/Ea3Bookkeeping.hpp"
 #include "rb/Ea3ClientSetup.hpp"
 #include "rb/Ea3Config.hpp"
@@ -52,11 +54,7 @@ class Ea3Bootstrap {
     Ea3ServiceList &startServiceList(AvsDescriptors &, AvsMutexes &, AvsSynchronizationPools &,
                                      AvsTasks &, AvsAlarms &);
     Ea3MessageBuffer *startMessages(AvsDescriptors &, AvsMutexes &);
-    // Captures dispatch targets, not the execution of any scheduled operation.
-    struct Route {
-        uint8_t ownerOffset, index;
-        bool special;
-    };
+    using Route = Ea3EventLoop::Route;
     void prepareRoutes();
     const std::array<std::optional<Route>, 32> &routes() const {
         return routes_;
@@ -91,6 +89,11 @@ class Ea3Bootstrap {
     Ea3ServiceStatus &startStatus(AvsDescriptors &, AvsMutexes &, AvsTasks &);
     Ea3SecondaryClients &startClients(AvsDescriptors &, AvsMutexes &,
                                       const Ea3SecondaryClients::BeforePart & = {});
+    Ea3EventLoop &startDispatch(AvsTasks &, Ea3PrimaryClient::Clock, const Ea3EventLoop::BeforeRegister & = {});
+    void registerWatchers(AvsSntp &);
+    void finishBoot();
+    bool bootReturned() const;
+    Ea3ServiceStatus::State statusSnapshot() const;
     const Ea3ClientSetup &clientSetup() const {
         return setup_;
     }
@@ -132,6 +135,9 @@ class Ea3Bootstrap {
         diagnostics,
         status,
         clients,
+        dispatching,
+        observing,
+        booted,
         stopped
     };
     void require(Phase) const;
@@ -140,6 +146,9 @@ class Ea3Bootstrap {
     static void releaseXrpc(void *) noexcept;
     static void releaseServiceList(void *) noexcept;
     static void releaseMessages(void *) noexcept;
+    static bool ntpPublished(const Ea3ServiceList::Endpoint &, void *);
+    static bool sharePublished(const Ea3ServiceList::Endpoint &, void *);
+    static void releaseWatchers(void *) noexcept;
     AvsBlockHeap &heap_;
     Ea3ConfigImage image_{};
     std::array<FilterList, 3> lists_;
@@ -160,6 +169,8 @@ class Ea3Bootstrap {
     std::unique_ptr<Ea3Diagnostics> diagnostics_;
     std::unique_ptr<Ea3ServiceStatus> status_;
     std::unique_ptr<Ea3SecondaryClients> clients_;
+    std::unique_ptr<Ea3EventLoop> dispatch_;
+    AvsSntp *ntp_ = nullptr;
     Phase phase_ = Phase::created;
     alignas(4) std::array<uint8_t, 272> records_{};
     // Destroyed first: callbacks still have all their records and owners.

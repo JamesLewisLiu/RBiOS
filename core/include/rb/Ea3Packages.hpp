@@ -65,6 +65,7 @@ class Ea3Packages {
     State state() const;
     bool waitFor(uint32_t serviceChecks, uint32_t listCalls, uint32_t downloadPasses,
                  uint32_t timeoutMs) const;
+    void updatePolicy(uint32_t period, bool autoDownload);
     bool wakeList();
     uint32_t openList();
     int32_t next(uint32_t token, Record &record);

@@ -223,6 +223,11 @@ Property &OriginalLauncher::prepareOfflineEa3() {
     // Parsing a configured endpoint is separate from contacting it.
     return root;
 }
+void OriginalLauncher::releaseBootDocuments() {
+    // Launcher EA3 wrapper: retire the application property before the EA3 property.
+    app_ = {};
+    ea3_ = {};
+}
 std::optional<PropertyDocument> OriginalLauncher::readShareConfig(std::string_view path) const {
     auto data = read(path);
     if (!data) return std::nullopt;

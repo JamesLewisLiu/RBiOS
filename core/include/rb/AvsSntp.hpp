@@ -34,6 +34,8 @@ public:
         AvsSntpSettings config;
         AvsSntpTimeline timeline;
         int64_t adjustedDifference = 0, networkDifference = 0;
+        uint32_t serviceAddress = 0;
+        uint16_t servicePort = 0;
     };
     AvsSntp(const Property *, AvsDescriptors &, AvsMutexes &, AvsBlockHeap &,
             AvsPrivateNetwork &, AvsNetworkBootstrap &, AvsMountRegistry &, AvsBootClock &, AvsTasks &);
@@ -41,6 +43,7 @@ public:
     AvsSntp(const AvsSntp &) = delete;
     AvsSntp &operator=(const AvsSntp &) = delete;
     State state() const;
+    void publishService(uint32_t address, uint16_t port);
     // Export 059 waits for the initial scan, not for an adjustment to succeed.
     bool waitForInitialScan() const;
 private:

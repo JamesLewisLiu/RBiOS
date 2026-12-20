@@ -23,6 +23,8 @@ struct Ea3ShareConfig {
     uint16_t word(size_t at) const;
     uint32_t dword(size_t at) const;
     std::string directory() const;
+    bool applyService(std::string_view path, bool product, uint32_t &discardGeneration,
+                      const std::function<void()> &declineRemoval);
 };
 
 struct Ea3ShareSchedule {
@@ -75,6 +77,7 @@ class Ea3Share {
     const Ea3ShareConfig &config() const;
     const Ea3ShareFiles &files() const;
     State state() const;
+    bool applyService(std::string_view path);
     bool wakeCommands();
     bool waitForPass(uint32_t pass, uint32_t milliseconds) const;
 

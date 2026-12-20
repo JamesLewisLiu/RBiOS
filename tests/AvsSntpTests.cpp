@@ -136,6 +136,11 @@ void service(Fixture &fixture) {
             AvsSntp service(&node,d,m,heap,network,protocols,registry,clock,tasks);
             s = service.state();
             CHECK(s.waiting && s.restored == (i == 1) && s.config.attempts == 3);
+            CHECK(!s.serviceAddress && !s.servicePort);
+            service.publishService(0x0100007fu,0);
+            CHECK(service.state().servicePort==123 && service.state().serviceAddress==0x0100007fu);
+            service.publishService(0x0100007fu,1900);
+            CHECK(service.state().servicePort==1900 && service.state().waiting);
             CHECK(s.timeoutsApplied == (i != 5));
             CHECK(s.adjustedDifference == (i == 1 ? 99 : 0) && s.networkDifference == (i == 1 ? -345 : 0));
             CHECK(d.lookup(s.task) && d.lookup(s.socket) && ((s.socket >> 17) & 63) == 15);

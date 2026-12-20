@@ -163,6 +163,8 @@ struct Ea3Share::Impl {
     Ea3ShareCircle circle;
     std::unique_ptr<Ea3CacheListener> listener;
     bool peersStarted = false;
+    bool product = false;
+    uint32_t discardGeneration = 0;
     std::unique_ptr<Ea3Packages> packages;
     std::function<void(uint32_t)> denied;
     alignas(4) std::array<uint8_t, 144> storage{};
@@ -191,6 +193,7 @@ struct Ea3Share::Impl {
                 before(part);
         };
         enter(Part::config);
+        product = input.product;
         software = profile(input.environment, "/env/profile/soft_id_code", 24);
         cfg = Ea3ShareConfig::load(heap, input.load, input.path, software, input.debug,
                                    input.product);
@@ -313,6 +316,13 @@ Ea3Share::State Ea3Share::state() const {
             cmd.failed,
             impl_->listener ? impl_->listener->state() : Ea3CacheListener::State{},
             impl_->circle.state()};
+}
+bool Ea3Share::applyService(std::string_view path) {
+    auto &s=*impl_;
+    std::lock_guard<AvsServiceMutex> guard(s.mutex);
+    const bool parsed=s.cfg.applyService(path,s.product,s.discardGeneration,[&s]{s.decline(1);});
+    if (s.packages) s.packages->updatePolicy(s.cfg.dword(168),s.cfg.image[87]!=0);
+    return parsed;
 }
 bool Ea3Share::wakeCommands() {
     return impl_->commands->event.signal(2);
