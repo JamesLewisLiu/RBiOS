@@ -29,7 +29,8 @@ public:
         ea3ShareCircleConfig, ea3ShareInterface, ea3SharePackages, ea3PackageBuffers,
         ea3PackageMachine, ea3PackageListTask, ea3PackageDownloadTask, ea3ShareFix, ea3Coin,
         ea3CoinModule, ea3CoinConfiguration, ea3CoinSlots, ea3CoinOptions, ea3CoinRules, ea3CoinTask,
-        ea3Traceroute, ea3Icmp, ea3Udp, ea3DiagnosticTask, ea3Status, ea3Clients };
+        ea3Traceroute, ea3Icmp, ea3Udp, ea3DiagnosticTask, ea3Status, ea3Clients,
+        ea3SecondaryPos, ea3SecondaryPackages, ea3Start };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -99,6 +100,7 @@ public:
         bool shareListening = false, shareInterfaceUnavailable = false;
         uint32_t packageUnavailableWorkers = 0;
         bool packageWaiting = false;
+        uint32_t secondaryClients = 0;
         bool diagnosticsWaiting = false;
         int32_t statusPending = -1;
         uint32_t serviceBootPhase = 0, serviceBootCode = 0;

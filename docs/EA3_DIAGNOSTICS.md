@@ -1,6 +1,6 @@
 # Offline EA3 network diagnostics and service status
 
-After [eacoin](EA3_EACOIN.md) the native owner starts two local tasks. The diagnostic task waits for a service entry. The status task waits for notice selector zero (services), with no positive boot result. The next startup call on the selected configuration is `libavs-win32-ea3.dll:10015D40` for secondary clients. The two tasks and their descriptors are not evidence of a reachable service, a completed EA3 boot or game main.
+After [eacoin](EA3_EACOIN.md) the native owner starts two local tasks. The diagnostic task waits for a service entry. The status task waits for notice selector zero (services), with no positive boot result. The next startup call is [secondary client setup](EA3_SECONDARY.md) at `libavs-win32-ea3.dll:10015D40`. The two tasks and their descriptors are not evidence of a reachable service, a completed EA3 boot or game main.
 
 ## Original call map
 

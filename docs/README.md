@@ -105,3 +105,4 @@ Authored documentation, interface strings and comments are English. Original gam
 - [EA3 package services](EA3_PACKAGES.md): balancers, registry, two workers, list cursors, page swap and share finalization.
 - [EA3 eacoin](EA3_EACOIN.md): cabinet options, virtual slot records, event rules, tracker flag and idle task.
 - [EA3 diagnostics and status](EA3_DIAGNOSTICS.md): local handle ownership, unavailable-service wait, machine notices, boot error groups and retry lifecycle.
+- [EA3 secondary clients](EA3_SECONDARY.md): primary reference, client capacity, POS records and shared package pages.

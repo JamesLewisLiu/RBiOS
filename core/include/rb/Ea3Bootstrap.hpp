@@ -10,6 +10,7 @@
 #include "rb/Ea3Pos.hpp"
 #include "rb/Ea3PrimaryClient.hpp"
 #include "rb/Ea3ServiceList.hpp"
+#include "rb/Ea3SecondaryClients.hpp"
 #include "rb/Ea3Session.hpp"
 #include "rb/Ea3Share.hpp"
 #include "rb/Ea3Xrpc.hpp"
@@ -88,6 +89,8 @@ class Ea3Bootstrap {
                                      AvsNetworkBootstrap &, AvsTasks &, const std::function<uint64_t()> &,
                                      const Ea3Diagnostics::BeforePart & = {});
     Ea3ServiceStatus &startStatus(AvsDescriptors &, AvsMutexes &, AvsTasks &);
+    Ea3SecondaryClients &startClients(AvsDescriptors &, AvsMutexes &,
+                                      const Ea3SecondaryClients::BeforePart & = {});
     const Ea3ClientSetup &clientSetup() const {
         return setup_;
     }
@@ -128,6 +131,7 @@ class Ea3Bootstrap {
         eacoin,
         diagnostics,
         status,
+        clients,
         stopped
     };
     void require(Phase) const;
@@ -155,6 +159,7 @@ class Ea3Bootstrap {
     std::unique_ptr<Ea3Eacoin> eacoin_;
     std::unique_ptr<Ea3Diagnostics> diagnostics_;
     std::unique_ptr<Ea3ServiceStatus> status_;
+    std::unique_ptr<Ea3SecondaryClients> clients_;
     Phase phase_ = Phase::created;
     alignas(4) std::array<uint8_t, 272> records_{};
     // Destroyed first: callbacks still have all their records and owners.

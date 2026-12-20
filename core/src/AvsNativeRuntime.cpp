@@ -666,7 +666,16 @@ struct AvsNativeRuntime::Impl {
                                 "EA3 status waiting for machine selector " + std::to_string(status.pending) :
                                 "EA3 status initialized from primary machine notices");
                             enter(Stage::ea3Clients);
-                            report.message = "EA3 secondary client setup is incomplete. No remote service was contacted.";
+                            auto &clients = ea3->startClients(descriptors,mutexes,[&](Ea3SecondaryClients::Part part) {
+                                enter(part==Ea3SecondaryClients::Part::pos ? Stage::ea3SecondaryPos : Stage::ea3SecondaryPackages);
+                            });
+                            report.secondaryClients = clients.count();
+                            report.ea3Finalizers = uint32_t(ea3->finalizerCount());
+                            report.privateUsedBytes = heap.usage().usedBytes;
+                            report.trace.push_back("EA3 secondary client workspaces: " +
+                                std::to_string(report.secondaryClients) + "; primary owner retained");
+                            enter(Stage::ea3Start);
+                            report.message = "EA3 primary event processing has not started. No remote service was contacted.";
                         }
                     }
                 }
@@ -710,6 +719,7 @@ struct AvsNativeRuntime::Impl {
         report.shareFinalizers = report.shareEntryCapacity = report.shareCommandCapacity = 0;
         report.shareListening = false;
         report.packageWaiting = false;
+        report.secondaryClients = 0;
         report.diagnosticsWaiting = false;
         report.statusPending = -1;
         report.serviceBootPhase = report.serviceBootCode = 0;
@@ -867,6 +877,9 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::ea3DiagnosticTask: return "libavs-win32-ea3.dll:0x1001EAE0";
     case Stage::ea3Status: return "libavs-win32-ea3.dll:0x1000CFF0";
     case Stage::ea3Clients: return "libavs-win32-ea3.dll:0x10015D40";
+    case Stage::ea3SecondaryPos: return "libavs-win32-ea3.dll:0x1001DDC0";
+    case Stage::ea3SecondaryPackages: return "libavs-win32-ea3.dll:0x1001B910";
+    case Stage::ea3Start: return "libavs-win32-ea3.dll:0x1000C0E4";
     }
     return "Unknown AVS stage";
 }

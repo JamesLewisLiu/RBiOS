@@ -52,6 +52,7 @@
     NSString *ea3 = @"<?xml version=\"1.0\" encoding=\"shift_jis\"?><ea3><network>"
                     @"<sz_xrpc_buf __type=\"u32\">102400</sz_xrpc_buf></network><id><pcbid>00</pcbid></id>"
                     @"<service><cardmng __type=\"u8\">1</cardmng><package __type=\"u8\">1</package></service>"
+                    @"<client><nr_clients __type=\"u32\">2</nr_clients><nr_coinslot __type=\"u32\">3</nr_coinslot></client>"
                     @"<pos><coin><freeplay_ref>/coin/free</freeplay_ref><start>"
                     @"<type>consume</type><event>sample</event><player_ref>/coin/player</player_ref>"
                     @"<credit_ref>/coin/start</credit_ref></start></coin>"
@@ -112,7 +113,7 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Clients);
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Start);
             XCTAssertTrue(result.shareConfigLoaded);
             XCTAssertEqual(result.shareFinalizers,9u);
             XCTAssertTrue(result.packageWaiting);
@@ -134,7 +135,8 @@
             XCTAssertNotEqual(result.handles.shareTask,0u);
             XCTAssertTrue(result.ea3ConfigReady && result.ea3TimeReady);
             XCTAssertTrue(result.launcher.usedOfflineCabinetDefaults);
-            XCTAssertEqual(result.ea3Finalizers,16u);
+            XCTAssertEqual(result.ea3Finalizers,17u);
+            XCTAssertEqual(result.secondaryClients,2u);
             XCTAssertTrue(result.diagnosticsWaiting);
             XCTAssertNotEqual(result.handles.diagnosticsIcmp,0u);
             XCTAssertNotEqual(result.handles.diagnosticsUdp,0u);
@@ -191,6 +193,7 @@
             XCTAssertEqual(runtime.report().handles.diagnosticsIcmp,0u);
             XCTAssertEqual(runtime.report().handles.diagnosticsUdp,0u);
             XCTAssertEqual(runtime.report().statusPending,-1);
+            XCTAssertEqual(runtime.report().secondaryClients,0u);
             XCTAssertEqual(runtime.report().handles.eacoinTask,0u);
             XCTAssertEqual(runtime.report().handles.eacoinEvent,0u);
             XCTAssertFalse(runtime.report().eacoinEnabled || runtime.report().eacoinWaiting);

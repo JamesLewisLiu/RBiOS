@@ -367,4 +367,15 @@ Ea3ServiceStatus &Ea3Bootstrap::startStatus(AvsDescriptors &d, AvsMutexes &m, Av
     phase_ = Phase::status;
     return *status_;
 }
+Ea3SecondaryClients &Ea3Bootstrap::startClients(AvsDescriptors &d, AvsMutexes &m,
+                                                const Ea3SecondaryClients::BeforePart &before) {
+    require(Phase::status);
+    auto clients = std::make_unique<Ea3SecondaryClients>(d, m, heap_, *primary_, image_,
+                                                          share_->config().word(178), before);
+    if (!finalizers_.push([](void *p) noexcept { static_cast<Ea3Bootstrap *>(p)->clients_.reset(); }, this))
+        throw Error("EA3 finalizer full at secondary clients");
+    clients_ = std::move(clients);
+    phase_ = Phase::clients;
+    return *clients_;
+}
 } // namespace rb
