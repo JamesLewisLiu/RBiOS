@@ -163,6 +163,7 @@ struct Ea3Share::Impl {
     Ea3ShareCircle circle;
     std::unique_ptr<Ea3CacheListener> listener;
     bool peersStarted = false;
+    std::unique_ptr<Ea3Packages> packages;
     std::function<void(uint32_t)> denied;
     alignas(4) std::array<uint8_t, 144> storage{};
     AvsFinalizer finalizers;
@@ -272,6 +273,19 @@ void Ea3Share::startPeers(AvsPrivateNetwork &net, AvsNetworkBootstrap &protocols
                                       : PeerPart::interfaceQuery);
                    });
     s.add([](void *p) noexcept { static_cast<Impl *>(p)->circle.stop(); });
+}
+Ea3Packages &Ea3Share::finish(AvsResourcePool &events, Ea3Packages::Input input,
+                              const Ea3Packages::BeforePart &before) {
+    auto &s = *impl_;
+    if (!s.circle.state().commMutex || s.packages)
+        throw Error("EA3 package initialization out of order");
+    auto owner = std::make_unique<Ea3Packages>(s.descriptors,s.mutexes,s.privateHeap,events,
+                                               s.taskService,std::move(input),before);
+    s.add([](void *p) noexcept { static_cast<Impl *>(p)->packages.reset(); });
+    s.packages = std::move(owner);
+    if (before) before(Ea3Packages::Part::fix);
+    if (!s.finalizers.fix(s.privateHeap)) throw Error("EA3 share finalizer fixation failed");
+    return *s.packages;
 }
 const Ea3ShareConfig &Ea3Share::config() const {
     return impl_->cfg;

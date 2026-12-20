@@ -44,7 +44,9 @@ class Ea3Xrpc {
         userdataWrite,
         useridCtou,
         useridAddUser,
-        useridAddCard
+        useridAddCard,
+        downloadDone,
+        downloadProgress
     };
     struct Method {
         std::string_view name;
@@ -74,6 +76,7 @@ class Ea3Xrpc {
     void registerProtocol();
     void registerModules();
     void registerOptionalModules();
+    void registerDownloadStatus();
     uint32_t mutexToken() const {
         return mutex_->token();
     }

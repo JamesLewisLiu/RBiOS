@@ -310,4 +310,20 @@ Ea3Share &Ea3Bootstrap::startShare(AvsDescriptors &d, AvsMutexes &m, AvsResource
     phase_ = Phase::sharePrefix;
     return *share_;
 }
+Ea3Packages &Ea3Bootstrap::finishShare(AvsResourcePool &events, std::function<uint64_t()> clock,
+                                       const Ea3Packages::BeforePart &before) {
+    require(Phase::sharePrefix);
+    registry_->registerDownloadStatus();
+    const auto &cfg = share_->config();
+    // Service availability is independent of method registration. Until
+    // transport is enabled we provide neither package nor progress replies.
+    Ea3Packages::Input input{cfg.word(8), cfg.word(10), cfg.word(178), setup_.localTag(),
+        cfg.dword(168), cfg.image[87] != 0, std::move(clock),
+        [this]{ return services_->lookup("package").has_value(); }, {}, {}};
+    auto &packages = share_->finish(events, std::move(input), before);
+    if (!finalizers_.push([](void *p) noexcept {static_cast<Ea3Bootstrap *>(p)->share_.reset();},this))
+        throw Error("EA3 finalizer full at share");
+    phase_ = Phase::share;
+    return packages;
+}
 } // namespace rb

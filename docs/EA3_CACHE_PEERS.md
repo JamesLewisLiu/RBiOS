@@ -1,6 +1,6 @@
 # EA3 cabinet cache peers: offline branch
 
-After the [cache command task](EA3_SHARE.md), the client now owns a real **loopback-only** TCP listener when the configuration enables it. This is not an EA3 backend. It never reads a peer request or sends a response. Offline discovery has no cabinet network interface. Instead of simulating successful discovery, startup takes the original nonfatal failure branch and reaches `libavs-win32-ea3.dll:10019500`, the package list initializer. No remote compatibility, package download or gameplay is implied.
+After the [cache command task](EA3_SHARE.md), the client now owns a real **loopback-only** TCP listener when the configuration enables it. This is not an EA3 backend. It never reads a peer request or sends a response. Offline discovery has no cabinet network interface. Instead of simulating successful discovery, startup takes the original nonfatal failure branch and continues to the [package list initializer](EA3_PACKAGES.md) at `libavs-win32-ea3.dll:10019500`. No remote compatibility, package download or gameplay is implied.
 
 ## Instruction map
 
@@ -16,11 +16,11 @@ Addresses below refer to the supplied EA3 2.15.8 image except where marked AVS. 
 | `10036E10`, `1002DD30`, `1002E638`, `1002DFD0` | Restore the 16-byte software/group tag, 80-byte filter, model lists, letter sets, date comparisons, ranges, wildcards and group masks. Use the selected model and destination to validate the group tag. |
 | `1002EE10`, `1002EDD0`, `1002D780`, `10036C00` | Import the two generated event masks with separate 80-byte temporary allocations. Allocate `816 + 128*n + (2*n+3)*(align16(data)+24)` bytes. Build the aligned node and payload chains using native relative offsets. The selected configuration uses 20 nodes and 464-byte data, requiring 24,360 bytes. |
 | `10036440`, `100366A0`, `10036574`, `1002D3F4` | Reserve a real AVS condition-state record. Selector 7 accepts a table of eight 28-byte interface records. An unavailable, invalid, down or loopback interface fails discovery and releases the condition and temporary arena. The caller sets the fallback address to `127.0.0.1`, ID zero, without admitting a sender or broadcasting. |
-| `10034E30`, `10033030`, `10035BE0`, `10035A00` | Unpublish selection under the peer gate before releasing its locks and storage. Signal the listener, join the task, destroy it and close the parent socket. Repeated cleanup is harmless. The nested stack has eight callbacks when enabled, seven otherwise. The parent share callback is not published yet. |
+| `10034E30`, `10033030`, `10035BE0`, `10035A00` | Unpublish selection under the peer gate before releasing its locks and storage. Signal the listener, join the task, destroy it and close the parent socket. Repeated cleanup is harmless. The nested stack has eight callbacks when enabled, seven otherwise. The parent share callback is published only after package startup and finalizer fixation. |
 
 ## Platform differences and open work
 
-The original wildcard bind is deliberately restricted to IPv4 loopback. The runtime verifies the bound address and never falls back to a LAN interface. Windows refuses the address reuse request because that option can share an occupied endpoint. The Apple adapter requests reuse. The owner can interrupt bind retries and accept waits during shutdown. An invalid zero node count stops explicitly instead of entering the original underflow loop. A nonnegative short interface table does not stand in for the unavailable-interface branch. Live EAUDP, peer registration, serving cache data and the package services are not implemented here.
+The original wildcard bind is deliberately restricted to IPv4 loopback. The runtime verifies the bound address and never falls back to a LAN interface. Windows refuses the address reuse request because that option can share an occupied endpoint. The Apple adapter requests reuse. The owner can interrupt bind retries and accept waits during shutdown. An invalid zero node count stops explicitly instead of entering the original underflow loop. A nonnegative short interface table does not stand in for the unavailable-interface branch. Live EAUDP, peer registration, serving cache data and active package transfers remain unavailable.
 
 ## Checks
 

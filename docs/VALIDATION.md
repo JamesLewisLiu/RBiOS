@@ -259,3 +259,9 @@ Windows passed 70 C++ programs and nine Python tests. The new harness matched 23
 The [cache peer owner](EA3_CACHE_PEERS.md) bound only to loopback, declined unregistered peers and took the original unavailable-interface branch. Both the mounted path and the explicit listener-disabled fixture reached `libavs-win32-ea3.dll:10019500`. The earlier [cache command build at f4fbca3](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50559754106) passed 50 simulator tests. Its downloaded ARM64 packages were byte-identical and targeted iPadOS 14.0.
 
 Windows passed 71 C++ programs, nine Python tests and all 15 external comparison suites. The new paired coverage comprised 80 listener, 12 discovery and 301 tag/filter cases. Nine startup tests passed 12 runs each. The selected 24 cabinet files remained unchanged, 4,834 file hashes matched and the two stage logs matched 9,236 baseline runs. No LAN peer data, live game service or physical device test was involved.
+
+## EA3 package service startup, 2026-12-20
+
+The mounted [package tasks](EA3_PACKAGES.md) started without a remote endpoint. The share stack fixed nine callbacks and the EA3 owner reached eacoin initialization at `libavs-win32-ea3.dll:10006930`. The preceding [cache peer build at 9aba2fa](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50562151294) passed 50 simulator tests. The downloaded ARM64 packages were byte-identical with minimum iPadOS 14.0.
+
+Windows passed 72 C++ test programs, nine Python tests and 16 external suites. New comparisons comprised 720 full timer sequences, 72 package startup cases and 70 isolated decoded-list cases. Ten startup tests passed 12 runs each. The 24 selected cabinet files remained unchanged. Both stage logs matched 9,236 baseline runs and 4,834 asset hashes matched. No package transfer, external service, game main or physical iPad test was performed.

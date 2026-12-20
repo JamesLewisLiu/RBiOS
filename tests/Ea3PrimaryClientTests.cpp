@@ -205,6 +205,16 @@ std::string moduleCase(Fixture &r, unsigned mask) {
                 << filters[2];
         }
     }
+    // 100196A0 is not gated by the optional package module flag.
+    CHECK(!x.lookup("dlstatus", "done"));
+    const auto beforeStatus = x.moduleCount();
+    x.registerDownloadStatus();
+    CHECK(x.moduleCount() == beforeStatus + 1 && !x.module(beforeStatus).internal);
+    const auto *done = x.lookup("dlstatus", "done");
+    const auto *progress = x.lookup("dlstatus", "progress");
+    CHECK(done && progress && !done->field16 && !progress->field16);
+    CHECK(done->binding == Ea3Xrpc::Binding::downloadDone);
+    CHECK(progress->binding == Ea3Xrpc::Binding::downloadProgress);
     return out.str();
 }
 void test(Fixture &r) {

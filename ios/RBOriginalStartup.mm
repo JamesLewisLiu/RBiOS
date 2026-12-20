@@ -299,6 +299,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"shareBindCalls": @(state.shareBindCalls), @"shareListening": @(state.shareListening),
             @"shareOptionFailures": @(state.shareOptionFailures), @"shareCircleWorkBytes": @(state.shareCircleWorkBytes),
             @"shareInterfaceUnavailable": @(state.shareInterfaceUnavailable),
+            @"packageWaiting": @(state.packageWaiting), @"packageUnavailableWorkers": @(state.packageUnavailableWorkers),
             @"posConfigBytes": @(state.posConfigBytes), @"posRules": @(state.posRules), @"posNames": @(state.posNames),
             @"serviceListCount": @(state.serviceListCount), @"serviceRetryMs": @(state.serviceRetryMs),
             @"ea3Routes": @(state.ea3Routes), @"keepalivePeers": @(state.keepalivePeers),

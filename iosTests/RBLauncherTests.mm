@@ -106,9 +106,15 @@
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3SharePackages);
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::ea3Coin);
             XCTAssertTrue(result.shareConfigLoaded);
-            XCTAssertEqual(result.shareFinalizers,8u);
+            XCTAssertEqual(result.shareFinalizers,9u);
+            XCTAssertTrue(result.packageWaiting);
+            XCTAssertEqual(result.packageUnavailableWorkers,0u);
+            XCTAssertNotEqual(result.handles.packageListTask,0u);
+            XCTAssertNotEqual(result.handles.packageDownloadTask,0u);
+            XCTAssertNotEqual(result.handles.packageListPool,0u);
+            XCTAssertNotEqual(result.handles.packageFilePool,0u);
             XCTAssertTrue(result.shareListening && result.shareInterfaceUnavailable);
             XCTAssertEqual(result.shareCircleWorkBytes,24360u);
             XCTAssertNotEqual(result.handles.shareListenerTask,0u);
@@ -122,7 +128,7 @@
             XCTAssertNotEqual(result.handles.shareTask,0u);
             XCTAssertTrue(result.ea3ConfigReady && result.ea3TimeReady);
             XCTAssertTrue(result.launcher.usedOfflineCabinetDefaults);
-            XCTAssertEqual(result.ea3Finalizers,12u);
+            XCTAssertEqual(result.ea3Finalizers,13u);
             XCTAssertNotEqual(result.handles.bookkeepingTask,0u);
             XCTAssertEqual(result.bookkeepingLoaded,4u);
             XCTAssertEqual(result.bookkeepingInvalid,0u);
@@ -148,8 +154,8 @@
             XCTAssertEqual(result.serviceRetryMs,10000u);
             XCTAssertEqual(result.ea3Routes,31u);
             XCTAssertNotEqual(result.handles.xrpcMutex,0u);
-            XCTAssertEqual(result.ea3Modules,9u);
-            XCTAssertEqual(result.ea3Methods,21u);
+            XCTAssertEqual(result.ea3Modules,10u);
+            XCTAssertEqual(result.ea3Methods,23u);
             XCTAssertEqual(result.launcher.installedDefaults,i ? 0u : 2u);
             XCTAssertEqual(result.launcher.rebuiltFiles,0u);
             runtime.stop();
@@ -159,6 +165,9 @@
             XCTAssertEqual(runtime.report().handles.xrpcMutex,0u);
             XCTAssertEqual(runtime.report().handles.clientWorker,0u);
             XCTAssertEqual(runtime.report().handles.posMutex,0u);
+            XCTAssertEqual(runtime.report().handles.packageListTask,0u);
+            XCTAssertEqual(runtime.report().handles.packageDownloadTask,0u);
+            XCTAssertFalse(runtime.report().packageWaiting);
             XCTAssertEqual(runtime.report().handles.shareTask,0u);
             XCTAssertEqual(runtime.report().handles.shareAlarm,0u);
             XCTAssertEqual(runtime.report().shareFinalizers,0u);

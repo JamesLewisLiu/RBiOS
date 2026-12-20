@@ -169,6 +169,14 @@ void Ea3Xrpc::registerOptionalModules() {
         if (owner_.image()[472 + i])
             addModule(optionalModules[i]);
 }
+void Ea3Xrpc::registerDownloadStatus() {
+    // 100196A0 registers 100533A0 unconditionally, even if the optional
+    // package service module was not selected by the primary client.
+    static constexpr Method download[] = {{"done", Binding::downloadDone, 0},
+                                          {"progress", Binding::downloadProgress, 0}};
+    static constexpr Module dlstatus{"dlstatus", false, download, std::size(download)};
+    addModule(dlstatus);
+}
 const Ea3Xrpc::ServiceListInput &Ea3Xrpc::serviceListInput() const {
     if (!serviceInput_.bufferSize)
         throw Error("EA3 service arguments are not available");

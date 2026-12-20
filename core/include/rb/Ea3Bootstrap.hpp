@@ -78,6 +78,8 @@ class Ea3Bootstrap {
                          AvsMountRegistry &, const Property &, const AvsBootEnvironment &,
                          Ea3ShareConfig::Loader, Ea3ShareSchedule::Clock, std::function<void(uint32_t)>,
                          const Ea3Share::BeforePart & = {});
+    Ea3Packages &finishShare(AvsResourcePool &, std::function<uint64_t()>,
+                             const Ea3Packages::BeforePart & = {});
     const Ea3ClientSetup &clientSetup() const {
         return setup_;
     }
@@ -114,6 +116,7 @@ class Ea3Bootstrap {
         pos,
         bookkeeping,
         sharePrefix,
+        share,
         stopped
     };
     void require(Phase) const;

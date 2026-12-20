@@ -6,6 +6,7 @@
 #include "rb/AvsStandardServices.hpp"
 #include "rb/AvsTasks.hpp"
 #include "rb/Ea3CachePeers.hpp"
+#include "rb/Ea3Packages.hpp"
 #include <functional>
 #include <optional>
 
@@ -70,6 +71,7 @@ class Ea3Share {
     void startPeers(AvsPrivateNetwork &, AvsNetworkBootstrap &, AvsSynchronizationPools &,
                     uint32_t semaphoreLimit, const Ea3CacheListener::Retry &,
                     const std::function<void(PeerPart)> & = {});
+    Ea3Packages &finish(AvsResourcePool &events, Ea3Packages::Input, const Ea3Packages::BeforePart &);
     const Ea3ShareConfig &config() const;
     const Ea3ShareFiles &files() const;
     State state() const;

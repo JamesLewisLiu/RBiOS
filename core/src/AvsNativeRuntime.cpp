@@ -563,7 +563,38 @@ struct AvsNativeRuntime::Impl {
                                 "EA3 discovery interface unavailable offline; original local fallback selected" :
                                 "EA3 circle creation failed before interface selection; using local fallback");
                             enter(Stage::ea3SharePackages);
-                            report.message = "EA3 package list initialization is incomplete. No remote service was contacted.";
+                            auto &packages = ea3->finishShare(synchronization.event(),[&clock]{return clock.milliseconds(1);},
+                                [&](Ea3Packages::Part part) {
+                                    switch (part) {
+                                    case Ea3Packages::Part::buffers: enter(Stage::ea3PackageBuffers); break;
+                                    case Ea3Packages::Part::machine: enter(Stage::ea3PackageMachine); break;
+                                    case Ea3Packages::Part::listTask: enter(Stage::ea3PackageListTask); break;
+                                    case Ea3Packages::Part::downloadTask: enter(Stage::ea3PackageDownloadTask); break;
+                                    case Ea3Packages::Part::fix: enter(Stage::ea3ShareFix); break;
+                                    }
+                                });
+                            const auto package = packages.state();
+                            handles.packageListPool = package.listPool;
+                            handles.packageFilePool = package.filePool;
+                            handles.packageMutex = package.descriptorMutex;
+                            handles.packageSwapMutex = package.swapMutex;
+                            handles.packageEvent = package.event;
+                            handles.packageListTask = package.listTask;
+                            handles.packageDownloadTask = package.downloadTask;
+                            report.packageWaiting = package.waiting;
+                            report.packageUnavailableWorkers = package.unavailableWorkers;
+                            report.shareFinalizers = share.state().finalizers;
+                            report.ea3Finalizers = uint32_t(ea3->finalizerCount());
+                            for (size_t i = report.ea3Modules; i < xrpc.moduleCount(); ++i)
+                                report.ea3Methods += uint32_t(xrpc.module(i).count);
+                            report.ea3Modules = uint32_t(xrpc.moduleCount());
+                            report.privateUsedBytes = heap.usage().usedBytes;
+                            report.trace.push_back("EA3 download status registered; share finalizer fixed with " +
+                                std::to_string(report.shareFinalizers) + " callbacks");
+                            if (package.unavailableWorkers) report.trace.push_back("A package task returned early: memory unavailable");
+                            else if (package.waiting) report.trace.push_back("Package list task waiting for service; no download or progress upload");
+                            enter(Stage::ea3Coin);
+                            report.message = "EA3 eacoin initialization is incomplete. No remote service was contacted.";
                         }
                     }
                 }
@@ -606,6 +637,7 @@ struct AvsNativeRuntime::Impl {
             report.trace.push_back("Bookkeeping closed with unsaved accounting requests (read-only)");
         report.shareFinalizers = report.shareEntryCapacity = report.shareCommandCapacity = 0;
         report.shareListening = false;
+        report.packageWaiting = false;
         report.shareWriteFailures = shareWriteFailures.load();
         report.keepalivePeers = 0;
         report.keepaliveRestored = false;
@@ -740,6 +772,12 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::ea3ShareCircleConfig: return "libavs-win32-ea3.dll:0x10034F60";
     case Stage::ea3ShareInterface: return "libavs-win32-ea3.dll:0x100366A0";
     case Stage::ea3SharePackages: return "libavs-win32-ea3.dll:0x10019500";
+    case Stage::ea3PackageBuffers: return "libavs-win32-ea3.dll:0x100196C0";
+    case Stage::ea3PackageMachine: return "libavs-win32-ea3.dll:0x1001974C";
+    case Stage::ea3PackageListTask: return "libavs-win32-ea3.dll:0x10018E70";
+    case Stage::ea3PackageDownloadTask: return "libavs-win32-ea3.dll:0x10016E20";
+    case Stage::ea3ShareFix: return "libavs-win32-ea3.dll:0x10028C99";
+    case Stage::ea3Coin: return "libavs-win32-ea3.dll:0x10006930";
     }
     return "Unknown AVS stage";
 }
