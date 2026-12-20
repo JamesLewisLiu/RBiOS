@@ -1,4 +1,4 @@
-"""Compare the original game-data allocations, records and first ten initializers in isolated memory."""
+"""Compare the original game-data allocations, records and all 33 initializers and four auxiliary owners in isolated memory."""
 
 import argparse
 import hashlib
@@ -57,6 +57,17 @@ def main():
     def words(addr, count):
         return list(struct.unpack('<' + 'I' * count, u.mem_read(addr, 4 * count)))
 
+    # The shop rankings clear over 75,000 small strings. Run the original
+    # AVS routine, not a Python hook per character field.
+    avs_raw = (args.game_root / 'modules/libavs-win32.dll').read_bytes()
+    assert (
+        hashlib.sha256(avs_raw).hexdigest()
+        == 'd062780e88927b442eb6443f310d9b9f692ce6426e3bbf7e284e9d0a15bdfc91'
+    )
+    avs = pefile.PE(data=avs_raw).get_memory_mapped_image(ImageBase=0x18000000)
+    u.mem_map(0x18000000, (len(avs) + 4095) & ~4095)
+    u.mem_write(0x18000000, avs)
+    put(0x10189720, 0x18011AC0)
     alloc = 0x61000000
     u.mem_map(alloc, 0x1000000)
     targets = {
@@ -67,13 +78,19 @@ def main():
         0x10090DE3: 'built',
         0x10090DEE: 'dispatch',
         0x10095240: 'cabinet',
+        0x100645D0: 'missing',
+        0x100932B0: 'day',
+        0x10094960: 'pricing',
+        0x10095800: 'missing-log',
+        0x100959B0: 'log-write',
+        0x100302D0: 'sort',
     }
     for idx, (iat, name) in enumerate(
         [
             (0x10189708, 'time'),
             (0x10189714, 'padded'),
-            (0x10189720, 'string'),
             (0x10189528, 'facility'),
+            (0x1018952C, 'bookkeeping'),
             (0x101896F8, 'copy'),
         ]
     ):
@@ -87,6 +104,7 @@ def main():
         arg = lambda i: get(sp + i * 4)
         op = targets[addr]
         res = 0
+        pop = 0
         if op in ('new', 'array'):
             n = arg(1)
             assert 0 < n <= 0x400000
@@ -107,13 +125,13 @@ def main():
             ticks.append(ms)
             res = ms & 0xFFFFFFFF
             uc.reg_write(UC_X86_REG_EDX, ms >> 32)
-        elif op in ('padded', 'string'):
+        elif op == 'padded':
             n = arg(3)
             assert n <= 33
             text = bytes(uc.mem_read(arg(2), n)).split(b'\0', 1)[0]
             assert len(text) < n
-            uc.mem_write(arg(1), text.ljust(n, b'\0') if op == 'padded' else text + b'\0')
-            res = arg(1) if op == 'padded' else len(text)
+            uc.mem_write(arg(1), text.ljust(n, b'\0'))
+            res = arg(1)
         elif op == 'copy':
             assert arg(3) == 16
             res = arg(1)
@@ -133,13 +151,28 @@ def main():
             dispatched.append(uc.reg_read(UC_X86_REG_EAX))
             return
         elif op == 'cabinet':
-            uc.emu_stop()
+            assert len(blocks) == 80 and sum(n for _, n in blocks) == 7689512 and len(ticks) == 12
+            compare_snapshot(10)
+            assert take() == sum(get(owners[9] + 144 + 148 * n) == 2 for n in range(3780))
+            seeds = native.read(16)
+            assert len(seeds) == 16
+            u.mem_write(0x10371FD0, seeds)
             return
+        elif op == 'sort':
+            assert arg(1) == 0x1249B708 and arg(2) == 945 and arg(3) == 16
+            sorts.append(arg(4))
+            return
+        elif op in ('day', 'pricing'):
+            # The separate cabinet oracle covers calendar, prices and the
+            # AVS serialized bytes. Here all cabinet files are absent.
+            pop = 4
+        elif op in ('missing', 'missing-log', 'log-write', 'bookkeeping'):
+            pass
         else:
             raise AssertionError(op)
         uc.reg_write(UC_X86_REG_EAX, res)
         uc.reg_write(UC_X86_REG_EIP, get(sp))
-        uc.reg_write(UC_X86_REG_ESP, sp + 4)
+        uc.reg_write(UC_X86_REG_ESP, sp + 4 + pop)
 
     def owner_index(ptr):
         return owners.index(ptr)
@@ -182,6 +215,8 @@ def main():
                 for stage in range(6):
                     for ghost in range(3):
                         strip(4 + stage * 1780 + 56 + ghost * 76, 0x10293810)
+            if completed == 33 and ptr == owners[15]:
+                strip(4, 0x102349C4)
             if ptr == owners[16]:
                 for slot in range(15):
                     strip(60 + slot * 36, 0x10293120)
@@ -202,11 +237,11 @@ def main():
                 raise AssertionError(
                     f'Region {region}, reset count {completed}, allocation {i}, {len(diff)} mismatches, first offsets {[i[0] for i in diff[:12]]}'
                 )
-        assert refs == (36 if not completed else 66)
+        assert refs == {0: 36, 10: 66, 33: 75718}[completed], refs
 
     cases = 0
     for region in range(4):
-        for start in (1234999, 0xFFFFFFFF * 1000 - 501):
+        for start in (1234999, 0xFFFFFFFF * 1000 - 501, 0):
             native = io.BytesIO(
                 subprocess.check_output(
                     [
@@ -225,6 +260,7 @@ def main():
             owners = []
             dispatched = []
             facility = []
+            sorts = []
             # The reference allocator and the native backing storage both start
             # zeroed. Do not infer uninitialized Windows heap padding from a match.
             u.mem_write(alloc, bytes(0x800000))
@@ -234,21 +270,41 @@ def main():
             put(stack, end)
             put(0x12478FF0, region)
             u.reg_write(UC_X86_REG_ESP, stack)
-            u.emu_start(0x100907A0, end, count=15000000)
-            assert u.reg_read(UC_X86_REG_EIP) == 0x10095240
-            assert len(blocks) == 80 and sum(n for _, n in blocks) == 7689512 and len(ticks) == 12
-            assert facility == [4] and dispatched == [get(get(ptr)) for ptr in owners[:11]]
-            compare_snapshot(10)
-            charts = take()
+            try:
+                u.emu_start(0x100907A0, end, count=40000000)
+                assert u.reg_read(UC_X86_REG_EIP) == end
+                assert facility == [4] and dispatched == [get(get(ptr)) for ptr in owners]
+                assert sorts == [0x1008ECF0, 0x1008EC60] * 3
+                u.emu_start(0x1016A1DD, 0x1016A1F1, count=10000)
+                assert u.reg_read(UC_X86_REG_EIP) == 0x1016A1F1
+            except Exception as exc:
+                raise RuntimeError(
+                    f'case {cases}, callback {len(dispatched)}, PC {u.reg_read(UC_X86_REG_EIP):08x}'
+                ) from exc
+            assert len(blocks) == 89 and sum(n for _, n in blocks) == 7689676 and len(ticks) == 14
+            compare_snapshot(33)
+            for addr in (0x12477E6C, 0x12477E74, 0x12477E78, 0x12477E70):
+                assert blocks[take()][0] == get(addr)
+            assert native.read(16) == u.mem_read(0x10371FD0, 16)
+            assert native.read(945 * 16) == u.mem_read(0x1249B708, 945 * 16)
+            assert native.read(36) == u.mem_read(0x102349C4, 36)
+            label = bytes(u.mem_read(get(0x102349E8), 20)).split(b'\0')[0]
+            assert native.read(take()) == label
+            placed = take()
+            assert placed == sum(get(owners[12] + 12 + 732 * i) for i in range(21))
             assert not native.read(1)
-            assert charts == sum(get(owners[9] + 144 + 148 * n) == 2 for n in range(3780))
+            charts = sum(get(owners[9] + 144 + 148 * n) == 2 for n in range(3780))
             cases += 1
     counts = dict(
         cases=cases,
+        forced_ties=4,
         owners=len(owners),
         allocations=len(blocks),
         bytes=sum(n for _, n in blocks),
-        initializers=10,
+        initializers=33,
+        auxiliaries=4,
+        ranked_entries=placed,
+        sorts_per_run=len(sorts),
         chart_slots=3780,
         initial_state_two=charts,
     )
@@ -256,7 +312,7 @@ def main():
         status='passed',
         dll_sha256=digest,
         **counts,
-        limits='Zeroed isolated heap, synthetic AVS clocks, string and memory operations, no facility response. Stops at the cabinet settings callback. No cabinet file reads, login, remote service or scene execution.',
+        limits='Zeroed isolated heap, synthetic clock, missing cabinet files, isolated bookkeeping, price and schedule operations, no facility response. Original game qsort, comparators, RNG and AVS string copy. Stops after four auxiliary constructors. No login, remote service or scene execution.',
     )
     with args.report.open('x', encoding='utf8') as f:
         json.dump(report, f, indent=2)

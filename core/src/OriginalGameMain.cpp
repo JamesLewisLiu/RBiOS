@@ -1,4 +1,5 @@
 #include "rb/OriginalGameMain.hpp"
+#include "rb/AvsMount.hpp"
 #include "rb/Binary.hpp"
 #include <chrono>
 #include <cstring>
@@ -74,7 +75,7 @@ struct OriginalGameMain::Impl {
         std::array<uint8_t, 1024> scratch{};
         DefaultMemory memory;
         DefaultMemory *activeMemory = nullptr;
-        DefaultMemory::Block textures, white;
+        DefaultMemory::Block textures, white, network;
         OriginalDeviceSetup setup;
         std::unique_ptr<OriginalGameData> gameData;
         OriginalRandom stream{};
@@ -132,8 +133,11 @@ struct OriginalGameMain::Impl {
         info.targetsReady = true;
     }
     void close() noexcept {
-        if (app)
+        if (app) {
+            app->network.reset();
             app->gameData.reset();
+        }
+        info.networkAllocated = false;
         info.data = {};
         if (display) {
             display->close();
@@ -249,7 +253,8 @@ void OriginalGameMain::prepareGameData(const OriginalGameTables &tables,
                                        const OriginalGameData::Clock &clock,
                                        const OriginalGameData::Location &location,
                                        const OriginalGameData::Before &before,
-                                       const OriginalCabinet::Services *cabinet) {
+                                       const OriginalCabinet::Services *cabinet,
+                                       const OriginalGameData::BeforeAuxiliary &beforeAux) {
     auto *app = impl_->app.get();
     if (!app || !app->activeMemory || app->gameData)
         throw Error("Invalid CApp game data lifetime");
@@ -258,9 +263,40 @@ void OriginalGameMain::prepareGameData(const OriginalGameTables &tables,
             [memory = app->activeMemory](size_t n) { return memory->allocate(n); });
         app->gameData->construct(tables, impl_->info.region, clock);
         app->gameData->initialize(tables, clock, location, before, cabinet);
+        if (cabinet)
+            app->gameData->finish(tables, app->stream, before, beforeAux);
         impl_->info.data = app->gameData->progress();
     } catch (...) {
         impl_->close();
+        throw;
+    }
+}
+OriginalGameMain::Outcome OriginalGameMain::startStorage(AvsFilesystemBackend &files,
+                                                         const BeforeStorage &before) {
+    auto &d = *impl_;
+    if (!d.app || !d.app->activeMemory || d.info.data.initialized != OriginalGameData::count ||
+        d.info.data.auxiliaries != size_t(OriginalGameData::Auxiliary::count) ||
+        d.info.networkAllocated)
+        throw Error("Game storage is out of order");
+    try {
+        // 1016A214: the game does not branch on addfs. It does require a
+        // strictly positive mount handle from 1016A25C before creating the
+        // network owner. Neither marker is a successful service connection.
+        if (before)
+            before(StorageStep::fileCache);
+        d.info.fileCacheResult = files.addFilesystem(files.createFilesystem({"ramfs", 0x10027ff0}));
+        if (before)
+            before(StorageStep::mount);
+        d.info.driveResult = files.mount({"/e_drive", "e:/", "fs", ""});
+        if (d.info.driveResult <= 0)
+            return d.fail(3);
+        d.app->network = d.app->activeMemory->allocate(4);
+        d.info.networkAllocated = true;
+        if (before)
+            before(StorageStep::network);
+        return Outcome::awaitingNetwork;
+    } catch (...) {
+        d.close();
         throw;
     }
 }

@@ -9,6 +9,7 @@
 #include <string>
 
 namespace rb {
+class AvsFilesystemBackend;
 struct OriginalWindow {
     uint32_t width = 768, height = 1360;
     bool fullscreen = true, fitWorkArea = false;
@@ -71,7 +72,9 @@ class OriginalGameMain {
         gameBoot,
         data
     };
-    enum class Outcome { missingDisplay, returned, awaitingGameData };
+    enum class Outcome { missingDisplay, returned, awaitingGameData, awaitingNetwork };
+    enum class StorageStep { fileCache, mount, network };
+    using BeforeStorage = std::function<void(StorageStep)>;
     using BeforePart = std::function<void(Part)>;
     using Tick = std::function<uint32_t()>;
     using Wait = std::function<bool(uint32_t)>;
@@ -84,6 +87,8 @@ class OriginalGameMain {
     struct State {
         OriginalWindow window;
         OriginalGameData::Progress data;
+        int32_t fileCacheResult = 0, driveResult = 0;
+        bool networkAllocated = false;
         uint32_t region = 0, regionSetting = 3, deviceAttempts = 0, error = 0;
         bool timerActive = false, allocatorPublished = false, constructed = false, seeded = false;
         bool windowOpen = false, deviceReady = false, presented = false, targetsReady = false;
@@ -98,7 +103,9 @@ class OriginalGameMain {
     Outcome enter(const OriginalEntryIdentity &, Input, const BeforePart & = {});
     void prepareGameData(const OriginalGameTables &, const OriginalGameData::Clock &,
                          const OriginalGameData::Location &, const OriginalGameData::Before & = {},
-                         const OriginalCabinet::Services * = nullptr);
+                         const OriginalCabinet::Services * = nullptr,
+                         const OriginalGameData::BeforeAuxiliary & = {});
+    Outcome startStorage(AvsFilesystemBackend &, const BeforeStorage & = {});
     void stop() noexcept;
     const State &state() const;
     const OriginalRandom &random() const;

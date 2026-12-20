@@ -771,10 +771,22 @@ struct AvsNativeRuntime::Impl {
                                                 Stage::gameAccount, Stage::gameItems, Stage::gameAnnouncements,
                                                 Stage::gamePlayerInfo, Stage::gamePlayerConfig, Stage::gameMusicInfo,
                                                 Stage::gameMusicRecord, Stage::gameCabinetSettings,
-                                                Stage::gameCabinetLog, Stage::gameHitChart};
-                                            static_assert(std::size(stages)==size_t(OriginalGameData::Kind::hitChart)+1);
+                                                Stage::gameCabinetLog,
+                                                Stage::gameHitChart, Stage::gameShopScores, Stage::gameShopDaily,
+                                                Stage::gameItemShop, Stage::gameClassCheck, Stage::gamePlayerParam,
+                                                Stage::gameEpisode, Stage::gameContinue, Stage::gameTopRanker,
+                                                Stage::gameRivalScore, Stage::gameLoginBonus, Stage::gameMyList,
+                                                Stage::gameShareBox, Stage::gameRivalRanking, Stage::gameRankPoints,
+                                                Stage::gameJustCollection, Stage::gameCharaCard, Stage::gameQuest,
+                                                Stage::gamePickUpFriend, Stage::gameGhost, Stage::gameGeneralEvent};
+                                            static_assert(std::size(stages)==OriginalGameData::count);
                                             enter(stages[size_t(k)]);
-                                        },&cabinet);
+                                        },&cabinet,[&](OriginalGameData::Auxiliary k){
+                                            static constexpr Stage stages[]={Stage::gameAuxFirst,Stage::gameAuxTree,
+                                                Stage::gameAuxThird,Stage::gameAuxFourth};
+                                            static_assert(std::size(stages)==size_t(OriginalGameData::Auxiliary::count));
+                                            enter(stages[size_t(k)]);
+                                        });
                                     report.game = game->state();
                                     const auto &data = report.game.data;
                                     report.trace.push_back("Game data: " + std::to_string(data.owners) +
@@ -796,7 +808,32 @@ struct AvsNativeRuntime::Impl {
                                          "EA3 eacoin options unavailable after reload"));
                                     report.trace.push_back(settings.playLogLoaded ? "Cabinet play log loaded in memory" :
                                         "Cabinet play log unavailable; history write declined");
-                                    report.message = "Game data is waiting for hit chart initialization.";
+                                    report.trace.push_back("Hit chart rows: " + std::to_string(data.hitChartRows) +
+                                        "; auxiliary owners: " + std::to_string(data.auxiliaries));
+                                    // 10065320 attempts a diagnostic write. Operational log
+                                    // files in the cabinet are never created or replaced.
+                                    report.trace.push_back("Cabinet memory log writes declined; milestones kept in memory");
+                                    const auto storage = game->startStorage(*backend,[&](OriginalGameMain::StorageStep step){
+                                        switch(step){
+                                        case OriginalGameMain::StorageStep::fileCache:
+                                            report.trace.push_back("[00]Boot/GameData");enter(Stage::gameFileCache);break;
+                                        case OriginalGameMain::StorageStep::mount:
+                                            report.trace.push_back("[01]Boot/FileCache");enter(Stage::gameMount);break;
+                                        case OriginalGameMain::StorageStep::network:
+                                            report.trace.push_back("[02]Boot/mount");enter(Stage::gameNetwork);break;
+                                        }
+                                    });
+                                    report.game=game->state();
+                                    if(storage==OriginalGameMain::Outcome::returned)
+                                        throw Error("Game drive mount failed; original return " + std::to_string(*report.game.returnCode));
+                                    report.registeredFilesystems=uint32_t(backend->registeredCount());
+                                    report.mountedFilesystems=uint32_t(filesystem.registry().mountedCount());
+                                    handles.gameRamfs=backend->descriptor("ramfs");
+                                    handles.gameDrive=uint32_t(report.game.driveResult);
+                                    if(report.game.fileCacheResult<=0)
+                                        report.trace.push_back("Game ramfs registration failed: " + std::to_string(report.game.fileCacheResult));
+                                    report.trace.push_back("Game drive mounted at /e_drive");
+                                    report.message="Game network system initialization is incomplete.";
                                 }
                             }
                         }
@@ -858,6 +895,9 @@ struct AvsNativeRuntime::Impl {
         report.packageWaiting = false;
         report.secondaryClients = 0;
         report.game.data = {};
+        report.game.networkAllocated = false;
+        if(report.game.driveResult>0)report.game.driveResult=0;
+        if(report.game.fileCacheResult>0)report.game.fileCacheResult=0;
         report.game.timerActive = report.game.allocatorPublished = report.game.allocatorBound = false;
         report.game.windowOpen = report.game.deviceReady = report.game.targetsReady = report.game.applicationBound = false;
         report.ea3BootReturned = false;
@@ -1054,6 +1094,33 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::gameCabinetSettings: return "reflecbeat.dll:0x10095240";
     case Stage::gameCabinetLog: return "reflecbeat.dll:0x10095B50";
     case Stage::gameHitChart: return "reflecbeat.dll:0x1008F520";
+    case Stage::gameShopScores: return "reflecbeat.dll:0x10080F50";
+    case Stage::gameShopDaily: return "reflecbeat.dll:0x100817F0";
+    case Stage::gameItemShop: return "reflecbeat.dll:0x1008EA40";
+    case Stage::gameClassCheck: return "reflecbeat.dll:0x100917C0";
+    case Stage::gamePlayerParam: return "reflecbeat.dll:0x10084B30";
+    case Stage::gameEpisode: return "reflecbeat.dll:0x10088D60";
+    case Stage::gameContinue: return "reflecbeat.dll:0x100911D0";
+    case Stage::gameTopRanker: return "reflecbeat.dll:0x1007EA10";
+    case Stage::gameRivalScore: return "reflecbeat.dll:0x10082130";
+    case Stage::gameLoginBonus: return "reflecbeat.dll:0x1008E2A0";
+    case Stage::gameMyList: return "reflecbeat.dll:0x10085470";
+    case Stage::gameShareBox: return "reflecbeat.dll:0x10081D80";
+    case Stage::gameRivalRanking: return "reflecbeat.dll:0x10082490";
+    case Stage::gameRankPoints: return "reflecbeat.dll:0x10085570";
+    case Stage::gameJustCollection: return "reflecbeat.dll:0x1008E950";
+    case Stage::gameCharaCard: return "reflecbeat.dll:0x10089D80";
+    case Stage::gameQuest: return "reflecbeat.dll:0x10084090";
+    case Stage::gamePickUpFriend: return "reflecbeat.dll:0x100845C0";
+    case Stage::gameGhost: return "reflecbeat.dll:0x10087E80";
+    case Stage::gameGeneralEvent: return "reflecbeat.dll:0x100888E0";
+    case Stage::gameAuxFirst: return "reflecbeat.dll:0x1008BA70";
+    case Stage::gameAuxTree: return "reflecbeat.dll:0x1008AF80";
+    case Stage::gameAuxThird: return "reflecbeat.dll:0x1008A880";
+    case Stage::gameAuxFourth: return "reflecbeat.dll:0x1008B3C0";
+    case Stage::gameFileCache: return "libavs-win32.dll:0x10027FF0";
+    case Stage::gameMount: return "libavs-win32.dll:0x1001B2D0";
+    case Stage::gameNetwork: return "reflecbeat.dll:0x1007DC80";
     }
     return "Unknown AVS stage";
 }

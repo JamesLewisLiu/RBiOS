@@ -62,6 +62,10 @@ struct OriginalGameData::Impl {
     std::deque<Block> storage;
     std::array<uint32_t, count> registry{};
     std::array<int32_t, 16> bounds{};
+    std::array<uint32_t, size_t(Auxiliary::count)> secondary{};
+    Rankings work{};
+    std::optional<Tables::Shop> itemShop;
+    bool finishing = false;
     uint32_t region = 0;
     bool started = false, dispatching = false;
     explicit Impl(Allocate alloc) : allocate(std::move(alloc)) {
@@ -282,6 +286,154 @@ struct OriginalGameData::Impl {
         for (size_t i = 0; i < 50; ++i)
             fields(p + 559444 + 12 * i, {UINT32_MAX, UINT32_MAX, 0});
     }
+    void shopRanking(Kind k) {
+        const auto id = index(k);
+        const bool daily = k == Kind::shopDaily;
+        const uint32_t groups = daily ? 2 : 4 * songCount;
+        const uint32_t width = daily ? 40 : 48, stride = 20 * width + 84;
+        auto &storageBlock = storage[id];
+        storageBlock.links.reserve(storageBlock.links.size() + groups * 20);
+        auto *p = bytes(k);
+        // 10080E80 and 10081730 write twenty native bindings per group.
+        // Keep the entry ordering separate from the original pointer slots.
+        for (uint32_t group = 0; group < groups; ++group) {
+            const uint32_t start = 4 + stride * group;
+            std::memset(p + start, 0, stride);
+            for (uint32_t i = 0; i < 20; ++i) {
+                const uint32_t row = start + width * i;
+                std::memset(p + row + 24, 0xff, daily ? 4 : 12);
+                link(id, start + 20 * width + 4 * i, id, row);
+            }
+        }
+        put(p + 4 + stride * groups, 0);
+    }
+    void resetRemaining(Kind k, const Tables &t, OriginalRandom &stream) {
+        auto *p = bytes(k);
+        const auto size = sizes[size_t(k)];
+        switch (k) {
+        case Kind::hitChart:
+            info.hitChartRows = populateHitChart({p, size}, work, t, stream);
+            break;
+        case Kind::shopScores:
+        case Kind::shopDaily:
+            shopRanking(k);
+            break;
+        case Kind::itemShop:
+            itemShop = t.shop;
+            p[8] = 0;
+            info.shopBound = true;
+            break;
+        case Kind::classCheck:
+            std::memset(p + 4, 0, size - 4);
+            put(p + 4, UINT32_MAX);
+            put(p + 56, UINT32_MAX);
+            for (uint32_t i = 0; i < 15; ++i) {
+                put(p + 64 + 36 * i, i);
+                put(p + 600 + 4 * i, 1);
+            }
+            break;
+        case Kind::playerParam: {
+            // The constructed map is empty. Preserve its three sentinel
+            // links and the iterator proxy; only the size is reset.
+            auto &head = storage.at(storage[index(k)].links.at(1).target);
+            if (!head.memory[2081] || head.links.size() != 3)
+                throw Error("Invalid parameter sentinel");
+            put(p + 32, 0);
+            break;
+        }
+        case Kind::episode:
+            std::memset(p + 4, 0, size - 4);
+            for (size_t i = 0; i < 256; ++i)
+                put(p + 8 + i * 56, UINT32_MAX);
+            break;
+        case Kind::continuation:
+            std::memset(p + 4, 0, size - 4);
+            break;
+        case Kind::topRanker:
+            std::memset(p + 4, 0, size - 4);
+            for (size_t i = 0; i < songCount * 4; ++i)
+                put(p + 28 + 36 * i, UINT32_MAX);
+            break;
+        case Kind::rivalScore:
+            std::memset(p + 4, 0, size - 4);
+            for (size_t i = 0; i < 3; ++i)
+                put(p + 8 + i * 30248, UINT32_MAX);
+            break;
+        case Kind::loginBonus:
+            for (size_t i = 0; i < 32; ++i)
+                fields(p + 4 + 20 * i, {UINT32_MAX, 0, 0, 0, INT32_MAX});
+            put(p + 644, 0);
+            break;
+        case Kind::myList:
+            std::memset(p + 4, 0xff, 62);
+            p[66] = p[67] = 0;
+            break;
+        case Kind::shareBox:
+        case Kind::rivalRanking:
+            // 10007BB0 / 100170F0 erase the initial empty range, leaving
+            // the collection proxy bound. Later online data is not present.
+            if (word(p + 16) != word(p + 20))
+                throw Error("Unexpected populated ranking at startup");
+            break;
+        case Kind::rankPoints:
+            std::memset(p + 4, 0, size - 4);
+            break;
+        case Kind::justCollection:
+            std::memset(p + 4, 0, size - 4);
+            for (size_t i = 0; i < 7; ++i)
+                put(p + 4 + 20488 * i, UINT32_MAX);
+            break;
+        case Kind::charaCard:
+            std::memset(p + 4, 0, size - 4);
+            for (size_t i = 0; i < 86; ++i)
+                put(p + 4 + 16 * i, UINT32_MAX);
+            break;
+        case Kind::quest:
+            std::memset(p + 4, 0, size - 4);
+            for (size_t i = 0; i < 336; ++i)
+                fields(p + 4 + 20 * i, {UINT32_MAX, UINT32_MAX});
+            break;
+        case Kind::pickUpFriend:
+            std::memset(p + 4, 0, size - 4);
+            for (size_t i = 0; i < 10; ++i)
+                put(p + 36 + 36 * i, UINT32_MAX);
+            break;
+        case Kind::ghost:
+            for (size_t i = 0; i < 7; ++i) {
+                auto *v = p + 4 + 20500 * i;
+                std::memset(v, 0, 20500);
+                put(v, UINT32_MAX);
+            }
+            for (size_t i = 0; i < 2; ++i) {
+                auto *v = p + 143644 + 20560 * i;
+                std::memset(v, 0, 20560);
+                fields(v + 20552, {1, 2});
+            }
+            break;
+        case Kind::generalEvent:
+            std::memset(p + 4, 0, size - 4);
+            for (size_t i = 0; i < 10000; ++i)
+                put(p + 4 + 24 * i, UINT32_MAX);
+            break;
+        default:
+            throw Error("Unexpected late game data owner");
+        }
+        ++info.initialized;
+    }
+    void extra(Auxiliary kind) {
+        const bool tree = kind == Auxiliary::tree;
+        const auto id = create(tree ? 32 : 24);
+        proxy(id, 0);
+        if (tree) {
+            auto head = create(44);
+            link(id, 24, head);
+            for (uint32_t field : {0, 4, 8})
+                link(head, field, head);
+            storage[head].memory[40] = storage[head].memory[41] = 1;
+        }
+        secondary[size_t(kind)] = id;
+        ++info.auxiliaries;
+    }
     void resetOne(Kind k, const Tables &t, const Clock &clock, const Location &location) {
         auto *p = bytes(k);
         switch (k) {
@@ -370,7 +522,7 @@ void OriginalGameData::initialize(const Tables &t, const Clock &clock, const Loc
     if (d.info.owners != count || d.dispatching || !clock || !location)
         throw Error("Invalid game data dispatch");
     d.dispatching = true;
-    for (size_t i = 0; i < count; ++i) {
+    for (size_t i = 0; i < size_t(Kind::hitChart); ++i) {
         const auto k = Kind(i);
         if (before)
             before(k);
@@ -378,7 +530,7 @@ void OriginalGameData::initialize(const Tables &t, const Clock &clock, const Loc
             d.resetOne(k, t, clock, location);
             continue;
         }
-        if (!cabinet || k == Kind::hitChart)
+        if (!cabinet)
             break;
         AvsArenaSpan area{d.bytes(k), sizes[i]};
         if (k == Kind::cabinet)
@@ -389,6 +541,39 @@ void OriginalGameData::initialize(const Tables &t, const Clock &clock, const Loc
             throw Error("Unrecovered game data dispatch");
         ++d.info.initialized;
     }
+}
+void OriginalGameData::finish(const Tables &t, OriginalRandom &stream, const Before &before,
+                              const BeforeAuxiliary &beforeAux) {
+    auto &d = *impl_;
+    if (d.finishing || d.info.initialized != size_t(Kind::hitChart))
+        throw Error("Game data is not ready for rankings");
+    d.finishing = true;
+    for (size_t i = size_t(Kind::hitChart); i < count; ++i) {
+        if (before)
+            before(Kind(i));
+        d.resetRemaining(Kind(i), t, stream);
+    }
+    // The selected cold start has none of the four preexisting owner flags.
+    for (size_t i = 0; i < size_t(Auxiliary::count); ++i) {
+        if (beforeAux)
+            beforeAux(Auxiliary(i));
+        d.extra(Auxiliary(i));
+    }
+}
+const OriginalGameData::Rankings &OriginalGameData::rankings() const {
+    if (impl_->info.initialized <= size_t(Kind::hitChart))
+        throw Error("Hit chart is not ready");
+    return impl_->work;
+}
+const Tables::Shop &OriginalGameData::shop() const {
+    if (!impl_->itemShop)
+        throw Error("Shop source is not bound");
+    return *impl_->itemShop;
+}
+size_t OriginalGameData::auxiliary(Auxiliary k) const {
+    if (size_t(k) >= impl_->info.auxiliaries)
+        throw Error("Auxiliary game data is missing");
+    return impl_->secondary[size_t(k)];
 }
 OriginalGameData::Progress OriginalGameData::progress() const {
     return impl_->info;

@@ -18,7 +18,7 @@ struct AvsMountRequest {
     std::string path, device, filesystem, options;
 };
 
-// The boot-owned backend accepts the six fixed AVS factory identities.
+// AVS boot uses six fixed factories; later game calls can register ramfs.
 // Unavailable operations must fail rather than become successful no-ops.
 // Descriptor tokens are host-sized handles, never relocated x86 pointers.
 class AvsFilesystemBackend {

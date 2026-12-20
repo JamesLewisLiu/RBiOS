@@ -16,11 +16,11 @@ struct Definition {
     uint32_t work, mount, file;
     uint16_t flags, extra;
 };
-constexpr std::array<Definition, 7> definitions{{
+constexpr std::array<Definition, 8> definitions{{
     {"fs", 24, 2, 268, 243, 0}, {"nvram", 0, 8, 12, 243, 0},
     {"imagefs", 0, 632, 260, 1, 242}, {"mirrorfs", 0, 932, 408, 243, 0},
     {"cryptfs", 0, 260, 552, 243, 0}, {"nvram2", 0, 1288, 4, 243, 0},
-    {"netsci", 6, 44, 4, 3, 0}
+    {"ramfs", 0, 40, 12, 3, 0}, {"netsci", 6, 44, 4, 3, 0}
 }};
 uint32_t hashName(std::string_view name) {
     uint32_t value = 0;
@@ -77,6 +77,10 @@ AvsNativeFilesystem::~AvsNativeFilesystem() {
         if (*it) descriptors_.release((*it)->token);
 }
 uintptr_t AvsNativeFilesystem::createFilesystem(const AvsFilesystemType &type) {
+    // 10027FF0 is requested by the game after EA3 boot, not by the six
+    // initial AVS factories. Its registration procedure has no work buffer.
+    if (type.originalFactoryAddress == 0x10027ff0 && type.name == "ramfs")
+        return reinterpret_cast<uintptr_t>(&definitions[6]);
     const auto &types = avsFilesystemTypes();
     for (size_t i = 0; i < types.size(); ++i)
         if (type.originalFactoryAddress == types[i].originalFactoryAddress && type.name == types[i].name)

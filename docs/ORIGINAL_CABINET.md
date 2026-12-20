@@ -1,6 +1,6 @@
 # Cabinet settings, option reload and volatile play log
 
-After the [first ten game-data callbacks](ORIGINAL_GAME_DATA.md), `OriginalCabinet` executes slots 10 and 11 on the AVS owner. The next dispatch is `CHitChartGameData` at `reflecbeat.dll:1008F520`. These are startup callbacks, not the interactive TEST settings pages.
+After the [first ten game-data callbacks](ORIGINAL_GAME_DATA.md), `OriginalCabinet` executes slots 10 and 11 on the AVS owner. The [next dispatch](ORIGINAL_GAME_STORAGE.md) is `CHitChartGameData` at `reflecbeat.dll:1008F520`. These are startup callbacks, not the interactive TEST settings pages.
 
 **Use a separate cabinet copy when testing Release.** During the original settings callback the game can replace `dev/nvram/eacoin.xml`, even if it already passed the entry marker check. The first prior version is retained outside the resource tree via `CabinetConfigStore`. There is no play-log, score, account, payment, or history writer. The read-only Windows comparison supplies no backup root and reports the declined option write. Neither path contacts a service.
 

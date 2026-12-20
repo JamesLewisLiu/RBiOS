@@ -1,4 +1,5 @@
 #include "OriginalDisplayRecorder.hpp"
+#include "rb/AvsMount.hpp"
 #include "rb/Binary.hpp"
 #include "rb/OriginalGameMain.hpp"
 #include <algorithm>
@@ -15,6 +16,81 @@ void check(bool ok, int line) {
 }
 #define CHECK(x) check(bool(x), __LINE__)
 using Recorder = rb::test::DisplayRecorder;
+struct Storage final : AvsFilesystemBackend {
+    int32_t cache, drive;
+    std::string trace;
+    Storage(int32_t cache, int32_t drive) : cache(cache), drive(drive) {}
+    uintptr_t createFilesystem(const AvsFilesystemType &t) override {
+        CHECK(t.name == "ramfs" && t.originalFactoryAddress == 0x10027ff0);
+        trace += 'F';
+        return 123;
+    }
+    int32_t addFilesystem(uintptr_t t) override {
+        CHECK(t == 123);
+        trace += 'A';
+        return cache;
+    }
+    int32_t mount(const AvsMountRequest &r) override {
+        CHECK(r.path == "/e_drive" && r.filesystem == "fs" && r.device == "e:/" &&
+              r.options.empty());
+        trace += 'M';
+        return drive;
+    }
+    int32_t openMountTable(std::string_view) override {
+        throw Error("Unexpected mount table");
+    }
+    int32_t applyMountTable(int32_t, std::string_view) override {
+        throw Error("Unexpected mount table application");
+    }
+};
+std::string storage(int32_t cache, int32_t drive, int interrupt = -1) {
+    Game game;
+    Storage files(cache, drive);
+    auto recorder = std::make_shared<Recorder>(3);
+    CHECK(game.enter(OriginalEntryIdentity{},
+                     {recorder, [] { return 123u; }, [](uint32_t ms) { return ms == 3000; }, 0}) ==
+          Game::Outcome::awaitingGameData);
+    OriginalGameTables tables;
+    tables.itemCounts.fill(1);
+    OriginalCabinet::Services cabinet;
+    cabinet.read = [](auto) { return std::nullopt; };
+    cabinet.book = [](auto, uint32_t, uint32_t) {};
+    cabinet.clock = [] { return 0; };
+    cabinet.calendar = [] { return std::nullopt; };
+    cabinet.writeOptions = [](auto) { return false; };
+    cabinet.reloadOptions = [] { return -15; };
+    game.prepareGameData(tables, cabinet.clock, [] { return std::nullopt; }, {}, &cabinet);
+    CHECK(game.state().data.initialized == 33 && game.state().data.auxiliaries == 4);
+    auto expected = OriginalRandom::seeded(123);
+    for (int i = 0; i < 5670; ++i)
+        expected.next();
+    CHECK(expected.words == game.random().words);
+    std::string output;
+    try {
+        auto outcome = game.startStorage(files, [&](auto step) {
+            if (int(step) == interrupt)
+                throw Error("cancelled");
+            files.trace += char('0' + int(step));
+        });
+        const auto &state = game.state();
+        CHECK(interrupt == -1 && state.driveResult == drive && state.fileCacheResult == cache);
+        if (drive > 0) {
+            CHECK(outcome == Game::Outcome::awaitingNetwork && !state.returnCode &&
+                  state.networkAllocated);
+            CHECK(!state.initializationComplete && state.deviceReady && state.data.owners == 33);
+        } else {
+            CHECK(outcome == Game::Outcome::returned && state.returnCode == 1103 &&
+                  !state.networkAllocated);
+            CHECK(state.error == 3 && !state.deviceReady && !state.data.owners);
+        }
+        output = files.trace + " " + std::to_string(state.returnCode.value_or(-1));
+    } catch (const Error &e) {
+        CHECK(interrupt >= 0 && std::string(e.what()) == "cancelled" && recorder->closes == 1);
+    }
+    game.stop();
+    CHECK(recorder->closes == 1 && !game.state().networkAllocated);
+    return output;
+}
 void dataLifetime(bool cancel) {
     Game game;
     auto driver = std::make_shared<Recorder>(3);
@@ -124,6 +200,12 @@ std::string run(char dest, uint32_t mode, uint32_t tick, int branch, int cancel 
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--storage") {
+            int32_t cache, drive;
+            while (std::cin >> cache >> drive)
+                std::cout << storage(cache, drive) << '\n';
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--batch") {
             char dest;
             uint32_t mode, tick;
@@ -141,6 +223,10 @@ int main(int argc, char **argv) {
         run('J', 0, 100, 3, -2);
         run('J', 0, 100, 6);
         run('J', 0, 100, 7);
+        CHECK(storage(0, 16) == "0FA1M2 -1");
+        CHECK(storage(77, -5) == "0FA1M 1103");
+        for (int i = 0; i < 3; ++i)
+            storage(42, 68, i);
         dataLifetime(false);
         dataLifetime(true);
         Game missing;

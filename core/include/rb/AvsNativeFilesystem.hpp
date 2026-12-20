@@ -37,7 +37,7 @@ private:
     AvsBlockHeap &heap_;
     std::filesystem::path root_;
     int32_t addBuiltin(uintptr_t, const CabinetAddress *);
-    std::array<std::unique_ptr<Registration>, 7> registrations_;
+    std::array<std::unique_ptr<Registration>, 8> registrations_;
 };
 
 // 100140B0: load the two signed offsets, or initialize a missing cabinet clock.

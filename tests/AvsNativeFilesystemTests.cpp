@@ -104,6 +104,11 @@ void registration(const Fixture &fixture) {
         CHECK(backend.mount({"/x","../escape","fs",""}) < 0);
         CHECK(backend.mount({"/x","C:/escape","fs",""}) < 0);
         CHECK(backend.mount({"/x",".","nvram",""}) == int32_t(0x8007005fu));
+        const auto ram=backend.createFilesystem({"ramfs",0x10027ff0});
+        CHECK(ram && !backend.createFilesystem({"ramfs",0x10029510}));
+        CHECK(backend.addFilesystem(ram)>0 && backend.descriptor("ramfs"));
+        CHECK(backend.addFilesystem(ram)==int32_t(0x80070011u));
+        CHECK(backend.mount({"/cache",".","ramfs",""})==int32_t(0x8007005fu));
         CHECK(backend.mount({"/e_drive","e:/","fs","posix=0"}) > 0);
         std::string path;
         CHECK(backend.registry().convertPath("/e_drive/foo",path) == 0);

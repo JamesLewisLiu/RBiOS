@@ -130,3 +130,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Game main and display initialization](ORIGINAL_GAME_MAIN.md): CApp, region, random seeds, startup wait, presentation, target ownership and the first game-data call.
 - [Game data](ORIGINAL_GAME_DATA.md): native ownership of 33 records, ten first-pass callbacks, module tables and the cabinet settings boundary.
 - [Cabinet initialization](ORIGINAL_CABINET.md): nine NVRAM reads, bookkeeping commands, eacoin XML and reload, and memory-only play log.
+- [Rankings and game storage](ORIGINAL_GAME_STORAGE.md): remaining virtual callbacks, RNG ordering, four auxiliary owners, ramfs registration and the game drive.

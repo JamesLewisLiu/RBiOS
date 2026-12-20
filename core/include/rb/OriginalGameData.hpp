@@ -1,5 +1,6 @@
 #pragma once
 #include "rb/Binary.hpp"
+#include "rb/CPU.hpp"
 #include "rb/OriginalCabinet.hpp"
 #include <array>
 #include <functional>
@@ -14,6 +15,15 @@ struct OriginalGameTables {
         uint32_t id = 0, category = 0;
         std::array<uint8_t, 4> levels{};
         bool fourth = false;
+        uint8_t groups = 0;
+        int32_t sortKey = 0; // +448, signed tie break in both hit chart passes
+    };
+    struct Shop {
+        std::array<uint32_t, 9> fields{};
+        std::string label;
+    } shop;
+    struct Rank {
+        uint32_t song, current, previous, priorPosition;
     };
     struct Value {
         uint16_t song, key;
@@ -77,10 +87,14 @@ class OriginalGameData {
         count
     };
     static constexpr size_t count = size_t(Kind::count);
+    using Rankings = std::array<OriginalGameTables::Rank, OriginalGameTables::songs>;
+    enum class Auxiliary { first, tree, third, fourth, count };
+    using BeforeAuxiliary = std::function<void(Auxiliary)>;
     struct Progress {
         uint32_t owners = 0, initialized = 0, allocations = 0, bytes = 0;
         uint32_t itemCount = 0, availableCharts = 0;
-        bool locationRead = false;
+        uint32_t hitChartRows = 0, auxiliaries = 0;
+        bool locationRead = false, shopBound = false;
         OriginalCabinet::State cabinet;
     };
     struct Reference {
@@ -102,6 +116,13 @@ class OriginalGameData {
     void construct(const OriginalGameTables &, uint32_t region, const Clock &);
     void initialize(const OriginalGameTables &, const Clock &, const Location &,
                     const Before & = {}, const OriginalCabinet::Services * = nullptr);
+    // Continue the virtual dispatch after both cabinet callbacks. The
+    // application's stream, not an independently seeded chart RNG, advances.
+    void finish(const OriginalGameTables &, OriginalRandom &, const Before & = {},
+                const BeforeAuxiliary & = {});
+    const Rankings &rankings() const;
+    const OriginalGameTables::Shop &shop() const;
+    size_t auxiliary(Auxiliary) const;
     Progress progress() const;
     View block(size_t) const;
     size_t owner(Kind) const;
@@ -109,6 +130,8 @@ class OriginalGameData {
     uint32_t chartState(uint32_t song, uint32_t difficulty) const;
 
   private:
+    static uint32_t populateHitChart(AvsArenaSpan, Rankings &, const OriginalGameTables &,
+                                     OriginalRandom &);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

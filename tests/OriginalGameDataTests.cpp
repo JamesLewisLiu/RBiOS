@@ -59,6 +59,16 @@ void snapshot(const Data &data) {
         std::cout.write(reinterpret_cast<const char *>(block.bytes), block.size);
     }
 }
+OriginalCabinet::Services offline() {
+    OriginalCabinet::Services s;
+    s.read = [](auto) { return std::nullopt; };
+    s.book = [](auto, uint32_t, uint32_t) {};
+    s.clock = [] { return 0; };
+    s.calendar = [] { return std::nullopt; };
+    s.writeOptions = [](auto) { return false; };
+    s.reloadOptions = [] { return -15; };
+    return s;
+}
 void compare(const char *module, uint32_t region, uint64_t start) {
 #ifdef _WIN32
     _setmode(_fileno(stdout), _O_BINARY);
@@ -72,11 +82,39 @@ void compare(const char *module, uint32_t region, uint64_t start) {
     data.construct(tables, region, clock);
     CHECK(samples == 6);
     snapshot(data);
-    data.initialize(tables, clock, [] { return std::nullopt; });
-    CHECK(samples == 12);
+    auto services = offline();
+    data.initialize(
+        tables, clock, [] { return std::nullopt; },
+        [&](Kind k) {
+            if (k == Kind::cabinet) {
+                CHECK(samples == 12 && data.progress().bytes == 7689512);
+                snapshot(data);
+                emit(data.progress().availableCharts);
+            }
+        },
+        &services);
+    // A separate zero-state fixture forces exact ties through both original sorts.
+    auto stream = start ? OriginalRandom::seeded(uint32_t(start) + region) : OriginalRandom{};
+    for (auto n : stream.words)
+        emit(n);
+    data.finish(tables, stream);
     snapshot(data);
-    CHECK(data.progress().itemCount == 3040 && data.progress().bytes == 7689512);
-    emit(data.progress().availableCharts);
+    for (unsigned i = 0; i < 4; ++i)
+        emit(uint32_t(data.auxiliary(Data::Auxiliary(i))));
+    for (auto n : stream.words)
+        emit(n);
+    for (const auto &row : data.rankings()) {
+        emit(row.song);
+        emit(row.current);
+        emit(row.previous);
+        emit(row.priorPosition);
+    }
+    for (auto n : data.shop().fields)
+        emit(n);
+    emit(uint32_t(data.shop().label.size()));
+    std::cout << data.shop().label;
+    CHECK(data.progress().itemCount == 3040 && data.progress().bytes == 7689676);
+    emit(data.progress().hitChartRows);
 }
 OriginalGameTables inputs() {
     OriginalGameTables t;
@@ -165,6 +203,7 @@ void tableBounds() {
     bytes[0x363a10 - delta + 1] = 0x80;
     set(0x1b4198 - delta + 556, 17);
     set(0x293870 - delta + 56, 19);
+    set(0x2349c4 - delta + 36, 0x102349b0);
     auto tables = OriginalGameTables::read(bytes);
     CHECK(tables.values.empty() && tables.aliases.empty() && tables.charts.empty());
     CHECK(tables.catalog[1].id == 17 && tables.itemCounts[14] == 19);
@@ -181,6 +220,72 @@ void tableBounds() {
     set(0x180, limit - base);
     bytes.resize(0x3643f7 - delta);
     rejects([&] { OriginalGameTables::read(bytes); });
+}
+void rankings() {
+    auto tables = inputs();
+    for (size_t i = 0; i < tables.catalog.size(); ++i) {
+        tables.catalog[i].groups = i < 100 ? 1 : 2;
+        tables.catalog[i].sortKey = int32_t(i % 11);
+    }
+    tables.shop.label = "fixture";
+    auto services = offline();
+    const auto clock = [] { return 42; };
+    const auto initialize = [&](Data &d) {
+        d.construct(tables, 0, clock);
+        d.initialize(tables, clock, [] { return std::nullopt; }, {}, &services);
+    };
+    Data d(alloc);
+    auto rng = OriginalRandom::seeded(123);
+    auto expected = rng;
+    rejects([&] { d.finish(tables, rng); });
+    rejects([&] { d.rankings(); });
+    rejects([&] { d.shop(); });
+    initialize(d);
+    d.finish(
+        tables, rng, [&](auto k) { CHECK(d.progress().initialized == unsigned(k)); },
+        [&](auto k) { CHECK(d.progress().auxiliaries == unsigned(k)); });
+    for (size_t i = 0; i < 5670; ++i)
+        expected.next();
+    CHECK(rng.words == expected.words && d.progress().initialized == 33 &&
+          d.progress().hitChartRows == 360);
+    CHECK(d.progress().auxiliaries == 4 && d.progress().allocations == 89 &&
+          d.progress().bytes == 7569276);
+    CHECK(d.shop().label == "fixture" && d.progress().shopBound);
+    CHECK(field(d, Kind::hitChart, 12) == 60 && field(d, Kind::hitChart, 12 + 6 * 732) == 0);
+    CHECK(d.block(d.owner(Kind::shopScores)).links.size() == 75601 &&
+          d.block(d.owner(Kind::shopDaily)).links.size() == 42);
+    CHECK(field(d, Kind::classCheck, 64 + 14 * 36) == 14 && field(d, Kind::classCheck, 656) == 1);
+    CHECK(field(d, Kind::topRanker, 28 + 3779 * 36) == UINT32_MAX &&
+          field(d, Kind::loginBonus, 20) == INT32_MAX);
+    for (unsigned i = 0; i < 4; ++i) {
+        auto v = d.block(d.auxiliary(Data::Auxiliary(i)));
+        CHECK(v.size == (i == 1 ? 32 : 24));
+    }
+    rejects([&] { d.finish(tables, rng); });
+    for (size_t stop = 12; stop < 37; ++stop) {
+        Data attempt(alloc);
+        initialize(attempt);
+        rejects([&] {
+            attempt.finish(
+                tables, rng,
+                [&](Kind k) {
+                    if (size_t(k) == stop)
+                        throw Error("cancelled");
+                },
+                [&](auto k) {
+                    if (33 + size_t(k) == stop)
+                        throw Error("cancelled");
+                });
+        });
+        CHECK(attempt.progress().initialized + attempt.progress().auxiliaries == stop);
+    }
+    for (unsigned fail = 80; fail < 89; ++fail) {
+        unsigned n = 0;
+        Data attempt([&](auto len) { return n++ == fail ? nullptr : alloc(len); });
+        initialize(attempt);
+        rejects([&] { attempt.finish(tables, rng); });
+        CHECK(n == fail + 1 && attempt.progress().allocations == fail);
+    }
 }
 void faults() {
     auto t = inputs();
@@ -224,8 +329,9 @@ int main(int argc, char **argv) {
         for (uint32_t i = 0; i < 4; ++i)
             test(i);
         tableBounds();
+        rankings();
         faults();
-        std::cout << "PASS 33 original game data owners, 10 reset callbacks, 80 allocation "
+        std::cout << "PASS 33 original game data owners, 33 initializers, 89 allocation "
                      "failures, chart and cabinet defaults\n";
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

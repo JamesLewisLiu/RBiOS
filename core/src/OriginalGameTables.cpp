@@ -20,7 +20,11 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     Reader catalog(pe, table(0x101b4198, 556 * songs));
     for (auto &row : tables.catalog) {
         row.id = catalog.u32();
-        catalog.skip(456);
+        catalog.skip(8);
+        row.groups = catalog.u8();
+        catalog.skip(435);
+        row.sortKey = catalog.i32();
+        catalog.skip(8);
         for (auto &level : row.levels)
             level = catalog.u8();
         catalog.skip(16);
@@ -28,6 +32,15 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         row.fourth = catalog.u8() != 0;
         catalog.skip(71);
     }
+    // 1008EA40 binds the record at 102349C4. Keep its pointed-to text as
+    // owned bytes; the source pointer must never become a native pointer.
+    Reader shop(pe, table(0x102349c4, 40));
+    for (auto &n : tables.shop.fields)
+        n = shop.u32();
+    const auto label = shop.u32();
+    if (label != 0x102349b0)
+        throw Error("Unexpected item shop label binding");
+    tables.shop.label = cstring(pe, table(label, 20), 20);
     // The three delimited tables have different signed sentinel fields.
     const auto list = [&](uint32_t first, uint32_t end, size_t stride, auto decode) {
         Reader in(pe, table(first, end - first));

@@ -1378,5 +1378,35 @@
       "Original game and AVS in isolated memory; file, allocation, EA3 bookkeeping and reload adapters only. One mounted settings input. All play logs synthetic. No cabinet writes, service traffic, gameplay or physical hardware.",
       "Writable restart tests used generated cabinets only. The original mounted run used a recording display and did not replace options or player history."
     ]
+  },
+  "original_game_storage": {
+    "date": "2026-12-20",
+    "host_test_programs": 79,
+    "python_tests": 9,
+    "external_suites": 23,
+    "startup_programs": 17,
+    "runs_per_program": 12,
+    "cases": 12,
+    "forced_ties": 4,
+    "owners": 33,
+    "allocations": 89,
+    "bytes": 7689676,
+    "initializers": 33,
+    "auxiliaries": 4,
+    "ranked_entries": 768,
+    "sorts_per_run": 6,
+    "chart_slots": 3780,
+    "initial_state_two": 273,
+    "storage_cases": 20,
+    "normalized_snapshots": 36,
+    "final_links": 75718,
+    "unchanged_cabinet_files": 24,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "next_call_after_display": "Game network system 1007DC80",
+    "limits": [
+      "Zeroed isolated heap, synthetic clock, missing cabinet files, isolated bookkeeping, price and schedule operations, no facility response. Original game qsort, comparators, RNG and AVS string copy. Stops after four auxiliary constructors. No login, remote service or scene execution.",
+      "Separate caller checks validate ramfs registration and game drive decisions. No RAM file operations, initialized game network system, scenes or physical device checks."
+    ]
   }
 }

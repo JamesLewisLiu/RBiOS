@@ -35,7 +35,12 @@ public:
         ea3Watchers, ea3Fix, gameMain, gameWrapper, gameConstruct, gameInitialize, gameSeed,
         gameDelay, gameWindow, gameDevice, gamePresent, gameTargets, gameBind, gamePaths, gameBoot, gameData,
         gameCommon, gamePhase, gameStageResult, gameAccount, gameItems, gameAnnouncements,
-        gamePlayerInfo, gamePlayerConfig, gameMusicInfo, gameMusicRecord, gameCabinetSettings, gameCabinetLog, gameHitChart };
+        gamePlayerInfo, gamePlayerConfig, gameMusicInfo, gameMusicRecord, gameCabinetSettings, gameCabinetLog, gameHitChart,
+        gameShopScores, gameShopDaily, gameItemShop, gameClassCheck, gamePlayerParam, gameEpisode,
+        gameContinue, gameTopRanker, gameRivalScore, gameLoginBonus, gameMyList, gameShareBox,
+        gameRivalRanking, gameRankPoints, gameJustCollection, gameCharaCard, gameQuest, gamePickUpFriend,
+        gameGhost, gameGeneralEvent, gameAuxFirst, gameAuxTree, gameAuxThird, gameAuxFourth,
+        gameFileCache, gameMount, gameNetwork };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
@@ -66,6 +71,7 @@ public:
         uint32_t packageEvent = 0, packageListTask = 0, packageDownloadTask = 0;
         uint32_t eacoinMutex = 0, eacoinEvent = 0, eacoinTask = 0;
         uint32_t primaryEventTask = 0;
+        uint32_t gameRamfs = 0, gameDrive = 0;
         uint32_t diagnosticsIcmp = 0, diagnosticsUdp = 0, diagnosticsMutex = 0, diagnosticsTask = 0;
         uint32_t statusMutex = 0, statusTask = 0, statusServer = 0;
         uint32_t keepaliveMutex = 0, keepaliveEvent = 0;

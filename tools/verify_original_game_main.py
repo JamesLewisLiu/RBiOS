@@ -25,7 +25,13 @@ def main():
     sys.path.insert(0, str(args.dependencies.resolve()))
     import pefile
     from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
-    from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_ECX, UC_X86_REG_EIP, UC_X86_REG_ESP
+    from unicorn.x86_const import (
+        UC_X86_REG_EAX,
+        UC_X86_REG_ECX,
+        UC_X86_REG_EIP,
+        UC_X86_REG_ESI,
+        UC_X86_REG_ESP,
+    )
 
     raw = (args.game_root / 'modules/reflecbeat.dll').read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
@@ -206,6 +212,10 @@ def main():
         elif op == 'viewport':
             assert words(arg(2), 6) == [0, 0, 768, 1360, 0, 0x3F800000]
             pop = 8
+        elif op == 'allocate' and arg(1) == 4:
+            assert trace == list('0FA1M2')
+            v = 0x60021000
+            put(v, 0xFFFFFFFF)
         elif op == 'allocate':
             assert arg(1) in (760, 332)
             v = 0x60005000 if arg(1) == 760 else 0x60006000
@@ -342,8 +352,94 @@ def main():
                 (index, x, y) for index, (x, y) in enumerate(zip(original.split(), native.split())) if x != y
             ]
             raise AssertionError(f'Game application case {commands[i]}: {diff[:6]}')
+    # Pair the caller after the final auxiliary owner return. The actual
+    # AVS getters and addfs validation run before isolated registration and
+    # mount results. The original never branches on the addfs return.
+    dll = (args.game_root / 'modules/libavs-win32.dll').read_bytes()
+    assert (
+        hashlib.sha256(dll).hexdigest() == 'd062780e88927b442eb6443f310d9b9f692ce6426e3bbf7e284e9d0a15bdfc91'
+    )
+    avs = pefile.PE(data=dll).get_memory_mapped_image(ImageBase=0x18000000)
+    u.mem_map(0x18000000, (len(avs) + 4095) & ~4095)
+    u.mem_write(0x18000000, avs)
+    for addr, target in [
+        (0x10189630, 0x18027FF0),
+        (0x1018962C, 0x18029080),
+        (0x10189774, 0x18029510),
+        (0x10189778, 0x1801B2D0),
+    ]:
+        put(addr, target)
+
+    def text_at(p):
+        return bytes(u.mem_read(p, 64)).split(b'\0', 1)[0]
+
+    def storage(uc, pc, size, unused):
+        sp = uc.reg_read(UC_X86_REG_ESP)
+        arg = lambda i: get(sp + 4 * i)
+        v = 0
+        if pc == 0x18027FF0:
+            trace.append('F')
+            return
+        if pc == 0x10001040:
+            assert arg(2) == 256
+            msg = text_at(arg(3)) % arg(4)
+            assert msg == [b'[00]Boot/GameData', b'[01]Boot/FileCache', b'[02]Boot/mount'][arg(4)]
+            uc.mem_write(arg(1), msg + b'\0')
+            v = len(msg)
+        elif pc == 0x10065320:
+            trace.append(str(int(text_at(arg(1))[1:3])))
+        elif pc == 0x180433C0:
+            fs = arg(1)
+            assert fs == 0x18077B8C and text_at(get(fs)) == b'ramfs'
+            assert (
+                get(fs + 4) == 0xA94BEE7C
+                and all(words(get(fs + 8), 27))
+                and words(fs + 12, 4) == [0, 40, 12, 3]
+            )
+            v = registered
+            trace.append('A')
+        elif pc == 0x1801B2D0:
+            assert [text_at(arg(i)) for i in (1, 2, 3)] == [b'/e_drive', b'e:/', b'fs'] and not arg(4)
+            v = mounted
+            trace.append('M')
+        else:
+            raise AssertionError(pc)
+        uc.reg_write(UC_X86_REG_EAX, v & 0xFFFFFFFF)
+        uc.reg_write(UC_X86_REG_EIP, arg(0))
+        uc.reg_write(UC_X86_REG_ESP, sp + 4)
+
+    for address in (0x10001040, 0x10065320, 0x18027FF0, 0x180433C0, 0x1801B2D0):
+        u.hook_add(UC_HOOK_CODE, storage, begin=address, end=address)
+    storage_cases = []
+    storage_expected = []
+    for registered, mounted in itertools.product((-2147024879, -1, 0, 37), (-2147024884, -1, 0, 1, 114)):
+        trace = []
+        record = 0x60023000
+        put(record + 140, 0)
+        put(0x12477E80, 0)
+        u.reg_write(UC_X86_REG_ESI, record)
+        u.reg_write(UC_X86_REG_ESP, stack)
+        stop = 0x1016A2BA if mounted > 0 else 0x1016A5CE
+        u.emu_start(0x1016A1F1, stop, count=8000)
+        assert u.reg_read(UC_X86_REG_EIP) == stop
+        if mounted > 0:
+            assert get(0x12477E80) == 0x60021000 and not get(0x60021000) and not get(record + 140)
+        else:
+            assert not get(0x12477E80) and get(record + 140) == 3
+        storage_cases.append(f'{registered} {mounted}')
+        storage_expected.append(''.join(trace) + ' ' + str(-1 if mounted > 0 else 1100 + get(record + 140)))
+    paired = subprocess.run(
+        [str(args.executable), '--storage'],
+        input='\n'.join(storage_cases) + '\n',
+        text=True,
+        capture_output=True,
+        timeout=60,
+        check=True,
+    )
+    assert paired.stdout.splitlines() == storage_expected
     counts = dict(
         cases=len(commands),
+        storage_cases=len(storage_cases),
         window_failures=120,
         interface_failures=120,
         device_failures=120,
@@ -353,7 +449,7 @@ def main():
         status='passed',
         dll_sha256=digest,
         **counts,
-        limits='Original wrapper, application construction, seeds, display mode, device attempts, render states and quad records. Isolated OS, CRT, allocation and D3D fixtures. Stops at the game-data call, not the scene loop or physical device.',
+        limits='Original wrapper, application construction, seeds, display mode, device attempts, render states and quad records. Isolated OS, CRT, allocation and D3D fixtures. The display comparison stops at the game-data call. A second comparison runs the later file cache and mount caller up to network initialization or error 3, with isolated OS allocation, registration and mount results.',
     )
     args.report.write_text(json.dumps(report, indent=2) + '\n', encoding='utf8')
     print('PASS original game main comparisons', counts)
