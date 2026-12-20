@@ -51,7 +51,10 @@ public:
         gameSoundMixer, gameSoundMaster, gameSoundTask, gameSoundSelection, gameSoundPath,
         gameSoundTable, gameSoundFirst, gameSoundBank, gameSoundReset, gameTaboo,
         gameWordParse, gameWordAppend, gameFonts, gameFontFiles, gameFontWorkspace, gameFontAtlas,
-        gameFontInitial, gameFontStyles, gameFontRegional, gameErrorStatus };
+        gameFontInitial, gameFontStyles, gameFontRegional, gameErrorStatus, gameErrorShow,
+        gameDispatcher, gameProcessAccess, gameProcessMail, gameProcessTable, gameProcessAdmit,
+        gameBootScene, gameProcessBind, gameFlags, gameLogProbes, gameFrequency, gameCabinetIo,
+        gameInitialized, gameLoop, gameFrameCounter, gamePump };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;

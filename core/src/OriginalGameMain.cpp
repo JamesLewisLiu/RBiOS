@@ -78,6 +78,9 @@ struct OriginalGameMain::Impl {
         DefaultMemory::Block textures, white, network;
         OriginalDeviceSetup setup;
         std::unique_ptr<OriginalGameData> gameData;
+        std::unique_ptr<OriginalProcesses> processes; // CApp +128
+        bool initialized = false; // +149
+        std::array<uint8_t, 2> flags{};
         OriginalRandom stream{};
         Tick ticks;
         uint32_t crt = 0;
@@ -138,6 +141,14 @@ struct OriginalGameMain::Impl {
         info.targetsReady = true;
     }
     void close() noexcept {
+        if (app) {
+            app->initialized = false;
+            app->processes.reset();
+        }
+        info.processes = {};
+        info.frameClock = {};
+        info.cabinetIo = CabinetIo::notRequested;
+        info.initializationComplete = info.loopEntered = false;
         filter = {};
         info.filter = {};
         sound.reset();
@@ -418,6 +429,43 @@ void OriginalGameMain::startFonts(const OriginalFontTables &tables, AvsMountRegi
     try {
         s.graphics.startFonts(tables, files, std::move(device), before, cancel);
         s.info.fonts = s.graphics.fonts().state();
+    } catch (...) {
+        s.close();
+        throw;
+    }
+}
+void OriginalGameMain::finishBoot(const OriginalProcessTable &table, const WriteLog &log,
+                                  const OriginalProcesses::Before &before, const BeforeFinal &final) {
+    auto &s = *impl_;
+    if (!s.app || !s.app->activeMemory || !s.info.fonts.entered || s.app->processes || !log)
+        throw Error("Invalid game boot finalization");
+    const auto enter = [&](FinalStep step) { if (final) final(step); };
+    try {
+        auto &app = *s.app;
+        app.processes = std::make_unique<OriginalProcesses>();
+        app.processes->start(table, [&app](size_t n) { return app.activeMemory->allocate(n); }, before);
+        s.info.processes = app.processes->state();
+        // 1016A510: neither list validation nor admission is the caller's AL.
+        enter(FinalStep::flags);
+        app.flags.fill(0);
+        enter(FinalStep::log);
+        log(3,"app: LOG_INFO test\n");
+        log(2,"app: LOG_WARNING test\n");
+        enter(FinalStep::frequency);
+        s.info.frameClock.reset(1000000000ull);
+        enter(FinalStep::hardware);
+        // 1016A5C6 ignores InitializeWinIo's result. There is no physical
+        // cabinet driver on iPadOS. This must not be a successful I/O probe.
+        s.info.cabinetIo = CabinetIo::unavailable;
+        enter(FinalStep::initialized);
+        app.initialized = true;
+        s.info.initializationComplete = app.initialized;
+        enter(FinalStep::loop);
+        s.info.loopEntered = true;
+        s.info.frameClock.arm(app.ticks());
+        enter(FinalStep::counter);
+        const auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
+        s.info.frameClock.sample(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
     } catch (...) {
         s.close();
         throw;

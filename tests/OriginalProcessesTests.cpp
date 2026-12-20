@@ -1,0 +1,222 @@
+#include "rb/Assets.hpp"
+#include "rb/OriginalProcesses.hpp"
+#include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <sstream>
+
+namespace {
+using namespace rb;
+using Dispatch = OriginalProcesses;
+using Table = OriginalProcessTable;
+using Step = Dispatch::Part;
+void require(bool ok, int line) {
+    if (!ok)
+        throw Error("Original process assertion at line " + std::to_string(line));
+}
+#define CHECK(x) require(bool(x), __LINE__)
+auto memory(size_t n) {
+    return std::make_unique<uint8_t[]>(n);
+}
+template <class F> void rejects(F fn) {
+    try {
+        fn();
+    } catch (const Error &) {
+        return;
+    }
+    CHECK(false);
+}
+uint32_t word(const uint8_t *p) {
+    uint32_t v;
+    std::memcpy(&v, p, 4);
+    return v;
+}
+void emit(const uint8_t *p, size_t n) {
+    LegacyMd5 hash;
+    hash.update(p, n);
+    std::cout << std::dec << n << ' ' << std::hex << std::setfill('0');
+    for (auto b : hash.finish())
+        std::cout << std::setw(2) << unsigned(b);
+    std::cout << std::dec << '\n';
+}
+void labels(bool output) {
+    OriginalErrorStatus status;
+    const auto &image = status.image();
+    const auto *p = image.data();
+    CHECK(image.size() == 11192 && word(p) == 0x1029043c && word(p + 12) == 257);
+    if (output)
+        emit(p, image.size());
+    for (uint32_t layer : {0u, 5u, UINT32_MAX}) {
+        status.initialize(layer);
+        if (output)
+            emit(p, image.size());
+        CHECK(word(p + 4) == 34 && word(p + 8) == 581 && word(p + 16) == layer);
+        for (size_t i = 0; i < 10; ++i) {
+            auto *label = p + 32 + i * 1116;
+            CHECK(word(label) == 0x10293950 && !label[12] && label[13] == 1);
+            CHECK(word(label + 16) == layer && word(label + 20) == 2 && !word(label + 24) &&
+                  !word(label + 28));
+            for (size_t j = 0; j < 6; ++j)
+                CHECK(word(label + 1060 + 4 * j) == 0x3f800000u);
+        }
+        for (bool visible : {true, false, true}) {
+            status.visible(visible);
+            CHECK(p[12] == visible);
+            for (size_t i = 0; i < 10; ++i)
+                CHECK(p[32 + 1116 * i + 12] == visible);
+            if (output)
+                emit(p, image.size());
+        }
+    }
+}
+Table fixture(uint32_t level = 4) {
+    return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
+}
+void cold(const Table &table, bool output) {
+    Dispatch d;
+    CHECK(!d.contains(0));
+    rejects([&] { d.bootScene(); });
+    unsigned steps = 0;
+    d.start(table, memory, [&](auto step) { CHECK(unsigned(step) == steps++); });
+    const auto &s = d.state();
+    CHECK(steps == 9 && s.errorReady && s.errorVisible && s.tableValid && s.admitted);
+    CHECK(s.allocations == 39 && s.bytes == 3620 && s.layers == 8 && s.slots == 128 &&
+          s.messages == 32 && s.mailboxes == 2);
+    CHECK(s.active == 1 && s.bootLayer == 4 && !s.bootSlot && s.bootFlags == 3);
+    CHECK(d.contains(0) && !d.contains(1) && !d.contains(Table::end));
+    const auto scene = d.bootScene(), seq = d.sequence();
+    CHECK(scene.size == 776 && word(scene.data) == 0x10290824 && word(scene.data + 20) == 1);
+    CHECK(word(scene.data + 24) == word(scene.data + 36) && !word(scene.data + 44));
+    CHECK(seq.size == 20 && word(seq.data) == 0x5345514d && seq.data[4] == 1 &&
+          word(seq.data + 16) == Table::end);
+    if (output) {
+        CHECK(s.registrations == 74);
+        static_assert(sizeof(Table::Row) == 12);
+        emit(reinterpret_cast<const uint8_t *>(table.rows.data()), table.rows.size() * 12);
+        for (uint32_t i = 0; i < s.allocations; ++i)
+            emit(d.block(i).data, d.block(i).size);
+    }
+    rejects([&] { d.start(table, memory); });
+    d.stop();
+    d.stop();
+    CHECK(!d.contains(0) && !s.admitted && !s.allocations && !s.errorReady);
+    rejects([&] { d.sequence(); });
+}
+void failures() {
+    for (uint32_t i = 0; i < 39; ++i) {
+        Dispatch d;
+        unsigned n = 0;
+        rejects([&] {
+            d.start(fixture(), [&](size_t bytes) { return n++ == i ? nullptr : memory(bytes); });
+        });
+        CHECK(n == i + 1 && !d.state().active && !d.state().allocations);
+    }
+    for (unsigned i = 0; i < 9; ++i) {
+        Dispatch d;
+        rejects([&] {
+            d.start(fixture(), memory, [i](Step part) {
+                if (unsigned(part) == i)
+                    throw Error("Cancel process startup");
+            });
+        });
+        CHECK(!d.state().active && !d.state().allocations && !d.state().errorVisible);
+    }
+    for (unsigned i = 0; i < 4; ++i) {
+        Dispatch d;
+        auto bad = fixture();
+        if (i == 0)
+            bad.rows[0].id = 0;
+        if (i == 1)
+            bad.rows[0].factory = 0;
+        if (i == 2)
+            bad.rows[0].level = 9;
+        if (i == 3)
+            bad.rows[1].id = 1;
+        d.start(bad, memory);
+        CHECK(!d.state().tableValid && !d.state().admitted && d.state().allocations == 37);
+    }
+    CHECK(fixture(8).valid() && !fixture(9).valid());
+    Dispatch layer;
+    rejects([&] { layer.start(fixture(8), memory); });
+    Dispatch unknown;
+    auto table = fixture();
+    table.rows[1].factory += 4;
+    rejects([&] { unknown.start(table, memory); });
+    rejects([&] { Table::read(Bytes(256)); });
+}
+void clockChecks() {
+    OriginalFrameClock clock;
+    rejects([&] { clock.sample(1); });
+    rejects([&] { clock.reset(1ull << 32); });
+    clock.reset(1000000000);
+    clock.arm(UINT32_MAX - 3);
+    CHECK(clock.deadline == 12);
+    clock.sample(0xfffffff0u);
+    clock.sample(0x100000010ull);
+    CHECK(clock.index == 2 && clock.seconds[1] == 32. / 1e9);
+    for (uint64_t i = 0; i < 28; ++i)
+        clock.sample(clock.previous + 1000 + i);
+    CHECK(clock.index == 0 && clock.samples == 30 && clock.seconds[29] == 1027. / 1e9);
+    clock.sample(clock.previous + 99);
+    CHECK(clock.seconds[0] == 99. / 1e9 && clock.seconds[1] == 32. / 1e9);
+    clock.reset(9000);
+    CHECK(!clock.index && !clock.previous && !clock.samples && !clock.deadline);
+}
+void batch() {
+    std::string cmd;
+    while (std::cin >> cmd) {
+        uint32_t n;
+        if (cmd == "table") {
+            CHECK(std::cin >> n && n <= 1024);
+            Table t;
+            for (uint32_t i = 0; i < n; ++i) {
+                Table::Row row;
+                CHECK(std::cin >> row.id >> row.level >> row.factory);
+                t.rows.push_back(row);
+            }
+            std::cout << int(t.valid()) << '\n';
+        } else if (cmd == "counter") {
+            uint64_t frequency, tick;
+            uint32_t initial;
+            CHECK(std::cin >> frequency >> initial >> n && n <= 500);
+            OriginalFrameClock clock;
+            clock.reset(frequency);
+            clock.arm(initial);
+            for (uint32_t i = 0; i < n; ++i) {
+                CHECK(std::cin >> tick);
+                clock.sample(tick);
+            }
+            std::cout << clock.deadline << ' ' << clock.previous << ' ' << clock.index << ' '
+                      << std::setprecision(17);
+            for (auto v : clock.seconds)
+                std::cout << v << ' ';
+            std::cout << '\n';
+        } else
+            throw Error("Unknown process test command");
+    }
+}
+} // namespace
+int main(int argc, char **argv) {
+    try {
+        if (argc == 3 && std::string(argv[1]) == "--inspect") {
+            labels(true);
+            cold(Table::read(readFile(argv[2])), true);
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--batch") {
+            batch();
+            return 0;
+        }
+        CHECK(argc == 1);
+        labels(false);
+        cold(fixture(), false);
+        failures();
+        clockChecks();
+        std::cout << "PASS error labels, process registration, boot scene, allocation rollback and "
+                     "clock history\n";
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

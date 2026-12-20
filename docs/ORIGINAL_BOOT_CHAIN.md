@@ -42,7 +42,7 @@ The NVRAM rebuild routine reads `/dev/nvram/ea3-config.xml` and tests `/ea3/pos/
 | 10024490, 10024560, 100245D0 | BM2D setup with original allocation arguments 0x1400000 and 0x4800000; failure sets error 5 |
 | 1005FB50, 100B2B50(0), 100B2B50(2) | [Resident list and both cold file groups](ORIGINAL_RESIDENT.md) |
 | 1006BFE0, 10169980, 100769B0 | [System sound](ORIGINAL_SYSTEM_SOUND.md), [word filter](ORIGINAL_WORD_FILTER.md) and [font initialization](ORIGINAL_FONTS.md) |
-| Error-status virtual calls, 1006A670/10069010/1006A1A0 | Error-status and process-owner setup |
+| Error-status virtual calls, 1006A670/10069010/1006A1A0 | [Error-status and process-owner setup](ORIGINAL_PROCESSES.md) |
 | QueryPerformanceFrequency, InitializeWinIo | Platform timer and cabinet-I/O setup |
 
 The wrapper consequently returns 1103/1104/1105 for the three explicit failures above. This table records original ordering; it is not an implementation that synthesizes success. Individual subsystem effects, exception cleanup and remaining dependencies still need recovery.

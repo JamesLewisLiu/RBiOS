@@ -82,6 +82,10 @@ class OriginalGameMain {
         awaitingBM2D
     };
     enum class StorageStep { fileCache, mount, network };
+    enum class FinalStep { flags, log, frequency, hardware, initialized, loop, counter };
+    using BeforeFinal = std::function<void(FinalStep)>;
+    using WriteLog = std::function<void(uint32_t, std::string_view)>;
+    enum class CabinetIo { notRequested, unavailable };
     using BeforeStorage = std::function<void(StorageStep)>;
     using BeforePart = std::function<void(Part)>;
     using Tick = std::function<uint32_t()>;
@@ -103,6 +107,10 @@ class OriginalGameMain {
         OriginalSystemSound::State sound;
         OriginalWordFilter::State filter;
         OriginalFonts::State fonts;
+        OriginalProcesses::State processes;
+        OriginalFrameClock frameClock;
+        CabinetIo cabinetIo = CabinetIo::notRequested;
+        bool loopEntered = false;
         uint32_t region = 0, regionSetting = 3, deviceAttempts = 0, error = 0;
         bool timerActive = false, allocatorPublished = false, constructed = false, seeded = false;
         bool windowOpen = false, deviceReady = false, presented = false, targetsReady = false;
@@ -133,6 +141,8 @@ class OriginalGameMain {
     bool matchesFilteredName(std::string_view cp932) const;
     void startFonts(const OriginalFontTables &, AvsMountRegistry &, std::shared_ptr<OriginalFontDevice>,
                     const OriginalFonts::Before &, const OriginalFonts::Cancel &);
+    void finishBoot(const OriginalProcessTable &, const WriteLog &, const OriginalProcesses::Before &,
+                    const BeforeFinal &);
     void stop() noexcept;
     const State &state() const;
     const OriginalRandom &random() const;

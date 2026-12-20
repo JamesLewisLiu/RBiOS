@@ -966,8 +966,40 @@ struct AvsNativeRuntime::Impl {
                                         "Font load result: "+std::to_string(unsigned(font.failure))+"; failed phrases: "+
                                         std::to_string(font.regionalFailures));
                                     report.trace.push_back("[10]Boot/Font");
-                                    enter(Stage::gameErrorStatus);
-                                    report.message="The game error status owner is not initialized.";
+                                    game->finishBoot(tables.processes,
+                                        [&](uint32_t level,std::string_view line){logger->write(level,line);},
+                                        [&](OriginalProcesses::Part part){
+                                            static constexpr Stage stages[]={Stage::gameErrorStatus,Stage::gameErrorShow,
+                                                Stage::gameDispatcher,Stage::gameProcessAccess,Stage::gameProcessMail,
+                                                Stage::gameProcessTable,Stage::gameProcessAdmit,Stage::gameBootScene,
+                                                Stage::gameProcessBind};
+                                            static_assert(std::size(stages)==size_t(OriginalProcesses::Part::bind)+1);
+                                            if(part==OriginalProcesses::Part::dispatcher)report.trace.push_back("[11]Boot/ErrorStatus");
+                                            enter(stages[size_t(part)]);
+                                        },[&](OriginalGameMain::FinalStep step){
+                                            using Step=OriginalGameMain::FinalStep;
+                                            static constexpr Stage stages[]={Stage::gameFlags,Stage::gameLogProbes,
+                                                Stage::gameFrequency,Stage::gameCabinetIo,Stage::gameInitialized,
+                                                Stage::gameLoop,Stage::gameFrameCounter};
+                                            static_assert(std::size(stages)==size_t(Step::counter)+1);
+                                            if(step==Step::flags){
+                                                const auto &dispatch=game->state().processes;
+                                                if(!dispatch.tableValid)report.trace.push_back("Process table rejected");
+                                                else if(!dispatch.admitted)report.trace.push_back("Boot process admission failed");
+                                                else report.trace.push_back("Process table: "+std::to_string(dispatch.registrations)+
+                                                    " registrations; boot scene bound to layer "+std::to_string(dispatch.bootLayer));
+                                                report.trace.push_back("[12]Boot/Process");
+                                            }
+                                            if(step==Step::log)report.trace.push_back("[13]Boot");
+                                            if(step==Step::hardware)report.trace.push_back("[14]Boot");
+                                            if(step==Step::initialized)report.trace.push_back("Physical cabinet I/O unavailable");
+                                            enter(stages[size_t(step)]);
+                                        });
+                                    report.game=game->state();
+                                    report.trace.push_back("CApp initialized; main loop entered and first performance counter sampled");
+                                    report.bootLog=logger->flush();
+                                    enter(Stage::gamePump);
+                                    report.message="The first main-loop event and device update is not implemented.";
                                 }
                             }
                         }
@@ -1036,6 +1068,10 @@ struct AvsNativeRuntime::Impl {
         report.game.sound = {};
         report.game.filter = {};
         report.game.fonts = {};
+        report.game.processes = {};
+        report.game.frameClock = {};
+        report.game.cabinetIo = OriginalGameMain::CabinetIo::notRequested;
+        report.game.loopEntered = report.game.initializationComplete = false;
         if(report.game.driveResult>0)report.game.driveResult=0;
         if(report.game.fileCacheResult>0)report.game.fileCacheResult=0;
         report.game.timerActive = report.game.allocatorPublished = report.game.allocatorBound = false;
@@ -1317,6 +1353,22 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::gameFontStyles: return "reflecbeat.dll:0x10076420";
     case Stage::gameFontRegional: return "reflecbeat.dll:0x100B0530";
     case Stage::gameErrorStatus: return "reflecbeat.dll:0x1016A46F";
+    case Stage::gameErrorShow: return "reflecbeat.dll:0x100F50B0";
+    case Stage::gameDispatcher: return "reflecbeat.dll:0x1006A670";
+    case Stage::gameProcessAccess: return "reflecbeat.dll:0x1006A5E0";
+    case Stage::gameProcessMail: return "reflecbeat.dll:0x10068E10";
+    case Stage::gameProcessTable: return "reflecbeat.dll:0x10069010";
+    case Stage::gameProcessAdmit: return "reflecbeat.dll:0x1006A1A0";
+    case Stage::gameBootScene: return "reflecbeat.dll:0x100EAEC0";
+    case Stage::gameProcessBind: return "reflecbeat.dll:0x100697E0";
+    case Stage::gameFlags: return "reflecbeat.dll:0x1016A544";
+    case Stage::gameLogProbes: return "reflecbeat.dll:0x1016A56C";
+    case Stage::gameFrequency: return "reflecbeat.dll:0x1016A58A";
+    case Stage::gameCabinetIo: return "reflecbeat.dll:0x1016A5C6";
+    case Stage::gameInitialized: return "reflecbeat.dll:0x1016A6AF";
+    case Stage::gameLoop: return "reflecbeat.dll:0x10169D00";
+    case Stage::gameFrameCounter: return "reflecbeat.dll:0x10067CB0";
+    case Stage::gamePump: return "reflecbeat.dll:0x10169D53";
     }
     return "Unknown AVS stage";
 }

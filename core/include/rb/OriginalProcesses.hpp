@@ -1,0 +1,81 @@
+#pragma once
+#include "rb/Binary.hpp"
+#include <array>
+#include <functional>
+#include <memory>
+#include <string_view>
+
+namespace rb {
+struct OriginalProcessTable {
+    static constexpr uint32_t end = 0x7fffffff, bootFactory = 0x10001120;
+    struct Row {
+        uint32_t id, level, factory;
+    };
+    std::vector<Row> rows;
+    static OriginalProcessTable read(const Bytes &module);
+    bool valid() const;
+};
+
+// The CRT constructs these labels before the font color globals are ready.
+// The two virtual calls after Boot/Font initialize and then show the rows.
+class OriginalErrorStatus {
+  public:
+    static constexpr size_t labels = 10, stride = 1116;
+    using Image = std::array<uint8_t, 32 + labels * stride>;
+    OriginalErrorStatus();
+    void initialize(uint32_t layer);
+    void visible(bool value);
+    const Image &image() const {
+        return bytes_;
+    }
+
+  private:
+    Image bytes_{};
+};
+
+// The performance counter and the wrapping millisecond tick are separate
+// clocks in CApp. This history is not the fixed-step simulation delta.
+struct OriginalFrameClock {
+    std::array<double, 30> seconds{};
+    uint64_t frequency = 0, previous = 0, samples = 0;
+    uint32_t index = 0, deadline = 0;
+    void reset(uint64_t counterFrequency);
+    void arm(uint32_t milliseconds) {
+        deadline = milliseconds + 16u;
+    }
+    void sample(uint64_t counter);
+};
+
+class OriginalProcesses {
+  public:
+    enum class Part { errors, show, dispatcher, access, mail, validate, admit, bootScene, bind };
+    using Before = std::function<void(Part)>;
+    using Allocate = std::function<std::unique_ptr<uint8_t[]>(size_t)>;
+    struct State {
+        bool errorReady = false, errorVisible = false, tableValid = false, admitted = false;
+        uint32_t registrations = 0, layers = 0, slots = 0, mailboxes = 0, messages = 0;
+        uint32_t allocations = 0, bytes = 0, active = 0;
+        uint32_t bootLayer = UINT32_MAX, bootSlot = UINT32_MAX, bootFlags = 0;
+    };
+    struct View {
+        const uint8_t *data;
+        uint32_t size;
+    };
+    OriginalProcesses();
+    ~OriginalProcesses();
+    OriginalProcesses(const OriginalProcesses &) = delete;
+    OriginalProcesses &operator=(const OriginalProcesses &) = delete;
+    void start(const OriginalProcessTable &, Allocate, const Before &before = {});
+    void stop() noexcept;
+    const State &state() const;
+    const OriginalErrorStatus &errors() const;
+    View block(uint32_t index) const;
+    View bootScene() const;
+    View sequence() const;
+    bool contains(uint32_t id) const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+} // namespace rb

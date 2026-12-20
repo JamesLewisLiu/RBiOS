@@ -151,6 +151,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             tables.sounds=rb::test::SoundFixture::table();
             tables.wordRemovals=rb::test::WordFilterFixture::removals();
             tables.fonts=rb::test::FontFixture::table();
+            tables.processes.rows={{0,4,OriginalProcessTable::bootFactory}};
             return tables;
         };
     }
@@ -180,7 +181,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         const auto state=runtime.report();
         CHECK(state.serviceBootPhase==1 && state.serviceBootCode==2002 && state.statusPending==-1);
-        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gameErrorStatus:Stage::gameWindow));
+        CHECK(state.ea3BootReturned && state.stage==(display?Stage::gamePump:Stage::gameWindow));
     }
     runtime.stop();
     CHECK(!runtime.report().game.graphics.initialized && !runtime.report().game.graphics.allocatorMutex);
@@ -188,6 +189,8 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     CHECK(!runtime.report().game.sound.task && !runtime.report().game.sound.device);
     CHECK(!runtime.report().game.filter.ready() && !runtime.report().game.filter.counts[6]);
     CHECK(!runtime.report().game.fonts.entered && !runtime.report().game.fonts.atlas);
+    CHECK(!runtime.report().game.initializationComplete && !runtime.report().game.loopEntered);
+    CHECK(!runtime.report().game.processes.active && !runtime.report().game.frameClock.samples);
     CHECK(!audio->source && audio->starts==audio->closes);
     if (display) CHECK(display->sheets.empty() && display->uploaded==display->released);
     CHECK(!runtime.report().game.network.attempted && !runtime.report().game.network.allocations);
@@ -348,7 +351,14 @@ void startup(const Fixture &f) {
             f.write("dev/nvram/rb_tax.xml",encode(node("cabinet",{tax})));}
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
         auto data=launch(f.root,f.backup,writable,nullptr,{},false,recorder);
-        CHECK(!data.failed && data.stage==Stage::gameErrorStatus && data.game.data.initialized==33);
+        CHECK(!data.failed && data.stage==Stage::gamePump && data.game.data.initialized==33);
+        CHECK(data.game.initializationComplete && data.game.loopEntered && !data.game.returnCode);
+        CHECK(data.game.processes.tableValid && data.game.processes.admitted && data.game.processes.active==1);
+        CHECK(data.game.processes.bootLayer==4 && data.game.processes.bootSlot==0 && data.game.processes.bootFlags==3);
+        CHECK(data.game.frameClock.samples==1 && data.game.frameClock.index==1);
+        CHECK(data.game.cabinetIo==OriginalGameMain::CabinetIo::unavailable);
+        CHECK(data.bootLog.find("app: LOG_INFO test")!=std::string::npos);
+        CHECK(data.bootLog.find("app: LOG_WARNING test")!=std::string::npos);
         const auto &fonts=data.game.fonts;
         CHECK(fonts.loaded && fonts.uploaded && fonts.styleCount==15 && fonts.regionalCalls==267);
         CHECK(fonts.glyphs==37 && fonts.rectangles==36 && !fonts.missing && !fonts.regionalFailures);
@@ -385,7 +395,8 @@ void startup(const Fixture &f) {
                    Stage::gamePostBm,Stage::gameResidentFirst,Stage::gameResidentSecond,Stage::gameSound,
                    Stage::gameSoundDevice,Stage::gameSoundTask,Stage::gameSoundBank,Stage::gameTaboo,
                    Stage::gameWordParse,Stage::gameWordAppend,Stage::gameFonts,Stage::gameFontFiles,
-                   Stage::gameFontAtlas,Stage::gameFontStyles,Stage::gameErrorStatus}) {
+                   Stage::gameFontAtlas,Stage::gameFontStyles,Stage::gameErrorStatus,Stage::gameDispatcher,
+                   Stage::gameBootScene,Stage::gameCabinetIo,Stage::gameLoop,Stage::gamePump}) {
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
         const auto interrupted=launch(f.root,f.backup,writable,nullptr,[&](Stage k){
             if(k==stop)throw Error("Cancel during late game initialization");
@@ -567,7 +578,12 @@ void original(const fs::path &root,bool record) {
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
     CHECK(r.bootComplete() && r.gameInitRan && r.ea3ConfigReady && r.ea3TimeReady);
     if (record) {
-        CHECK(r.stage==Stage::gameErrorStatus && r.game.data.owners==33 && r.game.data.initialized==33);
+        CHECK(r.stage==Stage::gamePump && r.game.data.owners==33 && r.game.data.initialized==33);
+        const auto &processes=r.game.processes;
+        CHECK(processes.errorReady && processes.errorVisible && processes.tableValid && processes.registrations==74);
+        CHECK(processes.admitted && processes.active==1 && processes.bootLayer==4 && !processes.bootSlot);
+        CHECK(processes.allocations==39 && processes.bytes==3620 && processes.bootFlags==3);
+        CHECK(r.game.loopEntered && r.game.frameClock.samples==1 && r.game.cabinetIo==OriginalGameMain::CabinetIo::unavailable);
         const auto &fonts=r.game.fonts;
         CHECK(fonts.fileCount==4 && fonts.faceCount==10 && fonts.bytes==12040048);
         CHECK(fonts.loaded && fonts.uploaded && fonts.styleCount==15 && fonts.regionalCalls==267 && !fonts.regionalFailures);
@@ -601,7 +617,7 @@ void original(const fs::path &root,bool record) {
         CHECK(cabinet.reloadResult==0 && r.eacoinOptions && r.eacoinRules==2);
         CHECK(cabinet.playLogLoaded && !cabinet.playLogWriteDeclined);
         CHECK(r.game.data.allocations==89 && r.game.data.bytes==7689676 && r.game.data.itemCount==3040);
-        CHECK(!r.game.initializationComplete && !r.game.data.locationRead && r.game.data.availableCharts==273);
+        CHECK(r.game.initializationComplete && !r.game.data.locationRead && r.game.data.availableCharts==273);
     } else CHECK(r.stage==Stage::gameWindow && !r.game.data.owners);
     CHECK(!r.launcher.installedDefaults && !r.launcher.rebuiltFiles && !r.clockCreated);
     CHECK(r.ea3BootReturned && r.primaryDispatches==3 && r.primaryGroup==1 && r.serviceAdmission== -7);

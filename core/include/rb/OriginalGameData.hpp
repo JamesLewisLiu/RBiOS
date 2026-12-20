@@ -5,6 +5,7 @@
 #include "rb/OriginalSystemSound.hpp"
 #include "rb/OriginalWordFilter.hpp"
 #include "rb/OriginalFonts.hpp"
+#include "rb/OriginalProcesses.hpp"
 #include <array>
 #include <functional>
 #include <memory>
@@ -22,6 +23,7 @@ struct OriginalGameTables {
     OriginalSoundTable sounds;
     OriginalWordFilter::Removals wordRemovals;
     OriginalFontTables fonts;
+    OriginalProcessTable processes;
     struct SongRule {
         uint32_t id = 0, category = 0;
         std::array<uint8_t, 4> levels{};

@@ -117,3 +117,4 @@ Authored documentation, interface strings and comments are English. Original gam
 - [System sound](ORIGINAL_SYSTEM_SOUND.md): 234 SD9 slots, the AVS music task, 2DX playback, AVAudioEngine and full-bank sample checks.
 - [Word filter](ORIGINAL_WORD_FILTER.md): the seven original vectors, CRC, CP932 normalization and name predicates.
 - [Font initialization](ORIGINAL_FONTS.md): private font collections, localized face selection, glyph cache, GDI comparison, CoreText and Metal atlas.
+- [Process startup](ORIGINAL_PROCESSES.md): error labels, 74 registrations, process slots and mail, CBootScene construction and CApp loop entry.

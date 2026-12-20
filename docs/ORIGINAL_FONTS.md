@@ -1,6 +1,6 @@
 # Original game fonts and BM2D atlas
 
-The call at `reflecbeat.dll:1016A44A` follows the [word filter](ORIGINAL_WORD_FILTER.md). `100769B0` constructs the 80-byte font owner, calls `10076920` and leaves its result unchecked. `[10]Boot/Font` is therefore a caller milestone, not proof of a complete atlas. The report records successful files and faces, cache hits, glyphs, unavailable requests, regional failures and the actual Metal upload separately. The next instructions at `1016A46F` dispatch the error-status object.
+The call at `reflecbeat.dll:1016A44A` follows the [word filter](ORIGINAL_WORD_FILTER.md). `100769B0` constructs the 80-byte font owner, calls `10076920` and leaves its result unchecked. `[10]Boot/Font` is therefore a caller milestone, not proof of a complete atlas. The report records successful files and faces, cache hits, glyphs, unavailable requests, regional failures and the actual Metal upload separately. The next instructions at `1016A46F` dispatch the [error-status object](ORIGINAL_PROCESSES.md).
 
 ## Source data and platform boundary
 

@@ -43,6 +43,7 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     tables.sounds = OriginalSoundTable::read(pe);
     tables.wordRemovals = OriginalWordFilter::readRemovals(pe);
     tables.fonts = OriginalFontTables::read(pe);
+    tables.processes = OriginalProcessTable::read(pe);
     const uint32_t names[] = {0x10240704, 0x10240714, 0x10240724, 0x1024073c, 0x1024075c};
     const size_t capacities[] = {17, 25, 33, 33, 33};
     for (size_t i = 0; i < tables.names.size(); ++i)

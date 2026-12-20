@@ -179,30 +179,45 @@
                 tables.sounds = rb::test::SoundFixture::table();
                 tables.wordRemovals = rb::test::WordFilterFixture::removals();
                 tables.fonts = rb::test::FontFixture::table();
+                tables.processes.rows = {{0,4,rb::OriginalProcessTable::bootFactory}};
                 tables.catalog[41] = {41,3,{1,2,3,4},false,1,41};
                 return tables;
             };
             using Clock = std::chrono::steady_clock;
             const auto start = Clock::now();
-            std::ostringstream timing,late;
-            bool ranking=false;
+            std::ostringstream timing,late,dispatch;
+            bool ranking=false,process=false;
             const auto mark = [&](const char *label) {
                 // Keep the full sequence below the test log line limit.
                 std::string_view name(label);
                 constexpr std::string_view core("libavs-win32.dll:");
                 if (name.substr(0,core.size())==core) name.remove_prefix(core.size());
-                (ranking?late:timing) << ' ' << name << '=' << std::chrono::duration_cast<std::chrono::milliseconds>(
+                (process?dispatch:ranking?late:timing) << ' ' << name << '=' << std::chrono::duration_cast<std::chrono::milliseconds>(
                     Clock::now()-start).count();
             };
             const auto result = runtime.start(image,3,std::move(context),[&](auto stage) {
                 if(stage==rb::AvsNativeRuntime::Stage::gameHitChart)ranking=true;
+                if(stage==rb::AvsNativeRuntime::Stage::gameErrorStatus)process=true;
                 mark(rb::AvsNativeRuntime::address(stage));
             });
-            ranking=false;
+            ranking=process=false;
             mark("ready");
             XCTAssertFalse(result.failed,@"%s",result.message.c_str());
             XCTAssertTrue(result.bootComplete() && result.tlsRegistered && result.gameInitRan);
-            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gameErrorStatus, @"%s", result.message.c_str());
+            XCTAssertTrue(result.stage == rb::AvsNativeRuntime::Stage::gamePump, @"%s", result.message.c_str());
+            const auto &proc=result.game.processes;
+            XCTAssertTrue(proc.errorReady && proc.errorVisible && proc.tableValid && proc.admitted);
+            XCTAssertEqual(proc.active,1u);
+            XCTAssertEqual(proc.slots,128u);
+            XCTAssertEqual(proc.messages,32u);
+            XCTAssertEqual(proc.allocations,39u);
+            XCTAssertEqual(proc.bytes,3620u);
+            XCTAssertEqual(proc.bootLayer,4u);
+            XCTAssertEqual(proc.bootSlot,0u);
+            XCTAssertEqual(proc.bootFlags,3u);
+            XCTAssertEqual(result.game.frameClock.samples,1ull);
+            XCTAssertEqual(result.game.frameClock.index,1u);
+            XCTAssertTrue(result.game.cabinetIo == rb::OriginalGameMain::CabinetIo::unavailable);
             const auto &fonts = result.game.fonts;
             XCTAssertTrue(fonts.loaded && fonts.uploaded, @"Font failure: %u", unsigned(fonts.failure));
             XCTAssertEqual(fonts.fileCount,4u);
@@ -293,7 +308,8 @@
             XCTAssertTrue(result.game.seeded && !result.game.region && result.game.windowOpen);
             XCTAssertTrue(result.game.deviceReady && result.game.presented && result.game.targetsReady);
             XCTAssertTrue(result.game.applicationBound && result.game.allocatorBound && result.game.pathsReady);
-            XCTAssertFalse(result.game.initializationComplete || result.game.returnCode.has_value());
+            XCTAssertTrue(result.game.initializationComplete && result.game.loopEntered);
+            XCTAssertFalse(result.game.returnCode.has_value());
             XCTAssertEqual(result.game.deviceAttempts,1u);
             XCTAssertTrue(Clock::now()-start >= std::chrono::milliseconds(3000));
             dispatch_sync(dispatch_get_main_queue(), ^{
@@ -393,6 +409,8 @@
             XCTAssertFalse(audio.running || runtime.report().game.sound.device || runtime.report().game.sound.task);
             XCTAssertFalse(runtime.report().game.filter.ready());
             XCTAssertFalse(runtime.report().game.fonts.entered || runtime.report().game.fonts.atlas);
+            XCTAssertFalse(runtime.report().game.loopEntered || runtime.report().game.initializationComplete);
+            XCTAssertEqual(runtime.report().game.processes.active,0u);
             XCTAssertEqual(runtime.report().game.filter.counts[6],0u);
             XCTAssertTrue(runtime.report().game.resident.streamIds.empty());
             XCTAssertFalse(runtime.report().game.network.attempted || runtime.report().game.network.allocations);
@@ -402,6 +420,7 @@
             XCTAssertFalse(runtime.report().game.timerActive || runtime.report().game.allocatorPublished);
             XCTAssertFalse(runtime.report().game.windowOpen || runtime.report().game.deviceReady);
             mark("joined");
+            NSLog(@"RBiOS process run %d milestones (ms):%s",i+1,dispatch.str().c_str());
             NSLog(@"RBiOS late data run %d milestones (ms):%s",i+1,late.str().c_str());
             NSLog(@"RBiOS launcher run %d milestones (ms):%s",i+1,timing.str().c_str());
             XCTAssertFalse(runtime.report().tlsRegistered);
