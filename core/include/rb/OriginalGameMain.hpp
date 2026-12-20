@@ -46,8 +46,17 @@ struct OriginalDeviceSetup {
 // The window and device remain alive throughout game initialization. A
 // missing platform differs from the original window/device failure exits.
 class OriginalDisplay : public Bm2dDevice {
+    // One event source belongs to one display lease. A queued close of an
+    // old window must not release the buttons of a newer run.
+    const std::shared_ptr<CabinetControls> controls_ = std::make_shared<CabinetControls>();
+
   public:
-    virtual ~OriginalDisplay() = default;
+    virtual ~OriginalDisplay() {
+        controls_->retire();
+    }
+    std::shared_ptr<CabinetControls> controls() const {
+        return controls_;
+    }
     virtual bool openWindow(const OriginalWindow &) = 0;
     virtual bool openGraphics() = 0;
     virtual bool createDevice(const OriginalDeviceSetup &, OriginalDeviceSetup::Request) = 0;
@@ -109,6 +118,7 @@ class OriginalGameMain {
         uint32_t polls = 0, presented = 0, labels = 0, vertices = 0, soundTicks = 0;
         bool dispatched = false;
         OriginalUpdate::State update;
+        OriginalCabinetInput::Frame input;
     };
     using BeforeFinal = std::function<void(FinalStep)>;
     using WriteLog = std::function<void(uint32_t, std::string_view)>;

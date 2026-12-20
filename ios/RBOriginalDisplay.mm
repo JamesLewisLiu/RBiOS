@@ -8,7 +8,47 @@
 #include <algorithm>
 #include <chrono>
 #include <future>
+#include <iterator>
 #include <thread>
+
+@interface RBCabinetControls ()
+- (instancetype)initWithPort:(std::shared_ptr<rb::CabinetControls>)port;
+@end
+
+@implementation RBCabinetControls {
+    std::shared_ptr<rb::CabinetControls> _port;
+}
+- (instancetype)initWithPort:(std::shared_ptr<rb::CabinetControls>)port {
+    self=[super init];
+    if (self) _port=std::move(port);
+    return self;
+}
+- (BOOL)active { return _port->active(); }
+- (BOOL)cardRequested { return _port->cardRequested(); }
+- (BOOL)sendKey:(RBCabinetKey)key down:(BOOL)down {
+    using Key=rb::CabinetControls::Key;
+    static constexpr Key bindings[]={Key::test,Key::service,Key::coin,Key::up,Key::down,Key::left,Key::right,Key::enter};
+    static_assert(std::size(bindings)==size_t(Key::count));
+    if (key<0 || size_t(key)>=std::size(bindings)) return NO;
+    return _port->set(bindings[key],down);
+}
+- (void)releaseAll { _port->releaseAll(); }
+- (BOOL)insertCard:(NSString *)identifier {
+    // Do not create an autoreleased UTF8String, store a bookmark, or include
+    // the identifier in an NSError or a diagnostic snapshot.
+    if (identifier.length!=16) return NO;
+    std::array<char,16> ascii{};
+    for (NSUInteger i=0;i<ascii.size();++i) {
+        const auto c=[identifier characterAtIndex:i];
+        ascii[i]=c<128?char(c):'\0';
+    }
+    const auto accepted=_port->insert(std::string_view(ascii.data(),ascii.size()));
+    volatile char *temporary=ascii.data();
+    for (size_t i=0;i<ascii.size();++i) temporary[i]=0;
+    return accepted;
+}
+- (BOOL)ejectCard { return _port->eject(); }
+@end
 
 // Only this object touches UIKit. Each run gets a fresh token so a queued
 // close from an older startup cannot remove the next run's surface.
@@ -16,7 +56,7 @@
 - (BOOL)openWindow:(NSObject *)token;
 - (BOOL)installDevice:(id<MTLDevice>)device token:(NSObject *)token;
 - (nullable CAMetalLayer *)surface:(NSObject *)token;
-- (BOOL)bindApplication:(NSObject *)token;
+- (BOOL)bindApplication:(NSObject *)token port:(std::shared_ptr<rb::CabinetControls>)port;
 - (void)closeWindow:(NSObject *)token;
 @end
 
@@ -78,13 +118,24 @@
     if (_owner != token || !self.window || !_metal) return nil;
     return (CAMetalLayer *)_metal.layer;
 }
-- (BOOL)bindApplication:(NSObject *)token {
-    if (_owner != token || !_metal) return NO;
+- (BOOL)bindApplication:(NSObject *)token port:(std::shared_ptr<rb::CabinetControls>)port {
+    if (_owner != token || !_metal || !port || !port->active()) return NO;
     _application = token;
+    _cabinetControls=[[RBCabinetControls alloc] initWithPort:std::move(port)];
     return YES;
+}
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window) {
+        [_cabinetControls releaseAll];
+        if (_onCabinetDetach) _onCabinetDetach();
+    }
 }
 - (void)closeWindow:(NSObject *)token {
     if (_owner != token) return;
+    [_cabinetControls releaseAll];
+    _cabinetControls=nil;
+    if (_onCabinetDetach) _onCabinetDetach();
     [_metal releaseDrawables];
     [_container removeFromSuperview];
     _application = nil;
@@ -246,7 +297,8 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
     }
     void bindApplication() override {
         @autoreleasepool {
-            if (!onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){return [host bindApplication:token];}))
+            const auto port=controls();
+            if (!onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){return [host bindApplication:token port:port];}))
                 throw rb::Error("Game window owner binding failed");
         }
     }
@@ -372,6 +424,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
     void close() noexcept override {
         if (closed_) return;
         closed_=true;
+        controls()->retire();
         bmReleaseEffects();
         __weak RBOriginalDisplay *host=host_;
         NSObject *token=token_;

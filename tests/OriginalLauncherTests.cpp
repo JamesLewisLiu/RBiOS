@@ -185,14 +185,25 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
         CHECK(state.ea3BootReturned && state.stage==(display?Stage::gameDeviceWait:Stage::gameWindow));
     }
     if(display && !result.failed && result.stage==Stage::gameDeviceWait){
+        const auto port=display->controls();
+        using Key=CabinetControls::Key;
+        CHECK(port->active() && result.game.frames.input.ticks==result.game.frames.presented);
+        CHECK(port->set(Key::test,true) && port->set(Key::service,true) && port->set(Key::up,true));
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
-        while(runtime.report().game.frames.presented<result.game.frames.presented+2 && std::chrono::steady_clock::now()<deadline)
+        while((runtime.report().game.frames.presented<result.game.frames.presented+2 || runtime.report().game.frames.input.panelHeld!=11) && std::chrono::steady_clock::now()<deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         auto next=runtime.report();
+        CHECK(next.game.frames.input.cabinet.held==0xc000 && next.game.frames.input.touch.held==1);
+        CHECK(next.game.processes.errorRoute==OriginalControlTable::Route::none && next.game.processes.errorNumber==1);
+        port->releaseAll();
+        while(runtime.report().game.frames.input.panelHeld && std::chrono::steady_clock::now()<deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        CHECK(!runtime.report().game.frames.input.panelHeld && runtime.report().game.processes.waitingForInput);
         CHECK(next.game.processes.dialogDraws>=result.game.processes.dialogDraws+2);
         CHECK(next.game.graphics.afp.allocations==result.game.graphics.afp.allocations);
     }
     runtime.stop();
+    if(display) CHECK(!display->controls()->active() && !display->controls()->cardRequested());
     if(result.stage==Stage::gameDeviceWait && !result.failed) CHECK(!runtime.report().failed);
     CHECK(!runtime.report().game.graphics.initialized && !runtime.report().game.graphics.allocatorMutex);
     CHECK(!runtime.report().game.resident.listReady && runtime.report().game.resident.streamIds.empty());

@@ -9,6 +9,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     private var scoped = false
     private let display = RBOriginalDisplay(frame: .zero)
     private let output = UITextView()
+    private var cabinetPanel: CabinetPanel?
     private lazy var retryButton = UIBarButtonItem(title: "Retry", style: .plain, target: self, action: #selector(retry))
     private lazy var diagnosticsButton = UIBarButtonItem(title: "Diagnostics", style: .plain, target: self, action: #selector(toggleDiagnostics))
     private var cancelling = false
@@ -23,6 +24,17 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         display.displayFraction = UserDefaults.standard.double(forKey: "displayFraction")
         view.addSubview(display)
         startup.display = display
+        let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(cabinetEdge(_:)))
+        edge.edges = .right
+        edge.maximumNumberOfTouches = 1
+        edge.cancelsTouchesInView = false
+        view.addGestureRecognizer(edge)
+        display.isAccessibilityElement = true
+        display.accessibilityLabel = "Original game display"
+        display.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Cabinet controls") { [weak self] _ in
+            self?.showCabinet() ?? false
+        }]
+        display.onCabinetDetach = { [weak self] in self?.cabinetPanel?.dismissPanel() }
         display.onFirstGameFrame = { [weak self] in
             guard let self = self, self.running, !self.cancelling else { return }
             self.output.isHidden = true
@@ -31,7 +43,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         output.font = .monospacedSystemFont(ofSize: 15, weight: .regular)
         output.textColor = .white
         output.backgroundColor = UIColor.black.withAlphaComponent(0.84)
-        output.text = "Select the original game directory to begin startup.\n\nUnrecovered services stop startup. The component harness is not started automatically."
+        output.text = "Select the original game directory to begin startup.\n\nSwipe inward from the right edge of the game display for cabinet controls.\n\nUnrecovered services stop startup. The component harness is not started automatically."
         output.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(output)
         NSLayoutConstraint.activate([
@@ -52,8 +64,32 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         startup.stop()
         if scoped { resource?.stopAccessingSecurityScopedResource() }
     }
+    override func viewWillDisappear(_ animated: Bool) {
+        cabinetPanel?.dismissPanel()
+        super.viewWillDisappear(animated)
+    }
+    @objc private func cabinetEdge(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        guard gesture.state == .ended, gesture.translation(in: view).x < -24 else { return }
+        _ = showCabinet()
+    }
+    private func showCabinet() -> Bool {
+        guard cabinetPanel == nil, !cancelling, output.isHidden, display.applicationBound,
+              let controls = display.cabinetControls, controls.active else { return false }
+        let panel = CabinetPanel(sink: controls)
+        panel.frame = view.bounds
+        panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        panel.onDismiss = { [weak self] in
+            self?.cabinetPanel = nil
+            UIAccessibility.post(notification: .screenChanged, argument: self?.display)
+        }
+        cabinetPanel = panel
+        view.addSubview(panel)
+        UIAccessibility.post(notification: .screenChanged, argument: nil)
+        return true
+    }
     @objc private func selectDirectory() {
         guard !running else { return }
+        cabinetPanel?.dismissPanel()
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
         picker.delegate = self
         present(picker, animated: true)
@@ -62,10 +98,12 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         if let url = urls.first { begin(url) }
     }
     @objc private func toggleDiagnostics() {
+        cabinetPanel?.dismissPanel()
         output.isHidden.toggle()
         diagnosticsButton.title = output.isHidden ? "Diagnostics" : "Game"
     }
     @objc private func retry() {
+        cabinetPanel?.dismissPanel()
         if running {
             cancelling = true
             retryButton.isEnabled = false
@@ -76,6 +114,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     }
     private func begin(_ url: URL) {
         guard !running else { return }
+        cabinetPanel?.dismissPanel()
         running = true
         cancelling = false
         output.isHidden = false
@@ -88,7 +127,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         navigationItem.leftBarButtonItem?.isEnabled = false
         retryButton.title = "Cancel"
         retryButton.isEnabled = true
-        output.text = "Starting AVS, EA3 and the original game display…"
+        output.text = "Starting AVS, EA3 and the original game display…\n\nSwipe inward from the right edge of the game display for cabinet controls."
         // Strong ownership keeps security-scoped access alive until the worker
         // finishes. The bridge owns a dedicated native runtime thread: a serial
         // GCD queue alone cannot preserve the original thread-local identity.
@@ -124,7 +163,8 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
                     if state["failed"] as? Bool != true, (state["gameFramesPresented"] as? NSNumber)?.intValue ?? 0 > 0 {
                         title = waiting ? "Cabinet check" : "Original startup"
                         navigationItem.rightBarButtonItems = [retryButton, diagnosticsButton]
-                        toggleDiagnostics()
+                        output.isHidden = true
+                        diagnosticsButton.title = "Diagnostics"
                     }
                 case .failure(let error): output.text = "Startup failed\n\n\(error.localizedDescription)"
                 }

@@ -1,4 +1,5 @@
 #pragma once
+#include "rb/OriginalCabinetInput.hpp"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -18,4 +19,7 @@ void updateOriginalTestExitFlags(std::vector<OriginalTestEntry> &, bool blocked,
 // effects are faked and a decision does not mean the target scene is migrated.
 OriginalTestDecision updateOriginalTestMenu(const std::vector<OriginalTestEntry> &,
     int32_t &selected, uint32_t pressed, uint32_t repeated);
+OriginalTestDecision updateOriginalTestMenu(const std::vector<OriginalTestEntry> &,
+                                            int32_t &selection, const OriginalControlTable &,
+                                            const OriginalCabinetInput::Frame &);
 } // namespace rb

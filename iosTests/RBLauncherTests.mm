@@ -376,14 +376,41 @@
             XCTAssertFalse(result.game.returnCode.has_value());
             XCTAssertEqual(result.game.deviceAttempts,1u);
             XCTAssertTrue(Clock::now()-start >= std::chrono::milliseconds(3000));
+            __block RBCabinetControls *controls=nil;
             dispatch_sync(dispatch_get_main_queue(), ^{
                 XCTAssertTrue(display.applicationBound);
+                controls=display.cabinetControls;
+                XCTAssertTrue(controls.active && !controls.cardRequested);
+                XCTAssertFalse([controls insertCard:@"invalid"]);
+                XCTAssertTrue([controls sendKey:RBCabinetKeyTest down:YES]);
+                XCTAssertTrue([controls sendKey:RBCabinetKeyService down:YES]);
+                XCTAssertTrue([controls sendKey:RBCabinetKeyCoin down:YES]);
+                XCTAssertTrue([controls sendKey:RBCabinetKeyUp down:YES]);
+                XCTAssertTrue([controls sendKey:RBCabinetKeyEnter down:YES]);
                 XCTAssertEqual(firstFrames,1u);
                 XCTAssertTrue(CGSizeEqualToSize(display.gameDrawableSize,CGSizeMake(768,1360)));
                 XCTAssertEqual(display.requestedFramesPerSecond,MIN(120,window.screen.maximumFramesPerSecond));
                 const auto rect=[RBBridge displayRectIn:display.safeAreaLayoutGuide.layoutFrame fraction:display.displayFraction];
                 XCTAssertTrue(CGRectEqualToRect(display.subviews.firstObject.frame,rect));
             });
+            const auto inputDeadline=Clock::now()+std::chrono::seconds(5);
+            while(runtime.report().game.frames.input.panelHeld!=0x8f && !runtime.report().failed && Clock::now()<inputDeadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            const auto snapshot=runtime.report();
+            const auto &input=snapshot.game.frames.input;
+            XCTAssertEqual(input.ticks,snapshot.game.frames.presented);
+            XCTAssertEqual(input.panelHeld,0x8fu);
+            XCTAssertEqual(input.driver.stock,1u);
+            XCTAssertEqual(input.cabinet.held,0xc000u);
+            XCTAssertEqual(input.touch.held,17u);
+            XCTAssertTrue(snapshot.game.processes.errorRoute==rb::OriginalControlTable::Route::none);
+            XCTAssertTrue(snapshot.game.processes.waitingForInput && snapshot.game.processes.errorNumber==1);
+            dispatch_sync(dispatch_get_main_queue(), ^{ [controls releaseAll]; });
+            const auto releaseDeadline=Clock::now()+std::chrono::seconds(5);
+            while(runtime.report().game.frames.input.panelHeld && Clock::now()<releaseDeadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            XCTAssertFalse(runtime.report().game.frames.input.panelHeld);
+            XCTAssertTrue(runtime.report().game.processes.waitingForInput);
             XCTAssertTrue(result.shareConfigLoaded);
             XCTAssertEqual(result.shareFinalizers,9u);
             XCTAssertTrue(result.packageWaiting);
@@ -473,6 +500,9 @@
             runtime.stop();
             dispatch_sync(dispatch_get_main_queue(), ^{
                 XCTAssertFalse(display.applicationBound);
+                XCTAssertNil(display.cabinetControls);
+                XCTAssertFalse(controls.active || controls.cardRequested);
+                XCTAssertFalse([controls sendKey:RBCabinetKeyTest down:YES]);
                 XCTAssertEqual(display.subviews.count,0u);
             });
             XCTAssertFalse(runtime.report().game.graphics.initialized || runtime.report().game.graphics.allocatorMutex || runtime.report().game.graphics.resourceMutex);
@@ -484,6 +514,7 @@
             XCTAssertEqual(runtime.report().game.processes.active,0u);
             XCTAssertEqual(runtime.report().game.frames.update.task,0u);
             XCTAssertEqual(runtime.report().game.frames.presented,0u);
+            XCTAssertEqual(runtime.report().game.frames.input.ticks,0u);
             XCTAssertFalse(runtime.report().game.processes.device.task || runtime.report().game.processes.errorHandler);
             XCTAssertEqual(runtime.report().game.filter.counts[6],0u);
             XCTAssertTrue(runtime.report().game.resident.streamIds.empty());

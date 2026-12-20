@@ -45,4 +45,10 @@ OriginalTestDecision updateOriginalTestMenu(const std::vector<OriginalTestEntry>
     }
     throw std::invalid_argument("TEST table has no selectable row");
 }
+OriginalTestDecision updateOriginalTestMenu(const std::vector<OriginalTestEntry> &entries,
+                                            int32_t &selection, const OriginalControlTable &table,
+                                            const OriginalCabinetInput::Frame &frame) {
+    const auto masks = frame.testKeys(table.mainMenuEnabled);
+    return updateOriginalTestMenu(entries, selection, masks.pressed, masks.repeated);
+}
 } // namespace rb

@@ -1,5 +1,6 @@
 #pragma once
 #include "rb/Binary.hpp"
+#include "rb/OriginalCabinetInput.hpp"
 #include "rb/OriginalDeviceBoot.hpp"
 #include "rb/OriginalEntryIdentity.hpp"
 #include <array>
@@ -90,6 +91,8 @@ class OriginalProcesses {
         std::function<bool()> startDevice = {};
         std::function<OriginalDeviceBoot::State()> collectDevice = {};
         std::function<void(OriginalErrorStatus &)> showUsbError = {};
+        const OriginalControlTable *controlTable = nullptr;
+        uint32_t regionSetting = 0, pressed = 0;
     };
     enum class Part { errors, show, dispatcher, access, mail, validate, admit, bootScene, bind };
     using Before = std::function<void(Part)>;
@@ -103,6 +106,8 @@ class OriginalProcesses {
         bool callbackBound = false, deviceTaskRequested = false;
         bool errorHandler = false, waitingForInput = false;
         uint32_t errorNumber = 0, handlerTicks = 0, dialogDraws = 0;
+        uint32_t errorPressed = 0;
+        OriginalControlTable::Route errorRoute = OriginalControlTable::Route::none;
         OriginalDeviceBoot::State device;
     };
     struct View {

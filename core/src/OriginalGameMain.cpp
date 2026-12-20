@@ -87,6 +87,8 @@ struct OriginalGameMain::Impl {
         Tick ticks;
         OriginalEntryIdentity identity;
         OriginalDeviceBoot::OpenPort cabinetPort;
+        OriginalControlTable controlTable;
+        OriginalCabinetInput input;
         std::array<uint32_t, 256> keyCounters{};
         std::array<uint32_t, 10> frameFlags{};
         uint32_t crt = 0;
@@ -150,6 +152,8 @@ struct OriginalGameMain::Impl {
         info.targetsReady = true;
     }
     void close() noexcept {
+        if (display)
+            display->controls()->retire();
         deviceBoot.reset();
         update.reset();
         info.frames = {};
@@ -304,6 +308,7 @@ void OriginalGameMain::prepareGameData(const OriginalGameTables &tables,
         app->gameData = std::make_unique<OriginalGameData>(
             [memory = app->activeMemory](size_t n) { return memory->allocate(n); });
         app->gameData->construct(tables, impl_->info.region, clock);
+        app->controlTable = tables.controls;
         app->gameData->initialize(tables, clock, location, before, cabinet);
         if (cabinet)
             app->gameData->finish(tables, app->stream, before, beforeAux);
@@ -507,6 +512,9 @@ void OriginalGameMain::runBootFrames(const OriginalBootText &text, AvsNativeFile
     };
     bool collecting = false, waiting = false;
     OriginalProcesses::BootServices services;
+    services.controlTable = &app.controlTable;
+    services.regionSetting = s.info.regionSetting;
+    const auto controls = s.display->controls();
     services.startUpdate = [&] {
         enter(FramePart::update);
         s.update = std::make_unique<OriginalUpdate>(files.registry(), tasks, packages);
@@ -563,10 +571,15 @@ void OriginalGameMain::runBootFrames(const OriginalBootText &text, AvsNativeFile
             if (first)
                 enter(FramePart::network);
             s.localNetwork.pollOffline(s.queries);
+            // 10169D00: read one coherent input sample in the original
+            // device-update slot. The panel cannot set hardware readiness,
+            // submit a payment, alter a check or choose a scene.
+            frames.input = app.input.advance(controls->sample());
+            services.pressed = frames.input.cabinet.pressed;
             if (first)
                 enter(FramePart::graphics);
             s.graphics.advanceBootFrame(0.016676668f);
-            // 10067E80: no cabinet input is latched until the device task runs.
+            // 10067E80 is the independent Windows keyboard counter bank.
             for (auto &ticks : app.keyCounters)
                 if (ticks && ticks <= INT32_MAX)
                     ++ticks;

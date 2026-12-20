@@ -6,6 +6,10 @@ Native C++ restoration of REFLEC BEAT MBR:J:A:A:2019121100, with an iPad applica
 
 **This is a partial recovery.** The harness connects offline selection, stage execution, the CPU opponent and session results. User-provided iPad screenshots show a completed harness stage; device timing and performance remain unmeasured. AVS bootstrap components and TEST decisions are being restored with original-instruction comparisons. Complete startup, original page scenes and the online client remain unfinished. Build and test evidence is recorded separately in [validation](docs/VALIDATION.md).
 
+## Cabinet controls
+
+Swipe inward from the right edge once the game display appears. The [input panel](docs/ORIGINAL_CABINET_INPUT.md) sends switch and direction events, coin pulses and session-only test card requests. It does not grant credits, sign in or bypass the original USB error.
+
 ## Documentation
 
 Start with the [documentation index](docs/README.md), [current status](docs/STATUS.md), [build instructions](docs/BUILD.md) and [validation record](docs/VALIDATION.md). Original addresses, evidence and limits are recorded in the [migration map](docs/MIGRATION.md).

@@ -528,8 +528,14 @@ struct OriginalProcesses::Impl {
                 }
                 queue(1);
             } else if (info.step == 1) {
-                // 100EAC8B reads zero keys with no device owner. Continue
-                // dispatching; a failed boot is not a request to open TEST.
+                // 100EAC8B consumes fresh driver edges. Only the original
+                // per-error table may authorize the +36 scene request.
+                info.errorPressed = services.pressed;
+                if (services.controlTable)
+                    info.errorRoute = services.controlTable->errorRoute(
+                        info.errorNumber, services.regionSetting, info.errorPressed);
+                if (info.errorRoute != OriginalControlTable::Route::none)
+                    throw Error("Original boot error transition requires the scene mailbox");
                 info.waitingForInput = true;
             } else
                 throw Error("Unexpected boot error substate");

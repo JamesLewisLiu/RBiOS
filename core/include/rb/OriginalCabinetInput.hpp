@@ -1,0 +1,98 @@
+#pragma once
+#include "rb/Binary.hpp"
+#include <array>
+#include <cstdint>
+#include <mutex>
+#include <string_view>
+
+namespace rb {
+// One producer port per application binding. Only this object can hold a
+// manually supplied card. A frame, a runtime report or a log cannot contain it.
+class CabinetControls {
+  public:
+    enum class Key : uint8_t { test, service, coin, up, down, left, right, enter, count };
+    using Uid = std::array<uint8_t, 8>;
+    struct Sample {
+        uint8_t keys = 0;
+        bool cardRequested = false, cardChanged = false;
+    };
+    CabinetControls() = default;
+    ~CabinetControls();
+    CabinetControls(const CabinetControls &) = delete;
+    CabinetControls &operator=(const CabinetControls &) = delete;
+    bool set(Key, bool down);
+    void releaseAll();
+    bool insert(std::string_view hex);
+    bool eject();
+    bool cardRequested() const;
+    // Input for a future original reader poll only, never an authorization.
+    bool requestedUid(Uid &) const;
+    Sample sample();
+    void retire();
+    bool active() const;
+
+  private:
+    mutable std::mutex mutex_;
+    std::array<uint8_t, size_t(Key::count)> changes_{};
+    uint8_t desired_ = 0, held_ = 0;
+    bool active_ = true, neutral_ = false, inserted_ = false, changed_ = false;
+    Uid uid_{};
+};
+
+// 10367614: five signed offsets and image keys. Position is in the game's
+// 768 x 1360 surface, independent of the platform control panel's layout.
+struct OriginalControlTable {
+    struct Button {
+        std::string sprite;
+        int32_t x = 0, y = 0;
+        bool contains(int32_t px, int32_t py) const;
+    };
+    std::array<Button, 5> buttons;
+    uint8_t mainMenuEnabled = 0;
+    struct Actions {
+        uint32_t test = 0, service = 0;
+    };
+    std::array<Actions, 30> errors{};
+    enum class Route { none, test, service };
+    Route errorRoute(uint32_t code, uint32_t region, uint32_t pressed) const;
+    static OriginalControlTable read(const Bytes &module);
+};
+
+class OriginalCabinetInput {
+  public:
+    struct Driver {
+        // CUSBIODeviceDriver +4..+24, not a physical device handle. Stock is
+        // an input delta accumulator, not a credit balance or a payment.
+        uint32_t stock = 0, held = 0, pressed = 0, released = 0, repeated = 0, countdown = 0;
+        void update(uint8_t first, uint8_t second, uint16_t firstStock = 0);
+    };
+    struct Masks {
+        uint32_t pressed = 0, held = 0, repeated = 0;
+    };
+    struct Button {
+        bool held = false, pressed = false, repeated = false, released = false;
+        uint32_t age = 0;
+        void update(bool down);
+        static bool repeatAt(uint32_t age);
+    };
+    struct Frame {
+        uint32_t ticks = 0;
+        uint8_t panelHeld = 0;
+        bool coinPulse = false, cardRequested = false, cardChanged = false;
+        Driver driver;
+        Masks cabinet, touch;
+        Masks testKeys(uint8_t enabled) const;
+    };
+    static uint32_t translate(uint32_t raw, bool includeFourth = false);
+    static Masks project(const Driver &);
+    static Masks merge(Masks cabinet, Masks touch);
+    const Frame &advance(CabinetControls::Sample);
+    const Frame &state() const {
+        return frame_;
+    }
+
+  private:
+    Frame frame_;
+    std::array<Button, 5> touch_{};
+};
+} // namespace rb

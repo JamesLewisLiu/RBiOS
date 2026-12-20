@@ -1663,5 +1663,28 @@
       "SetupAPI was unavailable in the device instruction check. Native game launch used no USB endpoint provider. A zero worker return is not hardware success.",
       "The recording display verified continuous submission, not physical pixels. GDI metrics were shared for the layout comparison. No live account, TEST or full game loop acceptance."
     ]
+  },
+  "original_cabinet_input": {
+    "date": "2026-12-20",
+    "host_test_programs": 88,
+    "python_tests": 9,
+    "external_suites": 35,
+    "startup_programs": 27,
+    "runs_per_program": 12,
+    "button_definitions": 5,
+    "strict_hit_cases": 245,
+    "touch_repeat_cases": 260,
+    "driver_merge_cases": 3724,
+    "panel_frames": 1686,
+    "error_policy_cases": 1056,
+    "menu_updates": 6120,
+    "readiness_cases": 7698,
+    "unchanged_cabinet_files": 24,
+    "session_runs_matching_baseline": 9236,
+    "matching_asset_files": 4834,
+    "limits": [
+      "Isolated original driver, touch and TEST merge instructions. Port bytes, stock deltas, contact slots and dispatch sinks are test fixtures. No cabinet hardware, credits, card, server or scene transition.",
+      "The panel supplies input, not physical hardware. The actual USB error row does not permit either exit. No card authentication or physical iPad testing."
+    ]
   }
 }

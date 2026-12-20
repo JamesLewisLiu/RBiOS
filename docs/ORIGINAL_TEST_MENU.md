@@ -1,6 +1,6 @@
 # Original TEST main-menu recovery
 
-This module restores the original main TEST menu table and its decision logic. It is not an iPad settings screen or a replacement TEST implementation. It is not connected to the current harness navigation, and it does not claim that any TEST subscene is functional.
+This module restores the original main TEST menu table and its decision logic. It accepts the [original switch and virtual button masks](ORIGINAL_CABINET_INPUT.md) from native input frames. It is not an iPad settings screen or a replacement TEST implementation. It is not connected to the current harness navigation, and it does not claim that any TEST subscene is functional.
 
 ## Evidence
 

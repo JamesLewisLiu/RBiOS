@@ -2,6 +2,7 @@
 #include "rb/Binary.hpp"
 #include "rb/CPU.hpp"
 #include "rb/OriginalCabinet.hpp"
+#include "rb/OriginalCabinetInput.hpp"
 #include "rb/OriginalSystemSound.hpp"
 #include "rb/OriginalWordFilter.hpp"
 #include "rb/OriginalFonts.hpp"
@@ -25,6 +26,7 @@ struct OriginalGameTables {
     OriginalFontTables fonts;
     OriginalProcessTable processes;
     OriginalBootText bootText;
+    OriginalControlTable controls;
     struct SongRule {
         uint32_t id = 0, category = 0;
         std::array<uint8_t, 4> levels{};

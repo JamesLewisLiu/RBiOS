@@ -363,6 +363,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"gameWaitingForInput": @(state.game.processes.waitingForInput),
             @"gameDeviceTaskJoined": @(state.game.processes.device.joined),
             @"gameUsbStatus": @(state.game.processes.device.status),
+            @"gameInputTicks": @(state.game.frames.input.ticks),
             @"gameProcessCount": @(state.game.processes.registrations),
             @"gameBootSceneAdmitted": @(state.game.processes.admitted),
             @"cabinetIoUnavailable": @(state.game.cabinetIo == rb::OriginalGameMain::CabinetIo::unavailable),

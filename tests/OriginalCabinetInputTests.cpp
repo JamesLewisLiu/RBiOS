@@ -1,0 +1,242 @@
+#include "rb/OriginalCabinetInput.hpp"
+#include "rb/OriginalTestMenu.hpp"
+#include <algorithm>
+#include <atomic>
+#include <iostream>
+#include <thread>
+
+namespace {
+using namespace rb;
+using Input = OriginalCabinetInput;
+using Key = CabinetControls::Key;
+using Route = OriginalControlTable::Route;
+void check(bool ok, int line) {
+    if (!ok)
+        throw Error("Cabinet input check failed at line " + std::to_string(line));
+}
+#define CHECK(x) check(bool(x), __LINE__)
+void switches() {
+    Input::Driver driver;
+    driver.update(0x3e, 0x24, 65535);
+    CHECK(driver.held == 127 && driver.pressed == 127 && driver.repeated == 127 &&
+          !driver.released);
+    CHECK(Input::translate(driver.held, true) == 0x0101c000 &&
+          Input::project(driver).pressed == 0x0100c000);
+    driver.update(2, 0, 4);
+    CHECK(driver.stock == 65539 && driver.held == 1 && !driver.pressed && driver.released == 126 &&
+          !driver.repeated);
+    driver.stock = UINT32_MAX;
+    driver.update(2, 0, 1);
+    CHECK(!driver.stock);
+    Input keys;
+    CabinetControls port;
+    CHECK(port.set(Key::test, true) && port.set(Key::down, true));
+    for (unsigned tick = 1; tick <= 145; ++tick) {
+        const auto &frame = keys.advance(port.sample());
+        CHECK(frame.ticks == tick && frame.driver.held == 1 && frame.touch.held == 2);
+        CHECK(frame.cabinet.pressed == (tick == 1 ? 0x4000u : 0u));
+        CHECK(frame.cabinet.repeated ==
+              (tick == 1 || (tick >= 19 && (tick - 19) % 12 == 0) ? 0x4000u : 0u));
+        CHECK(frame.touch.repeated ==
+              (tick == 1 || (tick >= 25 && tick <= 109 && (tick - 25) % 12 == 0) ||
+                       (tick >= 121 && tick % 2)
+                   ? 2u
+                   : 0u));
+    }
+    CHECK(port.set(Key::service, true));
+    const auto &chord = keys.advance(port.sample());
+    CHECK(chord.driver.held == 3 && chord.driver.pressed == 2 && chord.driver.repeated == 2);
+    CHECK(chord.testKeys(31).pressed == 0x20 && chord.testKeys(31).held == 0x62);
+    auto priority = Input::merge({0xc000, 0xc000, 0xc000}, {12, 30, 31});
+    CHECK(priority.pressed == 8 && priority.held == 0x62 && priority.repeated == 0x61);
+    priority = Input::merge({0xc000, 0, 0}, {});
+    CHECK(priority.pressed == 0x20);
+    port.releaseAll();
+    auto up = keys.advance(port.sample());
+    CHECK(!up.panelHeld && !up.cabinet.held && !up.touch.held && up.driver.released == 3);
+}
+void events() {
+    Input keys;
+    CabinetControls port;
+    CHECK(!port.set(Key::count, true));
+    for (auto k : {Key::coin, Key::up, Key::enter}) {
+        CHECK(port.set(k, true) && port.set(k, true) && port.set(k, false));
+    }
+    auto frame = keys.advance(port.sample());
+    CHECK(frame.coinPulse && frame.driver.stock == 1 && !frame.driver.held &&
+          frame.touch.pressed == 17);
+    frame = keys.advance(port.sample());
+    CHECK(!frame.coinPulse && !frame.panelHeld && frame.driver.stock == 1);
+    for (unsigned i = 0; i < 500; ++i) {
+        port.set(Key::test, true);
+        port.set(Key::test, false);
+    }
+    for (unsigned i = 0; i < 9; ++i)
+        keys.advance(port.sample());
+    CHECK(!keys.state().panelHeld);
+    port.set(Key::down, true);
+    keys.advance(port.sample());
+    port.set(Key::coin, true);
+    port.releaseAll();
+    port.set(Key::down, true);
+    frame = keys.advance(port.sample());
+    CHECK(!frame.panelHeld && !frame.coinPulse && !frame.touch.held);
+    CHECK(keys.advance(port.sample()).touch.pressed == 2);
+    // Parser fixtures only: not card identities for authentication.
+    CHECK(!port.insert("") && !port.insert(std::string(16, '0')) &&
+          !port.insert(std::string(16, 'g')));
+    CHECK(!port.insert(std::string(15, 'a')) && !port.insert(std::string(17, 'a')));
+    CHECK(port.insert(std::string(16, 'a')) && port.cardRequested());
+    CHECK(!port.insert(std::string(16, 'b')));
+    CabinetControls::Uid bytes{};
+    CHECK(port.requestedUid(bytes) &&
+          std::all_of(bytes.begin(), bytes.end(), [](auto n) { return n == 0xaa; }));
+    frame = keys.advance(port.sample());
+    CHECK(frame.cardChanged && frame.cardRequested);
+    port.releaseAll();
+    frame = keys.advance(port.sample());
+    CHECK(!frame.cardChanged && frame.cardRequested && !frame.panelHeld);
+    CHECK(port.eject() && !port.eject() && !port.requestedUid(bytes) &&
+          bytes == CabinetControls::Uid{});
+    frame = keys.advance(port.sample());
+    CHECK(frame.cardChanged && !frame.cardRequested);
+    CHECK(port.insert(std::string(16, 'A')));
+    port.retire();
+    port.retire();
+    CHECK(!port.active() && !port.set(Key::up, true) && !port.insert(std::string(16, 'A')));
+    CHECK(!port.requestedUid(bytes) && bytes == CabinetControls::Uid{} && !port.sample().keys);
+    CabinetControls fresh;
+    CHECK(fresh.active() && !fresh.cardRequested() && !fresh.sample().cardChanged);
+}
+void decisions() {
+    OriginalControlTable table;
+    table.mainMenuEnabled = 19;
+    table.errors[7] = {1, 2};
+    CHECK(table.errorRoute(1, 3, 0xc000) == Route::none);
+    CHECK(table.errorRoute(7, 3, 0xc000) == Route::test &&
+          table.errorRoute(7, 3, 0x8000) == Route::service);
+    CHECK(table.errorRoute(7, 0, 0x8000) == Route::none &&
+          table.errorRoute(UINT32_MAX, 0, 0x4000) == Route::none);
+    OriginalControlTable::Button b{"demo", 120, 540};
+    CHECK(!b.contains(120, 541) && !b.contains(121, 540) && !b.contains(184, 542) &&
+          !b.contains(121, 604));
+    CHECK(b.contains(121, 541) && b.contains(183, 603));
+    Input input;
+    CabinetControls controls;
+    auto rows = originalTestEntries(0);
+    int32_t selected = 0;
+    auto tick = [&] {
+        return updateOriginalTestMenu(rows, selected, table, input.advance(controls.sample()));
+    };
+    controls.set(Key::right, true);
+    tick();
+    CHECK(!input.state().testKeys(table.mainMenuEnabled).pressed &&
+          input.state().testKeys(31).pressed == 8);
+    controls.set(Key::test, true);
+    tick();
+    CHECK(selected == 1);
+    for (unsigned i = 0; i < 17; ++i)
+        tick();
+    CHECK(selected == 1);
+    tick();
+    CHECK(selected == 2);
+    controls.set(Key::service, true);
+    const auto result = tick();
+    CHECK(result.action == OriginalTestAction::enterScene && result.scene == 45);
+    controls.releaseAll();
+    tick();
+    controls.set(Key::up, true);
+    tick();
+    CHECK(selected == 1);
+    controls.set(Key::enter, true);
+    CHECK(tick().scene == 44);
+}
+void race() {
+    CabinetControls port;
+    std::atomic<bool> begin{false};
+    std::thread writer([&] {
+        while (!begin.load())
+            std::this_thread::yield();
+        for (unsigned i = 0; i < 20000; ++i) {
+            port.set(Key(i % 8), true);
+            port.set(Key(i % 8), false);
+            if (i % 63 == 0)
+                port.releaseAll();
+        }
+    });
+    begin.store(true);
+    Input input;
+    for (unsigned i = 0; i < 5000; ++i)
+        input.advance(port.sample());
+    port.retire();
+    writer.join();
+    CHECK(!input.advance(port.sample()).panelHeld && !port.active());
+}
+void print(Input::Masks m) {
+    std::cout << m.pressed << ' ' << m.held << ' ' << m.repeated;
+}
+void compare(const OriginalControlTable &table) {
+    Input::Driver driver;
+    Input controls;
+    std::string command;
+    while (std::cin >> command) {
+        uint32_t a, b, c, d;
+        if (command == "raw") {
+            Input::Masks v;
+            CHECK(std::cin >> a >> b >> c >> d >> v.pressed >> v.held >> v.repeated);
+            CHECK(a < 256 && b < 256 && c <= UINT16_MAX && d <= UINT16_MAX);
+            driver.update(uint8_t(a), uint8_t(b), uint16_t(c));
+            const auto hardware = Input::project(driver);
+            std::cout << driver.stock << ' ' << driver.held << ' ' << driver.pressed << ' '
+                      << driver.released << ' ' << driver.repeated << ' ' << driver.countdown << ' '
+                      << Input::translate(driver.held, true) << ' ';
+            print(hardware);
+            std::cout << ' ';
+            print(Input::merge(hardware, v));
+        } else if (command == "panel") {
+            CHECK(std::cin >> a && a <= 255);
+            auto &f = controls.advance({uint8_t(a), false, false});
+            print(f.touch);
+            std::cout << ' ';
+            print(f.testKeys(table.mainMenuEnabled));
+            std::cout << ' ' << f.driver.stock;
+        } else if (command == "error") {
+            CHECK(std::cin >> a >> b >> c);
+            std::cout << unsigned(table.errorRoute(a, b, Input::translate(c)));
+        } else if (command == "layout") {
+            CHECK(std::cin >> a && a < 5);
+            const auto &button = table.buttons[a];
+            std::cout << button.sprite << ' ' << button.x << ' ' << button.y << ' '
+                      << ((table.mainMenuEnabled >> a) & 1);
+        } else if (command == "hit") {
+            int x, y;
+            CHECK(std::cin >> a >> x >> y && a < 5);
+            std::cout << table.buttons[a].contains(x, y);
+        } else if (command == "repeat") {
+            CHECK(std::cin >> a);
+            std::cout << Input::Button::repeatAt(a);
+        } else
+            throw Error("Unknown cabinet input command");
+        std::cout << '\n';
+    }
+}
+} // namespace
+int main(int argc, char **argv) {
+    try {
+        if (argc == 3 && std::string(argv[1]) == "--batch") {
+            compare(OriginalControlTable::read(readFile(argv[2])));
+            return 0;
+        }
+        CHECK(argc == 1);
+        switches();
+        events();
+        decisions();
+        race();
+        std::cout << "PASS cabinet edges, repeat clocks, input capture, session release and "
+                     "original TEST decisions\n";
+        return 0;
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

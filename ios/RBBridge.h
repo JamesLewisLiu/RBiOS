@@ -1,5 +1,19 @@
 #import <UIKit/UIKit.h>
 NS_ASSUME_NONNULL_BEGIN
+typedef NS_ENUM(NSInteger, RBCabinetKey) {
+    RBCabinetKeyTest, RBCabinetKeyService, RBCabinetKeyCoin, RBCabinetKeyUp,
+    RBCabinetKeyDown, RBCabinetKeyLeft, RBCabinetKeyRight, RBCabinetKeyEnter
+};
+// An input lease, not a device driver, credit counter or account interface.
+@interface RBCabinetControls : NSObject
+- (instancetype)init NS_UNAVAILABLE;
+@property(nonatomic, readonly) BOOL active;
+@property(nonatomic, readonly) BOOL cardRequested;
+- (BOOL)sendKey:(RBCabinetKey)key down:(BOOL)down NS_SWIFT_NAME(send(_:down:));
+- (void)releaseAll;
+- (BOOL)insertCard:(NSString *)identifier NS_SWIFT_NAME(insertCard(_:));
+- (BOOL)ejectCard;
+@end
 // Main-thread container for the native game window, independent of the Debug harness.
 @interface RBOriginalDisplay : UIView
 @property(nonatomic) double displayFraction;
@@ -7,6 +21,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) NSInteger requestedFramesPerSecond;
 @property(nonatomic, readonly) BOOL applicationBound;
 @property(nonatomic, copy, nullable) void (^onFirstGameFrame)(void);
+@property(nonatomic, strong, readonly, nullable) RBCabinetControls *cabinetControls;
+@property(nonatomic, copy, nullable) void (^onCabinetDetach)(void);
 @end
 @interface RBOriginalStartup : NSObject
 @property(nonatomic, weak, nullable) RBOriginalDisplay *display;
