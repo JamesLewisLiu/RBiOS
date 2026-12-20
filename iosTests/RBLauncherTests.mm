@@ -47,7 +47,7 @@
     NSURL *backup = [base URLByAppendingPathComponent:@"backup" isDirectory:YES];
     NSFileManager *files = NSFileManager.defaultManager;
     NSError *error = nil;
-    for (NSString *dir in @[@"prop/defaults", @"dev/nvram"]) {
+    for (NSString *dir in @[@"prop/defaults", @"dev/nvram", @"dev/raw", @"dev/vfs/drive_e"]) {
         BOOL created = [files createDirectoryAtURL:[root URLByAppendingPathComponent:dir isDirectory:YES]
                        withIntermediateDirectories:YES attributes:nil error:&error];
         XCTAssertTrue(created, @"%@", error);
@@ -113,6 +113,8 @@
         std::copy_n("posix=0",8,image.begin()+412);
         std::copy_n("fs",3,image.begin()+669);
         std::copy_n("./dev/nvram",12,image.begin()+686);
+        // The optional raw mount is skipped when its device field is empty.
+        std::copy_n("./dev/raw",10,image.begin()+1217);
         rb::AvsNativeRuntime runtime;
         for (int i=0; i<2; ++i) {
             if(i) {

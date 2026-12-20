@@ -92,6 +92,7 @@ struct Fixture {
     explicit Fixture(fs::path base) : base(base),root(base/"root"),backup(base/"backup") {
         CHECK(fs::create_directory(base));
         fs::create_directories(root/"prop/defaults"); fs::create_directories(root/"dev/nvram");
+        fs::create_directories(root/"dev/raw"); fs::create_directories(root/"dev/vfs/drive_e");
     }
     void write(const fs::path &name,const Bytes &bytes) const {
         std::ofstream file(root/name,std::ios::binary|std::ios::trunc);
@@ -105,7 +106,8 @@ struct Fixture {
                               "app-config.xml","ea3-ident.xml","bootstrap.xml","share-config.xml","rb_tax.xml"}) fs::remove(dir/name,ec);
             fs::remove(dir,ec);
         }
-        for (auto dir : {root/"dev",backup/"dev",backup,root,base}) fs::remove(dir,ec);
+        for (auto dir : {root/"dev/raw",root/"dev/vfs/drive_e",root/"dev/vfs",root/"dev",backup/"dev",backup,root,base})
+            fs::remove(dir,ec);
     }
 };
 auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platform,
@@ -118,6 +120,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
         std::copy_n("posix=0",8,image.begin()+412);
         std::copy_n("fs",3,image.begin()+669);
         std::copy_n("./dev/nvram",12,image.begin()+686);
+        if (display) std::copy_n("./dev/raw",10,image.begin()+1217);
     }
     applyAvsProductMode(image,image[0] != 0);
     Runtime::Context context{AvsArena(0x1000000),AvsArena(0x1000000),28800,root.string(),backup.string()};
@@ -318,6 +321,7 @@ void startup(const Fixture &f) {
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
         auto data=launch(f.root,f.backup,writable,nullptr,{},false,recorder);
         CHECK(!data.failed && data.stage==Stage::gameNetwork && data.game.data.initialized==33);
+        CHECK(data.registeredFilesystems==7 && data.mountedFilesystems==4);
         CHECK(data.game.data.cabinet.loaded==(pass?16u:0u) && data.game.data.cabinet.written);
         CHECK(data.game.data.cabinet.playLogWriteDeclined && !fs::exists(f.root/"dev/nvram/rb_clog.xml"));
         CHECK(data.game.data.cabinet.reloadResult==0 && data.eacoinOptions && data.eacoinRules==1);
