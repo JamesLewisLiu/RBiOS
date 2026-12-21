@@ -197,6 +197,24 @@ void runtimeChecks(const Fixture &f) {
     result = launch(f.root,{},external);
     CHECK(!result.failed && result.stage == Stage::launcher && result.handles.cacheCondition);
     CHECK(result.registeredProtocols == 5 && result.sntpWaiting && result.bootComplete());
+    PropertyDocument networkConfig;
+    networkConfig.root.name = "sntp";
+    networkConfig.root.children.push_back(Property{"ea_on",52,false,{0}, {}, {}});
+    const auto networkBytes = networkConfig.encode();
+    fs::create_directories(f.root / "prop");
+    {
+        std::ofstream file(f.root / "prop/net.xml", std::ios::binary);
+        file.write(reinterpret_cast<const char *>(networkBytes.data()), std::streamsize(networkBytes.size()));
+    }
+    auto &servers = networkConfig.root.children.emplace_back();
+    servers.name = "servers";
+    auto &address = servers.children.emplace_back();
+    address.name = "addr"; address.type = 11; address.value = {'n','t','p','.','l','o','c','a','l',0};
+    result = launch(f.root,{},external);
+    CHECK(!result.failed && result.stage == Stage::launcher && result.sntpServerAttempts == 0);
+    { std::ofstream file(f.root / "prop/net.xml", std::ios::binary | std::ios::trunc); file << "bad"; }
+    result = launch(f.root,{},external);
+    CHECK(result.failed && result.stage == Stage::network && !result.handles.cacheCondition);
     for (auto offset : {155,669,686,1731}) {
         auto bad = image;
         text(bad,offset,offset == 155 ? "" : offset == 669 ? "imagefs" : offset == 686 ? "../x" : "/opt/mount.xml");
