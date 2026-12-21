@@ -220,6 +220,8 @@ struct Ea3Packages::Impl {
                                  [&] { return stopping.load(); })) {
             lock.unlock();
             bool checked = false, missing = false, report = false, accepted = false;
+            uint32_t reportPercent = 0;
+            uint32_t reportPercent = 0;
             if (automatic.load()) {
                 if (checks.due(input.clock())) {
                     checks.mark(input.clock());
