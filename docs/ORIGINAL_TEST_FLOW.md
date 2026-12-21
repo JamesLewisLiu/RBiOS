@@ -64,3 +64,14 @@ The dispatcher fixture covers idle mode 8 with a recording layer.
 Production AFP binding, transition callbacks, visual comparison and activation
 from process 2 remain pending. A missing provider reports an error.
 
+## Auxiliary callback evidence
+
+Process 70 initialization at `101681F0` sets the global credit mode to 2 and
+marks owner offset 40 active. Its update callback is a null operation. Its draw
+callback enters `101683C0` only when the global mode and availability flags permit
+it, then formats EVENT MODE, FREE PLAY or CREDIT text through the original text
+renderer. Process 71 initialization calls `10166570`, which creates the original
+menu graph and background object. Its update and draw callbacks forward to two
+global graphic objects. These callbacks remain provider-bound. No UIKit placeholder
+is inserted into the formal process path.
+
