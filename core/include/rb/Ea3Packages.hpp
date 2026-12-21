@@ -52,7 +52,8 @@ class Ea3Packages {
                  listTask = 0, downloadTask = 0;
         uint32_t serviceChecks = 0, listCalls = 0, rejectedLists = 0, downloadPasses = 0,
                  checks = 0;
-        uint32_t missingLists = 0, progressCalls = 0, rejectedProgress = 0;
+        uint32_t missingLists = 0, progressCalls = 0, rejectedProgress = 0,
+                 progressPercent = 0;
         int32_t count = -1;
         uint32_t generation = 0, unavailableWorkers = 0;
         bool waiting = false, listReady = false, downloadReady = false, failed = false;

@@ -170,7 +170,7 @@ void lifecycle(Fixture &r) {
         CHECK(s.waitFor(2, 0, 2, 3000));
         const auto v = s.state();
         CHECK(v.waiting && !v.listCalls && v.checks == 1 && v.missingLists == 1 &&
-              v.progressCalls == 1 && v.rejectedProgress == 1);
+              v.progressCalls == 1 && v.rejectedProgress == 1 && v.progressPercent == 0);
     }
     r.clean();
     uint32_t detached = 0;
