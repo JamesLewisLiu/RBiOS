@@ -7,6 +7,13 @@ This registration phase leads to [offline SNTP initialization](AVS_SNTP.md). Reg
 | Source | Implementation |
 | --- | --- |
 | `10014140`, `10025A70`, `10011E60` | The target has an empty optional network configuration file field. A nonempty path follows the original property reader sequence: open mode 1 with size 420, query the property size, seek to offset zero, allocate the property buffer, create the type-23 property object and read it. Every intermediate handle is released on success and failure. The platform operations are version-bound, so an arbitrary Windows callback table is not accepted. |
+
+The original SNTP entry at `0x100142D0` logs `boot sntp`, creates the `sntp`
+property view when present, and passes its result to the SNTP initializer. A null
+configuration is passed through as the default-server path. The boot caller does
+not consume the network boot return value. It then invokes `0x10014310`, which
+validates the optional netsci server address, registers the netsci filesystem and
+mounts `/dev/netsci`.
 | `1003AEC0`, `10058CF0` | Initialize a sixteen-record address cache. Capacity uses the low byte of the u16 input, clamped to 16. The expiry is at least one 1024 ms unit, rounded up from seconds. Entries have one-based IDs and free links. |
 | `1001BEA0`, `10042A90`, `1001BF20` | Check out the shared condition-state pool, construct native synchronization resources using the thread limit and bind a type-5 descriptor. Unwind native failures without leaking slots. This is creation and lifetime, not the complete wait/signal export family. |
 | `10025C10`, `10026435` | Windows acquires a real Winsock lifetime; iPadOS uses the platform socket stack with no process initialization call. Register IDs 0 and 1, then 2 only when configured. No raw socket is opened. |
