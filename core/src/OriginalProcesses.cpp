@@ -443,7 +443,8 @@ struct OriginalProcesses::Impl {
                 displayCheck.reset();
             if (id == OriginalTestMain::processId)
                 testPage.reset();
-            release(target(at(scene, 40)));
+            if (hasSequence(id))
+                release(target(at(scene, 40)));
             release(scene);
             return false;
         }
@@ -892,7 +893,8 @@ struct OriginalProcesses::Impl {
         put(row, emptyId);
         if (id == OriginalTestMain::processId)
             testPage.reset();
-        release(target(at(owner, 40)));
+        if (hasSequence(id))
+            release(target(at(owner, 40)));
         release(owner);
         --info.active;
     }
