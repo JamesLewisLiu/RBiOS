@@ -1,4 +1,5 @@
 #include "WindowsFontDevice.hpp"
+#include "OriginalProcessRig.hpp"
 #include "rb/Assets.hpp"
 #include "rb/OriginalProcesses.hpp"
 #include <algorithm>
@@ -73,6 +74,43 @@ void labels(bool output) {
 }
 Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
+}
+void fadePasses() {
+    struct Layer final : Dispatch::FadeLayer {
+        unsigned bound = 0, reset = 0, draws = 0;
+        bool active = false;
+        void bindMovie(unsigned i, unsigned package, std::string_view name, int32_t priority) override {
+            CHECK(i == bound++ && package == 2 && name == "switch_00" && priority == -2147483647);
+        }
+        void createLayer(unsigned layer, unsigned option) override {
+            CHECK(bound == 11 && layer == 10 && option == 3);
+            active = true;
+        }
+        bool ready() const override { return active; }
+        void play(unsigned i, float t) override { CHECK(active && i == reset && t == 0); }
+        void attribute(unsigned i, unsigned key, bool value) override {
+            CHECK(i == reset++ && key == 1 && !value);
+        }
+        void begin() override { CHECK(reset == 11); }
+        void end() override { ++draws; }
+    };
+    Dispatch d;
+    test::ProcessRig::startFade(d, memory);
+    Layer *layer = nullptr;
+    Dispatch::BootServices services{};
+    services.createFade = [&] {
+        auto p = std::make_unique<Layer>();
+        layer = p.get();
+        return p;
+    };
+    for (unsigned pass = 1; pass <= 2; ++pass) {
+        CHECK(d.update(services));
+        d.draw({}, {});
+        d.finishFrame();
+        CHECK(layer && layer->draws == pass && layer->reset == 11 && d.contains(72));
+    }
+    d.stop();
+    CHECK(!d.state().allocations);
 }
 void cold(const Table &table, bool output) {
     Dispatch d;
@@ -391,6 +429,7 @@ int main(int argc, char **argv) {
             deviceFrames(fixture(), t, false, joined);
         deviceFrames(fixture(), t, false, 0, true);
         failures();
+        fadePasses();
         clockChecks();
         std::cout << "PASS error labels, process registration, boot scene, allocation rollback and "
                      "clock history\n";

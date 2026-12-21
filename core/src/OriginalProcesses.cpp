@@ -217,6 +217,41 @@ struct OriginalProcesses::Impl {
     std::unique_ptr<OriginalTestFlow> testFlow;
     std::unique_ptr<OriginalTestMain> testPage;
     std::unique_ptr<OriginalTestDisplay> displayCheck;
+    std::unique_ptr<FadeLayer> fade;
+    uint32_t fadeBlock = emptyId;
+
+    void startFade(const BootServices &services) {
+        if (!services.createFade || !(fade = services.createFade()))
+            throw Error("Screen fade AFP provider unavailable");
+        // 1016AB80 -> 10077340 -> 100778D0. The controller is separate
+        // from the 40-byte process. Native callbacks replace x86 pointers.
+        fadeBlock = create(0x74);
+        auto *p = at(fadeBlock);
+        p[29] = p[68] = 1;
+        put(p + 56, 8);
+        if (fade->ready())
+            throw Error("Expected a fresh screen fade layer");
+        for (unsigned i = 0; i < 11; ++i)
+            fade->bindMovie(i, 2, "switch_00", -2147483647);
+        put(p + 112, 11);
+        put(p + 48, 10);
+        fade->createLayer(10, 3);
+    }
+    void updateFade() {
+        auto *p = at(fadeBlock);
+        if (!p[29]) return;
+        // 10008D60 invokes 10077040 before incrementing either counter.
+        if (!word(p + 32)) {
+            for (unsigned i = 0; i < word(p + 112); ++i) {
+                fade->play(i, 0.0f);
+                fade->attribute(i, 1, false);
+            }
+            put(p + 56, 8);
+            p[68] = 1;
+        }
+        put(p + 32, word(p + 32) + 1);
+        put(p + 36, word(p + 36) + 1);
+    }
     // Individual owners survive a dispatcher purge in layer/slot order,
     // including when the parent is removed before its last child.
     std::array<std::unique_ptr<OriginalTestIo>, OriginalTestIo::output - OriginalTestIo::menu + 1>
@@ -398,6 +433,11 @@ struct OriginalProcesses::Impl {
                 before(Part::bootScene);
             createBoot();
             scene = boot;
+        } else if (id == 72 && level == 6 && row->factory == 0x10003610) {
+            scene = create(40);
+            put(at(scene), 0x1028d4d0);
+            put(at(scene, 4), 0x10293e40);
+            put(at(scene, 8), 0x10293e20);
         } else if (id == OriginalTestFlow::id && level == 4 && testFlow &&
                    row->factory == OriginalProcessTable::testFlowFactory) {
             scene = createScene(56, 0x1028ce34);
@@ -803,6 +843,11 @@ struct OriginalProcesses::Impl {
         info.lampRequestCount = 0;
         lastInput = frame;
         const bool ok = walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
+            if (word(row) == 72) {
+                if (state == 1) startFade(services);
+                if (state <= 4 && (row[8] & 1)) updateFade();
+                return true;
+            }
             auto *seq = hasSequence(word(row)) ? at(target(scene + 40)) : nullptr;
             if (state == 1)
                 initialize(word(row), scene, seq, services);
@@ -819,7 +864,16 @@ struct OriginalProcesses::Impl {
         Draw out;
         panel = {};
         walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
-            if (state > 4 || !(row[8] & 2) || !hasSequence(word(row)) || !*at(target(scene + 40), 4))
+            if (state > 4 || !(row[8] & 2)) return true;
+            if (word(row) == 72) {
+                // 10077220, idle mode 8.
+                if (fade && fade->ready() && word(at(fadeBlock, 56)) == 8) {
+                    fade->begin();
+                    fade->end();
+                }
+                return true;
+            }
+            if (!hasSequence(word(row)) || !*at(target(scene + 40), 4))
                 return true;
             switch (word(row)) {
             case 0:
@@ -873,6 +927,10 @@ struct OriginalProcesses::Impl {
             callback = 0;
             info.admitted = info.callbackBound = info.waitingForInput = false;
             info.bootFlags = 0;
+        } else if (id == 72) {
+            fade.reset();
+            if (fadeBlock != emptyId) release(fadeBlock);
+            fadeBlock = emptyId;
         } else if (id == OriginalTestFlow::id) {
             testFlow->leave();
             info.testActive = false;
@@ -976,6 +1034,7 @@ struct OriginalProcesses::Impl {
         // Native interruption releases the dependent scene before its mailbox
         // and allocator. It does not synthesize a normal game exit callback.
         io = {};
+        fade.reset();
         displayCheck.reset();
         testPage.reset();
         testFlow.reset();

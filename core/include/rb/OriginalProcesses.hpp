@@ -92,6 +92,17 @@ struct OriginalFrameClock {
 
 class OriginalProcesses {
   public:
+    // The AFP backend owns the movie handles and the layer until destruction.
+    struct FadeLayer {
+        virtual ~FadeLayer() = default;
+        virtual void bindMovie(unsigned slot, unsigned package, std::string_view name, int32_t priority) = 0;
+        virtual void createLayer(unsigned layer, unsigned option) = 0;
+        virtual bool ready() const = 0;
+        virtual void play(unsigned slot, float time) = 0;
+        virtual void attribute(unsigned slot, unsigned key, bool value) = 0;
+        virtual void begin() = 0;
+        virtual void end() = 0;
+    };
     struct BootServices {
         std::function<void()> startUpdate;
         std::function<void(unsigned)> resetDeadline;
@@ -101,6 +112,7 @@ class OriginalProcesses {
         std::function<void(OriginalErrorStatus &)> showUsbError = {};
         const OriginalControlTable *controlTable = nullptr;
         uint32_t regionSetting = 0, pressed = 0;
+        std::function<std::unique_ptr<FadeLayer>()> createFade = {};
     };
     enum class Part { errors, show, dispatcher, access, mail, validate, admit, bootScene, bind };
     using Before = std::function<void(Part)>;

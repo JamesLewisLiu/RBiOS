@@ -31,3 +31,18 @@ The controller at `1006ABF0` uses phase +44, child +48 and argument +52. The fir
 - `RBLauncherTests.testTestFlowOnMetal` uses generated fixtures and checks the actual offscreen target, including blank frames and the selected last row before exit. The production launcher test independently requires zero TEST activations and no TEST setting write on USB error 1.
 
 `CAppMainFlow` (2), its auxiliary owners and the permitted upstream activation path remain separate work. The other TEST subpages, the real-device lifecycle and real server operations have not been validated by these fixtures.
+
+## Screen fade process 72
+
+The layer-6 factory `10003610` creates a 40-byte process with vtable
+`1028D4D0`. The dispatcher keeps the 116-byte controller separate and leaves
+scene mail and current-scene identity unchanged. Initialization at `1016AB80`
+uses `10077340`, `100778D0` and `100776B0` to bind eleven package-2
+`switch_00` movies before layer creation with arguments 10 and 3.
+
+Update at `1016AB00` dispatches through `10008D60`. On the first tick
+`10077040` calls `10029810` for each movie before the counters at offsets
+32 and 36 advance. Draw at `1016AAF0` uses the ready gate in `10077220`.
+The two-frame dispatcher fixture covers idle mode 8 with a recording layer.
+Production AFP binding, transition callbacks, visual comparison and activation
+from process 2 remain pending. A missing provider reports an error.
