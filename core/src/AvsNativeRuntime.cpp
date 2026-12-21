@@ -197,6 +197,8 @@ struct AvsNativeRuntime::Impl {
             std::unique_ptr<OriginalLauncher> launcher;
             std::unique_ptr<Ea3Bootstrap> ea3;
             std::unique_ptr<OriginalGameMain> game;
+            std::unique_ptr<PropertyDocument> networkProperty;
+            const Property *sntpProperty = nullptr;
             if (context.resourceRoot.empty()) {
                 report.message = "No game directory was supplied for AVS mounting.";
             } else {
@@ -229,9 +231,26 @@ struct AvsNativeRuntime::Impl {
                     std::unique_ptr<AvsMountedFile> propertyFile;
                     const auto opened = filesystem.registry().open(path, propertyFile, 1, 0644);
                     if (opened != 0) {
+                        if (propertyFile) propertyFile->close();
+                        propertyFile.reset();
                         early.write(2, "boot: avs_fs_open_r() failed for network config; using defaults\\n");
                     } else {
-                        throw std::runtime_error("Readable AVS network property requires the original property-query adapter");
+                        Bytes bytes;
+                        std::array<uint8_t,4096> buffer{};
+                        for (;;) {
+                            const auto count = propertyFile->read(buffer.data(), uint32_t(buffer.size()));
+                            if (count < 0) throw std::runtime_error("AVS network property read failed");
+                            if (!count) break;
+                            if (bytes.size() > 16 * 1024 * 1024 - size_t(count))
+                                throw std::runtime_error("AVS network property is too large");
+                            bytes.insert(bytes.end(), buffer.begin(), buffer.begin() + count);
+                        }
+                        if (propertyFile->close() < 0)
+                            throw std::runtime_error("AVS network property close failed");
+                        auto decoded = PropertyDocument::decode(bytes);
+                        networkProperty = std::make_unique<PropertyDocument>(std::move(decoded));
+                        sntpProperty = networkProperty->root.name == "sntp" ? &networkProperty->root :
+                            networkProperty->root.child("sntp");
                     }
                 }
                 systemNetwork = std::make_unique<AvsNetworkBootstrap>(descriptors, synchronization,
@@ -243,7 +262,7 @@ struct AvsNativeRuntime::Impl {
                                        "; address cache entries: " + std::to_string(report.addressCacheCapacity));
                 enter(Stage::sntp);
                 report.cabinetHeapBytes = report.privateUsedBytes;
-                sntp = std::make_unique<AvsSntp>(context.sntp ? &*context.sntp : nullptr, descriptors,
+                sntp = std::make_unique<AvsSntp>(sntpProperty ? sntpProperty : (context.sntp ? &*context.sntp : nullptr), descriptors,
                     mutexes, heap, network, *systemNetwork, filesystem.registry(), clock, tasks);
                 const auto sync = sntp->state();
                 handles.sntpSocket = sync.socket;
