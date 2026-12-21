@@ -2,6 +2,14 @@
 
 The 2026-12-19 prefix starts at `libavs-win32.dll:10022CD0`. It is part of the default native runtime, not the Debug component harness. The [next increment](AVS_NATIVE_FILESYSTEM.md) connects registration and mounting at `10013E00` when a game root is supplied. Resource construction does not imply that a filesystem is mounted or that networking is enabled.
 
+IDA MCP evidence `ev_ae161bb57e1ab532447deb3b81e511cfe641a41fccde23d9f1b8b30123704b72`
+confirms the caller at `10013BC0`. After `10022CD0` returns, the original
+caller aligns the consumed filesystem bytes, logs `boot net_private`, calls
+the private-network constructor at `10013CC9`, then reserves the remaining
+heap area and rejects a remainder of 0x10000 bytes or less. This places the
+private-network constructor immediately after filesystem resources in the
+boot order.
+
 ## Source and ownership
 
 | AVS2 2.15.8 r6631 | Native behavior |
