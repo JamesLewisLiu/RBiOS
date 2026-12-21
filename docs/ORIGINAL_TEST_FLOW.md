@@ -44,8 +44,8 @@ The last invokes `10056060` and sets byte 89. No upload is initiated.
 
 `OriginalProcessesTests` checks admission order, layer assignment, sizes and
 the first two updates of offset 56. The third update in `100ED970` selects
-a child and copies its ID to offsets 44, 48 and 52. This branch still needs
-integration coverage. Production startup services, selection, return handling
+a child on the third tick and copies its ID to offsets 44, 48 and 52. The native
+counter now preserves the observed 0 -> 1 -> 2 -> 3 progression. Production startup services, selection, return handling
 and auxiliary callbacks other than idle fade remain unbound. The fixture
 stops at the first missing callback and never forces a TEST request.
 

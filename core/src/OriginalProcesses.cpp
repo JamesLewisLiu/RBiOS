@@ -824,8 +824,8 @@ struct OriginalProcesses::Impl {
             // 100ED970. A resume requires its own selection policy.
             if (m) throw Error("Application return selection unavailable");
             const auto phase = word(scene + 56);
-            if (phase == 0 || phase == 1) {
-                put(scene + 56, 2);
+            if (phase < 2) {
+                put(scene + 56, phase + 1);
             } else if (phase == 2) {
                 if (!services.app.initialScene || !services.app.enter)
                     throw Error("Application scene selection unavailable");
