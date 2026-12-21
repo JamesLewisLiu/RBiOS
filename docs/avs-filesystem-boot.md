@@ -30,6 +30,15 @@ implementation. The original failure messages are respectively
 
 ## Original sequence
 
+Additional constructor evidence confirms that `0x1002C610` sets the global
+current-directory string to `/` before any pool is created. The mutex setup
+at `0x10043780` calls the native mutex allocator, stores its token and enters
+the fatal logger for any nonpositive result. This matches the native
+`AvsFilesystemResources` constructor and its `currentDirectory()` initial
+state. Evidence IDs are
+`ev_0d6d3687f4931886010635a1ed0d3d1d5a06b7181e2c6e224ec0b81db7808f48` and
+`ev_6ed270320e1386a16fa0d552f009db7dd91a52774b67b0e84dfc99e8fdf5ca6f`.
+
 The first byte of the root device at configuration offset 155 must be nonzero.
 Failure enters the original fatal logger before any filesystem registration.
 The registration table at `0x10068ABC` contains six name/factory pairs:
