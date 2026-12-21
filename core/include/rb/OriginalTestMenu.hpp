@@ -6,6 +6,16 @@
 namespace rb {
 struct OriginalTestEntry { int32_t scene; std::string label; uint32_t flags = 0; };
 struct OriginalTestContent {
+    struct DisplayPage {
+        std::string title;
+        std::array<std::string, 2> help;
+    } screen, color;
+    struct Channel {
+        std::string label;
+        std::array<uint8_t, 3> rgb{};
+    };
+    std::array<Channel, 7> channels;
+    std::string screenSprite, colorless;
     std::array<std::vector<OriginalTestEntry>, 2> menus;
     std::array<std::string, 4> help;
     std::string title, resumedTitle, markerLeft, markerRight;

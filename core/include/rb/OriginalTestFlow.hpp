@@ -12,6 +12,8 @@ struct OriginalTestBindings {
     std::function<OriginalTestMain::Gates()> gates;
     std::function<bool()> transferActive;
     AvsArenaSpan render;
+    const OriginalTestContent *content = nullptr;
+    OriginalTestDisplay::Layers checkLayers = {};
 };
 
 class OriginalTestFlow {
@@ -22,6 +24,7 @@ class OriginalTestFlow {
     void step(uint8_t *scene, uint8_t *sequence, OriginalProcessMail &, uint32_t result);
     void leave();
     std::unique_ptr<OriginalTestMain> createMain() const;
+    std::unique_ptr<OriginalTestDisplay> createDisplay(uint32_t) const;
     OriginalTestMain::Gates gates() const {
         return bindings_.gates();
     }

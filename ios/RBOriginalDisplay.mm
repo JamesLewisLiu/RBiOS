@@ -12,6 +12,7 @@
 #include <thread>
 
 @interface RBCabinetControls ()
+- (void)pressPanel:(uint32_t)identifier;
 - (instancetype)initWithPort:(std::shared_ptr<rb::CabinetControls>)port;
 @end
 
@@ -33,6 +34,7 @@
     return _port->set(bindings[key],down);
 }
 - (void)releaseAll { _port->releaseAll(); }
+- (void)pressPanel:(uint32_t)identifier { _port->pressPanel(identifier); }
 - (BOOL)insertCard:(NSString *)identifier {
     // Do not create an autoreleased UTF8String, store a bookmark, or include
     // the identifier in an NSError or a diagnostic snapshot.
@@ -65,6 +67,7 @@
     MTKView *_metal;
     NSObject *_owner;
     NSObject *_application;
+    uint32_t _contactSerial;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
@@ -93,6 +96,7 @@
     if (!self.window || _owner) return NO;
     _owner = token;
     _container = [[UIView alloc] initWithFrame:self.bounds];
+    _container.userInteractionEnabled = NO;
     _container.backgroundColor = UIColor.blackColor;
     [self addSubview:_container];
     [self setNeedsLayout];
@@ -123,6 +127,15 @@
     _application = token;
     _cabinetControls=[[RBCabinetControls alloc] initWithPort:std::move(port)];
     return YES;
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    // The cabinet overlay is a sibling, not part of the game surface.
+    // Queue edges only; the active process decides whether to consume them.
+    if (!_application || !_container) return;
+    for (UITouch *touch in touches) {
+        CGPoint p=[touch locationInView:_container];
+        if (CGRectContainsPoint(_container.bounds,p)) [_cabinetControls pressPanel:++_contactSerial];
+    }
 }
 - (void)didMoveToWindow {
     [super didMoveToWindow];
@@ -160,6 +173,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
     id<MTLCommandQueue> queue_;
     id<MTLRenderPipelineState> pipeline_;
     id<MTLRenderPipelineState> glyphPipeline_;
+    id<MTLRenderPipelineState> solidPipeline_;
     CAMetalLayer *surface_;
     id<MTLDepthStencilState> depthState_;
     id<MTLTexture> initialDepth_;
@@ -232,6 +246,11 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
             desc.fragmentFunction=[library newFunctionWithName:@"rbOriginalGlyphFragment"];
             if (!desc.fragmentFunction) return false;
             glyphPipeline_=[device_ newRenderPipelineStateWithDescriptor:desc error:&error];
+            desc.vertexFunction=[library newFunctionWithName:@"rbOriginalSolidVertex"];
+            desc.fragmentFunction=[library newFunctionWithName:@"rbOriginalSolidFragment"];
+            if (!desc.vertexFunction || !desc.fragmentFunction) return false;
+            solidPipeline_=[device_ newRenderPipelineStateWithDescriptor:desc error:&error];
+            if (!solidPipeline_) return false;
             MTLDepthStencilDescriptor *depth=[MTLDepthStencilDescriptor new];
             depth.depthCompareFunction=MTLCompareFunctionAlways;
             depth.depthWriteEnabled=NO;
@@ -366,6 +385,18 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                         [encoder setFragmentTexture:bm_->sheet(sprite.sheet) atIndex:0];
                         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:sprite.vertices.size()];
                     }
+                    const auto solid=[&](const std::vector<rb::TestGeometry::Vertex> &v,MTLPrimitiveType type) {
+                        if (v.empty()) return;
+                        id<MTLBuffer> geometry=[device_ newBufferWithBytes:v.data() length:v.size()*sizeof(v[0])
+                                                                 options:MTLResourceStorageModeShared];
+                        if (!geometry) throw rb::Error("Cannot allocate TEST geometry");
+                        [encoder setRenderPipelineState:solidPipeline_];
+                        [encoder setVertexBuffer:geometry offset:0 atIndex:0];
+                        [encoder drawPrimitives:type vertexStart:0 vertexCount:v.size()];
+                    };
+                    solid(frame.geometry.triangles,MTLPrimitiveTypeTriangle);
+                    solid(frame.geometry.lines,MTLPrimitiveTypeLine);
+                    [encoder setRenderPipelineState:pipeline];
                 }
                 [encoder setVertexBuffer:data offset:0 atIndex:0];
                 [encoder setFragmentTexture:source atIndex:0];
@@ -447,7 +478,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
         for(auto &b:quads_) b=nil;
         for(auto &t:colors_) t=nil;
         for(auto &t:depths_) t=nil;
-        surface_=nil;glyphPipeline_=nil;initialDepth_=nil;depthState_=nil;pipeline_=nil;queue_=nil;device_=nil;
+        surface_=nil;solidPipeline_=nil;glyphPipeline_=nil;initialDepth_=nil;depthState_=nil;pipeline_=nil;queue_=nil;device_=nil;
     }
     ~AppleGameDisplay() override {close();}
 };

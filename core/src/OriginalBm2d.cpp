@@ -91,6 +91,7 @@ struct OriginalBm2d::Impl {
         Bm2dMemory::Block vertices;
     };
     std::array<UserLayer, 2> progress{};
+    uint32_t displayCheck = 0;
     struct TemporarySprite {
         uint32_t record = 0, helper = 0, bitmap = 0, handle = 0;
     };
@@ -369,7 +370,7 @@ struct OriginalBm2d::Impl {
              {vertex(0, 0), vertex(1, 0), vertex(0, 1), vertex(1, 0), vertex(0, 1), vertex(1, 1)}});
     }
     BootFrame compose(const std::vector<BootLabel> &lines, const BootPanel *panels, size_t count,
-                      bool dialog) {
+                      bool dialog, const TestGeometry &geometry = {}) {
         const bool clearOnly = !dialog && lines.empty() && !count;
         if (info.advances != info.submissions + 1 || (!layerTable && !clearOnly))
             throw Error("Missing BM2D layer list");
@@ -384,6 +385,25 @@ struct OriginalBm2d::Impl {
             layer.params = {0, i + 1};
         }
         BootFrame frame;
+        if (!geometry.triangles.empty() || !geometry.lines.empty() || displayCheck) {
+            if (!displayCheck || clearOnly || dialog || geometry.triangles.empty())
+                throw Error("Display check primitive owner missing");
+            // 10029430 publishes count and vertex storage. Snapshot the
+            // submitted span before end-of-pass removal frees that storage.
+            auto publish = [&](unsigned slot, const auto &source, auto &snapshot, size_t stride) {
+                auto &layer = progress[slot];
+                if (!layer.vertices || source.size() % stride || source.size() / stride > 1024)
+                    throw Error("Invalid display check primitive span");
+                layer.params[0] = uint32_t(source.size() / stride);
+                const auto n = source.size() * sizeof(TestGeometry::Vertex);
+                std::memcpy(layer.vertices.get(), source.data(), n);
+                snapshot.resize(source.size());
+                std::memcpy(snapshot.data(), layer.vertices.get(), n);
+            };
+            publish(0, geometry.triangles, frame.geometry.triangles, 6);
+            if (!geometry.lines.empty())
+                publish(1, geometry.lines, frame.geometry.lines, 2);
+        }
         frame.clearOnly = clearOnly;
         for (size_t i = 0; i < count; ++i)
             submitPanel(panels[i], frame, dialog);
@@ -495,63 +515,90 @@ void OriginalBm2d::advanceBootFrame(float seconds) {
     ++s.info.advances;
 }
 std::array<uint32_t, 2> OriginalBm2d::createProgressLayers() {
+    return createLayers(0);
+}
+std::array<uint32_t, 2> OriginalBm2d::createLayers(uint32_t check) {
     auto &s = *impl_;
     if (!s.afp || !s.info.reset || s.progress[0].record || s.progress[1].record)
         throw Error("Invalid progress layer creation");
-    // 10136E40 -> 100290F0 / 100294E0. The second storage is four
-    // line entries per rectangle. AFP handles share the stream generation.
-    for (uint32_t i = 0; i < 2; ++i) {
-        auto &layer = s.progress[i];
-        const uint32_t n = i ? 4096 * 40 : 1024 * 120;
-        layer.vertices = s.memory->allocate(n);
-        s.info.primitiveBytes += n;
-        if (!s.layerTable) {
-            s.layerTable = s.afp->allocate(8 * 4);
-            std::memset(s.afp->view(s.layerTable).data, 0, 32);
-            put(s.system.data() + 24, s.layerTable);
-            s.system[8] = 8;
+    // 10136E40 uses four line entries per rectangle. The display checks
+    // use 1024 entries per requested layer and share the AFP generation.
+    const uint32_t count = check == OriginalTestDisplay::screen ? 1 : 2;
+    try {
+        for (uint32_t i = 0; i < count; ++i) {
+            auto &layer = s.progress[i];
+            const uint32_t n = i ? (check ? 1024 : 4096) * 40 : 1024 * 120;
+            layer.vertices = s.memory->allocate(n);
+            s.info.primitiveBytes += n;
+            if (!s.layerTable) {
+                s.layerTable = s.afp->allocate(8 * 4);
+                std::memset(s.afp->view(s.layerTable).data, 0, 32);
+                put(s.system.data() + 24, s.layerTable);
+                s.system[8] = 8;
+            }
+            layer.record = s.afp->allocate(264);
+            put(s.afp->view(s.layerTable).data + 4 * i, layer.record);
+            auto *p = s.afp->view(layer.record).data;
+            std::memset(p, 0, 264);
+            layer.helper = s.afp->allocate(188);
+            std::memset(s.afp->view(layer.helper).data, 0, 188);
+            const uint16_t gen = uint16_t(word(s.system.data() + 4));
+            const auto next = uint16_t(gen + 1);
+            std::memcpy(s.system.data() + 4, &next, 2);
+            const auto handle = 0x10000000u | ((gen & 2047u) << 16) | i;
+            layer.id = i ? 1 : 3;
+            put(p + 16, 0x28000000);
+            put(p + 20, handle);
+            put(p + 24, 0x1208);
+            put(p + 28, 1);
+            put(p + 36, check ? 100 - 17 : 99 + i);
+            put(p + 48, 0x3f800000);
+            put(p + 68, 1807);
+            put(p + 72, 575);
+            put(p + 100, 1487872781);
+            put(p + 164, layer.helper);
+            s.info.progressLayers[i] = handle;
         }
-        layer.record = s.afp->allocate(264);
-        put(s.afp->view(s.layerTable).data + 4 * i, layer.record);
-        auto *p = s.afp->view(layer.record).data;
-        std::memset(p, 0, 264);
-        layer.helper = s.afp->allocate(188);
-        std::memset(s.afp->view(layer.helper).data, 0, 188);
-        const uint16_t gen = uint16_t(word(s.system.data() + 4));
-        const auto next = uint16_t(gen + 1);
-        std::memcpy(s.system.data() + 4, &next, 2);
-        const auto handle = 0x10000000u | ((gen & 2047u) << 16) | i;
-        layer.id = i ? 1 : 3;
-        put(p + 16, 0x28000000);
-        put(p + 20, handle);
-        put(p + 24, 0x1208);
-        put(p + 28, 1);
-        put(p + 36, 99 + i);
-        put(p + 48, 0x3f800000);
-        put(p + 68, 1807);
-        put(p + 72, 575);
-        put(p + 100, 1487872781);
-        put(p + 164, layer.helper);
-        s.info.progressLayers[i] = handle;
+    } catch (...) {
+        releaseLayers();
+        throw;
     }
+    s.displayCheck = check;
     s.info.afp = s.afp->stats();
     s.info.counters = s.memory->counters();
     return s.info.progressLayers;
 }
+void OriginalBm2d::setDisplayCheck(uint32_t id) {
+    if (id == 0) {
+        if (impl_->displayCheck)
+            releaseLayers();
+        return;
+    }
+    if (id != OriginalTestDisplay::screen && id != OriginalTestDisplay::color)
+        throw Error("Unknown display check");
+    createLayers(id);
+}
 void OriginalBm2d::setProgressEnabled(bool enabled) {
     auto &s = *impl_;
-    if (!s.afp)
+    if (!s.afp || s.displayCheck)
         throw Error("No active AFP owner");
     if (enabled) {
         if (!s.progress[0].record)
             createProgressLayers();
         return;
     }
+    releaseLayers();
+}
+void OriginalBm2d::releaseLayers() {
+    auto &s = *impl_;
+    s.displayCheck = 0;
     // 10136D80: leave the group and temporary sprite bindings alive.
     for (size_t index = 0; index < s.progress.size(); ++index) {
         auto &layer = s.progress[index];
-        if (!layer.record)
+        if (!layer.record) {
+            layer = {};
             continue;
+        }
         put(s.afp->view(s.layerTable).data + 4 * index, 0);
         if (layer.helper)
             s.afp->release(layer.helper);
@@ -568,8 +615,9 @@ BootFrame OriginalBm2d::composeBootFrame(const std::vector<BootLabel> &lines,
     return impl_->compose(lines, &panel, panel.image.empty() ? 0 : 1, true);
 }
 BootFrame OriginalBm2d::composeTestFrame(const std::vector<BootLabel> &lines,
-                                         const std::vector<BootPanel> &panels) {
-    return impl_->compose(lines, panels.data(), panels.size(), false);
+                                         const std::vector<BootPanel> &panels,
+                                         const TestGeometry &geometry) {
+    return impl_->compose(lines, panels.data(), panels.size(), false, geometry);
 }
 void OriginalBm2d::stop() noexcept {
     impl_->stop();

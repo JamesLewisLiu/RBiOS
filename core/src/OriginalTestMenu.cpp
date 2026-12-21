@@ -11,6 +11,30 @@ OriginalTestContent OriginalTestContent::read(const Bytes &module) {
         return cstring(module, gameTableOffset(module, va - 0x10000000, 128), 128);
     };
     OriginalTestContent result;
+    const auto page = [&](OriginalTestContent::DisplayPage &p, uint32_t title, uint32_t help) {
+        p.title = stringAt(title);
+        Reader r(module, gameTableOffset(module, help, 12));
+        for (auto &line : p.help)
+            line = stringAt(r.u32());
+        if (r.u32() || p.title.empty() || p.help[0].empty() || p.help[1].empty())
+            throw Error("Invalid display check instructions");
+    };
+    page(result.screen, 0x10254564, 0x367114);
+    page(result.color, 0x10255768, 0x3674ec);
+    result.screenSprite = stringAt(0x10254574);
+    result.colorless = stringAt(0x10255774);
+    Reader channels(module, gameTableOffset(module, 0x255700, 7 * 8));
+    for (auto &row : result.channels) {
+        row.label = stringAt(channels.u32());
+        for (auto &v : row.rgb) {
+            v = channels.u8();
+            if (v > 1)
+                throw Error("Invalid display check channel");
+        }
+        channels.skip(1);
+    }
+    if (result.screenSprite.empty() || result.colorless.empty())
+        throw Error("Missing display check data");
     for (unsigned choice = 0; choice < 2; ++choice) {
         const auto count = choice ? 16u : 18u;
         Reader r(module, gameTableOffset(module, choice ? 0x3672d8 : 0x3671e8, (count + 1) * 12));

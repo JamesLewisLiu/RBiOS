@@ -143,3 +143,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Cabinet input](ORIGINAL_CABINET_INPUT.md): display-scoped control port, original switch and touch timing, TEST priority, right-edge UIKit panel, error gating, session-only card requests and teardown.
 - [Main TEST owner](ORIGINAL_TEST_MAIN.md): process 38, verified regional tables and labels, service bindings, EA3 abort/reset, child requests, multiple temporary sprites and the original book setting.
 - [Process mail and TEST parent](ORIGINAL_TEST_FLOW.md): `1006A340` mailbox delivery, admission and retirement, the three slot passes, `100EBD60` pre-play reset, process 3 and its process 38 round trip. No boot override or completed operator subpage.
+- [TEST display checks](ORIGINAL_TEST_DISPLAY.md): processes 44 and 45, resident screen sprite, level-17 rectangles and lines, bounded panel press capture, SERVICE priority, original menu resume and Metal readback fixture.

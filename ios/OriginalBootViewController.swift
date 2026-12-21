@@ -26,8 +26,9 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         startup.display = display
         let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(cabinetEdge(_:)))
         edge.edges = .right
+        edge.delaysTouchesBegan = true
         edge.maximumNumberOfTouches = 1
-        edge.cancelsTouchesInView = false
+        edge.cancelsTouchesInView = true
         view.addGestureRecognizer(edge)
         display.isAccessibilityElement = true
         display.accessibilityLabel = "Original game display"

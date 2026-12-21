@@ -530,7 +530,9 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                                  app.ticks,
                                  [&] { return app.testGates; },
                                  [&] { return s.update && s.update->state().transferRequested; },
-                                 {app.textures.get(), 0x2f8}});
+                                 {app.textures.get(), 0x2f8},
+                                 &tables.test,
+                                 [&s](uint32_t id) { s.graphics.setDisplayCheck(id); }});
         s.info.mainTestBound = true;
     }
     auto &clock = s.info.frameClock;
@@ -629,7 +631,8 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             const auto commands = app.processes->draw(text, app.identity);
             auto frame = commands.boot
                              ? s.graphics.composeBootFrame(commands.labels, commands.dialog)
-                             : s.graphics.composeTestFrame(commands.labels, commands.sprites);
+                             : s.graphics.composeTestFrame(commands.labels, commands.sprites,
+                                                           commands.geometry);
             std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);
             frames.labels = uint32_t(commands.labels.size());
             frames.vertices = uint32_t(frame.glyphs.size());

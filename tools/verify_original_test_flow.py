@@ -86,7 +86,7 @@ def compare(executable, module, raw):
         n = a(1)
         ptr = pool
         pool += (n + 15) & ~15
-        assert n in (4, 8, 16, 20, 24, 48, 56, 180, 192, 256, 304) and pool < 0x40180000
+        assert n in (4, 8, 16, 20, 24, 48, 56, 160, 180, 192, 256, 304) and pool < 0x40180000
         u.mem_write(ptr, bytes(n))
         return ptr
 
@@ -116,9 +116,35 @@ def compare(executable, module, raw):
         order.append('W')
         return 0
 
+    batch = bytearray()
+
+    def string(p):
+        return bytes(u.mem_read(p, 128)).split(b'\0', 1)[0] + b'\0'
+
     def label(a):
         color = struct.unpack('<4f', u.mem_read(font + 12, 16))
         labels.append((a(2), color == (1.0, 0.0, 0.0, 1.0)))
+        packed = sum(int(v * 255) << shift for v, shift in zip(color, (16, 8, 0, 24), strict=True))
+        batch.extend(struct.pack('<4I', a(1), a(2), packed, word(font + 4)) + string(a(3)))
+
+    def sprite(a):
+        sprites.append(a(5))
+        batch.extend(struct.pack('<3I', a(2), a(3), a(5)) + string(a(1)))
+
+    def primitive(a):
+        ptr = u.reg_read(CX)
+        assert a(1) == 17 and a(2) == 1024
+        put(ptr + 12, 1024)
+        put(ptr + 20, 0x400A0000 if word(ptr) == 0x1018A0EC else 0x400C0000)
+
+    spans = []
+
+    def submit(a):
+        ptr = u.reg_read(CX)
+        count = word(ptr + 16)
+        assert 0 < count <= 1024
+        stride = 120 if word(ptr) == 0x1018A0EC else 40
+        spans.append(bytes(u.mem_read(word(ptr + 20), count * stride)))
 
     def progress(a):
         assert a(1) in (0, 1)
@@ -151,7 +177,18 @@ def compare(executable, module, raw):
     hook(0x10136D80, progress, 4)
     hook(0x101373B0, lambda a: 0)
     hook(0x10076870, label)
-    hook(0x1002AC30, lambda a: sprites.append(a(5)), 24)
+    hook(0x10076810, label)
+    hook(0x1002AC30, sprite, 24)
+    # Supply storage but run the original rectangle and line emitters.
+    hook(0x100290F0, primitive, 8)
+    hook(0x100294E0, primitive, 8)
+    hook(0x10029420, lambda a: put(u.reg_read(CX) + 16, 0))
+    hook(0x10029430, submit)
+    hook(0x10024540, lambda a: 0)
+    call(0x10185BA0)
+    touch = 0x40092000
+    put(0x1247901C, 0x40091000)
+    put(0x40091000 + 212, touch)
     hook(0x10020FE0, lambda a: order.append('F'), 4)
     for pc in (0x10185670, 0x101856A0, 0x101856D0, 0x101865B0, 0x101865E0, 0x10186610):
         call(pc)
@@ -176,6 +213,8 @@ def compare(executable, module, raw):
         put(cabinet + 60, 1)
         put(0x12478FF0, region)
         put(0x12478EEC, 0)
+        put(0x12479018, 0)
+        put(keys + 8, 0)
         put(0x102AEDE4, EMPTY)
         put(0x102AEDE8, EMPTY)
         put(0x12477CCC, 0)
@@ -225,6 +264,10 @@ def compare(executable, module, raw):
             )
             if word(r) == 3:
                 result.extend(words(owner + 44, 3))
+            if word(r) in (44, 45):
+                result.extend([word(owner + 52), *words(owner + 140, 2)])
+                if word(r) == 45:
+                    result.extend(words(owner + 172, 2))
         emit([*result, *words(outgoing, 48), *words(incoming, 48)])
 
     def step():
@@ -283,6 +326,79 @@ def compare(executable, module, raw):
                 lives += 1
                 events += int(event)
 
+    nested = check_frames = 0
+    for region in range(4):
+        for slot in range(15):
+            fresh(region)
+            status = 0
+            contact = 64 | (slot << 8)
+            # Let a claimed touch through the input queue first, then check
+            # both SERVICE priority and panel-only exit on alternating pages.
+            exits = [contact, 32 | contact] if slot % 2 else [32 | contact, contact]
+            touches = [
+                0,
+                0,
+                0,
+                2,
+                16,
+                contact | 128,
+                exits[0],
+                0,
+                2,
+                16,
+                contact | 128,
+                exits[1],
+                0,
+                1,
+                0,
+                1,
+                0,
+                1,
+                16,
+                0,
+            ]
+            commands.append(f'checks {region} {len(touches)}')
+            for mask in touches:
+                commands.append(f'0 {mask}')
+                put(keys + 8, 0x8000 if mask & 32 else 0)
+                u.mem_write(touch, bytes(16 * 64))
+                if mask & 64:
+                    for j in {0, slot}:
+                        ptr = touch + 4 + 64 * j
+                        put(ptr, 1)
+                        put(ptr + 4, 500 + j)
+                        put(ptr + 32, 1)
+                        put(ptr + 56, int(j != slot or bool(mask & 128)))
+                if word(head + 20) == 2:
+                    page = word(head + 28)
+                    for j in range(5):
+                        button = word(page + 108 + 4 * j)
+                        value = ((mask >> j) & 1) * byte(button + 12)
+                        u.mem_write(button + 92, bytes([value]) * 3)
+                labels.clear()
+                sprites.clear()
+                spans.clear()
+                batch.clear()
+                step()
+                snap()
+                call(0x100699F0, proc)
+                emit([len(labels), len(sprites), next((y for y, red in labels if red), -1)])
+                if spans:
+                    assert [len(span) for span in spans] == ([240] if word(head + 32) == 44 else [27000, 360])
+                    emit(
+                        [
+                            word(0x12479018),
+                            hashlib.md5(batch + b''.join(spans), usedforsecurity=False).hexdigest(),
+                        ]
+                    )
+                    check_frames += 1
+                snap()
+                finish()
+                snap()
+            assert not word(head + 4) and order.count('W') == 1 and order.count('F') == 15
+            assert word(0x12479018) == 500 + slot
+            nested += 1
+    assert check_frames == 4 * nested
     routes = posts = 0
     for n in range(256):
         fresh(0)
@@ -368,6 +484,8 @@ def compare(executable, module, raw):
         posts=posts,
         transition_cases=packets,
         snapshots=len(actual),
+        nested_lifetimes=nested,
+        display_draws=check_frames,
     )
 
 
@@ -405,7 +523,7 @@ def main():
         if before != snapshot():
             raise RuntimeError('Original cabinet files changed')
     frames, empty, buttons, vertices = map(int, totals.split())
-    assert (frames, empty, buttons) == (12, 6, 18) and vertices > 0
+    assert (frames, empty, buttons, vertices) == (40, 6, 82, 46320)
     counts.update(
         mounted_frames=frames,
         empty_frames=empty,
@@ -419,7 +537,7 @@ def main():
                 status='passed',
                 game_sha256=GAME,
                 **counts,
-                limits='Isolated TEST root, original process and page callbacks. Controlled data, network, clock, EA3, file and rendering boundaries. Separate native read-only asset integration; no boot admission, subpages, remote or hardware claims.',
+                limits='Isolated TEST root, original parent, main, screen and color callbacks. Controlled data, network, clock, EA3, file and drawing boundaries. Separate native read-only integration. No boot admission, live server or physical hardware claims.',
             ),
             f,
             indent=2,

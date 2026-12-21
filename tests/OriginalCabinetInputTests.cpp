@@ -228,6 +228,23 @@ int main(int argc, char **argv) {
             return 0;
         }
         CHECK(argc == 1);
+        CabinetControls panel;
+        Input input;
+        for (unsigned i = 0; i < 15; ++i)
+            CHECK(panel.pressPanel(i));
+        CHECK(!panel.pressPanel(15));
+        auto sample = panel.sample();
+        CHECK(input.advance(sample).firstPanelPress() == 0u);
+        sample.contacts[0].claimed = true;
+        sample.contacts[1].pressed = false;
+        sample.contacts[2].active = false;
+        CHECK(input.advance(sample).firstPanelPress() == 3u);
+        CHECK(!input.advance(panel.sample()).firstPanelPress());
+        CHECK(panel.pressPanel(42));
+        panel.releaseAll();
+        CHECK(!input.advance(panel.sample()).firstPanelPress());
+        panel.retire();
+        CHECK(!panel.pressPanel(43));
         switches();
         events();
         decisions();

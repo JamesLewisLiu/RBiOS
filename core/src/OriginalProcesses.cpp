@@ -215,6 +215,7 @@ struct OriginalProcesses::Impl {
     std::unique_ptr<OriginalProcessMail> router;
     std::unique_ptr<OriginalTestFlow> testFlow;
     std::unique_ptr<OriginalTestMain> testPage;
+    std::unique_ptr<OriginalTestDisplay> displayCheck;
     uint32_t callback = 0;
     enum class Pass { update, draw, complete } pass = Pass::update;
     State info;
@@ -394,6 +395,17 @@ struct OriginalProcesses::Impl {
                    row->factory == OriginalProcessTable::mainTestFactory) {
             scene = createScene(304, 0x10291204);
             testPage = testFlow->createMain();
+        } else if (level == 4 && testFlow && testPage && !displayCheck &&
+                   ((id == OriginalTestDisplay::screen &&
+                     row->factory == OriginalProcessTable::screenFactory) ||
+                    (id == OriginalTestDisplay::color &&
+                     row->factory == OriginalProcessTable::colorFactory))) {
+            const bool color = id == OriginalTestDisplay::color;
+            scene = createScene(color ? 192 : 160, color ? 0x1028d32c : 0x1028d2ac);
+            put(at(scene, 128), 0x1018a0ec);
+            if (color)
+                put(at(scene, 160), 0x1018a16c);
+            displayCheck = testFlow->createDisplay(id);
         } else {
             throw Error("Unbound game process factory for ID " + std::to_string(id));
         }
@@ -409,6 +421,8 @@ struct OriginalProcesses::Impl {
         while (slot < 16 && word(at(layer, 16 * slot + 4)))
             ++slot;
         if (slot == 16) {
+            if (id == OriginalTestDisplay::screen || id == OriginalTestDisplay::color)
+                displayCheck.reset();
             if (id == OriginalTestMain::processId)
                 testPage.reset();
             release(target(at(scene, 40)));
@@ -675,6 +689,14 @@ struct OriginalProcesses::Impl {
         case OriginalTestMain::processId:
             testPage->initialize(testFlow->gates());
             break;
+        case OriginalTestDisplay::screen:
+        case OriginalTestDisplay::color:
+            displayCheck->initialize();
+            put(scene + 140, 1024);
+            if (id == OriginalTestDisplay::color)
+                put(scene + 172, 1024);
+            info.displayCheck = id;
+            break;
         default:
             throw Error("Missing game initialization callback");
         }
@@ -702,6 +724,12 @@ struct OriginalProcesses::Impl {
             break;
         case OriginalTestFlow::id:
             testFlow->step(scene, seq, *router, argument);
+            break;
+        case OriginalTestDisplay::screen:
+        case OriginalTestDisplay::color:
+            put(scene + 52, word(scene + 52) + 1); // 100DCF60
+            if (displayCheck->update(frame, info.lastContact))
+                router->pop(id, seq, 0);
             break;
         case OriginalTestMain::processId: {
             const auto request = testPage->update(frame, testFlow->gates(), m != nullptr);
@@ -750,6 +778,13 @@ struct OriginalProcesses::Impl {
                 break;
             case OriginalTestFlow::id:
                 break; // 1006ABE0 draws nothing.
+            case OriginalTestDisplay::screen:
+            case OriginalTestDisplay::color:
+                displayCheck->draw(out.labels, out.sprites, out.geometry);
+                put(scene + 144, uint32_t(out.geometry.triangles.size() / 6));
+                if (word(row) == OriginalTestDisplay::color)
+                    put(scene + 176, uint32_t(out.geometry.lines.size() / 2));
+                break;
             case OriginalTestMain::processId: {
                 auto page = testPage->draw(testFlow->gates(), testFlow->transferring());
                 out.labels.insert(out.labels.end(), std::make_move_iterator(page.labels.begin()),
@@ -778,6 +813,10 @@ struct OriginalProcesses::Impl {
         } else if (id == OriginalTestFlow::id) {
             testFlow->leave();
             info.testActive = false;
+        } else if (id == OriginalTestDisplay::screen || id == OriginalTestDisplay::color) {
+            displayCheck->exit();
+            displayCheck.reset();
+            info.displayCheck = 0;
         } else if (id == OriginalTestMain::processId && testPage->state().started &&
                    !testPage->state().closed) {
             testPage->exit();
@@ -867,6 +906,7 @@ struct OriginalProcesses::Impl {
         closed = true;
         // Native interruption releases the dependent scene before its mailbox
         // and allocator. It does not synthesize a normal game exit callback.
+        displayCheck.reset();
         testPage.reset();
         testFlow.reset();
         router.reset();

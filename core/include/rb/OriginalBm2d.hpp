@@ -2,6 +2,7 @@
 #include "rb/AfpHeap.hpp"
 #include "rb/OriginalFonts.hpp"
 #include "rb/OriginalResident.hpp"
+#include "rb/OriginalTestDisplay.hpp"
 #include <functional>
 #include <memory>
 #include <string_view>
@@ -15,6 +16,7 @@ struct BootFrame {
     };
     std::vector<FontVertex> glyphs;
     std::vector<Sprite> sprites;
+    TestGeometry geometry;
     uint32_t clearColor = 0xff000000u;
     bool clearOnly = false;
 };
@@ -109,8 +111,10 @@ class OriginalBm2d {
     void advanceBootFrame(float seconds);
     std::array<uint32_t, 2> createProgressLayers();
     void setProgressEnabled(bool);
+    void setDisplayCheck(uint32_t id);
     BootFrame composeBootFrame(const std::vector<BootLabel> &, const BootPanel &);
-    BootFrame composeTestFrame(const std::vector<BootLabel> &, const std::vector<BootPanel> &);
+    BootFrame composeTestFrame(const std::vector<BootLabel> &, const std::vector<BootPanel> &,
+                               const TestGeometry & = {});
     void stop() noexcept;
     const State &state() const;
     const AfpHeap &heap(bool utility) const;
@@ -138,6 +142,8 @@ class OriginalBm2d {
     View inspect(Image) const;
 
   private:
+    std::array<uint32_t, 2> createLayers(uint32_t check);
+    void releaseLayers();
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

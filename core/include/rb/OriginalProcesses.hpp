@@ -3,6 +3,7 @@
 #include "rb/OriginalCabinetInput.hpp"
 #include "rb/OriginalDeviceBoot.hpp"
 #include "rb/OriginalEntryIdentity.hpp"
+#include "rb/OriginalTestDisplay.hpp"
 #include <array>
 #include <functional>
 #include <memory>
@@ -46,6 +47,7 @@ static_assert(sizeof(BootCheck) == 268);
 struct OriginalProcessTable {
     static constexpr uint32_t end = 0x7fffffff, bootFactory = 0x10001120;
     static constexpr uint32_t testFlowFactory = 0x10001400, mainTestFactory = 0x10002280;
+    static constexpr uint32_t screenFactory = 0x10002620, colorFactory = 0x100027a0;
     struct Row {
         uint32_t id, level, factory;
     };
@@ -112,6 +114,7 @@ class OriginalProcesses {
                  previousScene = OriginalProcessTable::end;
         uint32_t routed = 0, testUpdates = 0, testDraws = 0, testReturns = 0;
         bool testRequested = false, testActive = false;
+        uint32_t displayCheck = 0, lastContact = 0;
         uint32_t sceneUpdates = 0, sceneDraws = 0, step = 0, stepTicks = 0, progressTicks = 0;
         bool callbackBound = false, deviceTaskRequested = false;
         bool errorHandler = false, waitingForInput = false;
@@ -128,6 +131,7 @@ class OriginalProcesses {
         std::vector<BootLabel> labels;
         std::vector<BootPanel> sprites;
         BootPanel dialog;
+        TestGeometry geometry;
         bool boot = false;
     };
     OriginalProcesses();

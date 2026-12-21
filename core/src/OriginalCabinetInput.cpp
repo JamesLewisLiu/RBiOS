@@ -43,8 +43,21 @@ bool CabinetControls::set(Key key, bool down) {
     ++n;
     return true;
 }
+bool CabinetControls::pressPanel(uint32_t id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!active_)
+        return false;
+    for (auto &contact : contacts_) {
+        if (!contact.active) {
+            contact = {id, true, true, false};
+            return true;
+        }
+    }
+    return false;
+}
 void CabinetControls::releaseAll() {
     std::lock_guard<std::mutex> lock(mutex_);
+    contacts_ = {};
     changes_.fill(0);
     desired_ = 0;
     neutral_ = held_ != 0;
@@ -101,13 +114,15 @@ CabinetControls::Sample CabinetControls::sample() {
                 held_ ^= uint8_t(1u << i);
                 --changes_[i];
             }
-    const Sample s{held_, inserted_, changed_};
+    const Sample s{held_, inserted_, changed_, contacts_};
+    contacts_ = {};
     changed_ = false;
     return s;
 }
 void CabinetControls::retire() {
     std::lock_guard<std::mutex> lock(mutex_);
     active_ = neutral_ = inserted_ = changed_ = false;
+    contacts_ = {};
     desired_ = held_ = 0;
     changes_.fill(0);
     clearUid(uid_);
@@ -224,11 +239,19 @@ OriginalCabinetInput::Masks OriginalCabinetInput::Frame::testKeys(uint8_t enable
     return merge(cabinet,
                  {touch.pressed & enabled, touch.held & enabled, touch.repeated & enabled});
 }
+std::optional<uint32_t> OriginalCabinetInput::Frame::firstPanelPress() const {
+    // 100616B0: active slot, fresh edge at +32, not consumed at +56.
+    for (const auto &c : contacts)
+        if (c.active && c.pressed && !c.claimed)
+            return c.id;
+    return std::nullopt;
+}
 const OriginalCabinetInput::Frame &OriginalCabinetInput::advance(CabinetControls::Sample sample) {
     using Key = CabinetControls::Key;
     ++frame_.ticks;
     frame_.coinPulse = bool(sample.keys & bit(Key::coin) & ~frame_.panelHeld);
     frame_.panelHeld = sample.keys;
+    frame_.contacts = sample.contacts;
     frame_.cardRequested = sample.cardRequested;
     frame_.cardChanged = sample.cardChanged;
     const auto raw =

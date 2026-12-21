@@ -25,7 +25,7 @@ While an abort is pending, a nonempty command owner defers the operation and ret
 
 The verified module supplies title pointers `10254D30` and `10254D3C`, four help pointers at `10367174`, the menu labels, and marker strings. `100DD700` submits the title at (384,16), four help lines starting at (384,1218), and enabled buttons from the original sprite table. `100D5920` places rows at (70,70) with pitch 18, preserving skipped rows. Disabled gray precedes selected red; normal text is white. `100DCFE0` -> `100DCD00` flashes two warnings for blocked scene 55 using the page's 60-tick phase. The native font path centers a batch after rounding and consumes a doubled less-than sign as a literal character.
 
-The main page uses three level-17 sprites in the original resident sheet. BM2D now handles multiple temporary sprites in the first eight-place layer group. Releasing both progress primitives on child dispatch leaves the sprite slots alive. Resume obtains fresh generation-tagged progress handles. Active update transfer graphics, arbitrary additional layer groups, other TEST pages and general rich text are not supplied by this slice.
+The main page uses three level-17 sprites in the original resident sheet. BM2D now handles multiple temporary sprites in the first eight-place layer group. Releasing both progress primitives on child dispatch leaves the sprite slots alive. Resume obtains fresh generation-tagged progress handles. Active update transfer graphics, arbitrary additional layer groups, pages beyond [the two display checks](ORIGINAL_TEST_DISPLAY.md) and general rich text are not supplied by this slice.
 
 ## Evidence and limits
 

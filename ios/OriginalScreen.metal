@@ -36,3 +36,23 @@ fragment float4 rbOriginalGlyphFragment(RBScreenOutput input [[stage_in]], textu
     constexpr sampler point(coord::normalized, address::clamp_to_edge, filter::nearest);
     return atlas.sample(point, input.uv) * input.color;
 }
+
+// BM2D 100291A0 / 10029640 use untextured 20-byte records with integer
+// screen coordinates. There is no sprite half-pixel offset to restore.
+struct RBSolidVertex {
+    float x, y, z, rhw;
+    uint color;
+};
+struct RBSolidOutput {
+    float4 position [[position]];
+    float4 color;
+};
+vertex RBSolidOutput rbOriginalSolidVertex(uint index [[vertex_id]],
+                                          const device RBSolidVertex *data [[buffer(0)]]) {
+    const RBSolidVertex v=data[index];
+    RBSolidOutput out;
+    out.position=float4(v.x/384.0f-1.0f,1.0f-v.y/680.0f,v.z,1.0f)/v.rhw;
+    out.color=float4((v.color>>16)&255u,(v.color>>8)&255u,v.color&255u,v.color>>24)/255.0f;
+    return out;
+}
+fragment float4 rbOriginalSolidFragment(RBSolidOutput input [[stage_in]]) { return input.color; }

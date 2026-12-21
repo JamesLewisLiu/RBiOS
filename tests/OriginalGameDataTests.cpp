@@ -249,6 +249,13 @@ void tableBounds() {
         set(begin+n*12,uint32_t(-8));
     }
     for(unsigned i=0;i<4;++i)set(0x367174+4*i-delta,0x101b0010);
+    for (unsigned start : {0x367114, 0x3674ec})
+        for (unsigned i = 0; i < 2; ++i)
+            set(start + 4 * i - delta, 0x101b0010);
+    for (unsigned i = 0; i < 7; ++i)
+        set(0x255700 + 8 * i - delta, 0x101b0010);
+    for (unsigned rva : {0x254564, 0x254574, 0x255768, 0x255774})
+        bytes[rva - delta] = 'A';
     for(unsigned rva:{0x254d30,0x254d3c,0x256234,0x256238})bytes[rva-delta]='A';
     for(unsigned i=0;i<5;++i){
         set(0x367614+12*i-delta,0x101b0010);

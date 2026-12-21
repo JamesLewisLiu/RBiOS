@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string_view>
 
 namespace rb {
@@ -12,15 +13,22 @@ class CabinetControls {
   public:
     enum class Key : uint8_t { test, service, coin, up, down, left, right, enter, count };
     using Uid = std::array<uint8_t, 8>;
+    struct Contact {
+        uint32_t id = 0;
+        bool active = false, pressed = false, claimed = false;
+    };
+    using Contacts = std::array<Contact, 15>;
     struct Sample {
         uint8_t keys = 0;
         bool cardRequested = false, cardChanged = false;
+        Contacts contacts{};
     };
     CabinetControls() = default;
     ~CabinetControls();
     CabinetControls(const CabinetControls &) = delete;
     CabinetControls &operator=(const CabinetControls &) = delete;
     bool set(Key, bool down);
+    bool pressPanel(uint32_t id);
     void releaseAll();
     bool insert(std::string_view hex);
     bool eject();
@@ -37,6 +45,7 @@ class CabinetControls {
     uint8_t desired_ = 0, held_ = 0;
     bool active_ = true, neutral_ = false, inserted_ = false, changed_ = false;
     Uid uid_{};
+    Contacts contacts_{};
 };
 
 // 10367614: five signed offsets and image keys. Position is in the game's
@@ -81,6 +90,8 @@ class OriginalCabinetInput {
         bool coinPulse = false, cardRequested = false, cardChanged = false;
         Driver driver;
         Masks cabinet, touch;
+        CabinetControls::Contacts contacts{};
+        std::optional<uint32_t> firstPanelPress() const;
         Masks testKeys(uint8_t enabled) const;
     };
     static uint32_t translate(uint32_t raw, bool includeFourth = false);

@@ -85,8 +85,8 @@
                 unsigned passes=0;
                 auto gpu=rb::appleGameDisplay(display,std::make_shared<std::atomic<bool>>(false),
                     [&](const uint32_t *pixels){
-                        const unsigned phase=passes%6;
-                        if(flow && (phase<2 || phase==5)) {
+                        const unsigned phase=passes%20;
+                        if(flow && (phase<2 || phase==19)) {
                             if(!std::all_of(pixels,pixels+768*1360,[](uint32_t pixel){return pixel==0xff000000u;}))
                                 throw rb::Error("Unexpected content in a TEST parent clear pass");
                             ++passes;
@@ -99,7 +99,29 @@
                             }
                             return false;
                         };
-                        const int selectedY=flow?(phase==2?70:376):(passes%4==0?70:88);
+                        if(flow && (phase==5 || phase==6 || phase==10 || phase==11)) {
+                            if(!hasInk(364,16,40,false) || !hasInk(364,1218,40,false) ||
+                               !hasInk(364,1236,40,false) || pixels[700*768+120]!=0xff000000u)
+                                throw rb::Error("Display check text or hidden buttons differ");
+                            if(phase<10){
+                                if(pixels[0]!=0xff030201u || pixels[12*768+284]!=0xff000000u)
+                                    throw rb::Error("SCREEN CHECK bitmap or panel missing");
+                            } else {
+                                constexpr uint32_t rgb[]={0x10000,0x10100,0x100,0x101,1,0x10001,0x10101};
+                                for(unsigned row=0;row<7;++row)for(unsigned col=0;col<32;++col) {
+                                    const uint32_t expected=0xff000000u | ((col*255/32)*rgb[row]);
+                                    if(pixels[(96+22*row)*768+183+12*col]!=expected)
+                                        throw rb::Error("COLOR CHECK ramp sample mismatch");
+                                }
+                                if(pixels[240*768+351]!=0xffffffffu || !hasInk(92,85,32,false) ||
+                                   !hasInk(175,299,40,false) || !hasInk(178,244,36,false))
+                                    throw rb::Error("COLOR CHECK labels, strip or line markers missing");
+                            }
+                            ++passes;
+                            return;
+                        }
+                        constexpr int rowAt[]={0,0,0,1,1,0,0,1,2,2,0,0,2,1,1,0,0,17,17,0};
+                        const int selectedY=flow?70+18*rowAt[phase]:(passes%4==0?70:88);
                         if(!hasInk(364,16,40,false) || !hasInk(364,1218,40,false) ||
                            !hasInk(70,selectedY,32,true))
                             throw rb::Error("Main TEST text layout or selection color did not reach Metal");
@@ -117,9 +139,9 @@
                 const auto path=std::filesystem::path(NSTemporaryDirectory().fileSystemRepresentation)/NSUUID.UUID.UUIDString.UTF8String;
                 const auto result=rb::test::TestMainRig::temporary(path,*gpu,rb::appleGameFonts(),
                     [&](const rb::BootFrame &frame){gpu->presentGameFrame(frame);},flow);
-                XCTAssertEqual(result.frames,flow?12u:8u);
+                XCTAssertEqual(result.frames,flow?40u:8u);
                 XCTAssertEqual(result.emptyFrames,flow?6u:0u);
-                XCTAssertEqual(result.buttons,flow?18u:24u);
+                XCTAssertEqual(result.buttons,flow?82u:24u);
                 XCTAssertEqual(passes,result.frames);
                 gpu->close();
             } catch(const std::exception &e){XCTFail(@"Isolated TEST display: %s",e.what());}

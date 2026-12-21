@@ -78,6 +78,11 @@ std::unique_ptr<OriginalTestMain> OriginalTestFlow::createMain() const {
         throw Error("Missing TEST page owner");
     return page;
 }
+std::unique_ptr<OriginalTestDisplay> OriginalTestFlow::createDisplay(uint32_t id) const {
+    if (!display_.active || !bindings_.content)
+        throw Error("Missing display check bindings");
+    return std::make_unique<OriginalTestDisplay>(id, *bindings_.content, bindings_.checkLayers);
+}
 void OriginalTestFlow::leave() {
     // 100EBC50. No TEST subpage in the bound set requests a resident reload.
     display_.clearColor = UINT32_MAX;
