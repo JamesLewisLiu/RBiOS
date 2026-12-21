@@ -217,9 +217,23 @@ struct AvsNativeRuntime::Impl {
                 report.trace.push_back(report.clockRestored ? "Cabinet clock offsets loaded" :
                                                              "Created missing cabinet clock configuration");
                 enter(Stage::network);
-                // 10014140 uses a distinct property reader for an optional
-                // network config. Never silently ignore a configured file.
-                if (image[2002] != 0) throw std::runtime_error("External AVS network configuration is unsupported");
+                // 10014140 logs and continues when the optional property file
+                // cannot be opened. A readable file still requires the original
+                // AVS property-query adapter and must fail explicitly here.
+                if (image[2002] != 0) {
+                    std::string path;
+                    while (path.size() < 256 && image[2002 + path.size()] != 0)
+                        path.push_back(char(image[2002 + path.size()]));
+                    if (path.size() == 256)
+                        throw std::runtime_error("AVS network configuration path is unterminated");
+                    std::unique_ptr<AvsMountedFile> propertyFile;
+                    const auto opened = filesystem.registry().open(path, propertyFile, 1, 0644);
+                    if (opened != 0) {
+                        early.write(2, "boot: avs_fs_open_r() failed for network config; using defaults\\n");
+                    } else {
+                        throw std::runtime_error("Readable AVS network property requires the original property-query adapter");
+                    }
+                }
                 systemNetwork = std::make_unique<AvsNetworkBootstrap>(descriptors, synchronization,
                                                                      network, plan.semaphoreLimit);
                 handles.cacheCondition = systemNetwork->conditionToken();

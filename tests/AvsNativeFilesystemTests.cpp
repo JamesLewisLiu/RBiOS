@@ -195,7 +195,8 @@ void runtimeChecks(const Fixture &f) {
     auto external = image;
     text(external,2002,"/prop/net.xml");
     result = launch(f.root,{},external);
-    CHECK(result.failed && result.stage == Stage::network && !result.handles.cacheCondition);
+    CHECK(!result.failed && result.stage == Stage::launcher && result.handles.cacheCondition);
+    CHECK(result.registeredProtocols == 5 && result.sntpWaiting && result.bootComplete());
     for (auto offset : {155,669,686,1731}) {
         auto bad = image;
         text(bad,offset,offset == 155 ? "" : offset == 669 ? "imagefs" : offset == 686 ? "../x" : "/opt/mount.xml");
