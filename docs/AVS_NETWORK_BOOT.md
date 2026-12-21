@@ -6,7 +6,7 @@ This registration phase leads to [offline SNTP initialization](AVS_SNTP.md). Reg
 
 | Source | Implementation |
 | --- | --- |
-| `10014140`, `10025A70`, `10011E60` | The target has an empty optional network configuration file field. A nonempty path stops explicitly pending the original property-query reader. The platform operations are version-bound; an arbitrary Windows callback table is not accepted. |
+| `10014140`, `10025A70`, `10011E60` | The target has an empty optional network configuration file field. A nonempty path follows the original property reader sequence: open mode 1 with size 420, query the property size, seek to offset zero, allocate the property buffer, create the type-23 property object and read it. Every intermediate handle is released on success and failure. The platform operations are version-bound, so an arbitrary Windows callback table is not accepted. |
 | `1003AEC0`, `10058CF0` | Initialize a sixteen-record address cache. Capacity uses the low byte of the u16 input, clamped to 16. The expiry is at least one 1024 ms unit, rounded up from seconds. Entries have one-based IDs and free links. |
 | `1001BEA0`, `10042A90`, `1001BF20` | Check out the shared condition-state pool, construct native synchronization resources using the thread limit and bind a type-5 descriptor. Unwind native failures without leaking slots. This is creation and lifetime, not the complete wait/signal export family. |
 | `10025C10`, `10026435` | Windows acquires a real Winsock lifetime; iPadOS uses the platform socket stack with no process initialization call. Register IDs 0 and 1, then 2 only when configured. No raw socket is opened. |
@@ -21,3 +21,5 @@ The supplied configuration selects `0, 1, 2, 0x103, 0x102` with eight cache entr
 `tools/verify_avs_config_import.py` additionally accepts `--cabinet-executable <rbavsnativefilesystem.exe>` to pipe the original XML fixture's verified 2,528-byte image into the native owner. This path uses Python XML tokenization and gives the runtime no backup/write destination. It reads the selected original `clock.xml` through AVS mounts, not a synthetic success callback. It is independent of Foundation, simulator and device tests.
 
 Original SHA-256: `d062780e88927b442eb6443f310d9b9f692ce6426e3bbf7e284e9d0a15bdfc91`. Official IDA MCP evidence in `native-port-346cf6a` includes `official-net-start.json`, `official-net-context.json`, `official-net-register.json`, `official-net-pools.json` and `official-net-admission.json`. The instruction and host reports stay outside Git.
+
+The complete `0x10014140` pseudocode was rechecked through IDA MCP. It confirms the configured path is not ignored and that the loaded property object is released after the phase. RBiOS still stops explicitly when this field is nonempty because the native property-object adapter and the configuration consumers have not yet been restored. The empty-field path is fully exercised by the offline boot tests.
