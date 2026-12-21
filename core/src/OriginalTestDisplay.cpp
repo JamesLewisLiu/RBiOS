@@ -30,6 +30,7 @@ OriginalTestDisplay::~OriginalTestDisplay() {
 void OriginalTestDisplay::initialize() {
     if (active_)
         throw Error("Duplicate TEST display initialization");
+    tracked_ = UINT32_MAX;
     layers_(id_);
     active_ = true;
 }
@@ -38,6 +39,7 @@ void OriginalTestDisplay::exit() {
         layers_(0);
         active_ = false;
     }
+    tracked_ = UINT32_MAX;
 }
 bool OriginalTestDisplay::update(const OriginalCabinetInput::Frame &frame, uint32_t &lastContact) {
     if (!active_)

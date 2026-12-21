@@ -45,6 +45,12 @@ int main() {
         CHECK(!display.update(frame, last) && last == 8);
         display.exit();
         CHECK(layer == 0);
+        display.initialize();
+        CHECK(display.trackedContact() == UINT32_MAX);
+        frame.contacts[0] = {9, true, true, false, 20, 20, false};
+        CHECK(!display.update(frame, last) && last == 9);
+        display.exit();
+        CHECK(display.trackedContact() == UINT32_MAX);
         std::cout << "PASS touch panel grid, coordinates, marker order and lifecycle\n";
         return 0;
     } catch (const std::exception &e) {
