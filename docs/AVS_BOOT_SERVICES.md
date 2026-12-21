@@ -10,6 +10,17 @@ heap area and rejects a remainder of 0x10000 bytes or less. This places the
 private-network constructor immediately after filesystem resources in the
 boot order.
 
+The private-network constructor evidence `ev_eefa337087031bbbc1d1f15dd953d80b06d5d75a2ca9c819ba20fe6f96aeaa46`
+confirms a second mutex is created before the socket pool. When the
+configuration count at offset 1990 is positive, the pool uses 12-byte
+elements, 16-byte alignment and a 32-byte allocation stride. The constructor
+reserves `count * 32 + 59` bytes before alignment and returns the aligned
+end pointer. The protocol-table constructor evidence
+`ev_0c969d0fb616d7143a05a32cc6e3569cf54ab9a21991a2ee671ba0f45685fc5f`
+confirms a fixed 0x380-byte table with 32 records of 0x1c bytes and a
+0xffffffff sentinel at each record offset 0x18. These details match
+`AvsPrivateNetwork` and its disabled-socket path.
+
 ## Source and ownership
 
 | AVS2 2.15.8 r6631 | Native behavior |
