@@ -41,6 +41,17 @@ creation enters the time fatal path. The native clock implementation keeps
 the same seven-selector dispatch, signed offset and repeating correction
 alarm while replacing the Win32 sources with platform clocks.
 
+The caller then reaches `0x10014140`, which logs `boot net` and begins the
+network property phase. Its first branch is controlled by the network
+configuration flag at offset `0x7D2`. When enabled, the original opens the
+configured network property file, queries its memory size, allocates the
+property buffer, reads the file and releases all intermediate handles on both
+success and failure. The observed instruction sequence preserves distinct
+failure labels for `avs_fs_open_r`, `property_read_query_memsize`,
+`p_malloc()`, `property_create`, `property_read` and
+`avs_fs_lseek()`. This is the next boundary after the recovered AVS
+filesystem, private heap, standard streams and time services.
+
 The original `0x10005FE0` writes the AVS build, version, revision, platform
 and product-mode values into the environment after creating the standard
 mutex. The original `0x10013D50` processes the three standard streams in
