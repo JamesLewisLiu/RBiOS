@@ -338,7 +338,9 @@ struct OriginalBm2d::Impl {
         put(p + 28, 1);
         put(p + 32, (bitmap.height << 16) | bitmap.width);
         put(p + 36, 100 - panel.level);
-        const float x = float(panel.x), y = float(panel.y);
+        const bool center = displayCheck == OriginalTestDisplay::touchPanel;
+        const float x = float(panel.x) - (center ? bitmap.width * 0.5f : 0);
+        const float y = float(panel.y) - (center ? bitmap.height * 0.5f : 0);
         std::memcpy(p + 124, &x, 4);
         std::memcpy(p + 128, &y, 4);
         auto *data = afp->view(spriteBitmap).data;
@@ -386,16 +388,18 @@ struct OriginalBm2d::Impl {
         }
         BootFrame frame;
         if (!geometry.triangles.empty() || !geometry.lines.empty() || displayCheck) {
-            if (!displayCheck || clearOnly || dialog || geometry.triangles.empty())
+            const bool touch = displayCheck == OriginalTestDisplay::touchPanel;
+            if (!displayCheck || clearOnly || dialog || (touch ? geometry.lines.empty() : geometry.triangles.empty()))
                 throw Error("Display check primitive owner missing");
             // 10029430 publishes count and vertex storage. Snapshot the
             // submitted span before end-of-pass removal frees that storage.
             auto publish = [&](unsigned slot, const auto &source, auto &snapshot, size_t stride) {
                 auto &layer = progress[slot];
-                if (!layer.vertices || source.size() % stride || source.size() / stride > 1024)
+                if (!layer.vertices || source.size() % stride || source.size() / stride > (touch && slot ? 4096u : 1024u))
                     throw Error("Invalid display check primitive span");
                 layer.params[0] = uint32_t(source.size() / stride);
                 const auto n = source.size() * sizeof(TestGeometry::Vertex);
+                if (!n) return;
                 std::memcpy(layer.vertices.get(), source.data(), n);
                 snapshot.resize(source.size());
                 std::memcpy(snapshot.data(), layer.vertices.get(), n);
@@ -527,7 +531,7 @@ std::array<uint32_t, 2> OriginalBm2d::createLayers(uint32_t check) {
     try {
         for (uint32_t i = 0; i < count; ++i) {
             auto &layer = s.progress[i];
-            const uint32_t n = i ? (check ? 1024 : 4096) * 40 : 1024 * 120;
+            const uint32_t n = i ? (check == OriginalTestDisplay::color ? 1024 : 4096) * 40 : 1024 * 120;
             layer.vertices = s.memory->allocate(n);
             s.info.primitiveBytes += n;
             if (!s.layerTable) {
@@ -551,7 +555,7 @@ std::array<uint32_t, 2> OriginalBm2d::createLayers(uint32_t check) {
             put(p + 20, handle);
             put(p + 24, 0x1208);
             put(p + 28, 1);
-            put(p + 36, check ? 100 - 17 : 99 + i);
+            put(p + 36, check == OriginalTestDisplay::touchPanel ? 81 + i : check ? 100 - 17 : 99 + i);
             put(p + 48, 0x3f800000);
             put(p + 68, 1807);
             put(p + 72, 575);
@@ -574,7 +578,7 @@ void OriginalBm2d::setDisplayCheck(uint32_t id) {
             releaseLayers();
         return;
     }
-    if (id != OriginalTestDisplay::screen && id != OriginalTestDisplay::color)
+    if (id != OriginalTestDisplay::touchPanel && id != OriginalTestDisplay::screen && id != OriginalTestDisplay::color)
         throw Error("Unknown display check");
     createLayers(id);
 }

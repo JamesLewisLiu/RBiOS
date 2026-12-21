@@ -47,7 +47,7 @@ static_assert(sizeof(BootCheck) == 268);
 struct OriginalProcessTable {
     static constexpr uint32_t end = 0x7fffffff, bootFactory = 0x10001120;
     static constexpr uint32_t testFlowFactory = 0x10001400, mainTestFactory = 0x10002280;
-    static constexpr uint32_t screenFactory = 0x10002620, colorFactory = 0x100027a0;
+    static constexpr uint32_t screenFactory = 0x10002620, colorFactory = 0x100027a0, touchFactory = 0x10002480;
     struct Row {
         uint32_t id, level, factory;
     };

@@ -407,13 +407,14 @@ struct OriginalProcesses::Impl {
             scene = createScene(factory->size, factory->tag);
             io[id - OriginalTestIo::menu] = std::make_unique<OriginalTestIo>(*testPage);
         } else if (level == 4 && testFlow && testPage && !displayCheck &&
-                   ((id == OriginalTestDisplay::screen &&
-                     row->factory == OriginalProcessTable::screenFactory) ||
-                    (id == OriginalTestDisplay::color &&
-                     row->factory == OriginalProcessTable::colorFactory))) {
+                   ((id == OriginalTestDisplay::touchPanel && io.front() && row->factory == OriginalProcessTable::touchFactory) ||
+                    (id == OriginalTestDisplay::screen && row->factory == OriginalProcessTable::screenFactory) ||
+                    (id == OriginalTestDisplay::color && row->factory == OriginalProcessTable::colorFactory))) {
             const bool color = id == OriginalTestDisplay::color;
-            scene = createScene(color ? 192 : 160, color ? 0x1028d32c : 0x1028d2ac);
-            put(at(scene, 128), 0x1018a0ec);
+            const bool touch = id == OriginalTestDisplay::touchPanel;
+            scene = createScene(touch ? 232 : color ? 192 : 160, touch ? 0x10291184 : color ? 0x1028d32c : 0x1028d2ac);
+            put(at(scene, touch ? 160 : 128), 0x1018a0ec);
+            if (touch) put(at(scene, 192), 0x1018a16c);
             if (color)
                 put(at(scene, 160), 0x1018a16c);
             displayCheck = testFlow->createDisplay(id);
@@ -434,7 +435,7 @@ struct OriginalProcesses::Impl {
         if (slot == 16) {
             if (OriginalTestIo::lookup(id))
                 io[id - OriginalTestIo::menu].reset();
-            if (id == OriginalTestDisplay::screen || id == OriginalTestDisplay::color)
+            if (id == OriginalTestDisplay::touchPanel || id == OriginalTestDisplay::screen || id == OriginalTestDisplay::color)
                 displayCheck.reset();
             if (id == OriginalTestMain::processId)
                 testPage.reset();
@@ -708,10 +709,18 @@ struct OriginalProcesses::Impl {
         case OriginalTestIo::output:
             io[id - OriginalTestIo::menu]->initialize(id, scene, info);
             break;
+        case OriginalTestDisplay::touchPanel:
         case OriginalTestDisplay::screen:
         case OriginalTestDisplay::color:
             displayCheck->initialize();
-            put(scene + 140, 1024);
+            if (id == OriginalTestDisplay::touchPanel) {
+                info.ioPage = id;
+                info.physicalIoUnavailable = true;
+                put(scene + 152, UINT32_MAX);
+                put(scene + 172, 1024);
+                put(scene + 204, 1024);
+                put(scene + 228, 1);
+            } else put(scene + 140, 1024);
             if (id == OriginalTestDisplay::color)
                 put(scene + 172, 1024);
             info.displayCheck = id;
@@ -744,11 +753,16 @@ struct OriginalProcesses::Impl {
         case OriginalTestFlow::id:
             testFlow->step(scene, seq, *router, argument);
             break;
+        case OriginalTestDisplay::touchPanel:
         case OriginalTestDisplay::screen:
         case OriginalTestDisplay::color:
             put(scene + 52, word(scene + 52) + 1); // 100DCF60
             if (displayCheck->update(frame, info.lastContact))
                 router->pop(id, seq, 0);
+            if (id == OriginalTestDisplay::touchPanel) {
+                put(scene + 152, displayCheck->trackedContact());
+                put(scene + 224, (frame.testKeys(0).held & 0x40) ? word(scene + 224) + 1 : 0);
+            }
             break;
         case OriginalTestIo::menu:
         case OriginalTestIo::input:
@@ -814,9 +828,15 @@ struct OriginalProcesses::Impl {
             case OriginalTestIo::output:
                 io[word(row) - OriginalTestIo::menu]->draw(word(row), scene, out);
                 break;
+            case OriginalTestDisplay::touchPanel:
             case OriginalTestDisplay::screen:
             case OriginalTestDisplay::color:
-                displayCheck->draw(out.labels, out.sprites, out.geometry);
+                displayCheck->draw(lastInput, out.labels, out.sprites, out.geometry);
+                if (word(row) == OriginalTestDisplay::touchPanel) {
+                    put(scene + 176, uint32_t(out.geometry.triangles.size() / 6));
+                    put(scene + 208, uint32_t(out.geometry.lines.size() / 2));
+                    break;
+                }
                 put(scene + 144, uint32_t(out.geometry.triangles.size() / 6));
                 if (word(row) == OriginalTestDisplay::color)
                     put(scene + 176, uint32_t(out.geometry.lines.size() / 2));
@@ -849,7 +869,8 @@ struct OriginalProcesses::Impl {
         } else if (id == OriginalTestFlow::id) {
             testFlow->leave();
             info.testActive = false;
-        } else if (id == OriginalTestDisplay::screen || id == OriginalTestDisplay::color) {
+        } else if (id == OriginalTestDisplay::touchPanel || id == OriginalTestDisplay::screen || id == OriginalTestDisplay::color) {
+            if (id == OriginalTestDisplay::touchPanel) info.ioPage = 0;
             displayCheck->exit();
             displayCheck.reset();
             info.displayCheck = 0;

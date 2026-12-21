@@ -44,6 +44,18 @@ bool OriginalTestDisplay::update(const OriginalCabinetInput::Frame &frame, uint3
         throw Error("Inactive TEST display");
     // 1016CED0 / 1016F570. Both five-button enable arrays are zero.
     // SERVICE short-circuits the touch lookup and leaves 12479018 alone.
+    if (id_ == touchPanel) {
+        if (tracked_ == UINT32_MAX) {
+            if (auto contact = frame.firstPanelPress()) tracked_ = lastContact = *contact;
+        } else {
+            bool active = false;
+            for (const auto &c : frame.contacts) active |= c.active && c.id == tracked_;
+            if (!active) tracked_ = UINT32_MAX;
+        }
+        const auto keys = frame.testKeys(0);
+        if (keys.held & 0x40) return false;
+        return (keys.pressed & 0x20) != 0;
+    }
     if (frame.testKeys(0).pressed & 0x20)
         return true;
     const auto contact = frame.firstPanelPress();
@@ -63,10 +75,18 @@ void OriginalTestDisplay::draw(const OriginalCabinetInput::Frame &frame,
         throw Error("Inactive TEST display");
     if (id_ == touchPanel) {
         labels.push_back({384, 680, UINT32_MAX, "TOUCH THE PANEL TO CHECK.", true});
-        for (int x = 0; x < 768; x += 16) rectangle(g, x, 0, 16, 1360, 0x7f7f7f7fu);
-        for (int y = 0; y < 1360; y += 18) rectangle(g, 0, y, 768, 18, 0x7f7f7f7fu);
+        // 10028FF0 emits four edges per cell, including shared boundaries.
+        auto outline = [&](int x, int y, int w, int h) {
+            constexpr auto grey = 0x7f7f7f7fu;
+            auto a = vertex(x,y,grey), b = vertex(x+w,y,grey);
+            auto c = vertex(x+w,y+h,grey), d = vertex(x,y+h,grey);
+            g.lines.insert(g.lines.end(), {a,b,b,c,c,d,d,a});
+        };
+        g.lines.reserve(992);
+        for (int x = 0; x < 768; x += 16) outline(x, 0, 16, 1360);
+        for (int y = 0; y < 1360; y += 18) outline(0, y, 768, 18);
         for (const auto &c : frame.contacts)
-            if (c.active) sprites.push_back({"t_white", c.x, c.y, 17});
+            if (c.active && c.id == tracked_ && tracked_ != UINT32_MAX && c.x && c.y) sprites.push_back({"t_white", c.x, c.y, 17});
         return;
     }
     const auto &page = id_ == screen ? content_.screen : content_.color;

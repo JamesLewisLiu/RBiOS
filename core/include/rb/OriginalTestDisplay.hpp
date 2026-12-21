@@ -26,9 +26,11 @@ class OriginalTestDisplay {
     bool update(const OriginalCabinetInput::Frame &, uint32_t &lastContact);
     void draw(std::vector<BootLabel> &, std::vector<BootPanel> &, TestGeometry &) const;
     void draw(const OriginalCabinetInput::Frame &, std::vector<BootLabel> &, std::vector<BootPanel> &, TestGeometry &) const;
+    uint32_t trackedContact() const { return tracked_; }
     void exit();
 
   private:
+    uint32_t tracked_ = UINT32_MAX;
     uint32_t id_;
     const OriginalTestContent &content_;
     Layers layers_;

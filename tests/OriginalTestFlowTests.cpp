@@ -376,8 +376,18 @@ void local(const OriginalGameTables &tables) {
     child.frame();
     child.frame(2);
     child.frame(2);
-    rejects([&] { child.frame(16); }); // Unbound touch panel owner must not pass.
-    CHECK(!child.d.state().active && !child.progress);
+    child.frame(16);
+    CHECK(child.d.contains(42) && !child.layers && !child.progress);
+    child.frame();
+    CHECK(child.d.state().displayCheck == 42 && child.layers == 42);
+    child.frame(16);
+    CHECK(child.d.contains(42));
+    child.frame(64);
+    CHECK(child.d.contains(42));
+    child.frame(32);
+    CHECK(!child.d.contains(42) && !child.layers && child.d.contains(39));
+    child.frame();
+    CHECK(child.d.state().ioPage == 39 && word(child.link(child.row(2)+12)+132)==2);
     for (unsigned index = 41; index <= 45; ++index) {
         Owner attempt(tables);
         auto visit = [&] {
