@@ -21,6 +21,14 @@ confirms a fixed 0x380-byte table with 32 records of 0x1c bytes and a
 0xffffffff sentinel at each record offset 0x18. These details match
 `AvsPrivateNetwork` and its disabled-socket path.
 
+The private heap constructor at `0x1002B080` was verified in evidence
+`ev_9de059ea3250d4dd7f230ab9a5c422551c2324adc59bd34c43eab137b225d3d2`.
+It creates the private heap mutex, passes the remaining arena and configured
+heap block size to the native heap allocator, and registers the original
+callback with kind 2. The caller rejects a remaining arena of 0x10000 bytes
+or less before this constructor. The current native path uses the same
+boundary and 64-byte private blocks.
+
 ## Source and ownership
 
 | AVS2 2.15.8 r6631 | Native behavior |
