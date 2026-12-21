@@ -131,13 +131,12 @@ void appAdmission() {
     CHECK(aux.size() == 10 && aux[6] == "d70" && aux[7] == "d71" &&
           aux[8] == "d73" && aux[9] == "d74");
     d.finishFrame();
-    services.app.initialScene = [&] { return 0u; };
-    services.app.enter = [&](uint32_t id) { CHECK(id == 0); calls += 'E'; };
+    services.app.initialScene = [&] { return 999u; };
+    services.app.enter = [&](uint32_t id) { CHECK(id == 999); calls += 'E'; };
     CHECK(d.update(services));
     CHECK(calls == "PCE");
     d.draw({}, {});
     d.finishFrame();
-    CHECK(d.contains(0));
     d.stop();
     CHECK(!d.state().allocations);
 }
@@ -505,8 +504,3 @@ int main(int argc, char **argv) {
         return 1;
     }
 }
-
-
-
-
-

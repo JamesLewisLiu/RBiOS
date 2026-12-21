@@ -82,4 +82,5 @@ callback order and Process 2's delayed child request. `stop()` is an interruptio
 cleanup path and does not synthesize normal exit callbacks. Reverse removal via
 `100EDA60` is recorded in the outgoing queue, but graceful owner destruction
 and the visual output of these providers remain unverified.
+The attempted graceful-return fixture confirms child return routing is still incomplete. After the third-tick scene request, Process 2 remains in its child-wait state and does not yet consume the return transition that would let `100EDA60` remove owners 74 through 70. This remains an explicit integration gap and is not treated as a passing exit test.
 
