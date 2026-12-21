@@ -359,6 +359,10 @@ struct OriginalProcesses::Impl {
             throw Error("Invalid game process reference");
         return (token >> 16) - 1;
     }
+    static bool hasSequence(uint32_t id) {
+        // Auxiliary owners 70..74 are not CProcessScene records.
+        return id < 70 || id > 74;
+    }
     void createBoot() {
         boot = createScene(0x308, 0x10290824);
         auto *p = at(boot);
@@ -685,10 +689,12 @@ struct OriginalProcesses::Impl {
     void initialize(uint32_t id, uint8_t *scene, uint8_t *seq, const BootServices &services) {
         // 100684A0 consumes exactly one addressed message. Only replacement
         // and push payloads establish the three sequence links.
-        if (auto *m = router->receive(id); m && (m->mode == 1 || m->mode == 2)) {
-            put(seq + 8, m->parent);
-            put(seq + 12, m->child);
-            put(seq + 16, m->previous);
+        if (seq) {
+            if (auto *m = router->receive(id); m && (m->mode == 1 || m->mode == 2)) {
+                put(seq + 8, m->parent);
+                put(seq + 12, m->child);
+                put(seq + 16, m->previous);
+            }
         }
         info.previousScene = info.currentScene;
         info.currentScene = id;
@@ -796,7 +802,7 @@ struct OriginalProcesses::Impl {
         info.lampRequestCount = 0;
         lastInput = frame;
         const bool ok = walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
-            auto *seq = at(target(scene + 40));
+            auto *seq = hasSequence(word(row)) ? at(target(scene + 40)) : nullptr;
             if (state == 1)
                 initialize(word(row), scene, seq, services);
             return state > 4 || !(row[8] & 1) ||
@@ -812,7 +818,7 @@ struct OriginalProcesses::Impl {
         Draw out;
         panel = {};
         walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
-            if (state > 4 || !(row[8] & 2) || !*at(target(scene + 40), 4))
+            if (state > 4 || !(row[8] & 2) || !hasSequence(word(row)) || !*at(target(scene + 40), 4))
                 return true;
             switch (word(row)) {
             case 0:
