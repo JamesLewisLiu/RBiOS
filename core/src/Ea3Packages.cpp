@@ -252,6 +252,7 @@ struct Ea3Packages::Impl {
                 }
             }
             lock.lock();
+            if (report) info.progressPercent = reportPercent;
             ++info.downloadPasses;
             info.checks += checked;
             info.missingLists += missing;
