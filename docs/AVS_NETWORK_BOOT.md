@@ -18,6 +18,12 @@ The supplied configuration selects `0, 1, 2, 0x103, 0x102` with eight cache entr
 
 `tools/verify_avs_network_boot.py --dll <libavs-win32.dll> --dependencies <analysis-packages> --executable <rbavsnetworkbootstrap.exe> --report <new-json>` runs the original local boot instructions with Win32 imports, descriptor allocation, condition-slot checkout, synchronization primitives, logging and memset isolated. Unexpected imports fail. Across 161 cases it compares cache sizing, expiry, logging, free chains, registration order, slot selection and socket work sizes. It also verifies all 19 original callback entries per installed protocol are non-null and checks the base alias. No packet operation is part of these comparisons.
 
+The AVS boot caller at `0x100138C0` invokes network boot at `0x10013F96` and
+does not consume a network return value. It then calls `0x100142D0` for `boot
+sntp`, followed by `0x10014310` for the optional netsci filesystem, and only
+then reaches the final boot and finish stages. The netsci phase validates the
+server address, registers the filesystem, and mounts `/dev/netsci`; each
+failure has a separate original log branch.
 `tools/verify_avs_config_import.py` additionally accepts `--cabinet-executable <rbavsnativefilesystem.exe>` to pipe the original XML fixture's verified 2,528-byte image into the native owner. This path uses Python XML tokenization and gives the runtime no backup/write destination. It reads the selected original `clock.xml` through AVS mounts, not a synthetic success callback. It is independent of Foundation, simulator and device tests.
 
 Original SHA-256: `d062780e88927b442eb6443f310d9b9f692ce6426e3bbf7e284e9d0a15bdfc91`. Official IDA MCP evidence in `native-port-346cf6a` includes `official-net-start.json`, `official-net-context.json`, `official-net-register.json`, `official-net-pools.json` and `official-net-admission.json`. The instruction and host reports stay outside Git.
