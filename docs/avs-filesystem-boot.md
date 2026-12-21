@@ -21,7 +21,7 @@ The current IDA MCP analysis verified the four pool constructors called by
 `ev_e396696baaee2044d9670c07d6c6113fd765c0edeacacf8f939605a790b48c50`
 and `ev_93615eac5fd5a448ebefbcf6c45cbc3faa7b12ef03c2b9efd3c14a22adc396ae`.
 The original element sizes are 0x98 for the filesystem pool, 0x2a8 for the
-mount-point pool, 0x10 for the mount-table pool and 0x10 for the file
+mount-point pool, 0x08 for the mount-table pool and 0x10 for the file
 descriptor pool. The native resource-pool wrapper adds its eight-byte slot
 header, so the last pool has a 0x18-byte slot stride in the host
 implementation. The original failure messages are respectively

@@ -5,7 +5,7 @@ The 2026-12-19 prefix starts at `libavs-win32.dll:10022CD0`. It is part of the d
 IDA MCP evidence `ev_ae161bb57e1ab532447deb3b81e511cfe641a41fccde23d9f1b8b30123704b72`
 confirms the caller at `10013BC0`. After `10022CD0` returns, the original
 caller aligns the consumed filesystem bytes, logs `boot net_private`, calls
-the private-network constructor at `10013CC9`, then reserves the remaining
+the private-network constructor at call site `10013CD6`, then reserves the remaining
 heap area and rejects a remainder of 0x10000 bytes or less. This places the
 private-network constructor immediately after filesystem resources in the
 boot order.
@@ -43,7 +43,7 @@ alarm while replacing the Win32 sources with platform clocks.
 
 The caller then reaches `0x10014140`, which logs `boot net` and begins the
 network property phase. Its first branch is controlled by the network
-configuration flag at offset `0x7D2`. When enabled, the original opens the
+configuration path at offset `0x7D2`. When enabled, the original opens the
 configured network property file, queries its memory size, allocates the
 property buffer, reads the file and releases all intermediate handles on both
 success and failure. The observed instruction sequence preserves distinct
@@ -55,9 +55,7 @@ filesystem, private heap, standard streams and time services.
 The original `0x10005FE0` writes the AVS build, version, revision, platform
 and product-mode values into the environment after creating the standard
 mutex. The original `0x10013D50` processes the three standard streams in
-order and rejects an empty standard-heap remainder. Evidence IDs are
-`ev_9de059ea3250d4dd7f230ab9a5c422551c2324adc59bd34c43eab137b225d3d2` and
-`ev_8424b6611ba265256560f80bc18a95ae805537112fb422e144fb31b625d58e1c`.
+order via `10022CA0`. The branch at `10013D79` checks the end pointer.
 
 | AVS2 2.15.8 r6631 | Native behavior |
 | --- | --- |

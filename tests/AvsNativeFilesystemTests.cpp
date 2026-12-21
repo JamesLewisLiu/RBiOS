@@ -57,7 +57,7 @@ struct Fixture {
     }
     ~Fixture() {
         std::error_code ec;
-        for (auto name : {"root/dev/raw/probe","root/dev/raw/link","root/dev/nvram/clock.xml",
+        for (auto name : {"root/prop/net.xml","root/prop","root/dev/raw/probe","root/dev/raw/link","root/dev/nvram/clock.xml",
                           "root/dev/vfs/drive_e","root/dev/vfs","root/dev/nvram","root/dev/raw",
                           "root/dev","root","backups/dev/nvram","backups/dev","backups"}) fs::remove(base / name,ec);
         fs::remove(base,ec);
@@ -200,16 +200,17 @@ void runtimeChecks(const Fixture &f) {
     PropertyDocument networkConfig;
     networkConfig.root.name = "sntp";
     networkConfig.root.children.push_back(Property{"ea_on",52,false,{0}, {}, {}});
+    auto &servers = networkConfig.root.children.emplace_back();
+    servers.name = "servers";
+    auto &address = servers.children.emplace_back();
+    address.name = "addr"; address.type = 11; address.value = {'n','t','p','.','l','o','c','a','l',0};
     const auto networkBytes = networkConfig.encode();
     fs::create_directories(f.root / "prop");
     {
         std::ofstream file(f.root / "prop/net.xml", std::ios::binary);
         file.write(reinterpret_cast<const char *>(networkBytes.data()), std::streamsize(networkBytes.size()));
+        CHECK(file.good());
     }
-    auto &servers = networkConfig.root.children.emplace_back();
-    servers.name = "servers";
-    auto &address = servers.children.emplace_back();
-    address.name = "addr"; address.type = 11; address.value = {'n','t','p','.','l','o','c','a','l',0};
     result = launch(f.root,{},external);
     CHECK(!result.failed && result.stage == Stage::launcher && result.sntpServerAttempts == 0);
     { std::ofstream file(f.root / "prop/net.xml", std::ios::binary | std::ios::trunc); file << "bad"; }
