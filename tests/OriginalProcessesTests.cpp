@@ -75,6 +75,41 @@ void labels(bool output) {
 Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
+void appAdmission() {
+    Dispatch d;
+    std::vector<size_t> sizes;
+    std::vector<const uint8_t *> records;
+    test::ProcessRig::startApp(d, [&](size_t n) {
+        sizes.push_back(n);
+        auto block = memory(n);
+        records.push_back(block.get());
+        return block;
+    });
+    CHECK(d.contains(2) && d.state().active == 1);
+    CHECK(sizes.size() >= 2 && sizes[sizes.size()-2] == 64 && sizes.back() == 20);
+    sizes.clear();
+    const auto *parent = records[records.size()-2];
+    records.clear();
+    Dispatch::BootServices services{};
+    std::string calls;
+    services.app.prepare = [&] { calls += 'P'; };
+    services.app.configure = [&] { calls += 'C'; };
+    CHECK(d.update(services) && calls == "PC" && d.state().currentScene == 2);
+    CHECK(d.draw({}, {}).labels.empty() && d.state().active == 1);
+    d.finishFrame();
+    CHECK(sizes == std::vector<size_t>({44,40,40,40,128}));
+    CHECK(parent[56] == 1 && records.back()[89] == 1);
+    for (unsigned i = 0; i < records.size(); ++i) {
+        CHECK(records[i][12] == 70 + i && records[i][16] == (i == 4 ? 7 : 6));
+        CHECK(records[i][20] == 1);
+    }
+    CHECK(d.state().active == 6 && d.state().routed == 5);
+    for (unsigned id = 70; id <= 74; ++id) CHECK(d.contains(id));
+    rejects([&] { d.update(services); });
+    CHECK(d.state().currentScene == 2 && parent[56] == 2);
+    d.stop();
+    CHECK(!d.state().allocations);
+}
 void fadePasses() {
     struct Layer final : Dispatch::FadeLayer {
         unsigned bound = 0, reset = 0, draws = 0;
@@ -429,6 +464,7 @@ int main(int argc, char **argv) {
             deviceFrames(fixture(), t, false, joined);
         deviceFrames(fixture(), t, false, 0, true);
         failures();
+        appAdmission();
         fadePasses();
         clockChecks();
         std::cout << "PASS error labels, process registration, boot scene, allocation rollback and "

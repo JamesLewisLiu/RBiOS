@@ -103,6 +103,11 @@ class OriginalProcesses {
         virtual void begin() = 0;
         virtual void end() = 0;
     };
+    struct AppServices {
+        std::function<void()> prepare, configure;
+        std::function<uint32_t()> selectFirst;
+        std::function<void(uint32_t)> enter;
+    };
     struct BootServices {
         std::function<void()> startUpdate;
         std::function<void(unsigned)> resetDeadline;
@@ -113,6 +118,7 @@ class OriginalProcesses {
         const OriginalControlTable *controlTable = nullptr;
         uint32_t regionSetting = 0, pressed = 0;
         std::function<std::unique_ptr<FadeLayer>()> createFade = {};
+        AppServices app = {};
     };
     enum class Part { errors, show, dispatcher, access, mail, validate, admit, bootScene, bind };
     using Before = std::function<void(Part)>;

@@ -30,7 +30,24 @@ The controller at `1006ABF0` uses phase +44, child +48 and argument +52. The fir
 - `verify_original_game_data.py` compares every allocation and normalized reference after each of two successive pre-play resets in each of 12 cases. It checks the 25 callbacks and 47 clock reads per reset. `verify_original_game_network.py` runs the local reset during the offline polling trace. Neither comparison establishes behavior with an active player or peer.
 - `RBLauncherTests.testTestFlowOnMetal` uses generated fixtures and checks the actual offscreen target, including blank frames and the selected last row before exit. The production launcher test independently requires zero TEST activations and no TEST setting write on USB error 1.
 
-`CAppMainFlow` (2), its auxiliary owners and the permitted upstream activation path remain separate work. The other TEST subpages, the real-device lifecycle and real server operations have not been validated by these fixtures.
+The upstream activation path, remaining TEST subpages, device lifecycle and real server operations still require verification.
+
+## Application parent admission
+
+The isolated `p62-app-admission.txt` trace and `official-p62-app-owners.json`
+map factory `10001380` to a 64-byte layer-4 owner with tag `10290774`.
+`100EDBE0` posts five kind-2 messages between startup service calls.
+The dispatcher admits IDs 70 through 74 at frame completion. Their factories
+are `100035D0`, `100036D0`, `10003610`, `10003650` and `10003690`.
+The last invokes `10056060` and sets byte 89. No upload is initiated.
+`100EDA60` queues removal in reverse order.
+
+`OriginalProcessesTests` checks admission order, layer assignment, sizes and
+the first two updates of offset 56. The third update in `100ED970` selects
+a child and copies its ID to offsets 44, 48 and 52. This branch still needs
+integration coverage. Production startup services, selection, return handling
+and auxiliary callbacks other than idle fade remain unbound. The fixture
+stops at the first missing callback and never forces a TEST request.
 
 ## Screen fade process 72
 

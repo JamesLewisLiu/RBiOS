@@ -5,6 +5,12 @@ namespace rb::test {
 // A lower-level dispatcher fixture, not linked to any app entry point. Start
 // with process 3 as an isolated root, just like the instruction oracle.
 struct ProcessRig {
+    static void startApp(OriginalProcesses &d, OriginalProcesses::Allocate allocate) {
+        d.prepare({{{0, 4, OriginalProcessTable::bootFactory}, {2, 4, 0x10001380},
+                    {70, 6, 0x100035d0}, {71, 6, 0x100036d0}, {72, 6, 0x10003610},
+                    {73, 6, 0x10003650}, {74, 7, 0x10003690}}}, std::move(allocate), {});
+        if (!d.admit(2, {})) throw Error("Missing app main flow owner");
+    }
     static void startFade(OriginalProcesses &d, OriginalProcesses::Allocate allocate) {
         d.prepare({{{0, 4, OriginalProcessTable::bootFactory}, {72, 6, 0x10003610}}}, std::move(allocate), {});
         if (!d.admit(72, {})) throw Error("Missing fade owner");

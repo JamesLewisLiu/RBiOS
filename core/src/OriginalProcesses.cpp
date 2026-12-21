@@ -433,9 +433,23 @@ struct OriginalProcesses::Impl {
                 before(Part::bootScene);
             createBoot();
             scene = boot;
-        } else if (id == 72 && level == 6 && row->factory == 0x10003610) {
-            scene = create(40);
-            put(at(scene), 0x1028d4d0);
+        } else if (id == 2 && level == 4 && row->factory == 0x10001380) {
+            scene = createScene(64, 0x10290774);
+        } else if (id >= 70 && id <= 74) {
+            // These factories own no sequence at +40, including the larger
+            // photo controller whose callback state occupies that region.
+            struct Owner { uint32_t factory, tag, bytes, layer; };
+            static constexpr Owner owners[] = {
+                {0x100035d0, 0x1028d4a8, 44, 6}, {0x100036d0, 0x1028d520, 40, 6},
+                {0x10003610, 0x1028d4d0, 40, 6}, {0x10003650, 0x1028d4f8, 40, 6},
+                {0x10003690, 0x10294630, 128, 7}
+            };
+            const auto &owner = owners[id - 70];
+            if (row->factory != owner.factory || level != owner.layer)
+                throw Error("Unexpected application auxiliary registration");
+            scene = create(owner.bytes);
+            if (id == 74) *at(scene, 89) = 1;
+            put(at(scene), owner.tag);
             put(at(scene, 4), 0x10293e40);
             put(at(scene, 8), 0x10293e20);
         } else if (id == OriginalTestFlow::id && level == 4 && testFlow &&
@@ -743,6 +757,15 @@ struct OriginalProcesses::Impl {
         case 0:
             initializeBoot(services);
             break;
+        case 2:
+            // 100EDBE0 posts bare creation requests between service phases.
+            if (!services.app.prepare || !services.app.configure)
+                throw Error("Application startup services unavailable");
+            services.app.prepare();
+            for (uint32_t child = 70; child <= 74; ++child)
+                router->outgoing.append({2, child, 0});
+            services.app.configure();
+            break;
         case OriginalTestFlow::id:
             testFlow->enter(scene);
             info.testActive = true;
@@ -797,6 +820,27 @@ struct OriginalProcesses::Impl {
             if (!stepBoot(services))
                 return false;
             break;
+        case 2: {
+            // 100ED970. A resume requires its own selection policy.
+            if (m) throw Error("Application return selection unavailable");
+            const auto phase = word(scene + 56);
+            if (phase < 2) {
+                put(scene + 56, phase + 1);
+            } else if (phase == 2) {
+                if (!services.app.selectFirst || !services.app.enter)
+                    throw Error("Application scene selection unavailable");
+                const auto child = services.app.selectFirst();
+                put(scene + 44, child);
+                services.app.enter(child);
+                router->push(id, seq, child, 0, false);
+                put(scene + 48, child);
+                put(scene + 52, child);
+                put(scene + 56, 3);
+            } else {
+                router->pop(id, seq, 0);
+            }
+            break;
+        }
         case OriginalTestFlow::id:
             testFlow->step(scene, seq, *router, argument);
             break;
@@ -848,7 +892,9 @@ struct OriginalProcesses::Impl {
                 if (state <= 4 && (row[8] & 1)) updateFade();
                 return true;
             }
-            auto *seq = hasSequence(word(row)) ? at(target(scene + 40)) : nullptr;
+            if (!hasSequence(word(row)))
+                throw Error("Application auxiliary callbacks unavailable for ID " + std::to_string(word(row)));
+            auto *seq = at(target(scene + 40));
             if (state == 1)
                 initialize(word(row), scene, seq, services);
             return state > 4 || !(row[8] & 1) ||
@@ -881,6 +927,7 @@ struct OriginalProcesses::Impl {
                 out.boot = true;
                 out.dialog = panel;
                 break;
+            case 2: // 100ED4E0
             case OriginalTestFlow::id:
                 break; // 1006ABE0 draws nothing.
             case OriginalTestIo::menu:
@@ -927,6 +974,9 @@ struct OriginalProcesses::Impl {
             callback = 0;
             info.admitted = info.callbackBound = info.waitingForInput = false;
             info.bootFlags = 0;
+        } else if (id == 2) {
+            for (uint32_t child = 74; child >= 70; --child)
+                router->outgoing.append({3, child, 0});
         } else if (id == 72) {
             fade.reset();
             if (fadeBlock != emptyId) release(fadeBlock);
