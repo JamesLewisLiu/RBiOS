@@ -31,6 +31,13 @@ boundary and 64-byte private blocks.
 
 ## Source and ownership
 
+The original `0x10005FE0` writes the AVS build, version, revision, platform
+and product-mode values into the environment after creating the standard
+mutex. The original `0x10013D50` processes the three standard streams in
+order and rejects an empty standard-heap remainder. Evidence IDs are
+`ev_9de059ea3250d4dd7f230ab9a5c422551c2324adc59bd34c43eab137b225d3d2` and
+`ev_8424b6611ba265256560f80bc18a95ae805537112fb422e144fb31b625d58e1c`.
+
 | AVS2 2.15.8 r6631 | Native behavior |
 | --- | --- |
 | `10022CD0`, `10043780`, `1002C610` | Allocate the VFS mutex from the live runtime, initialize root current directory and empty mount index. |
