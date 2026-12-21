@@ -94,12 +94,50 @@ void appAdmission() {
     std::string calls;
     services.app.prepare = [&] { calls += 'P'; };
     services.app.configure = [&] { calls += 'C'; };
+    std::vector<std::string> aux;
+    services.app.auxiliaryInit = [&](uint32_t id, uint8_t *, size_t bytes) {
+        CHECK((id == 71 || id == 73) ? bytes == 40 : bytes == 128);
+        aux.push_back("i" + std::to_string(id));
+    };
+    services.app.auxiliaryUpdate = [&](uint32_t id, uint8_t *, size_t) {
+        aux.push_back("u" + std::to_string(id));
+    };
+    services.app.auxiliaryDraw = [&](uint32_t id, uint8_t *, size_t) {
+        aux.push_back("d" + std::to_string(id));
+    };
+    services.app.auxiliaryExit = [&](uint32_t id, uint8_t *, size_t) {
+        aux.push_back("x" + std::to_string(id));
+    };
     CHECK(d.update(services) && calls == "PC" && d.state().currentScene == 2);
 
     CHECK(d.draw({}, {}).labels.empty());
     d.finishFrame();
     for (unsigned id = 70; id <= 74; ++id) CHECK(d.contains(id));
     CHECK(records.back()[89] == 1);
+    struct Fade final : Dispatch::FadeLayer {
+        bool active = false;
+        void bindMovie(unsigned, unsigned, std::string_view, int32_t) override {}
+        void createLayer(unsigned, unsigned) override { active = true; }
+        bool ready() const override { return active; }
+        void play(unsigned, float) override {}
+        void attribute(unsigned, unsigned, bool) override {}
+        void begin() override {}
+        void end() override {}
+    };
+    services.createFade = [] { return std::make_unique<Fade>(); };
+    CHECK(d.update(services));
+    CHECK(aux == std::vector<std::string>({"i71","u71","i73","u73","i74","u74"}));
+    CHECK(d.draw({}, {}).labels.empty());
+    CHECK(aux.size() == 10 && aux[6] == "d70" && aux[7] == "d71" &&
+          aux[8] == "d73" && aux[9] == "d74");
+    d.finishFrame();
+    services.app.initialScene = [&] { return 0u; };
+    services.app.enter = [&](uint32_t id) { CHECK(id == 0); calls += 'E'; };
+    CHECK(d.update(services));
+    CHECK(calls == "PCE");
+    d.draw({}, {});
+    d.finishFrame();
+    CHECK(d.contains(0));
     d.stop();
     CHECK(!d.state().allocations);
 }

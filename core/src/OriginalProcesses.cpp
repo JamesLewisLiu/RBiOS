@@ -219,6 +219,7 @@ struct OriginalProcesses::Impl {
     std::unique_ptr<OriginalTestDisplay> displayCheck;
     std::unique_ptr<FadeLayer> fade;
     uint32_t fadeBlock = emptyId;
+    AppServices::AuxiliaryCallback auxiliaryUpdate, auxiliaryDraw, auxiliaryExit;
 
     void startFade(const BootServices &services) {
         if (!services.createFade || !(fade = services.createFade()))
@@ -765,6 +766,20 @@ struct OriginalProcesses::Impl {
             for (uint32_t child = 70; child <= 74; ++child)
                 router->outgoing.append({2, child, 0});
             services.app.configure();
+            auxiliaryUpdate = services.app.auxiliaryUpdate;
+            auxiliaryDraw = services.app.auxiliaryDraw;
+            auxiliaryExit = services.app.auxiliaryExit;
+            break;
+        case 70:
+            // 101681F0 updates the credit mode and activates the 44-byte owner.
+            put(scene + 40, 1);
+            break;
+        case 71:
+        case 73:
+        case 74:
+            if (!services.app.auxiliaryInit)
+                throw Error("Application auxiliary init provider unavailable for ID " + std::to_string(id));
+            services.app.auxiliaryInit(id, scene, id == 74 ? 128 : 40);
             break;
         case OriginalTestFlow::id:
             testFlow->enter(scene);
@@ -903,6 +918,20 @@ struct OriginalProcesses::Impl {
                 if (state <= 4 && (row[8] & 1)) updateFade();
                 return true;
             }
+            if (word(row) == 70) {
+                if (state == 1) initialize(70, scene, nullptr, services);
+                return true;
+            }
+            if (word(row) == 71 || word(row) == 73 || word(row) == 74) {
+                const auto id = word(row);
+                if (state == 1) initialize(id, scene, nullptr, services);
+                if (state <= 4 && (row[8] & 1)) {
+                    if (!auxiliaryUpdate)
+                        throw Error("Application auxiliary update provider unavailable for ID " + std::to_string(id));
+                    auxiliaryUpdate(id, scene, id == 74 ? 128 : 40);
+                }
+                return true;
+            }
             if (!hasSequence(word(row)))
                 throw Error("Application auxiliary callbacks unavailable for ID " + std::to_string(word(row)));
             auto *seq = at(target(scene + 40));
@@ -928,6 +957,12 @@ struct OriginalProcesses::Impl {
                     fade->begin();
                     fade->end();
                 }
+                return true;
+            }
+            if (word(row) == 70 || word(row) == 71 || word(row) == 73 || word(row) == 74) {
+                if (!auxiliaryDraw)
+                    throw Error("Application auxiliary draw provider unavailable for ID " + std::to_string(word(row)));
+                auxiliaryDraw(word(row), scene, word(row) == 74 ? 128 : 40);
                 return true;
             }
             if (!hasSequence(word(row)) || !*at(target(scene + 40), 4))
@@ -992,6 +1027,8 @@ struct OriginalProcesses::Impl {
             fade.reset();
             if (fadeBlock != emptyId) release(fadeBlock);
             fadeBlock = emptyId;
+        } else if (id == 70 || id == 71 || id == 73 || id == 74) {
+            if (auxiliaryExit) auxiliaryExit(id, at(owner), id == 74 ? 128 : 40);
         } else if (id == OriginalTestFlow::id) {
             testFlow->leave();
             info.testActive = false;

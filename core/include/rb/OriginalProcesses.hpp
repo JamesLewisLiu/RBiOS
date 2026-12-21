@@ -109,6 +109,8 @@ class OriginalProcesses {
         std::function<void(uint32_t)> enter;
         std::function<uint32_t()> initialScene;
         std::function<uint32_t(uint32_t)> nextScene;
+        using AuxiliaryCallback = std::function<void(uint32_t, uint8_t *, size_t)>;
+        AuxiliaryCallback auxiliaryInit, auxiliaryUpdate, auxiliaryDraw, auxiliaryExit;
     };
     struct BootServices {
         std::function<void()> startUpdate;

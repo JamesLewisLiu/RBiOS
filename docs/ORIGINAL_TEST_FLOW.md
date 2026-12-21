@@ -75,3 +75,11 @@ menu graph and background object. Its update and draw callbacks forward to two
 global graphic objects. These callbacks remain provider-bound. No UIKit placeholder
 is inserted into the formal process path.
 
+The dispatcher now calls explicit native init/update/draw/exit providers for
+IDs 70, 71, 73 and 74 at their original process-pass boundaries. Missing
+callbacks fail with the process ID. A recording-provider fixture verifies
+callback order and Process 2's delayed child request. `stop()` is an interruption
+cleanup path and does not synthesize normal exit callbacks. Reverse removal via
+`100EDA60` is recorded in the outgoing queue, but graceful owner destruction
+and the visual output of these providers remain unverified.
+
