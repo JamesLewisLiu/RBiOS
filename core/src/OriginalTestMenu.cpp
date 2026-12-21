@@ -11,6 +11,47 @@ OriginalTestContent OriginalTestContent::read(const Bytes &module) {
         return cstring(module, gameTableOffset(module, va - 0x10000000, 128), 128);
     };
     OriginalTestContent result;
+    auto &io = result.io;
+    io.title = stringAt(0x10254f7c);
+    io.resumed = stringAt(0x10254f88);
+    io.base = stringAt(0x10256150);
+    io.input = stringAt(0x10255180);
+    io.output = stringAt(0x10255018);
+    io.blocker = stringAt(0x10255028);
+    io.inputOff = stringAt(0x102551ac);
+    io.outputOff = stringAt(0x1025503c);
+    const auto mask = [&](uint32_t address) {
+        Reader r(module, gameTableOffset(module, address, 5));
+        uint8_t bits = 0;
+        for (unsigned i = 0; i < 5; ++i) {
+            const auto flag = r.u8();
+            if (flag > 1)
+                throw Error("Invalid I/O button flag");
+            bits |= flag << i;
+        }
+        return bits;
+    };
+    io.menuMask = mask(0x3673c0);
+    io.outputMask = mask(0x367418);
+    const auto strings = [&](auto &dest, uint32_t address, bool terminated) {
+        Reader r(module, gameTableOffset(module, address, (dest.size() + terminated) * 4));
+        for (auto &line : dest)
+            line = stringAt(r.u32());
+        if (terminated && r.u32())
+            throw Error("Unterminated I/O instructions");
+    };
+    strings(io.help, 0x3673c8, true);
+    strings(io.inputHelp, 0x367450, true);
+    strings(io.outputHelp, 0x367420, true);
+    strings(io.inputs, 0x375b48, false);
+    Reader entries(module, gameTableOffset(module, 0x3673e8, 48));
+    constexpr int32_t ids[] = {40, 41, 42, 43, INT32_MIN, INT32_MAX};
+    for (size_t i = 0; i < io.entries.size(); ++i) {
+        const auto id = int32_t(entries.u32());
+        if (id != ids[i])
+            throw Error("Invalid I/O destination");
+        io.entries[i] = {id, stringAt(entries.u32())};
+    }
     const auto page = [&](OriginalTestContent::DisplayPage &p, uint32_t title, uint32_t help) {
         p.title = stringAt(title);
         Reader r(module, gameTableOffset(module, help, 12));

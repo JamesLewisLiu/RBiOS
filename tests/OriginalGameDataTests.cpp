@@ -249,6 +249,15 @@ void tableBounds() {
         set(begin+n*12,uint32_t(-8));
     }
     for(unsigned i=0;i<4;++i)set(0x367174+4*i-delta,0x101b0010);
+    for (unsigned start : {0x3673c8, 0x367420, 0x367450, 0x375b48}) {
+        unsigned count = start == 0x367450 ? 2 : start == 0x375b48 ? 7 : 4;
+        for (unsigned i = 0; i < count; ++i)
+            set(start + 4 * i - delta, 0x101b0010);
+    }
+    for (unsigned i = 0; i < 6; ++i) {
+        set(0x3673e8 + 8 * i - delta, i == 4 ? 0x80000000u : i == 5 ? 0x7fffffffu : 40 + i);
+        set(0x3673ec + 8 * i - delta, 0x101b0010);
+    }
     for (unsigned start : {0x367114, 0x3674ec})
         for (unsigned i = 0; i < 2; ++i)
             set(start + 4 * i - delta, 0x101b0010);
@@ -280,6 +289,12 @@ void tableBounds() {
     set(0x367174-delta,UINT32_MAX);
     rejects([&] { OriginalGameTables::read(bytes); });
     set(0x367174-delta,0x101b0010);
+    set(0x3673e8 - delta, 43);
+    rejects([&] { OriginalGameTables::read(bytes); });
+    set(0x3673e8 - delta, 40);
+    bytes[0x367418 - delta] = 2;
+    rejects([&] { OriginalGameTables::read(bytes); });
+    bytes[0x367418 - delta] = 0;
     CHECK(tables.controls.mainMenuEnabled==19 && tables.controls.buttons[4].x==572);
     set(0x367614-delta,0);
     rejects([&] { OriginalGameTables::read(bytes); });

@@ -59,10 +59,24 @@ class TestMainRig {
         t.processes.rows = {{0, 4, OriginalProcessTable::bootFactory},
                             {3, 4, OriginalProcessTable::testFlowFactory},
                             {38, 4, OriginalProcessTable::mainTestFactory},
+                            {39, 4, 0x100022f0},
+                            {40, 4, 0x10002380},
+                            {43, 4, 0x100024f0},
                             {44, 4, OriginalProcessTable::screenFactory},
                             {45, 4, OriginalProcessTable::colorFactory}};
         t.test.screen = t.test.color = {"AB", {"AB", "AB"}};
         t.test.screenSprite = "tile";
+        auto &io = t.test.io;
+        io.menuMask = 19;
+        io.outputMask = 28;
+        io.title = io.resumed = io.base = io.input = io.output = io.blocker = io.inputOff =
+            io.outputOff = "AB";
+        io.help.fill("AB");
+        io.inputHelp.fill("AB");
+        io.outputHelp.fill("AB");
+        io.inputs.fill("AB");
+        for (int i = 0; i < 6; ++i)
+            io.entries[i] = {i == 4 ? INT32_MIN : i == 5 ? INT32_MAX : 40 + i, i == 4 ? "" : "AB"};
         t.test.colorless = "AB";
         constexpr uint8_t masks[] = {4, 6, 2, 3, 1, 5, 7};
         for (unsigned i = 0; i < 7; ++i) {
@@ -247,17 +261,23 @@ class TestMainRig {
                                    [&](uint32_t id) { bm.setDisplayCheck(id); }});
                 check(!dataResets && !networkCalls && !bm.state().primitiveBytes, __LINE__);
                 const auto prior = readFile(path);
-                // Down, enter SCREEN CHECK, SERVICE, down, enter COLOR
-                // CHECK, panel press, then wrap up three times to GAME MODE.
+                // Visit INPUT and OUTPUT through I/O, return to main, visit
+                // both display checks, then wrap up to GAME MODE.
                 using Key = CabinetControls::Key;
                 constexpr auto down = 1u << unsigned(Key::down), enter = 1u << unsigned(Key::enter),
                                service = 1u << unsigned(Key::service), up = 1u << unsigned(Key::up);
-                constexpr uint8_t keys[] = {0, 0, 0, down, enter, 0,  service, 0,  down,  enter,
-                                            0, 0, 0, up,   0,     up, 0,       up, enter, 0};
+                constexpr auto left = 1u << unsigned(Key::left);
+                constexpr uint8_t keys[] = {0,  0,    0,     enter, 0,     enter, 0,    0,
+                                            0,  up,   0,     up,    enter, 0,     left, enter,
+                                            0,  down, enter, 0,     down,  enter, 0,    service,
+                                            0,  down, enter, 0,     0,     0,     up,   0,
+                                            up, 0,    up,    enter, 0};
                 CabinetControls panel;
                 for (uint32_t i = 0; i < std::size(keys); ++i) {
                     bm.advanceBootFrame(0.016676668f);
-                    if (i == 11)
+                    if (i == 7)
+                        check(panel.pressPanel(88), __LINE__);
+                    if (i == 28)
                         check(panel.pressPanel(91), __LINE__);
                     auto sample = panel.sample();
                     sample.keys = keys[i];
@@ -277,20 +297,31 @@ class TestMainRig {
                         check(bm.state().primitiveBytes == 286720 && access.logWriteDeclined &&
                                   coin.state().test.lastAdmission == -15,
                               __LINE__);
-                    if (i == 5 || i == 10)
-                        check(bm.state().primitiveBytes == (i == 5 ? 122880u : 163840u), __LINE__);
+                    if (i == 6 || i == 13)
+                        check(processes.state().ioWatch &&
+                                  processes.state().physicalIoUnavailable &&
+                                  processes.state().ioPage == (i == 6 ? 40u : 43u),
+                              __LINE__);
+                    if (i == 8 || i == 16)
+                        check(!processes.state().ioWatch && processes.state().ioPage == 39,
+                              __LINE__);
+                    if (i == 22 || i == 27)
+                        check(bm.state().primitiveBytes == (i == 22 ? 122880u : 163840u), __LINE__);
                     processes.finishFrame();
-                    if (i == 6 || i == 11)
+                    if (i == 23 || i == 28)
                         check(!bm.state().primitiveBytes, __LINE__);
-                    if (i < 2 || i == 19) {
+                    if (i < 2 || i == 36) {
                         check(batch.clearOnly && batch.sprites.empty() && batch.glyphs.empty(),
                               __LINE__);
                         ++result.emptyFrames;
-                    } else if (i == 5 || i == 6) {
+                    } else if (i == 6 || i == 7) {
+                        check(!batch.clearOnly && batch.sprites.empty() && !batch.glyphs.empty(),
+                              __LINE__);
+                    } else if (i == 22 || i == 23) {
                         check(batch.sprites.size() == 1 && batch.geometry.triangles.size() == 12 &&
                                   batch.geometry.lines.empty() && !batch.glyphs.empty(),
                               __LINE__);
-                    } else if (i == 10 || i == 11) {
+                    } else if (i == 27 || i == 28) {
                         check(batch.sprites.empty() && batch.geometry.triangles.size() == 1350 &&
                                   batch.geometry.lines.size() == 18 && !batch.glyphs.empty(),
                               __LINE__);
@@ -307,8 +338,9 @@ class TestMainRig {
                 }
                 const auto &status = processes.state();
                 check(!status.active && !status.testActive && !status.admitted &&
-                          status.testUpdates == 13 && status.testDraws == 13 &&
-                          status.routed == 19 && status.testReturns == 2 &&
+                          status.testUpdates == 15 && status.testDraws == 15 &&
+                          status.routed == 37 && status.testReturns == 3 && !status.ioWatch &&
+                          !status.ioPage && status.unavailableOutputRequests == 1 &&
                           status.lastContact == 91 && !status.displayCheck &&
                           status.allocations == 37 && !bm.state().primitiveBytes &&
                           render[736] == 255,

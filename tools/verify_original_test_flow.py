@@ -86,7 +86,7 @@ def compare(executable, module, raw):
         n = a(1)
         ptr = pool
         pool += (n + 15) & ~15
-        assert n in (4, 8, 16, 20, 24, 48, 56, 160, 180, 192, 256, 304) and pool < 0x40180000
+        assert n in (4, 8, 16, 20, 24, 48, 56, 128, 136, 140, 160, 180, 192, 256, 304) and pool < 0x40180000
         u.mem_write(ptr, bytes(n))
         return ptr
 
@@ -117,6 +117,8 @@ def compare(executable, module, raw):
         return 0
 
     batch = bytearray()
+    sprite_batch = bytearray()
+    io_mode = False
 
     def string(p):
         return bytes(u.mem_read(p, 128)).split(b'\0', 1)[0] + b'\0'
@@ -125,11 +127,14 @@ def compare(executable, module, raw):
         color = struct.unpack('<4f', u.mem_read(font + 12, 16))
         labels.append((a(2), color == (1.0, 0.0, 0.0, 1.0)))
         packed = sum(int(v * 255) << shift for v, shift in zip(color, (16, 8, 0, 24), strict=True))
-        batch.extend(struct.pack('<4I', a(1), a(2), packed, word(font + 4)) + string(a(3)))
+        text = string(a(3))
+        if text == b'%s\0':
+            text = string(a(4))
+        batch.extend(struct.pack('<4I', a(1), a(2), packed, word(font + 4)) + text)
 
     def sprite(a):
         sprites.append(a(5))
-        batch.extend(struct.pack('<3I', a(2), a(3), a(5)) + string(a(1)))
+        (sprite_batch if io_mode else batch).extend(struct.pack('<3I', a(2), a(3), a(5)) + string(a(1)))
 
     def primitive(a):
         ptr = u.reg_read(CX)
@@ -186,6 +191,11 @@ def compare(executable, module, raw):
     hook(0x10029430, submit)
     hook(0x10024540, lambda a: 0)
     call(0x10185BA0)
+    for pc in (0x10186490, 0x101864C0, 0x101864F0, 0x10186520, 0x10185FB0, 0x10185FE0):
+        call(pc)
+    watch = 0x40095000
+    put(0x10A74354, watch)
+    assert not word(0x12479034)
     touch = 0x40092000
     put(0x1247901C, 0x40091000)
     put(0x40091000 + 212, touch)
@@ -215,6 +225,10 @@ def compare(executable, module, raw):
         put(0x12478EEC, 0)
         put(0x12479018, 0)
         put(keys + 8, 0)
+        put(keys + 12, 0)
+        put(keys + 16, 0)
+        put(watch + 12, 0)
+        u.mem_write(touch, bytes(16 * 64))
         put(0x102AEDE4, EMPTY)
         put(0x102AEDE8, EMPTY)
         put(0x12477CCC, 0)
@@ -264,11 +278,17 @@ def compare(executable, module, raw):
             )
             if word(r) == 3:
                 result.extend(words(owner + 44, 3))
+            if word(r) in (39, 40, 43):
+                result.append(word(owner + 52))
+                if word(r) != 43:
+                    result.extend(words(owner + 128, 2))
+                if word(r) == 40:
+                    result.append(byte(owner + 136))
             if word(r) in (44, 45):
                 result.extend([word(owner + 52), *words(owner + 140, 2)])
                 if word(r) == 45:
                     result.extend(words(owner + 172, 2))
-        emit([*result, *words(outgoing, 48), *words(incoming, 48)])
+        emit([*result, byte(watch + 12), *words(outgoing, 48), *words(incoming, 48)])
 
     def step():
         u.reg_write(BX, proc)
@@ -399,6 +419,83 @@ def compare(executable, module, raw):
             assert word(0x12479018) == 500 + slot
             nested += 1
     assert check_frames == 4 * nested
+    io_mode = True
+    io_lives = io_draws = expanded = 0
+    for region in range(4):
+        for case in range(12):
+            fresh(region)
+            status = 0
+            # Null driver. Exercise the two asymmetric chords, a claimed
+            # contact, the fourth/fifth TEST press and the separator wrap.
+            chord = 32 | (3 << 17)
+            test_edge = (1 << 16) | (3 << 17)
+            contact = 64 | (case << 8)
+            masks = [0, 0, 0, 16, 0, 16, 0, contact | 128, 16] + [test_edge, 2 << 17] * (4 + case % 3)
+            masks += [
+                chord if case % 2 else contact,
+                0,
+                1,
+                1,
+                16,
+                0,
+                4,
+                8,
+                32 | (2 << 19),
+                contact,
+                chord if case % 2 else 16,
+                0,
+                2,
+                16,
+                0,
+                1,
+                16,
+                0,
+            ]
+            commands.append(f'io {region} {len(masks)}')
+            for mask in masks:
+                commands.append(f'0 {mask}')
+                put(keys + 8, (0x8000 if mask & 32 else 0) | (0x4000 if mask & 0x10000 else 0))
+                put(keys + 12, ((mask >> 17) & 3) << 14)
+                put(keys + 16, ((mask >> 19) & 3) << 14)
+                u.mem_write(touch, bytes(16 * 64))
+                if mask & 64:
+                    ptr = touch + 4 + 64 * case
+                    put(ptr, 1)
+                    put(ptr + 4, 500 + case)
+                    put(ptr + 32, 1)
+                    put(ptr + 56, int(bool(mask & 128)))
+                active = next(head + 16 * j for j in range(4) if word(head + 16 * j + 4) in (1, 2, 4))
+                page = word(active + 12)
+                if word(active + 4) != 1 and word(active) != 3:
+                    for j in range(5):
+                        button = word(page + 108 + 4 * j)
+                        value = ((mask >> j) & 1) * byte(button + 12)
+                        u.mem_write(button + 92, bytes([value]) * 3)
+                labels.clear()
+                sprites.clear()
+                batch.clear()
+                sprite_batch.clear()
+                step()
+                snap()
+                call(0x100699F0, proc)
+                emit([len(labels), len(sprites), next((y for y, red in labels if red), -1)])
+                if word(active) in (39, 40, 43):
+                    emit(
+                        [
+                            word(0x12479018),
+                            hashlib.md5(batch + sprite_batch, usedforsecurity=False).hexdigest(),
+                        ]
+                    )
+                    io_draws += 1
+                    if word(active) == 40 and byte(page + 136):
+                        expanded += 1
+                snap()
+                finish()
+                snap()
+            assert not word(head + 4) and order.count('W') == 1 and order.count('F') == 20
+            assert not byte(watch + 12) and not word(0x12479034)
+            io_lives += 1
+    io_mode = False
     routes = posts = 0
     for n in range(256):
         fresh(0)
@@ -486,6 +583,9 @@ def compare(executable, module, raw):
         snapshots=len(actual),
         nested_lifetimes=nested,
         display_draws=check_frames,
+        io_lifetimes=io_lives,
+        io_draws=io_draws,
+        expanded_draws=expanded,
     )
 
 
@@ -523,7 +623,7 @@ def main():
         if before != snapshot():
             raise RuntimeError('Original cabinet files changed')
     frames, empty, buttons, vertices = map(int, totals.split())
-    assert (frames, empty, buttons, vertices) == (40, 6, 82, 46320)
+    assert (frames, empty, buttons, vertices) == (74, 6, 172, 75648)
     counts.update(
         mounted_frames=frames,
         empty_frames=empty,
@@ -537,7 +637,7 @@ def main():
                 status='passed',
                 game_sha256=GAME,
                 **counts,
-                limits='Isolated TEST root, original parent, main, screen and color callbacks. Controlled data, network, clock, EA3, file and drawing boundaries. Separate native read-only integration. No boot admission, live server or physical hardware claims.',
+                limits='Isolated TEST root, original parent, main, I/O menu, absent-driver input/output, screen and color callbacks. Controlled data, network, clock, EA3, file and drawing boundaries. Separate native read-only integration. No boot admission, live server or physical hardware claims.',
             ),
             f,
             indent=2,

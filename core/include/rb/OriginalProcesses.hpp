@@ -115,6 +115,8 @@ class OriginalProcesses {
         uint32_t routed = 0, testUpdates = 0, testDraws = 0, testReturns = 0;
         bool testRequested = false, testActive = false;
         uint32_t displayCheck = 0, lastContact = 0;
+        uint32_t ioPage = 0, unavailableOutputRequests = 0;
+        bool ioWatch = false, physicalIoUnavailable = false;
         uint32_t sceneUpdates = 0, sceneDraws = 0, step = 0, stepTicks = 0, progressTicks = 0;
         bool callbackBound = false, deviceTaskRequested = false;
         bool errorHandler = false, waitingForInput = false;

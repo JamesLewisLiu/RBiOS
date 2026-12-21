@@ -1,6 +1,7 @@
 #include "rb/OriginalProcesses.hpp"
 #include "rb/Assets.hpp"
 #include "rb/OriginalTestFlow.hpp"
+#include "rb/OriginalTestIo.hpp"
 #include <algorithm>
 #include <cstring>
 #include <deque>
@@ -216,6 +217,10 @@ struct OriginalProcesses::Impl {
     std::unique_ptr<OriginalTestFlow> testFlow;
     std::unique_ptr<OriginalTestMain> testPage;
     std::unique_ptr<OriginalTestDisplay> displayCheck;
+    // Individual owners survive a dispatcher purge in layer/slot order,
+    // including when the parent is removed before its last child.
+    std::array<std::unique_ptr<OriginalTestIo>, OriginalTestIo::output - OriginalTestIo::menu + 1>
+        io;
     uint32_t callback = 0;
     enum class Pass { update, draw, complete } pass = Pass::update;
     State info;
@@ -395,6 +400,11 @@ struct OriginalProcesses::Impl {
                    row->factory == OriginalProcessTable::mainTestFactory) {
             scene = createScene(304, 0x10291204);
             testPage = testFlow->createMain();
+        } else if (const auto *factory = OriginalTestIo::lookup(id);
+                   factory && level == 4 && testPage && row->factory == factory->address &&
+                   (id == OriginalTestIo::menu || io.front())) {
+            scene = createScene(factory->size, factory->tag);
+            io[id - OriginalTestIo::menu] = std::make_unique<OriginalTestIo>(*testPage);
         } else if (level == 4 && testFlow && testPage && !displayCheck &&
                    ((id == OriginalTestDisplay::screen &&
                      row->factory == OriginalProcessTable::screenFactory) ||
@@ -421,6 +431,8 @@ struct OriginalProcesses::Impl {
         while (slot < 16 && word(at(layer, 16 * slot + 4)))
             ++slot;
         if (slot == 16) {
+            if (OriginalTestIo::lookup(id))
+                io[id - OriginalTestIo::menu].reset();
             if (id == OriginalTestDisplay::screen || id == OriginalTestDisplay::color)
                 displayCheck.reset();
             if (id == OriginalTestMain::processId)
@@ -689,6 +701,11 @@ struct OriginalProcesses::Impl {
         case OriginalTestMain::processId:
             testPage->initialize(testFlow->gates());
             break;
+        case OriginalTestIo::menu:
+        case OriginalTestIo::input:
+        case OriginalTestIo::output:
+            io[id - OriginalTestIo::menu]->initialize(id, scene, info);
+            break;
         case OriginalTestDisplay::screen:
         case OriginalTestDisplay::color:
             displayCheck->initialize();
@@ -731,11 +748,19 @@ struct OriginalProcesses::Impl {
             if (displayCheck->update(frame, info.lastContact))
                 router->pop(id, seq, 0);
             break;
+        case OriginalTestIo::menu:
+        case OriginalTestIo::input:
+        case OriginalTestIo::output:
         case OriginalTestMain::processId: {
-            const auto request = testPage->update(frame, testFlow->gates(), m != nullptr);
-            ++info.testUpdates;
-            if (m)
-                ++info.testReturns;
+            const bool main = id == OriginalTestMain::processId;
+            const auto request =
+                main ? testPage->update(frame, testFlow->gates(), m != nullptr)
+                     : io[id - OriginalTestIo::menu]->update(id, scene, frame, m != nullptr, info);
+            if (main) {
+                ++info.testUpdates;
+                if (m)
+                    ++info.testReturns;
+            }
             if (request.action == OriginalTestAction::enterScene)
                 router->push(id, seq, uint32_t(request.scene), 0, false);
             else if (request.action == OriginalTestAction::exit)
@@ -778,6 +803,11 @@ struct OriginalProcesses::Impl {
                 break;
             case OriginalTestFlow::id:
                 break; // 1006ABE0 draws nothing.
+            case OriginalTestIo::menu:
+            case OriginalTestIo::input:
+            case OriginalTestIo::output:
+                io[word(row) - OriginalTestIo::menu]->draw(word(row), scene, out);
+                break;
             case OriginalTestDisplay::screen:
             case OriginalTestDisplay::color:
                 displayCheck->draw(out.labels, out.sprites, out.geometry);
@@ -817,6 +847,10 @@ struct OriginalProcesses::Impl {
             displayCheck->exit();
             displayCheck.reset();
             info.displayCheck = 0;
+        } else if (OriginalTestIo::lookup(id)) {
+            auto &page = io[id - OriginalTestIo::menu];
+            page->exit(id, info);
+            page.reset();
         } else if (id == OriginalTestMain::processId && testPage->state().started &&
                    !testPage->state().closed) {
             testPage->exit();
@@ -906,6 +940,7 @@ struct OriginalProcesses::Impl {
         closed = true;
         // Native interruption releases the dependent scene before its mailbox
         // and allocator. It does not synthesize a normal game exit callback.
+        io = {};
         displayCheck.reset();
         testPage.reset();
         testFlow.reset();

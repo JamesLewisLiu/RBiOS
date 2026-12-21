@@ -128,6 +128,13 @@ struct Owner : OriginalTestReadinessSource {
             words(seq + 8, 3);
             if (word(r) == 3)
                 words(owner + 44, 3);
+            if (word(r) == 39 || word(r) == 40 || word(r) == 43) {
+                words(owner + 52, 1);
+                if (word(r) != 43)
+                    words(owner + 128, 2);
+                if (word(r) == 40)
+                    std::cout << ' ' << unsigned(owner[136]);
+            }
             if (word(r) == 44 || word(r) == 45) {
                 words(owner + 52, 1);
                 words(owner + 140, 2);
@@ -135,6 +142,7 @@ struct Owner : OriginalTestReadinessSource {
                     words(owner + 172, 2);
             }
         }
+        std::cout << ' ' << s.ioWatch;
         for (auto i : {32u, 36u})
             words(d.block(i).data, 48);
         std::cout << '\n';
@@ -145,6 +153,10 @@ struct Owner : OriginalTestReadinessSource {
         input.touch = {buttons, buttons, buttons};
         if (bits & 32)
             input.cabinet.pressed = 0x8000;
+        if (bits & 0x10000)
+            input.cabinet.pressed |= 0x4000;
+        input.cabinet.held = ((bits >> 17) & 3) << 14;
+        input.cabinet.repeated = ((bits >> 19) & 3) << 14;
         if (bits & 64) {
             const auto slot = (bits >> 8) % 15;
             input.contacts[slot] = {500 + slot, true, true, bool(bits & 128)};
@@ -163,7 +175,7 @@ struct Owner : OriginalTestReadinessSource {
                     y = l.y;
             std::cout << commands.labels.size() << ' ' << commands.sprites.size() << ' ' << y
                       << '\n';
-            if (d.state().displayCheck) {
+            if (d.state().displayCheck || d.state().ioPage) {
                 Bytes data;
                 auto add = [&](const void *p, size_t n) {
                     const auto *b = static_cast<const uint8_t *>(p);
@@ -308,8 +320,30 @@ void local(const OriginalGameTables &tables) {
     child.frame();
     child.frame();
     child.frame();
-    rejects([&] { child.frame(16); }); // No simulated I/O CHECK acceptance.
+    child.frame(16);
+    child.frame();
+    child.frame(2);
+    rejects([&] { child.frame(16); }); // Unbound lamp hardware must not pass.
     CHECK(!child.d.state().active && !child.progress);
+    for (unsigned index = 41; index <= 45; ++index) {
+        Owner attempt(tables);
+        auto visit = [&] {
+            attempt.start(index);
+            for (unsigned key : {0u, 0u, 0u, 16u, 0u, 16u, 0u})
+                attempt.frame(key);
+        };
+        if (index < 45) {
+            rejects(visit);
+            CHECK(!attempt.d.state().allocations && !attempt.d.state().ioWatch);
+        } else {
+            visit();
+            CHECK(attempt.d.state().ioWatch && attempt.d.state().ioPage == 40);
+            CHECK(attempt.outgoing().append({10, UINT32_MAX, 0}));
+            attempt.frame();
+            CHECK(!attempt.d.state().active && !attempt.d.state().ioWatch &&
+                  !attempt.d.state().ioPage && attempt.d.state().allocations == 37);
+        }
+    }
     for (unsigned page : {44u, 45u}) {
         Owner display(tables);
         display.start();
@@ -365,7 +399,7 @@ void local(const OriginalGameTables &tables) {
 void reference(const OriginalGameTables &tables) {
     std::string op;
     while (std::cin >> op) {
-        if (op == "life" || op == "checks") {
+        if (op == "life" || op == "checks" || op == "io") {
             unsigned region, n;
             CHECK(std::cin >> region >> n && region < 4 && n <= 128);
             Owner o(tables, region);
@@ -378,6 +412,10 @@ void reference(const OriginalGameTables &tables) {
             CHECK(!o.d.state().active && o.calls == "DNT" && o.writes == 1 && !o.progress);
             if (op == "checks")
                 CHECK(o.d.state().testReturns == 2 && o.d.state().routed == 19);
+            if (op == "io")
+                CHECK(o.d.state().testReturns == 1 && o.d.state().routed == 25 &&
+                      o.d.state().physicalIoUnavailable && !o.d.state().ioWatch &&
+                      !o.d.state().ioPage);
         } else if (op == "route") {
             unsigned n;
             CHECK(std::cin >> n && n <= 48);
@@ -450,12 +488,12 @@ int main(int argc, char **argv) {
         packets();
         OriginalGameTables tables;
         test::TestMainRig::populate(tables);
-        tables.processes.rows.push_back({39, 4, 0x10001});
+        tables.processes.rows.push_back({41, 4, 0x10002410});
         local(tables);
         const auto result = test::TestMainRig::temporary(
             std::filesystem::absolute(argv[0]).parent_path() / "test-flow-rig", gpu,
             std::make_shared<test::RecordingFonts>(), {}, true);
-        CHECK(result.frames == 40 && result.emptyFrames == 6 && result.buttons == 82 &&
+        CHECK(result.frames == 74 && result.emptyFrames == 6 && result.buttons == 172 &&
               result.glyphs && gpu.sheets.empty());
         std::cout << "PASS TEST parent, dispatch queues, scene flags, deferred returns, mounted "
                      "rendering and cleanup\n";

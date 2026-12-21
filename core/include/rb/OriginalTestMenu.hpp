@@ -6,6 +6,14 @@
 namespace rb {
 struct OriginalTestEntry { int32_t scene; std::string label; uint32_t flags = 0; };
 struct OriginalTestContent {
+    struct Io {
+        std::array<OriginalTestEntry, 6> entries;
+        std::array<std::string, 4> help, outputHelp;
+        std::array<std::string, 2> inputHelp;
+        std::array<std::string, 7> inputs;
+        std::string title, resumed, base, input, output, blocker, inputOff, outputOff;
+        uint8_t menuMask = 0, outputMask = 0;
+    } io;
     struct DisplayPage {
         std::string title;
         std::array<std::string, 2> help;

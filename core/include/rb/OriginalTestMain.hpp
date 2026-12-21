@@ -68,6 +68,12 @@ class OriginalTestMain {
     const std::vector<OriginalTestEntry> &rows() const {
         return rows_;
     }
+    const OriginalTestContent::Io &ioContent() const {
+        return content_.io;
+    }
+    const OriginalControlTable &controls() const {
+        return controls_;
+    }
 
   private:
     void applySettings(Gates);

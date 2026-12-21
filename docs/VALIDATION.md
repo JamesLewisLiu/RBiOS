@@ -395,3 +395,9 @@ All 90 Windows C++ programs, nine Python tests and 37 external reports passed. T
 [SCREEN CHECK and COLOR CHECK](ORIGINAL_TEST_DISPLAY.md) entered through the parent and main page in an isolated dispatcher. Sixty nested lifetimes across four regions and fifteen touch slots added 240 original subpage draws. The flow comparison now checks 7,600 records, including the two complete mailboxes and the submitted 20-byte rectangle and line vertices. The separate read-only native run produced 40 frames, 82 sprites and 46,320 glyph vertices, with all 24 settings files unchanged.
 
 The 90 portable test programs, nine Python tests, 37 external reports, 9,236 baseline stage records and 4,834 original-file hashes passed. The 29 selected programs completed 348 additional launches. [Build 130546d](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50662538711) passed 60 simulator tests before these subpages were added. The new Metal test uses generated inputs. No hardware, live service, complete TEST or playability claim follows from these comparisons.
+
+## TEST I/O menu and unavailable driver, 2026-12-21
+
+The [I/O checks](ORIGINAL_TEST_IO.md) add 48 lifetimes with 1,392 draws, 128 of them with the extra indicators visible. The complete TEST flow comparison covers 16,096 records. Two read-only mounted lifetimes visited INPUT, OUTPUT, SCREEN and COLOR through the dispatcher, submitted 74 frames with 172 sprites and 75,648 glyph vertices, and left all 24 monitored files unchanged. No switch result was used to report physical hardware success.
+
+All 90 Windows test programs, nine Python tests, 37 external reports, 9,236 baseline stage records and 4,834 original-file hashes passed. [Build d644ccf](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50724932853) passed 60 simulator tests before this change. The fixtures exercise either an isolated TEST parent or the Release boot path to USB error 1. Neither demonstrates a physical cabinet-to-game round trip.

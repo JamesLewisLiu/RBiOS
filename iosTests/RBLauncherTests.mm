@@ -85,8 +85,10 @@
                 unsigned passes=0;
                 auto gpu=rb::appleGameDisplay(display,std::make_shared<std::atomic<bool>>(false),
                     [&](const uint32_t *pixels){
-                        const unsigned phase=passes%20;
-                        if(flow && (phase<2 || phase==19)) {
+                        const unsigned tick=passes%37;
+                        // The nested I/O sequence runs before the display checks.
+                        const unsigned phase=tick>=20?tick-17:tick;
+                        if(flow && (tick<2 || tick==36)) {
                             if(!std::all_of(pixels,pixels+768*1360,[](uint32_t pixel){return pixel==0xff000000u;}))
                                 throw rb::Error("Unexpected content in a TEST parent clear pass");
                             ++passes;
@@ -99,6 +101,31 @@
                             }
                             return false;
                         };
+                        if(flow && tick>=3 && tick<=19) {
+                            const bool input=tick==6 || tick==7;
+                            const bool output=tick>=13 && tick<=15;
+                            const unsigned mask=input?0u:output?28u:19u;
+                            if(!hasInk(364,16,40,false) || !hasInk(364,1218,40,false))
+                                throw rb::Error("Missing I/O header or help");
+                            if(input || output) {
+                                const int y=output?88:70;
+                                if(!hasInk(364,34,40,false) || !hasInk(70,y,32,false) ||
+                                   !hasInk(460,y,32,false) || hasInk(460,y,32,true))
+                                    throw rb::Error("I/O unavailable-driver row mismatch");
+                            } else {
+                                const int row=tick==9 || tick==10 || tick==17 || tick==18?5:
+                                              tick==11 || tick==12 || tick==16?3:0;
+                                if(!hasInk(70,70+row*18,32,true))
+                                    throw rb::Error("I/O navigation or return selection mismatch");
+                            }
+                            for(unsigned i=0;i<5;++i) {
+                                const auto pixel=pixels[700*768+120+i*64];
+                                if((mask&(1u<<i))?pixel!=0xff030201u:bool(pixel&0xffffffu))
+                                    throw rb::Error("I/O button visibility mismatch");
+                            }
+                            ++passes;
+                            return;
+                        }
                         if(flow && (phase==5 || phase==6 || phase==10 || phase==11)) {
                             if(!hasInk(364,16,40,false) || !hasInk(364,1218,40,false) ||
                                !hasInk(364,1236,40,false) || pixels[700*768+120]!=0xff000000u)
@@ -139,9 +166,9 @@
                 const auto path=std::filesystem::path(NSTemporaryDirectory().fileSystemRepresentation)/NSUUID.UUID.UUIDString.UTF8String;
                 const auto result=rb::test::TestMainRig::temporary(path,*gpu,rb::appleGameFonts(),
                     [&](const rb::BootFrame &frame){gpu->presentGameFrame(frame);},flow);
-                XCTAssertEqual(result.frames,flow?40u:8u);
+                XCTAssertEqual(result.frames,flow?74u:8u);
                 XCTAssertEqual(result.emptyFrames,flow?6u:0u);
-                XCTAssertEqual(result.buttons,flow?82u:24u);
+                XCTAssertEqual(result.buttons,flow?172u:24u);
                 XCTAssertEqual(passes,result.frames);
                 gpu->close();
             } catch(const std::exception &e){XCTFail(@"Isolated TEST display: %s",e.what());}
