@@ -22,6 +22,7 @@ def compare(executable, module, raw):
         UC_X86_REG_ECX as CX,
         UC_X86_REG_EDX as DX,
         UC_X86_REG_EDI as DI,
+        UC_X86_REG_ESI as SI,
         UC_X86_REG_ESP as SP,
         UC_X86_REG_EIP as IP,
         UC_X86_REG_FPCW,
@@ -194,6 +195,24 @@ def compare(executable, module, raw):
     for pc in (0x10186490, 0x101864C0, 0x101864F0, 0x10186520, 0x10185FB0, 0x10185FE0):
         call(pc)
     watch = 0x40095000
+    pole = 0x40096000
+    put(0x10A7435C, pole)
+    for pc in (0x10186070, 0x101860A0, 0x101860D0, 0x101861C0, 0x10186400, 0x10186430, 0x10186460):
+        call(pc)
+    lamp_requests = []
+
+    def capture_pole(uc, pc, size, ctx):
+        assert uc.reg_read(CX) == pole
+        rgb = struct.unpack('<3f', uc.mem_read(uc.reg_read(DX), 12))
+        lamp_requests.append((0, uc.reg_read(SI), *[int(v * 127) for v in rgb]))
+
+    def capture_cabinet(a):
+        # Capture after original float conversion, before any driver access.
+        assert not u.reg_read(DX) and u.reg_read(AX) < 4
+        lamp_requests.append((1 + u.reg_read(AX), 0, u.reg_read(CX) & 255, a(1) & 255, a(2) & 255))
+
+    u.hook_add(UC_HOOK_CODE, capture_pole, begin=0x1005B230, end=0x1005B230)
+    hook(0x1005AD30, capture_cabinet, 8)
     put(0x10A74354, watch)
     assert not word(0x12479034)
     touch = 0x40092000
@@ -278,6 +297,8 @@ def compare(executable, module, raw):
             )
             if word(r) == 3:
                 result.extend(words(owner + 44, 3))
+            if word(r) == 41:
+                result.extend([word(owner + 52), *words(owner + 128, 4), *u.mem_read(owner + 144, 15)])
             if word(r) in (39, 40, 43):
                 result.append(word(owner + 52))
                 if word(r) != 43:
@@ -288,9 +309,13 @@ def compare(executable, module, raw):
                 result.extend([word(owner + 52), *words(owner + 140, 2)])
                 if word(r) == 45:
                     result.extend(words(owner + 172, 2))
-        emit([*result, byte(watch + 12), *words(outgoing, 48), *words(incoming, 48)])
+        result.extend([byte(watch + 12), len(lamp_requests)])
+        for request in lamp_requests:
+            result.extend(request)
+        emit([*result, *words(outgoing, 48), *words(incoming, 48)])
 
     def step():
+        lamp_requests.clear()
         u.reg_write(BX, proc)
         call(0x10069CB0)
 
@@ -421,8 +446,9 @@ def compare(executable, module, raw):
     assert check_frames == 4 * nested
     io_mode = True
     io_lives = io_draws = expanded = 0
+    lamp_draws = lamp_writes = lamp_lives = 0
     for region in range(4):
-        for case in range(12):
+        for case in range(13):
             fresh(region)
             status = 0
             # Null driver. Exercise the two asymmetric chords, a claimed
@@ -451,7 +477,15 @@ def compare(executable, module, raw):
                 16,
                 0,
             ]
-            commands.append(f'io {region} {len(masks)}')
+            lamps = case == 12
+            if lamps:
+                # Enter via row 1. D6C40 reads the previous masks, advances
+                # both timers then calls DCF60. Cover all modes and wraps.
+                masks = (
+                    [0, 0, 0, 16, 0, 2, 16, 0, 2] + [0] * 800 + [2] + [0] * 1188 + [2, 0] * 16 + [1, 0, 2, 0]
+                )
+                masks += [16 if region % 2 else 32, 0, 0, 1, 1, 16, 0, 1, 16, 0]
+            commands.append(f'{"lamps" if lamps else "io"} {region} {len(masks)}')
             for mask in masks:
                 commands.append(f'0 {mask}')
                 put(keys + 8, (0x8000 if mask & 32 else 0) | (0x4000 if mask & 0x10000 else 0))
@@ -479,22 +513,30 @@ def compare(executable, module, raw):
                 snap()
                 call(0x100699F0, proc)
                 emit([len(labels), len(sprites), next((y for y, red in labels if red), -1)])
-                if word(active) in (39, 40, 43):
+                if word(active) in (39, 40, 41, 43):
                     emit(
                         [
                             word(0x12479018),
                             hashlib.md5(batch + sprite_batch, usedforsecurity=False).hexdigest(),
                         ]
                     )
-                    io_draws += 1
+                    if word(active) == 41:
+                        lamp_draws += 1
+                        assert len(labels) == 33 and len(sprites) == 3
+                    elif not lamps:
+                        io_draws += 1
                     if word(active) == 40 and byte(page + 136):
                         expanded += 1
                 snap()
                 finish()
+                lamp_writes += len(lamp_requests)
                 snap()
-            assert not word(head + 4) and order.count('W') == 1 and order.count('F') == 20
+            assert not word(head + 4) and order.count('W') == 1 and order.count('F') == (15 if lamps else 20)
             assert not byte(watch + 12) and not word(0x12479034)
-            io_lives += 1
+            if lamps:
+                lamp_lives += 1
+            else:
+                io_lives += 1
     io_mode = False
     routes = posts = 0
     for n in range(256):
@@ -586,6 +628,9 @@ def compare(executable, module, raw):
         io_lifetimes=io_lives,
         io_draws=io_draws,
         expanded_draws=expanded,
+        lamp_lifetimes=lamp_lives,
+        lamp_draws=lamp_draws,
+        lamp_requests=lamp_writes,
     )
 
 
@@ -623,7 +668,7 @@ def main():
         if before != snapshot():
             raise RuntimeError('Original cabinet files changed')
     frames, empty, buttons, vertices = map(int, totals.split())
-    assert (frames, empty, buttons, vertices) == (74, 6, 172, 75648)
+    assert (frames, empty, buttons, vertices) == (98, 6, 244, 99600)
     counts.update(
         mounted_frames=frames,
         empty_frames=empty,
@@ -637,7 +682,7 @@ def main():
                 status='passed',
                 game_sha256=GAME,
                 **counts,
-                limits='Isolated TEST root, original parent, main, I/O menu, absent-driver input/output, screen and color callbacks. Controlled data, network, clock, EA3, file and drawing boundaries. Separate native read-only integration. No boot admission, live server or physical hardware claims.',
+                limits='Isolated TEST root, original parent, main, I/O menu, absent-driver input/output, lamp sequence, screen and color callbacks. Controlled data, network, clock, EA3, file, port and drawing boundaries. Separate native read-only integration. No boot admission, live server or physical hardware claims.',
             ),
             f,
             indent=2,

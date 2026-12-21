@@ -258,6 +258,10 @@ void tableBounds() {
         set(0x3673e8 + 8 * i - delta, i == 4 ? 0x80000000u : i == 5 ? 0x7fffffffu : 40 + i);
         set(0x3673ec + 8 * i - delta, 0x101b0010);
     }
+    for (unsigned i = 0; i < 4; ++i)
+        set(0x36743c + 4 * i - delta, 0x101b0010);
+    for (unsigned i = 0; i < 3; ++i)
+        set(0x375b8c + 4 * i - delta, 0x101b0010);
     for (unsigned start : {0x367114, 0x3674ec})
         for (unsigned i = 0; i < 2; ++i)
             set(start + 4 * i - delta, 0x101b0010);
@@ -292,6 +296,9 @@ void tableBounds() {
     set(0x3673e8 - delta, 43);
     rejects([&] { OriginalGameTables::read(bytes); });
     set(0x3673e8 - delta, 40);
+    set(0x3703e0 - delta, 5);
+    rejects([&] { OriginalGameTables::read(bytes); });
+    set(0x3703e0 - delta, 0);
     bytes[0x367418 - delta] = 2;
     rejects([&] { OriginalGameTables::read(bytes); });
     bytes[0x367418 - delta] = 0;

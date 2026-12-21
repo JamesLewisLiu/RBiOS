@@ -106,6 +106,14 @@ class OriginalProcesses {
     using Before = std::function<void(Part)>;
     using Allocate = std::function<std::unique_ptr<uint8_t[]>(size_t)>;
     struct State {
+        struct LampRequest {
+            uint32_t group, poleMask;
+            std::array<uint8_t, 3> rgb;
+        };
+        // At most seven requests on a mode change and five on exit.
+        std::array<LampRequest, 12> lampRequests{};
+        uint32_t lampRequestCount = 0;
+        OriginalCabinetInput::Masks ioKeys;
         bool errorReady = false, errorVisible = false, tableValid = false, admitted = false;
         uint32_t registrations = 0, layers = 0, slots = 0, mailboxes = 0, messages = 0;
         uint32_t allocations = 0, bytes = 0, active = 0;

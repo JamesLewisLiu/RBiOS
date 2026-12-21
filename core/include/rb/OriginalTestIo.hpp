@@ -2,11 +2,11 @@
 #include "rb/OriginalTestMain.hpp"
 
 namespace rb {
-// 39 owns the selection across nested visits. The two checks below use
-// the original absent-driver path, never the panel as a hardware result.
+// 39 owns the selection across nested visits. Input and output use the
+// absent-driver branch. Lamp requests never certify a physical response.
 class OriginalTestIo {
   public:
-    static constexpr uint32_t menu = 39, input = 40, output = 43;
+    static constexpr uint32_t menu = 39, input = 40, lamp = 41, output = 43;
     struct Factory {
         uint32_t id, address, size, tag;
     };
@@ -20,6 +20,7 @@ class OriginalTestIo {
     void exit(uint32_t id, OriginalProcesses::State &);
 
   private:
+    uint8_t mask(uint32_t id) const;
     const OriginalTestContent::Io &content_;
     const OriginalControlTable &controls_;
     bool resumed_ = false;

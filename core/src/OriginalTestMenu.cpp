@@ -44,6 +44,27 @@ OriginalTestContent OriginalTestContent::read(const Bytes &module) {
     strings(io.inputHelp, 0x367450, true);
     strings(io.outputHelp, 0x367420, true);
     strings(io.inputs, 0x375b48, false);
+    auto &lamps = io.lamps;
+    lamps.title = stringAt(0x102550b8);
+    lamps.subtitle = stringAt(0x102550c4);
+    lamps.on = stringAt(0x1025512c);
+    lamps.off = stringAt(0x10255130);
+    lamps.mask = mask(0x367434);
+    strings(lamps.help, 0x36743c, true);
+    strings(lamps.channels, 0x375b8c, false);
+    constexpr uint32_t lampNames[] = {0x102550d0, 0x102550d4, 0x102550dc, 0x101a39e1, 0x102550f0,
+                                      0x102550f8, 0x10255104, 0x1025510c, 0x10255114};
+    for (unsigned i = 0; i < lamps.rows.size(); ++i)
+        lamps.rows[i] = stringAt(lampNames[i]);
+    // 101861C0 initializes the RGB vectors at runtime. Only the group
+    // words are present in the file, and groups 1 and 2 are not in order.
+    Reader lampRecords(module, gameTableOffset(module, 0x3703e0, 15 * 20));
+    for (auto &group : lamps.groups) {
+        group = lampRecords.u32();
+        lampRecords.skip(16);
+        if (group > 4)
+            throw Error("Invalid lamp output group");
+    }
     Reader entries(module, gameTableOffset(module, 0x3673e8, 48));
     constexpr int32_t ids[] = {40, 41, 42, 43, INT32_MIN, INT32_MAX};
     for (size_t i = 0; i < io.entries.size(); ++i) {

@@ -61,6 +61,7 @@ class TestMainRig {
                             {38, 4, OriginalProcessTable::mainTestFactory},
                             {39, 4, 0x100022f0},
                             {40, 4, 0x10002380},
+                            {41, 4, 0x10002410},
                             {43, 4, 0x100024f0},
                             {44, 4, OriginalProcessTable::screenFactory},
                             {45, 4, OriginalProcessTable::colorFactory}};
@@ -75,6 +76,14 @@ class TestMainRig {
         io.inputHelp.fill("AB");
         io.outputHelp.fill("AB");
         io.inputs.fill("AB");
+        auto &l = io.lamps;
+        l.title = l.subtitle = l.on = l.off = "AB";
+        l.mask = 19;
+        l.help.fill("AB");
+        l.channels.fill("AB");
+        l.rows.fill("AB");
+        l.rows[3].clear();
+        l.groups = {0, 0, 0, 2, 2, 2, 1, 1, 1, 3, 3, 3, 4, 4, 4};
         for (int i = 0; i < 6; ++i)
             io.entries[i] = {i == 4 ? INT32_MIN : i == 5 ? INT32_MAX : 40 + i, i == 4 ? "" : "AB"};
         t.test.colorless = "AB";
@@ -261,28 +270,37 @@ class TestMainRig {
                                    [&](uint32_t id) { bm.setDisplayCheck(id); }});
                 check(!dataResets && !networkCalls && !bm.state().primitiveBytes, __LINE__);
                 const auto prior = readFile(path);
-                // Visit INPUT and OUTPUT through I/O, return to main, visit
+                // Visit INPUT, LAMP and OUTPUT through I/O, return to main, visit
                 // both display checks, then wrap up to GAME MODE.
                 using Key = CabinetControls::Key;
                 constexpr auto down = 1u << unsigned(Key::down), enter = 1u << unsigned(Key::enter),
                                service = 1u << unsigned(Key::service), up = 1u << unsigned(Key::up);
                 constexpr auto left = 1u << unsigned(Key::left);
-                constexpr uint8_t keys[] = {0,  0,    0,     enter, 0,     enter, 0,    0,
-                                            0,  up,   0,     up,    enter, 0,     left, enter,
-                                            0,  down, enter, 0,     down,  enter, 0,    service,
-                                            0,  down, enter, 0,     0,     0,     up,   0,
-                                            up, 0,    up,    enter, 0};
+                constexpr uint8_t keys[] = {
+                    0,     0,  0,    enter, 0,     enter,   0,     0,     0,     down,
+                    enter, 0,  down, 0,     down,  0,       enter, 0,     0,     up,
+                    0,     up, 0,    up,    enter, 0,       left,  enter, 0,     down,
+                    enter, 0,  down, enter, 0,     service, 0,     down,  enter, 0,
+                    0,     0,  up,   0,     up,    0,       up,    enter, 0};
                 CabinetControls panel;
                 for (uint32_t i = 0; i < std::size(keys); ++i) {
                     bm.advanceBootFrame(0.016676668f);
                     if (i == 7)
                         check(panel.pressPanel(88), __LINE__);
-                    if (i == 28)
+                    if (i == 40)
                         check(panel.pressPanel(91), __LINE__);
                     auto sample = panel.sample();
                     sample.keys = keys[i];
                     check(processes.update({}, input.advance(sample)), __LINE__);
                     const auto commands = processes.draw({}, {});
+                    if (i >= 11 && i <= 17) {
+                        const auto &state = processes.state();
+                        check(state.ioPage == 41 && state.physicalIoUnavailable && !state.ioWatch &&
+                                  commands.labels.size() == 33 && commands.sprites.size() == 3,
+                              __LINE__);
+                        if (i == 11)
+                            check(state.lampRequestCount == 5, __LINE__);
+                    }
                     auto batch =
                         bm.composeTestFrame(commands.labels, commands.sprites, commands.geometry);
                     std::memcpy(&batch.clearColor, render.data() + 736, 4);
@@ -297,31 +315,40 @@ class TestMainRig {
                         check(bm.state().primitiveBytes == 286720 && access.logWriteDeclined &&
                                   coin.state().test.lastAdmission == -15,
                               __LINE__);
-                    if (i == 6 || i == 13)
+                    if (i == 6 || i == 25)
                         check(processes.state().ioWatch &&
                                   processes.state().physicalIoUnavailable &&
                                   processes.state().ioPage == (i == 6 ? 40u : 43u),
                               __LINE__);
-                    if (i == 8 || i == 16)
+                    if (i == 8 || i == 28)
                         check(!processes.state().ioWatch && processes.state().ioPage == 39,
                               __LINE__);
-                    if (i == 22 || i == 27)
-                        check(bm.state().primitiveBytes == (i == 22 ? 122880u : 163840u), __LINE__);
+                    if (i == 34 || i == 39)
+                        check(bm.state().primitiveBytes == (i == 34 ? 122880u : 163840u), __LINE__);
                     processes.finishFrame();
-                    if (i == 23 || i == 28)
+                    if (i == 17) {
+                        const auto &state = processes.state();
+                        check(state.lampRequestCount == 6 && !state.ioPage, __LINE__);
+                        for (unsigned j = 1; j < 6; ++j) {
+                            const auto &request = state.lampRequests[j];
+                            check(request.group == j - 1 && request.rgb == std::array<uint8_t, 3>{},
+                                  __LINE__);
+                        }
+                    }
+                    if (i == 35 || i == 40)
                         check(!bm.state().primitiveBytes, __LINE__);
-                    if (i < 2 || i == 36) {
+                    if (i < 2 || i == 48) {
                         check(batch.clearOnly && batch.sprites.empty() && batch.glyphs.empty(),
                               __LINE__);
                         ++result.emptyFrames;
                     } else if (i == 6 || i == 7) {
                         check(!batch.clearOnly && batch.sprites.empty() && !batch.glyphs.empty(),
                               __LINE__);
-                    } else if (i == 22 || i == 23) {
+                    } else if (i == 34 || i == 35) {
                         check(batch.sprites.size() == 1 && batch.geometry.triangles.size() == 12 &&
                                   batch.geometry.lines.empty() && !batch.glyphs.empty(),
                               __LINE__);
-                    } else if (i == 27 || i == 28) {
+                    } else if (i == 39 || i == 40) {
                         check(batch.sprites.empty() && batch.geometry.triangles.size() == 1350 &&
                                   batch.geometry.lines.size() == 18 && !batch.glyphs.empty(),
                               __LINE__);
@@ -339,7 +366,7 @@ class TestMainRig {
                 const auto &status = processes.state();
                 check(!status.active && !status.testActive && !status.admitted &&
                           status.testUpdates == 15 && status.testDraws == 15 &&
-                          status.routed == 37 && status.testReturns == 3 && !status.ioWatch &&
+                          status.routed == 43 && status.testReturns == 3 && !status.ioWatch &&
                           !status.ioPage && status.unavailableOutputRequests == 1 &&
                           status.lastContact == 91 && !status.displayCheck &&
                           status.allocations == 37 && !bm.state().primitiveBytes &&

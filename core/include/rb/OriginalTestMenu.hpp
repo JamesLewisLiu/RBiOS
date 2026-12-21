@@ -7,6 +7,14 @@ namespace rb {
 struct OriginalTestEntry { int32_t scene; std::string label; uint32_t flags = 0; };
 struct OriginalTestContent {
     struct Io {
+        struct Lamps {
+            std::string title, subtitle, on, off;
+            std::array<std::string, 4> help;
+            std::array<std::string, 9> rows;
+            std::array<std::string, 3> channels;
+            std::array<uint32_t, 15> groups{};
+            uint8_t mask = 0;
+        } lamps;
         std::array<OriginalTestEntry, 6> entries;
         std::array<std::string, 4> help, outputHelp;
         std::array<std::string, 2> inputHelp;

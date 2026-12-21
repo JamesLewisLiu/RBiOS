@@ -85,7 +85,8 @@
                 unsigned passes=0;
                 auto gpu=rb::appleGameDisplay(display,std::make_shared<std::atomic<bool>>(false),
                     [&](const uint32_t *pixels){
-                        const unsigned tick=passes%37;
+                        const unsigned frameIndex=passes%49;
+                        const unsigned tick=frameIndex>=21?frameIndex-12:frameIndex;
                         // The nested I/O sequence runs before the display checks.
                         const unsigned phase=tick>=20?tick-17:tick;
                         if(flow && (tick<2 || tick==36)) {
@@ -101,6 +102,23 @@
                             }
                             return false;
                         };
+                        if(flow && frameIndex>=9 && frameIndex<=20) {
+                            if(frameIndex>=11 && frameIndex<=17){
+                                // The first navigation pulse is applied on the next update.
+                                const int mode=frameIndex<=12?0:frameIndex<=14?1:2;
+                                if(!hasInk(364,34,40,false) || !hasInk(70,70+18*mode,32,true))
+                                    throw rb::Error("LAMP CHECK mode timing mismatch");
+                                for(int j=0;j<15;++j){
+                                    const bool enabled=mode==0 || j==0;
+                                    if(!hasInk(444+45*(j%3),142+18*(j/3),32,enabled))
+                                        throw rb::Error("LAMP CHECK requested indicator mismatch");
+                                }
+                            } else if(!hasInk(70,frameIndex>=19?70:88,32,true)) {
+                                throw rb::Error("LAMP CHECK parent selection mismatch");
+                            }
+                            ++passes;
+                            return;
+                        }
                         if(flow && tick>=3 && tick<=19) {
                             const bool input=tick==6 || tick==7;
                             const bool output=tick>=13 && tick<=15;
@@ -166,9 +184,9 @@
                 const auto path=std::filesystem::path(NSTemporaryDirectory().fileSystemRepresentation)/NSUUID.UUID.UUIDString.UTF8String;
                 const auto result=rb::test::TestMainRig::temporary(path,*gpu,rb::appleGameFonts(),
                     [&](const rb::BootFrame &frame){gpu->presentGameFrame(frame);},flow);
-                XCTAssertEqual(result.frames,flow?74u:8u);
+                XCTAssertEqual(result.frames,flow?98u:8u);
                 XCTAssertEqual(result.emptyFrames,flow?6u:0u);
-                XCTAssertEqual(result.buttons,flow?172u:24u);
+                XCTAssertEqual(result.buttons,flow?244u:24u);
                 XCTAssertEqual(passes,result.frames);
                 gpu->close();
             } catch(const std::exception &e){XCTFail(@"Isolated TEST display: %s",e.what());}

@@ -1,6 +1,6 @@
 # Original TEST main-menu recovery
 
-The [main TEST controller](ORIGINAL_TEST_MAIN.md) now consumes the verified module tables and the decisions below. This page describes the original decision-level checks. It accepts the [original switch and virtual button masks](ORIGINAL_CABINET_INPUT.md) from native input frames. It is not an iPad settings screen or a replacement TEST implementation. The [process dispatcher](ORIGINAL_TEST_FLOW.md) handles [input and output](ORIGINAL_TEST_IO.md), both [display checks](ORIGINAL_TEST_DISPLAY.md) and their return. The isolated decision tests below do not execute those scenes.
+The [main TEST controller](ORIGINAL_TEST_MAIN.md) now consumes the verified module tables and the decisions below. This page describes the original decision-level checks. It accepts the [original switch and virtual button masks](ORIGINAL_CABINET_INPUT.md) from native input frames. It is not an iPad settings screen or a replacement TEST implementation. The [process dispatcher](ORIGINAL_TEST_FLOW.md) handles [input and output](ORIGINAL_TEST_IO.md), [lamp checks](ORIGINAL_TEST_LAMP.md), both [display checks](ORIGINAL_TEST_DISPLAY.md) and their return. The isolated decision tests below do not execute those scenes.
 
 ## Evidence
 

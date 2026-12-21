@@ -703,6 +703,7 @@ struct OriginalProcesses::Impl {
             break;
         case OriginalTestIo::menu:
         case OriginalTestIo::input:
+        case OriginalTestIo::lamp:
         case OriginalTestIo::output:
             io[id - OriginalTestIo::menu]->initialize(id, scene, info);
             break;
@@ -750,6 +751,7 @@ struct OriginalProcesses::Impl {
             break;
         case OriginalTestIo::menu:
         case OriginalTestIo::input:
+        case OriginalTestIo::lamp:
         case OriginalTestIo::output:
         case OriginalTestMain::processId: {
             const bool main = id == OriginalTestMain::processId;
@@ -776,6 +778,7 @@ struct OriginalProcesses::Impl {
     bool update(const BootServices &services, const OriginalCabinetInput::Frame &frame) {
         if (closed || !router || pass != Pass::update || !info.active)
             throw Error("Invalid game update pass");
+        info.lampRequestCount = 0;
         const bool ok = walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
             auto *seq = at(target(scene + 40));
             if (state == 1)
@@ -805,6 +808,7 @@ struct OriginalProcesses::Impl {
                 break; // 1006ABE0 draws nothing.
             case OriginalTestIo::menu:
             case OriginalTestIo::input:
+            case OriginalTestIo::lamp:
             case OriginalTestIo::output:
                 io[word(row) - OriginalTestIo::menu]->draw(word(row), scene, out);
                 break;

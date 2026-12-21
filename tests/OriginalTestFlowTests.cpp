@@ -128,6 +128,12 @@ struct Owner : OriginalTestReadinessSource {
             words(seq + 8, 3);
             if (word(r) == 3)
                 words(owner + 44, 3);
+            if (word(r) == 41) {
+                words(owner + 52, 1);
+                words(owner + 128, 4);
+                for (unsigned i = 0; i < 15; ++i)
+                    std::cout << ' ' << unsigned(owner[144 + i]);
+            }
             if (word(r) == 39 || word(r) == 40 || word(r) == 43) {
                 words(owner + 52, 1);
                 if (word(r) != 43)
@@ -143,6 +149,13 @@ struct Owner : OriginalTestReadinessSource {
             }
         }
         std::cout << ' ' << s.ioWatch;
+        std::cout << ' ' << s.lampRequestCount;
+        for (uint32_t j = 0; j < s.lampRequestCount; ++j) {
+            const auto &r = s.lampRequests[j];
+            std::cout << ' ' << r.group << ' ' << r.poleMask;
+            for (auto channel : r.rgb)
+                std::cout << ' ' << unsigned(channel);
+        }
         for (auto i : {32u, 36u})
             words(d.block(i).data, 48);
         std::cout << '\n';
@@ -171,7 +184,9 @@ struct Owner : OriginalTestReadinessSource {
         if (output) {
             int32_t y = -1;
             for (const auto &l : commands.labels)
-                if (l.color == 0xffff0000u)
+                // Lamp indicators can be red as well. Compare the first
+                // highlighted label here and the full batch below.
+                if (l.color == 0xffff0000u && y == -1)
                     y = l.y;
             std::cout << commands.labels.size() << ' ' << commands.sprites.size() << ' ' << y
                       << '\n';
@@ -265,7 +280,44 @@ void parent(const OriginalGameTables &tables, uint32_t phase, uint32_t last, uin
     flow.leave();
     CHECK(!display.active && display.clearColor == UINT32_MAX);
 }
+void lampCycle(const OriginalGameTables &tables) {
+    Owner o(tables);
+    o.start();
+    for (auto key : {0u, 0u, 0u, 16u, 0u, 2u, 16u, 0u})
+        o.frame(key);
+    const auto &s = o.d.state();
+    CHECK(s.ioPage == 41 && !s.ioWatch && s.physicalIoUnavailable && s.lampRequestCount == 5);
+    const auto *lamp = o.link(o.row(3) + 12);
+    o.frame(2);
+    CHECK(word(lamp + 132) == 0 && !s.lampRequestCount);
+    for (unsigned t = 1; t <= 800; ++t) {
+        o.frame();
+        CHECK(word(lamp + 132) == 1 && word(lamp + 136) == t % 50 &&
+              word(lamp + 140) == (t / 50) % 16);
+        for (unsigned j = 0; j < 15; ++j)
+            CHECK(lamp[144 + j] == ((t / 50) % 16 == 15 || (t / 50) % 16 == j));
+    }
+    o.frame(2);
+    for (unsigned t = 1; t <= 1188; ++t) {
+        o.frame();
+        CHECK(word(lamp + 132) == 2 && word(lamp + 128) == (t / 22) % 18 &&
+              word(lamp + 140) == (t / 396) % 3);
+        CHECK(s.lampRequestCount == (t == 1 ? 7u : 1u));
+        const auto &pole = s.lampRequests[s.lampRequestCount - 1];
+        CHECK(!pole.group && pole.poleMask == (1u << ((t / 22) % 18)) &&
+              pole.rgb[(t / 396) % 3] == 127);
+        if (t == 1)
+            CHECK(s.lampRequests[5].poleMask == 1);
+    }
+    o.frame(16);
+    CHECK(o.d.contains(41));
+    o.frame();
+    CHECK(!o.d.contains(41) && s.lampRequestCount == 6 && !s.ioPage);
+    o.frame();
+    CHECK(s.ioPage == 39 && !s.lampRequestCount && !s.ioWatch);
+}
 void local(const OriginalGameTables &tables) {
+    lampCycle(tables);
     parent(tables, 2, 67, 0, 7, false);
     parent(tables, 2, 38, 0, 7, false);
     Owner o(tables);
@@ -323,7 +375,8 @@ void local(const OriginalGameTables &tables) {
     child.frame(16);
     child.frame();
     child.frame(2);
-    rejects([&] { child.frame(16); }); // Unbound lamp hardware must not pass.
+    child.frame(2);
+    rejects([&] { child.frame(16); }); // Unbound touch panel owner must not pass.
     CHECK(!child.d.state().active && !child.progress);
     for (unsigned index = 41; index <= 45; ++index) {
         Owner attempt(tables);
@@ -399,9 +452,9 @@ void local(const OriginalGameTables &tables) {
 void reference(const OriginalGameTables &tables) {
     std::string op;
     while (std::cin >> op) {
-        if (op == "life" || op == "checks" || op == "io") {
+        if (op == "life" || op == "checks" || op == "io" || op == "lamps") {
             unsigned region, n;
-            CHECK(std::cin >> region >> n && region < 4 && n <= 128);
+            CHECK(std::cin >> region >> n && region < 4 && n <= (op == "lamps" ? 4096u : 128u));
             Owner o(tables, region);
             o.start();
             for (unsigned i = 0; i < n; ++i) {
@@ -412,6 +465,9 @@ void reference(const OriginalGameTables &tables) {
             CHECK(!o.d.state().active && o.calls == "DNT" && o.writes == 1 && !o.progress);
             if (op == "checks")
                 CHECK(o.d.state().testReturns == 2 && o.d.state().routed == 19);
+            if (op == "lamps")
+                CHECK(o.d.state().testReturns == 1 && o.d.state().routed == 19 &&
+                      o.d.state().physicalIoUnavailable && !o.d.state().ioPage);
             if (op == "io")
                 CHECK(o.d.state().testReturns == 1 && o.d.state().routed == 25 &&
                       o.d.state().physicalIoUnavailable && !o.d.state().ioWatch &&
@@ -488,12 +544,12 @@ int main(int argc, char **argv) {
         packets();
         OriginalGameTables tables;
         test::TestMainRig::populate(tables);
-        tables.processes.rows.push_back({41, 4, 0x10002410});
+        tables.processes.rows.push_back({42, 4, 0x10002480});
         local(tables);
         const auto result = test::TestMainRig::temporary(
             std::filesystem::absolute(argv[0]).parent_path() / "test-flow-rig", gpu,
             std::make_shared<test::RecordingFonts>(), {}, true);
-        CHECK(result.frames == 74 && result.emptyFrames == 6 && result.buttons == 172 &&
+        CHECK(result.frames == 98 && result.emptyFrames == 6 && result.buttons == 244 &&
               result.glyphs && gpu.sheets.empty());
         std::cout << "PASS TEST parent, dispatch queues, scene flags, deferred returns, mounted "
                      "rendering and cleanup\n";

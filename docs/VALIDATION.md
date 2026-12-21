@@ -401,3 +401,9 @@ The 90 portable test programs, nine Python tests, 37 external reports, 9,236 bas
 The [I/O checks](ORIGINAL_TEST_IO.md) add 48 lifetimes with 1,392 draws, 128 of them with the extra indicators visible. The complete TEST flow comparison covers 16,096 records. Two read-only mounted lifetimes visited INPUT, OUTPUT, SCREEN and COLOR through the dispatcher, submitted 74 frames with 172 sprites and 75,648 glyph vertices, and left all 24 monitored files unchanged. No switch result was used to report physical hardware success.
 
 All 90 Windows test programs, nine Python tests, 37 external reports, 9,236 baseline stage records and 4,834 original-file hashes passed. [Build d644ccf](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50724932853) passed 60 simulator tests before this change. The fixtures exercise either an isolated TEST parent or the Release boot path to USB error 1. Neither demonstrates a physical cabinet-to-game round trip.
+
+## TEST lamp requests, 2026-12-21
+
+The [lamp owner](ORIGINAL_TEST_LAMP.md) matched four additional regional lifetimes, 8,116 lamp draws and 5,648 requested group outputs. The aggregate flow comparator checked 56,944 records. The comparison caught a difference in the first pole mask on entry to scrolling mode. The corrected implementation emits the original two successive bit-zero requests. No physical port was driven.
+
+Two read-only mounted lifetimes produced 98 frames, 244 sprite submissions and 99,600 glyph vertices. All 24 monitored configuration files remained unchanged. Ninety C++ programs, nine Python tests and 37 external reports passed. Both 4,618-line stage logs matched, and all 4,834 asset hashes were unchanged. [Build 7353243](https://github.com/JamesLewisLiu/RBiOS/actions/runs/50741219303) passed 60 simulator tests before the lamp owner was added. Physical lamp behavior and the normal TEST admission path are not established by this comparison.

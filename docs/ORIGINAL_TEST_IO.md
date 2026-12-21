@@ -1,6 +1,6 @@
 # TEST I/O menu and unavailable cabinet endpoints
 
-The [TEST dispatcher](ORIGINAL_TEST_FLOW.md) runs the I/O menu (39), INPUT CHECK (40) and OUTPUT CHECK (43) as separate layer-4 owners. The native root is still `CBootScene` (0). USB error 1 still prevents entry; these callbacks are exercised by an isolated TEST root. No menu navigation, status code, or switch simulates a successful device probe.
+The [TEST dispatcher](ORIGINAL_TEST_FLOW.md) runs the I/O menu (39), INPUT CHECK (40) and OUTPUT CHECK (43) as separate layer-4 owners. The same menu now dispatches [LAMP CHECK](ORIGINAL_TEST_LAMP.md) (41). The native root is still `CBootScene` (0). USB error 1 still prevents entry; these callbacks are exercised by an isolated TEST root. No menu navigation, status code, or switch simulates a successful device probe.
 
 ## Controller map
 
@@ -27,4 +27,4 @@ The two subpages use the base title at `10256150`, subtitles at `10255180` and `
 
 `tools/verify_original_test_flow.py` executes the original nested callbacks under controlled services, with the driver pointer absent. Its 48 I/O lifetimes cycle all four regions, fourth/fifth/sixth edge boundaries, both exit forms, contact claims, repeat and separator handling. The comparison covers 1,392 I/O draws (128 with extended indicators), selection and counters, watch flag, glyph commands, sprite submissions, recipient queues, resume and cleanup. The aggregate process comparator includes earlier display and mailbox cases. The command comparison normalizes text and sprite lists separately; it is not a full GPU trace.
 
-`rboriginaltestflow` also tests allocation failure and whole-dispatcher teardown with child 40 active. The read-only native mounted run visits both I/O subpages, both [display checks](ORIGINAL_TEST_DISPLAY.md), and returns to GAME MODE in the fixture. The generated Metal integration checks visibility masks, labels, neutral status colors and the selected row after return. No production entry from process 2, operational P4IO, lamp (41), touch calibration (42), physical device timing or server result is claimed.
+`rboriginaltestflow` also tests allocation failure and whole-dispatcher teardown with child 40 active. The read-only native mounted run visits INPUT, LAMP and OUTPUT, both [display checks](ORIGINAL_TEST_DISPLAY.md), and returns to GAME MODE in the fixture. The generated Metal integration checks visibility masks, labels, neutral status colors and the selected row after return. No production entry from process 2, operational P4IO, physical lamp response, touch calibration (42), physical device timing or server result is claimed.
