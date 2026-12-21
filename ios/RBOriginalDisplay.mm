@@ -13,6 +13,9 @@
 
 @interface RBCabinetControls ()
 - (void)pressPanel:(uint32_t)identifier;
+- (BOOL)beginContact:(uint32_t)identifier x:(int32_t)x y:(int32_t)y;
+- (BOOL)moveContact:(uint32_t)identifier x:(int32_t)x y:(int32_t)y;
+- (BOOL)endContact:(uint32_t)identifier;
 - (instancetype)initWithPort:(std::shared_ptr<rb::CabinetControls>)port;
 @end
 
@@ -35,6 +38,13 @@
 }
 - (void)releaseAll { _port->releaseAll(); }
 - (void)pressPanel:(uint32_t)identifier { _port->pressPanel(identifier); }
+- (BOOL)beginContact:(uint32_t)identifier x:(int32_t)x y:(int32_t)y {
+    return _port->beginContact(identifier, x, y);
+}
+- (BOOL)moveContact:(uint32_t)identifier x:(int32_t)x y:(int32_t)y {
+    return _port->moveContact(identifier, x, y);
+}
+- (BOOL)endContact:(uint32_t)identifier { return _port->endContact(identifier); }
 - (BOOL)insertCard:(NSString *)identifier {
     // Do not create an autoreleased UTF8String, store a bookmark, or include
     // the identifier in an NSError or a diagnostic snapshot.
@@ -68,6 +78,7 @@
     NSObject *_owner;
     NSObject *_application;
     uint32_t _contactSerial;
+    NSMapTable<UITouch *, NSNumber *> *_contacts;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
@@ -128,25 +139,65 @@
     _cabinetControls=[[RBCabinetControls alloc] initWithPort:std::move(port)];
     return YES;
 }
+- (BOOL)convertTouch:(UITouch *)touch x:(int32_t *)x y:(int32_t *)y {
+    if (!_container || CGRectIsEmpty(_container.bounds)) return NO;
+    const CGPoint p=[touch locationInView:_container];
+    if (!CGRectContainsPoint(_container.bounds,p)) return NO;
+    const CGFloat sx=768.0 / CGRectGetWidth(_container.bounds);
+    const CGFloat sy=1360.0 / CGRectGetHeight(_container.bounds);
+    *x=(int32_t)floor(p.x*sx);
+    *y=(int32_t)floor(p.y*sy);
+    return YES;
+}
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    // The cabinet overlay is a sibling, not part of the game surface.
-    // Queue edges only; the active process decides whether to consume them.
+    // Keep UIKit identities only for this attached display session. Coordinates
+    // are mapped to the original 768 x 1360 game surface before entering C++.
     if (!_application || !_container) return;
+    if (!_contacts) _contacts=[NSMapTable weakToStrongObjectsMapTable];
     for (UITouch *touch in touches) {
-        CGPoint p=[touch locationInView:_container];
-        if (CGRectContainsPoint(_container.bounds,p)) [_cabinetControls pressPanel:++_contactSerial];
+        int32_t x=0,y=0;
+        if (![self convertTouch:touch x:&x y:&y]) continue;
+        uint32_t identifier=++_contactSerial;
+        if (!identifier) identifier=++_contactSerial;
+        if ([_cabinetControls beginContact:identifier x:x y:y])
+            [_contacts setObject:@(identifier) forKey:touch];
     }
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (!_application || !_contacts) return;
+    for (UITouch *touch in touches) {
+        NSNumber *identifier=[_contacts objectForKey:touch];
+        int32_t x=0,y=0;
+        if (identifier && [self convertTouch:touch x:&x y:&y])
+            [_cabinetControls moveContact:identifier.unsignedIntValue x:x y:y];
+    }
+}
+- (void)finishTouches:(NSSet<UITouch *> *)touches {
+    for (UITouch *touch in touches) {
+        NSNumber *identifier=[_contacts objectForKey:touch];
+        if (identifier) [_cabinetControls endContact:identifier.unsignedIntValue];
+        [_contacts removeObjectForKey:touch];
+    }
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self finishTouches:touches];
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self finishTouches:touches];
 }
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     if (!self.window) {
         [_cabinetControls releaseAll];
+        [_contacts removeAllObjects];
         if (_onCabinetDetach) _onCabinetDetach();
     }
 }
 - (void)closeWindow:(NSObject *)token {
     if (_owner != token) return;
     [_cabinetControls releaseAll];
+    [_contacts removeAllObjects];
+    _contacts=nil;
     _cabinetControls=nil;
     if (_onCabinetDetach) _onCabinetDetach();
     [_metal releaseDrawables];

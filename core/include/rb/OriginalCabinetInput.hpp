@@ -16,6 +16,8 @@ class CabinetControls {
     struct Contact {
         uint32_t id = 0;
         bool active = false, pressed = false, claimed = false;
+        int32_t x = 0, y = 0;
+        bool transient = false;
     };
     using Contacts = std::array<Contact, 15>;
     struct Sample {
@@ -29,6 +31,9 @@ class CabinetControls {
     CabinetControls &operator=(const CabinetControls &) = delete;
     bool set(Key, bool down);
     bool pressPanel(uint32_t id);
+    bool beginContact(uint32_t id, int32_t x, int32_t y);
+    bool moveContact(uint32_t id, int32_t x, int32_t y);
+    bool endContact(uint32_t id);
     void releaseAll();
     bool insert(std::string_view hex);
     bool eject();

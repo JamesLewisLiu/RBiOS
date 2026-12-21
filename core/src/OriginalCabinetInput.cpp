@@ -49,7 +49,50 @@ bool CabinetControls::pressPanel(uint32_t id) {
         return false;
     for (auto &contact : contacts_) {
         if (!contact.active) {
-            contact = {id, true, true, false};
+            contact = {id, true, true, false, 0, 0, true};
+            return true;
+        }
+    }
+    return false;
+}
+bool CabinetControls::beginContact(uint32_t id, int32_t x, int32_t y) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!active_ || !id)
+        return false;
+    for (auto &contact : contacts_) {
+        if (contact.active && contact.id == id)
+            return false;
+    }
+    for (auto &contact : contacts_) {
+        if (!contact.active) {
+            contact = {id, true, true, false, std::clamp(x, 0, 767),
+                       std::clamp(y, 0, 1359), false};
+            return true;
+        }
+    }
+    return false;
+}
+bool CabinetControls::moveContact(uint32_t id, int32_t x, int32_t y) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!active_)
+        return false;
+    for (auto &contact : contacts_) {
+        if (contact.active && contact.id == id && !contact.transient) {
+            contact.x = std::clamp(x, 0, 767);
+            contact.y = std::clamp(y, 0, 1359);
+            contact.pressed = false;
+            return true;
+        }
+    }
+    return false;
+}
+bool CabinetControls::endContact(uint32_t id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!active_)
+        return false;
+    for (auto &contact : contacts_) {
+        if (contact.active && contact.id == id && !contact.transient) {
+            contact = {};
             return true;
         }
     }
@@ -115,7 +158,12 @@ CabinetControls::Sample CabinetControls::sample() {
                 --changes_[i];
             }
     const Sample s{held_, inserted_, changed_, contacts_};
-    contacts_ = {};
+    for (auto &contact : contacts_) {
+        if (contact.transient)
+            contact = {};
+        else
+            contact.pressed = false;
+    }
     changed_ = false;
     return s;
 }

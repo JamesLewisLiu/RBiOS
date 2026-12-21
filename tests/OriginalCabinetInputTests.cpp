@@ -245,6 +245,21 @@ int main(int argc, char **argv) {
         CHECK(!input.advance(panel.sample()).firstPanelPress());
         panel.retire();
         CHECK(!panel.pressPanel(43));
+        CabinetControls continuous;
+        CHECK(continuous.beginContact(701, 100, 200));
+        CHECK(!continuous.beginContact(701, 1, 1));
+        auto down = input.advance(continuous.sample());
+        CHECK(down.firstPanelPress() == 701u);
+        CHECK(down.contacts[0].active && down.contacts[0].pressed &&
+              down.contacts[0].x == 100 && down.contacts[0].y == 200);
+        CHECK(continuous.moveContact(701, 900, -20));
+        auto moved = input.advance(continuous.sample());
+        CHECK(moved.contacts[0].active && !moved.contacts[0].pressed &&
+              moved.contacts[0].x == 767 && moved.contacts[0].y == 0);
+        CHECK(!moved.firstPanelPress());
+        CHECK(continuous.endContact(701));
+        CHECK(!input.advance(continuous.sample()).contacts[0].active);
+        CHECK(!continuous.moveContact(701, 1, 1));
         switches();
         events();
         decisions();
