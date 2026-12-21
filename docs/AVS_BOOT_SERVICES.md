@@ -31,6 +31,16 @@ boundary and 64-byte private blocks.
 
 ## Source and ownership
 
+Clock initialization evidence covers `0x10019830`, `0x10040E50`,
+`0x10040FD0`, `0x10019900` and `0x10013DC0`. The original loads the
+optional time configuration, selects seven clock callbacks by selector,
+initializes timezone and performance-counter state, creates a mutex and a
+60-second correction alarm, then applies the signed local offset. A failed
+timezone query, performance-counter frequency query, mutex creation or alarm
+creation enters the time fatal path. The native clock implementation keeps
+the same seven-selector dispatch, signed offset and repeating correction
+alarm while replacing the Win32 sources with platform clocks.
+
 The original `0x10005FE0` writes the AVS build, version, revision, platform
 and product-mode values into the environment after creating the standard
 mutex. The original `0x10013D50` processes the three standard streams in
