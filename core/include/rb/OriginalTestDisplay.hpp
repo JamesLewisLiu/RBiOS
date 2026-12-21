@@ -16,7 +16,7 @@ struct TestGeometry {
 static_assert(sizeof(TestGeometry::Vertex) == 20);
 class OriginalTestDisplay {
   public:
-    static constexpr uint32_t screen = 44, color = 45;
+    static constexpr uint32_t touchPanel = 42, screen = 44, color = 45;
     using Layers = std::function<void(uint32_t)>;
     OriginalTestDisplay(uint32_t, const OriginalTestContent &, Layers);
     ~OriginalTestDisplay();
@@ -25,6 +25,7 @@ class OriginalTestDisplay {
     void initialize();
     bool update(const OriginalCabinetInput::Frame &, uint32_t &lastContact);
     void draw(std::vector<BootLabel> &, std::vector<BootPanel> &, TestGeometry &) const;
+    void draw(const OriginalCabinetInput::Frame &, std::vector<BootLabel> &, std::vector<BootPanel> &, TestGeometry &) const;
     void exit();
 
   private:

@@ -16,7 +16,7 @@ void rectangle(TestGeometry &g, int x, int y, int w, int h, uint32_t color) {
 OriginalTestDisplay::OriginalTestDisplay(uint32_t id, const OriginalTestContent &content,
                                          Layers layers)
     : id_(id), content_(content), layers_(std::move(layers)) {
-    if ((id != screen && id != color) || !layers_)
+    if ((id != touchPanel && id != screen && id != color) || !layers_)
         throw Error("Invalid TEST display owner");
 }
 OriginalTestDisplay::~OriginalTestDisplay() {
@@ -54,8 +54,21 @@ bool OriginalTestDisplay::update(const OriginalCabinetInput::Frame &frame, uint3
 }
 void OriginalTestDisplay::draw(std::vector<BootLabel> &labels, std::vector<BootPanel> &sprites,
                                TestGeometry &g) const {
+    draw(OriginalCabinetInput::Frame{}, labels, sprites, g);
+}
+void OriginalTestDisplay::draw(const OriginalCabinetInput::Frame &frame,
+                               std::vector<BootLabel> &labels, std::vector<BootPanel> &sprites,
+                               TestGeometry &g) const {
     if (!active_)
         throw Error("Inactive TEST display");
+    if (id_ == touchPanel) {
+        labels.push_back({384, 680, UINT32_MAX, "TOUCH THE PANEL TO CHECK.", true});
+        for (int x = 0; x < 768; x += 16) rectangle(g, x, 0, 16, 1360, 0x7f7f7f7fu);
+        for (int y = 0; y < 1360; y += 18) rectangle(g, 0, y, 768, 18, 0x7f7f7f7fu);
+        for (const auto &c : frame.contacts)
+            if (c.active) sprites.push_back({"t_white", c.x, c.y, 17});
+        return;
+    }
     const auto &page = id_ == screen ? content_.screen : content_.color;
     labels.push_back({384, 16, UINT32_MAX, page.title, true});
     for (int j = 0; j < 2; ++j)

@@ -223,6 +223,7 @@ struct OriginalProcesses::Impl {
         io;
     uint32_t callback = 0;
     enum class Pass { update, draw, complete } pass = Pass::update;
+    OriginalCabinetInput::Frame lastInput{};
     State info;
     uint32_t dispatcher = 0, access = 0, memory = 0, mail = 0, boot = 0, sequence = 0;
     std::array<uint32_t, 8> layers{};
@@ -779,6 +780,7 @@ struct OriginalProcesses::Impl {
         if (closed || !router || pass != Pass::update || !info.active)
             throw Error("Invalid game update pass");
         info.lampRequestCount = 0;
+        lastInput = frame;
         const bool ok = walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
             auto *seq = at(target(scene + 40));
             if (state == 1)
