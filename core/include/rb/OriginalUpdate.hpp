@@ -12,7 +12,7 @@ class Ea3Packages;
 class OriginalUpdate {
   public:
     struct State {
-        uint32_t task = 0, step = 0, attempts = 0;
+        uint32_t task = 0, step = 0, attempts = 0, progressPercent = 0;
         bool removalDeclined = false, directoryOpened = false, enabled = false, waiting = false;
         bool failed = false, transferRequested = false;
     };

@@ -122,6 +122,8 @@ OriginalUpdate::OriginalUpdate(AvsMountRegistry &files, AvsTasks &t, Ea3Packages
 OriginalUpdate::~OriginalUpdate() = default;
 OriginalUpdate::State OriginalUpdate::state() const {
     std::lock_guard<std::mutex> lock(impl_->gate);
-    return impl_->info;
+    auto result = impl_->info;
+    result.progressPercent = impl_->packages.state().progressPercent;
+    return result;
 }
 } // namespace rb
