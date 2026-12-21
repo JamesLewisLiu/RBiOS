@@ -358,6 +358,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"gameLoopEntered": @(state.game.loopEntered),
             @"mainTestBound": @(state.game.mainTestBound),
             @"gameFramesPresented": @(state.game.frames.presented),
+            @"updateProgressPercent": @(state.game.frames.update.progressPercent),
             @"gameFrameVertices": @(state.game.frames.vertices),
             @"gameBootStep": @(state.game.processes.step),
             @"gameBootError": @(state.game.processes.errorNumber),
