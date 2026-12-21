@@ -824,12 +824,12 @@ struct OriginalProcesses::Impl {
             // 100ED970. A resume requires its own selection policy.
             if (m) throw Error("Application return selection unavailable");
             const auto phase = word(scene + 56);
-            if (phase < 2) {
-                put(scene + 56, phase + 1);
+            if (phase == 0 || phase == 1) {
+                put(scene + 56, 2);
             } else if (phase == 2) {
-                if (!services.app.selectFirst || !services.app.enter)
+                if (!services.app.initialScene || !services.app.enter)
                     throw Error("Application scene selection unavailable");
-                const auto child = services.app.selectFirst();
+                const auto child = services.app.initialScene();
                 put(scene + 44, child);
                 services.app.enter(child);
                 router->push(id, seq, child, 0, false);
@@ -837,6 +837,17 @@ struct OriginalProcesses::Impl {
                 put(scene + 52, child);
                 put(scene + 56, 3);
             } else {
+                const auto child = word(scene + 44);
+                const auto selected = services.app.nextScene ? services.app.nextScene(child) : emptyId;
+                if (selected != emptyId) {
+                    services.app.enter(selected);
+                    router->push(id, seq, selected, 0, false);
+                    put(scene + 44, selected);
+                    put(scene + 48, selected);
+                    put(scene + 52, selected);
+                    put(scene + 56, 1);
+                    break;
+                }
                 router->pop(id, seq, 0);
             }
             break;

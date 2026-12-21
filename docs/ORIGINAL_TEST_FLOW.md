@@ -60,6 +60,7 @@ uses `10077340`, `100778D0` and `100776B0` to bind eleven package-2
 Update at `1016AB00` dispatches through `10008D60`. On the first tick
 `10077040` calls `10029810` for each movie before the counters at offsets
 32 and 36 advance. Draw at `1016AAF0` uses the ready gate in `10077220`.
-The two-frame dispatcher fixture covers idle mode 8 with a recording layer.
+The dispatcher fixture covers idle mode 8 with a recording layer.
 Production AFP binding, transition callbacks, visual comparison and activation
 from process 2 remain pending. A missing provider reports an error.
+

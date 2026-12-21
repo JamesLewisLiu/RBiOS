@@ -107,6 +107,8 @@ class OriginalProcesses {
         std::function<void()> prepare, configure;
         std::function<uint32_t()> selectFirst;
         std::function<void(uint32_t)> enter;
+        std::function<uint32_t()> initialScene;
+        std::function<uint32_t(uint32_t)> nextScene;
     };
     struct BootServices {
         std::function<void()> startUpdate;
