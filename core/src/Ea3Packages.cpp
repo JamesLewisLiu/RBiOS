@@ -246,6 +246,7 @@ struct Ea3Packages::Impl {
                         done += get(slot + 608) | (uint64_t(get(slot + 612)) << 32);
                     }
                     const auto percent = total ? uint32_t(100 * done / total) : 0u;
+                    info.progressPercent = percent;
                     accepted = input.progress && input.progress(percent);
                 }
             }
