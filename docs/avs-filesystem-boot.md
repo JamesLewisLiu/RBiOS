@@ -15,6 +15,19 @@ Analysis evidence is retained under
 `official-import-mount-pseudocode.json`, `avs-boot-table.json` and
 `avs-mount-oracle-v2.json`.
 
+The current IDA MCP analysis verified the four pool constructors called by
+`0x10022CD0`. Evidence IDs are `ev_21f8beb59819f1b60165302ace90c9c3b611548e57c31f3b2271eb5df8d9a8c0`,
+`ev_a6fa2a0b919d4d9a9ec9dc8dae25ff94d7e338cf07bd9bef0c8b88c5936319ca`,
+`ev_e396696baaee2044d9670c07d6c6113fd765c0edeacacf8f939605a790b48c50`
+and `ev_93615eac5fd5a448ebefbcf6c45cbc3faa7b12ef03c2b9efd3c14a22adc396ae`.
+The original element sizes are 0x98 for the filesystem pool, 0x2a8 for the
+mount-point pool, 0x10 for the mount-table pool and 0x10 for the file
+descriptor pool. The native resource-pool wrapper adds its eight-byte slot
+header, so the last pool has a 0x18-byte slot stride in the host
+implementation. The original failure messages are respectively
+`cannot create file-system pool`, `cannot create mount-point pool`,
+`cannot create mount-table pool` and `cannot create file-descriptor pool`.
+
 ## Original sequence
 
 The first byte of the root device at configuration offset 155 must be nonzero.
