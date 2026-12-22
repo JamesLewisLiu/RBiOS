@@ -1,5 +1,6 @@
 #include "rb/OriginalProcesses.hpp"
 #include "rb/Assets.hpp"
+#include "rb/AvsMountRegistry.hpp"
 #include "rb/OriginalTestFlow.hpp"
 #include "rb/OriginalTestIo.hpp"
 #include <algorithm>
@@ -327,11 +328,49 @@ struct OriginalProcesses::Impl {
                     schedule(now - update13->lastUpdateSeconds < 7200 ? 0x100e9290 : 0x100e9dc0);
                 }
                 break;
+            case 0x100e9dc0:
+            case 0x100e9c70: {
+                // Offline 10098700 admission is unavailable. Never submit a
+                // diagnostic or acknowledge a report that was not delivered.
+                if (!update13->files) throw Error("Missing scene 13 file service");
+                const bool exception = word(c + 8) == 0x100e9dc0;
+                std::unique_ptr<AvsMountedFile> file;
+                const char *path = exception ? "/exception.txt" : "/dev/raw/uae";
+                bool present = update13->files->open(path, file, 1, 0644) == 0;
+                if (present && exception) {
+                    AvsFileStat stat{};
+                    if (!file->stat(stat)) throw Error("Cannot inspect exception text");
+                    auto *buffer = scene + 0x50;
+                    if (!stat.size) {
+                        std::memcpy(buffer, "no data.", 9);
+                    } else if (stat.size > 4096) {
+                        std::memcpy(buffer, "data size over.", 16);
+                    } else {
+                        std::array<uint8_t,4096> raw{};
+                        const auto count = file->read(raw.data(), uint32_t(raw.size()));
+                        present = count > 0;
+                        // Mirror Windows text input without reading beyond
+                        // a full 4096-byte file. Keep the text local.
+                        int n = 0;
+                        for (int i = 0; i < count && n < 4095 && raw[i] && raw[i] != 26; ++i) {
+                            if (raw[i] == 13 && i+1 < count && raw[i+1] == 10) continue;
+                            buffer[n++] = raw[i];
+                        }
+                        buffer[n] = 0;
+                        if (raw[0] == 26) present = false;
+                    }
+                }
+                file.reset();
+                schedule(present ? 0x100e9290 : (exception ? 0x100e9c70 : 0x100e9a30));
+                break;
+            }
+            case 0x100e9a30:
+                throw Error("Network update callback 100E9A30 unavailable");
             case 0x100e9290:
                 router->pop(13, seq, 0);
                 break;
             default:
-                throw Error("Network refresh callback 100E9DC0 unavailable");
+                throw Error("Unknown network data update callback");
             }
             put(c + 52, word(c + 52) + 1);
             put(c + 56, word(c + 56) + 1);

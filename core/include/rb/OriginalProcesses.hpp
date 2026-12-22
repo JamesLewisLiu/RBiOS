@@ -12,6 +12,7 @@
 #include <string_view>
 
 namespace rb {
+class AvsMountRegistry;
 struct OriginalTestBindings;
 namespace test {
 struct ProcessRig;
@@ -131,6 +132,7 @@ class OriginalProcesses {
         static uint32_t next(uint32_t child);
     };
     struct NetworkUpdate {
+        AvsMountRegistry *files = nullptr;
         AvsArenaSpan render{};
         uint32_t lastUpdateSeconds = 0;
         std::function<uint64_t()> milliseconds;

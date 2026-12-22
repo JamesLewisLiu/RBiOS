@@ -131,5 +131,20 @@ The dispatcher applies both requests on the following tick.
 
 Host fixtures cover 7199 and 7200 seconds, the busy timeout and TEST
 restoration on retirement. Base worker and exit services are isolated.
-The refresh callback stops explicitly. Production bindings, graphics setup,
+Refresh uses the offline branches below. Production bindings, graphics setup,
 drawing at 100EA2C0 and full 100E92C0 cleanup remain open.
+
+## Scene 13 offline exception checks
+
+100E9DC0 checks exception.txt in text mode. The native owner uses the
+selected AVS root for the working directory. Empty and oversized files
+select the original messages. The 4096-byte workspace reserves one byte
+for termination. CRLF and Ctrl-Z are handled locally. The original
+1036CB4C replacement pair is still unverified. No diagnostic is sent.
+
+With no usable input the next tick enters 100E9C70 and probes /dev/raw/uae
+without reading it. Either available report follows the unavailable
+10098700 service branch to 100E9290. Absent files schedule 100E9A30,
+which remains unbound. Online acceptance, retries and deletion are untested.
+The host test checks both probes, sizes 0, 1, 4096 and 4097, deferred
+transitions and mount release with temporary files.

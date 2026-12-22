@@ -1,6 +1,9 @@
 #include "WindowsFontDevice.hpp"
 #include "OriginalProcessRig.hpp"
 #include "rb/Assets.hpp"
+#include "rb/AvsMountRegistry.hpp"
+#include <fstream>
+#include <chrono>
 #include "rb/OriginalProcesses.hpp"
 #include <algorithm>
 #include <cmath>
@@ -75,7 +78,7 @@ void labels(bool output) {
 Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
-void scene4(unsigned seconds, bool busy) {
+void scene4(unsigned seconds, bool busy, int diagnostic = -1) {
     Dispatch d;
     Dispatch::Scene4 flow;
     uint8_t *owner = nullptr, *network = nullptr, *sequence = nullptr;
@@ -145,7 +148,44 @@ void scene4(unsigned seconds, bool busy) {
     CHECK(d.contains(13) && !exits);
     if (!busy && seconds >= 7200) {
         CHECK(word(network + 0x1070) == 0x100e9dc0);
-        rejects(tick);
+        namespace fs = std::filesystem;
+        auto dir = fs::temp_directory_path() / ("rb-update-" +
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        CHECK(fs::create_directory(dir));
+        AvsMountRegistry files;
+        files.registerReadOnlyDefaultFilesystem();
+        CHECK(files.mount({"/",dir.string(),"fs","posix=0"}) > 0);
+        CHECK(files.mount({"/dev/raw",dir.string(),"fs","posix=0"}) > 0);
+        update.files = &files;
+        if (diagnostic >= 0) {
+            std::ofstream out(dir/"exception.txt",std::ios::binary);
+            out << std::string(size_t(diagnostic),'X');
+            CHECK(out.good());
+        }
+        if (diagnostic == -2) std::ofstream(dir/"uae") << "test";
+        tick();
+        CHECK(word(network + 0x1058) == 0x100e9dc0);
+        if (diagnostic < 0) {
+            CHECK(word(network + 0x1070) == 0x100e9c70);
+            tick();
+        } else {
+            const std::string value(reinterpret_cast<const char *>(network + 0x50));
+            CHECK(value == (diagnostic == 0 ? "no data." : diagnostic > 4096 ?
+                  "data size over." : std::string(std::min(4095,diagnostic),'X')));
+            CHECK(fs::file_size(dir/"exception.txt") == uintmax_t(diagnostic));
+        }
+        CHECK(files.unmount("/dev/raw") == 0 && files.unmount("/") == 0);
+        fs::remove(dir/"uae");
+        fs::remove(dir/"exception.txt");
+        CHECK(fs::remove(dir));
+        if (diagnostic == -1) {
+            CHECK(word(network + 0x1070) == 0x100e9a30);
+            rejects(tick);
+        } else {
+            CHECK(word(network + 0x1070) == 0x100e9290 && !exits);
+            tick();
+            CHECK(!d.contains(13) && exits == 1 && selection.testEnabled);
+        }
     } else {
         CHECK(word(network + 0x1070) == 0x100e9290);
         tick();
@@ -663,7 +703,7 @@ int main(int argc, char **argv) {
         deviceFrames(fixture(), t, false, 0, true);
         failures();
         scene4(7199, false);
-        scene4(7200, false);
+        for (int n : {-2,-1,0,1,4096,4097}) scene4(7200, false, n);
         scene4(7200, true);
         appSelection();
         appAdmission();
