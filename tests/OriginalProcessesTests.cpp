@@ -75,6 +75,30 @@ void labels(bool output) {
 Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
+void appSelection() {
+    Dispatch::AppSelection s;
+    s.testRequested = true;
+    CHECK(s.next(1,false) == 4 && s.testRequested);
+    s.testEnabled = true;
+    CHECK(s.next(22,false) == 3 && !s.testRequested);
+    s.afterTest = [&] { s.route12 = true; };
+    CHECK(s.next(3,true) == 12);
+    s.afterTest = [&] { s.route12 = false; };
+    s.checkAF000 = [] { return false; };
+    CHECK(s.next(3,true) == 4);
+    s.checkAF000 = s.checkA08F0 = [] { return true; };
+    CHECK(s.next(3,true) == 28 && s.next(3,false) == 4);
+    CHECK(s.next(7,false) == 31 && s.next(22,false) == 23);
+    s.sessionFlag = true;
+    s.sessionCount = -1;
+    CHECK(s.next(10,false) == 30 && s.next(22,false) == 24);
+    s.sessionCount = 2;
+    CHECK(s.next(22,false) == 23);
+    s.route27 = true;
+    s.before27 = [&] { s.route27 = false; };
+    CHECK(s.next(22,false) == 27 && !s.route27);
+    CHECK(s.next(32,false) == 22 && s.next(33,false) == 33 && s.next(0,false) == 5);
+}
 void appAdmission() {
     std::vector<std::string> aux;
     Dispatch d;
@@ -141,8 +165,19 @@ void appAdmission() {
           aux[8] == "d73" && aux[9] == "d74");
     d.finishFrame();
     services.app.initialScene = [&] { return 0u; };
-    services.app.nextScene = [&](uint32_t child) { CHECK(child == 0); calls += 'N'; return 0u; };
-    services.app.enter = [&](uint32_t id) { CHECK(id == 0 || id == Table::end); calls += 'E'; };
+    Dispatch::AppSelection selection;
+    services.app.selection = &selection;
+    uint8_t render[760]{};
+    OriginalTestBindings bindings{};
+    bindings.main = []() -> std::unique_ptr<OriginalTestMain> { throw Error("Unexpected TEST menu"); };
+    bindings.resetData = [&] { calls += 'D'; };
+    bindings.resetNetwork = [&] { calls += 'N'; };
+    bindings.ticks = [] { return 10u; };
+    bindings.gates = [] { return OriginalTestMain::Gates{}; };
+    bindings.transferActive = [] { return false; };
+    bindings.render = {render, sizeof(render)};
+    d.bindTest(std::move(bindings));
+    services.app.enter = [&](uint32_t id) { CHECK(id == 0 || id == 3 || id == Table::end); calls += 'E'; };
     CHECK(d.update(services));
     CHECK(calls == "PCE");
     d.draw({}, {});
@@ -150,20 +185,22 @@ void appAdmission() {
     CHECK(d.contains(0));
     CHECK(d.update(services));
     CHECK(!d.returnProcess(2) && !d.returnProcess(70));
+    selection.testEnabled = selection.testRequested = true;
     CHECK(d.returnProcess(0));
     d.draw({}, {});
     d.finishFrame();
     CHECK(!d.contains(0) && d.contains(2));
-    CHECK(d.update(services) && calls == "PCENE" && word(parent + 56) == 3);
+    CHECK(d.update(services) && calls == "PCEE" && !selection.testRequested && word(parent + 48) == 3 && word(parent + 52) == 0 && word(parent + 56) == 3);
     d.draw({}, {});
     d.finishFrame();
-    CHECK(d.contains(0) && d.update(services));
-    CHECK(d.returnProcess(0, Table::end));
+    CHECK(d.contains(3) && d.update(services));
+    CHECK(d.state().testActive && calls == "PCEEDN");
+    CHECK(d.returnProcess(3, Table::end));
     d.draw({}, {});
     d.finishFrame();
     CHECK(!d.contains(0) && d.contains(2));
     CHECK(d.update(services));
-    CHECK(d.contains(2) && calls == "PCENEE");
+    CHECK(d.contains(2) && !d.contains(3) && !d.state().testActive && calls == "PCEEDNE");
     d.draw({}, {});
     d.finishFrame();
     CHECK(!d.contains(2) && !d.state().active);
@@ -530,6 +567,7 @@ int main(int argc, char **argv) {
             deviceFrames(fixture(), t, false, joined);
         deviceFrames(fixture(), t, false, 0, true);
         failures();
+        appSelection();
         appAdmission();
         fadePasses();
         clockChecks();

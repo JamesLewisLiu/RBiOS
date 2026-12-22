@@ -79,13 +79,19 @@ is inserted into the formal process path.
 
 The dispatcher posts child removal, parent resume and addressed mail through
 `10068190`. Frame completion drains the queue. On the following update,
-`100ED970` resolves a zero result through the selection service and restores
+`100ED970` resolves a zero result through the native 100ED610 selector and restores
 offset 52 for the previous-scene sentinel. An explicit target runs entry
 handling before the end check. The common push path updates history without
 restarting the three-tick startup delay. The end sentinel uses `100680C0`.
 
 The host fixture uses process 0 as an isolated child and recording services.
-It exercises a zero return, re-admission, then an explicit end return.
+It exercises a zero return with a pending TEST request, admission of process 3,
+TEST data and network resets, then an explicit end return. The selector checks
+the request and enable bytes before inspecting the previous scene. TEST cleanup
+precedes the route-12 and route-28 checks. Scene 22 uses the signed session
+count and calls the preparation hook before returning 27. The main owner
+sets byte 60 on initial selection of 28. Live session inputs and the initial
+selector remain integration work.
 Retirement at frame completion releases 74 through 70 in reverse order,
 including the dedicated fade destructor. Interrupted stop remains separate.
 The fixture does not verify production scene selection, graphics, or uploads.

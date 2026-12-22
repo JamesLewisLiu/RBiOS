@@ -103,12 +103,20 @@ class OriginalProcesses {
         virtual void begin() = 0;
         virtual void end() = 0;
     };
+    struct AppSelection {
+        bool testRequested = false, testEnabled = false; // 10A57F64, 10A57F53
+        bool route12 = false, route27 = false; // 12477DD1, 10A71068 +112
+        bool sessionFlag = false; // 10A7105C +24
+        int32_t sessionCount = 0; // +32
+        std::function<void()> afterTest, before27;
+        std::function<bool()> checkAF000, checkA08F0;
+        uint32_t next(uint32_t child, bool entered28);
+    };
     struct AppServices {
         std::function<void()> prepare, configure;
-        std::function<uint32_t()> selectFirst;
         std::function<void(uint32_t)> enter;
         std::function<uint32_t()> initialScene;
-        std::function<uint32_t(uint32_t)> nextScene;
+        AppSelection *selection = nullptr;
         using AuxiliaryCallback = std::function<void(uint32_t, uint8_t *, size_t)>;
         AuxiliaryCallback auxiliaryInit, auxiliaryUpdate, auxiliaryDraw, auxiliaryExit;
     };

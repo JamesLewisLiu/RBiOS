@@ -7,6 +7,7 @@ namespace rb::test {
 struct ProcessRig {
     static void startApp(OriginalProcesses &d, OriginalProcesses::Allocate allocate) {
         d.prepare({{{0, 4, OriginalProcessTable::bootFactory}, {2, 4, 0x10001380},
+                    {3, 4, OriginalProcessTable::testFlowFactory},
                     {70, 6, 0x100035d0}, {71, 6, 0x100036d0}, {72, 6, 0x10003610},
                     {73, 6, 0x10003650}, {74, 7, 0x10003690}}}, std::move(allocate), {});
         if (!d.admit(2, {})) throw Error("Missing app main flow owner");

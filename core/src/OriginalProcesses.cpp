@@ -95,6 +95,40 @@ OriginalProcessTable OriginalProcessTable::read(const Bytes &module) {
         throw Error("Unterminated game process table");
     return table;
 }
+// 100ED610 reads live flags after the TEST cleanup callback.
+uint32_t OriginalProcesses::AppSelection::next(uint32_t child, bool entered28) {
+    if (testRequested && testEnabled) {
+        testRequested = false;
+        return 3;
+    }
+    switch (child) {
+    case 1: case 31: return 4;
+    case 3:
+        if (!afterTest) throw Error("TEST cleanup unavailable");
+        afterTest();
+        if (route12) return 12;
+        if (!checkAF000) throw Error("Missing 100AF000 decision");
+        if (!checkAF000()) return 4;
+        if (!checkA08F0) throw Error("Missing 100A08F0 decision");
+        return checkA08F0() && entered28 ? 28 : 4;
+    case 4: case 21: return 32;
+    case 7: case 8: case 9: case 10: return sessionFlag ? 30 : 31;
+    case 22:
+        if (route27) {
+            if (!before27) throw Error("Scene 27 preparation unavailable");
+            before27();
+            return 27;
+        }
+        return sessionFlag && sessionCount <= 1 ? 24 : 23;
+    case 23: return 8;
+    case 24: case 27: return 23;
+    case 30: return 31;
+    case 32: return 22;
+    case 33: return 33;
+    default: return 5;
+    }
+}
+
 bool OriginalProcessTable::valid() const {
     bool boot = false;
     for (size_t i = 0; i < rows.size(); ++i) {
@@ -852,9 +886,9 @@ struct OriginalProcesses::Impl {
                         break;
                     }
                 } else {
-                    if (!services.app.nextScene)
+                    if (!services.app.selection)
                         throw Error("Application return selector unavailable");
-                    selected = services.app.nextScene(word(scene + 44));
+                    selected = services.app.selection->next(word(scene + 44), scene[60] != 0);
                     if (selected == 0x80000000u) selected = word(scene + 52);
                     put(scene + 44, selected);
                 }
@@ -871,6 +905,8 @@ struct OriginalProcesses::Impl {
                 if (!services.app.initialScene || !services.app.enter)
                     throw Error("Application scene selection unavailable");
                 const auto child = services.app.initialScene();
+                if (child == 28) scene[60] = 1;
+                if (child == 3 && services.app.selection) services.app.selection->testRequested = false;
                 put(scene + 44, child);
                 services.app.enter(child);
                 router->push(id, seq, child, 0, false);
