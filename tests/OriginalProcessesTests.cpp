@@ -75,6 +75,45 @@ void labels(bool output) {
 Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
+void scene4() {
+    Dispatch d;
+    Dispatch::Scene4 flow;
+    uint8_t *owner = nullptr;
+    test::ProcessRig::startScene4(d, [&](size_t size) {
+        auto block = memory(size);
+        if (size == 56) owner = block.get();
+        return block;
+    });
+    CHECK(owner && word(owner) == 0x1028cf54);
+    std::string calls;
+    flow.reset = [&] { calls += 'R'; };
+    flow.initializeData = [&] { calls += 'I'; };
+    flow.sound = [&](int v, bool enabled) { CHECK(v == 10 && enabled); calls += 'S'; };
+    flow.volume = 12;
+    flow.state = 2;
+    flow.checkA5E60 = [] { return true; };
+    CHECK(flow.first() == 20);
+    flow.checkA5E60 = [] { return false; };
+    flow.startCoins = [] { return 1; };
+    CHECK(flow.first() == 16);
+    flow.eventMode = true;
+    CHECK(flow.first() == 13);
+    flow.eventMode = false;
+    flow.startCoins = [] { return std::nullopt; };
+    Dispatch::BootServices services{};
+    services.app.scene4 = &flow;
+    CHECK(d.update(services) && calls == "RIS" && flow.state == 3 && flow.flag18);
+    CHECK(word(owner + 44) == 1 && d.draw({}, {}).labels.empty());
+    d.finishFrame();
+    CHECK(d.update(services) && calls == "RISS" && word(owner + 48) == 13);
+    CHECK(word(owner + 44) == 2 && d.state().routed == 0);
+    d.draw({}, {});
+    d.finishFrame();
+    CHECK(d.state().routed == 3);
+    const uint32_t expected[] = {16,14,15,16,17,18,13,19,13,Table::end,16};
+    for (unsigned i = 0; i < std::size(expected); ++i)
+        CHECK(flow.next(12+i) == expected[i]);
+}
 void appSelection() {
     Dispatch::AppSelection first;
     first.enable28 = true;
@@ -581,6 +620,7 @@ int main(int argc, char **argv) {
             deviceFrames(fixture(), t, false, joined);
         deviceFrames(fixture(), t, false, 0, true);
         failures();
+        scene4();
         appSelection();
         appAdmission();
         fadePasses();

@@ -117,10 +117,23 @@ class OriginalProcesses {
         std::function<bool()> checkAF000, checkA08F0;
         uint32_t next(uint32_t child, bool entered28);
     };
+    struct Scene4 {
+        uint32_t counterA = 0, counterB = 0, state = 0;
+        bool flag13 = false, flag18 = false, childFlag = false;
+        int32_t volume = 0;
+        bool eventMode = false, freePlay = false;
+        std::function<void()> reset, initializeData;
+        std::function<void(int, bool)> sound;
+        std::function<bool()> checkA5E60;
+        std::function<std::optional<int32_t>()> startCoins;
+        uint32_t first() const;
+        static uint32_t next(uint32_t child);
+    };
     struct AppServices {
         std::function<void()> prepare, configure;
         std::function<void(uint32_t)> enter;
         AppSelection *selection = nullptr;
+        Scene4 *scene4 = nullptr;
         using AuxiliaryCallback = std::function<void(uint32_t, uint8_t *, size_t)>;
         AuxiliaryCallback auxiliaryInit, auxiliaryUpdate, auxiliaryDraw, auxiliaryExit;
     };

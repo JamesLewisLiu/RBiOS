@@ -95,6 +95,18 @@ OriginalProcessTable OriginalProcessTable::read(const Bytes &module) {
         throw Error("Unterminated game process table");
     return table;
 }
+uint32_t OriginalProcesses::Scene4::first() const {
+    if (!checkA5E60) throw Error("Missing 100A5E60 decision");
+    if (checkA5E60()) return 20;
+    if (!startCoins) throw Error("Missing /coin/start reader");
+    return startCoins().value_or(0) > 0 && !eventMode && !freePlay ? 16 : 13;
+}
+uint32_t OriginalProcesses::Scene4::next(uint32_t child) {
+    // 100EB4F0, jump table at 100EB544.
+    static constexpr uint32_t targets[] = {14,15,16,17,18,13,19,13,emptyId};
+    return child >= 13 && child <= 21 ? targets[child - 13] : 16;
+}
+
 // 100ED4F0 plus the TEST acknowledgement at 100ED970.
 uint32_t OriginalProcesses::AppSelection::first() {
     if (route12) return 12;
@@ -264,6 +276,19 @@ struct OriginalProcesses::Impl {
     std::unique_ptr<OriginalTestDisplay> displayCheck;
     std::unique_ptr<FadeLayer> fade;
     uint32_t fadeBlock = emptyId;
+    Scene4 *flow4 = nullptr;
+    void startScene4(Scene4 *flow) {
+        if (!flow || !flow->reset || !flow->initializeData || !flow->sound)
+            throw Error("Scene 4 services unavailable");
+        flow->counterA = flow->counterB = 0;
+        flow->reset();
+        flow->initializeData();
+        if (flow->state == 2) flow->state = 3;
+        else flow->flag13 = true;
+        flow->flag18 = true;
+        flow->sound(std::clamp(flow->volume, 0, 10), true);
+        flow4 = flow;
+    }
     AppServices::AuxiliaryCallback auxiliaryUpdate, auxiliaryDraw, auxiliaryExit;
 
     void startFade(const BootServices &services) {
@@ -479,6 +504,8 @@ struct OriginalProcesses::Impl {
                 before(Part::bootScene);
             createBoot();
             scene = boot;
+        } else if (id == 4 && level == 4 && row->factory == 0x10001580) {
+            scene = createScene(56, 0x1028cf54);
         } else if (id == 2 && level == 4 && row->factory == 0x10001380) {
             scene = createScene(64, 0x10290774);
         } else if (id >= 70 && id <= 74) {
@@ -805,6 +832,10 @@ struct OriginalProcesses::Impl {
         case 0:
             initializeBoot(services);
             break;
+        case 4:
+            startScene4(services.app.scene4);
+            put(scene + 44, 0);
+            break;
         case 2:
             // 100EDBE0 posts bare creation requests between service phases.
             if (!services.app.prepare || !services.app.configure)
@@ -882,6 +913,28 @@ struct OriginalProcesses::Impl {
             if (!stepBoot(services))
                 return false;
             break;
+        case 4: {
+            // 1006ABF0 and 1006AC90 share the TEST parent phase layout.
+            const auto phase = word(scene + 44);
+            if (!phase) {
+                put(scene + 44, 1);
+                break;
+            }
+            if (phase > 3) break;
+            const auto child = phase == 1 ? flow4->first() :
+                phase == 3 ? emptyId : argument ? argument : Scene4::next(word(scene + 48));
+            if (phase != 3) put(scene + 48, child);
+            if (child == emptyId) {
+                router->pop(id, seq, 0);
+                break;
+            }
+            if (child == 13) flow4->sound(std::clamp(flow4->volume, 0, 10), true);
+            flow4->childFlag = false;
+            router->push(id, seq, child, phase == 1 ? 0 : word(scene + 52), false);
+            if (phase == 1) put(scene + 44, 2);
+            else put(scene + 52, 0);
+            break;
+        }
         case 2: {
             // 100ED970 dispatches explicit targets once before the end
             // check and again in the common entry path.
@@ -1034,6 +1087,7 @@ struct OriginalProcesses::Impl {
                 out.boot = true;
                 out.dialog = panel;
                 break;
+            case 4: // 1006ABE0
             case 2: // 100ED4E0
             case OriginalTestFlow::id:
                 break; // 1006ABE0 draws nothing.
@@ -1081,6 +1135,9 @@ struct OriginalProcesses::Impl {
             callback = 0;
             info.admitted = info.callbackBound = info.waitingForInput = false;
             info.bootFlags = 0;
+        } else if (id == 4 && flow4) {
+            flow4->sound(std::clamp(flow4->volume, 0, 10), false);
+            flow4 = nullptr;
         } else if (id == 2) {
             for (uint32_t child = 74; child >= 70; --child)
                 router->outgoing.append({3, child, 0});

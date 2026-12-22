@@ -99,3 +99,17 @@ sets byte 60 on initial selection of 28. Live session inputs remain integration 
 Retirement at frame completion releases 74 through 70 in reverse order,
 including the dedicated fade destructor. Interrupted stop remains separate.
 The fixture does not verify production scene selection, graphics, or uploads.
+## Default flow 4
+
+The original table at 1036C438 identifies layer 4 and factory 10001580.
+The 56-byte scene uses vtable 1028CF54. Initialization at 100EBA60
+clears two counters, resets data, sets the flags at 10A74364 and applies
+cabinet volume in the range 0 through 10. The sound binding represents
+the volume and enable operations together. Exit at 100EBA40 disables it.
+
+1006ABF0 advances offset 44 once before 1006AC90 requests a child.
+100EB740 selects 20 on the first gate, 16 for a positive /coin/start
+outside event and free play, and 13 otherwise. 100EB9E0 reapplies sound
+for 13. 100EB4F0 maps returns through the nine entries at 100EB544.
+The draw slot is 1006ABE0. The host test uses isolated bindings and checks
+requests only. Production service bindings and child rendering remain open.
