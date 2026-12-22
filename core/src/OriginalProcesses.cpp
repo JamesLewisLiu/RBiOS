@@ -277,6 +277,67 @@ struct OriginalProcesses::Impl {
     std::unique_ptr<FadeLayer> fade;
     uint32_t fadeBlock = emptyId;
     Scene4 *flow4 = nullptr;
+    NetworkUpdate *update13 = nullptr;
+    AppSelection *selection13 = nullptr;
+
+    void stepNetworkUpdate(uint8_t *scene, uint8_t *seq) {
+        // 100EA490 dispatches the embedded member callback before 1006AA90.
+        auto *c = scene + 0x1050;
+        if (word(c + 32)) {
+            put(c + 16, word(c + 8));
+            put(c + 20, word(c + 12));
+            put(c + 8, word(c + 32));
+            put(c + 12, word(c + 36));
+            put(c + 32, 0);
+            put(c + 36, 0);
+            put(c + 52, 0);
+            put(c + 60, 0);
+        }
+        if (c[48]) {
+            put(c + 40, word(c + 44));
+            c[48] = 0;
+            put(c + 56, 0);
+            put(c + 64, 0);
+        }
+        if (c[49] && word(c) && word(c + 8)) {
+            const auto schedule = [&](uint32_t targetTag) {
+                put(c + 32, targetTag);
+                put(c + 36, 0);
+                put(c + 44, 0);
+                c[48] = 1;
+            };
+            switch (word(c + 8)) {
+            case 0x100ea100:
+                if (!word(c + 40)) {
+                    auto *render = update13->render.data;
+                    if (!word(c + 56) && word(render + 748)) {
+                        put(render + 744, 1);
+                        put(render + 748, 40);
+                        put(render + 752, 40);
+                        put(render + 756, 0);
+                    }
+                    if (!selection13->ownerState.value_or(0)) {
+                        put(c + 44, 1);
+                        c[48] = 1;
+                    } else if (int32_t(word(c + 56)) > 180) {
+                        schedule(0x100e9290);
+                    }
+                } else if (word(c + 40) == 1) {
+                    const auto now = uint32_t(update13->milliseconds() / 1000);
+                    schedule(now - update13->lastUpdateSeconds < 7200 ? 0x100e9290 : 0x100e9dc0);
+                }
+                break;
+            case 0x100e9290:
+                router->pop(13, seq, 0);
+                break;
+            default:
+                throw Error("Network refresh callback 100E9DC0 unavailable");
+            }
+            put(c + 52, word(c + 52) + 1);
+            put(c + 56, word(c + 56) + 1);
+        }
+        update13->baseStep(scene, 0x1098);
+    }
     void startScene4(Scene4 *flow) {
         if (!flow || !flow->reset || !flow->initializeData || !flow->sound)
             throw Error("Scene 4 services unavailable");
@@ -836,7 +897,7 @@ struct OriginalProcesses::Impl {
         case 0:
             initializeBoot(services);
             break;
-        case 13:
+        case 13: {
             // 100EA210 binds a member callback before base scene setup.
             if (!services.app.selection)
                 throw Error("Network data update selection state unavailable");
@@ -844,9 +905,16 @@ struct OriginalProcesses::Impl {
             put(scene + 0x1050, word(find(id) + 12));
             put(scene + 0x1058, 0x100ea100);
             scene[0x1081] = 1;
+            auto *binding = services.app.networkUpdate;
+            if (!binding || !binding->render.data || binding->render.size < 760 ||
+                !binding->milliseconds || !binding->baseStep || !binding->exit)
+                throw Error("Network data update services unavailable");
+            update13 = binding;
+            selection13 = services.app.selection;
             seq[4] = 0;
-            services.app.selection->testEnabled = false;
+            selection13->testEnabled = false;
             break;
+        }
         case 4:
             startScene4(services.app.scene4);
             put(scene + 44, 0);
@@ -929,7 +997,8 @@ struct OriginalProcesses::Impl {
                 return false;
             break;
         case 13:
-            throw Error("Network data update callback 100EA100 unavailable");
+            stepNetworkUpdate(scene, seq);
+            break;
         case 4: {
             // 1006ABF0 and 1006AC90 share the TEST parent phase layout.
             const auto phase = word(scene + 44);
@@ -1152,6 +1221,11 @@ struct OriginalProcesses::Impl {
             callback = 0;
             info.admitted = info.callbackBound = info.waitingForInput = false;
             info.bootFlags = 0;
+        } else if (id == 13 && update13) {
+            selection13->testEnabled = true;
+            update13->exit();
+            update13 = nullptr;
+            selection13 = nullptr;
         } else if (id == 4 && flow4) {
             flow4->sound(std::clamp(flow4->volume, 0, 10), false);
             flow4 = nullptr;

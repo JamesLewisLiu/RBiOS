@@ -75,7 +75,7 @@ void labels(bool output) {
 Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
-void scene4() {
+void scene4(unsigned seconds, bool busy) {
     Dispatch d;
     Dispatch::Scene4 flow;
     uint8_t *owner = nullptr, *network = nullptr, *sequence = nullptr;
@@ -117,15 +117,41 @@ void scene4() {
     Dispatch::AppSelection selection;
     selection.testEnabled = true;
     services.app.selection = &selection;
-    try {
-        d.update(services);
-        CHECK(false);
-    } catch (const Error &e) {
-        CHECK(std::string(e.what()).find("100EA100") != std::string::npos);
-    }
+    uint8_t render[760]{};
+    render[748] = 1;
+    unsigned steps = 0, exits = 0;
+    Dispatch::NetworkUpdate update{};
+    update.render = {render, sizeof(render)};
+    update.milliseconds = [&] { return 1000ull * seconds + 999; };
+    update.baseStep = [&](uint8_t *p, size_t n) { CHECK(p == network && n == 0x1098); ++steps; };
+    update.exit = [&] { CHECK(selection.testEnabled); ++exits; };
+    services.app.networkUpdate = &update;
+    if (busy) selection.ownerState = 6;
+    const auto tick = [&] {
+        CHECK(d.update(services));
+        CHECK(d.draw({}, {}).labels.empty());
+        d.finishFrame();
+    };
+    tick();
+    CHECK(word(render+744)==1 && word(render+748)==40 && word(render+752)==40);
     CHECK(word(sequence + 8) == 4 && !sequence[4] && !selection.testEnabled);
     CHECK(word(network + 0x1050) && word(network + 0x1058) == 0x100ea100);
     CHECK(d.state().currentScene == 13 && d.state().previousScene == 4);
+    if (busy) {
+        while (steps < 181) tick();
+        CHECK(!word(network + 0x1070));
+    }
+    tick();
+    CHECK(d.contains(13) && !exits);
+    if (!busy && seconds >= 7200) {
+        CHECK(word(network + 0x1070) == 0x100e9dc0);
+        rejects(tick);
+    } else {
+        CHECK(word(network + 0x1070) == 0x100e9290);
+        tick();
+        CHECK(!d.contains(13) && d.contains(4) && exits == 1 && selection.testEnabled);
+    }
+    d.stop();
     const uint32_t expected[] = {16,14,15,16,17,18,13,19,13,Table::end,16};
     for (unsigned i = 0; i < std::size(expected); ++i)
         CHECK(flow.next(12+i) == expected[i]);
@@ -636,7 +662,9 @@ int main(int argc, char **argv) {
             deviceFrames(fixture(), t, false, joined);
         deviceFrames(fixture(), t, false, 0, true);
         failures();
-        scene4();
+        scene4(7199, false);
+        scene4(7200, false);
+        scene4(7200, true);
         appSelection();
         appAdmission();
         fadePasses();

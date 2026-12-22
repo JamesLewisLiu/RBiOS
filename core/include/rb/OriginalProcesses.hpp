@@ -1,4 +1,5 @@
 #pragma once
+#include "rb/AvsArena.hpp"
 #include "rb/Binary.hpp"
 #include "rb/OriginalCabinetInput.hpp"
 #include "rb/OriginalDeviceBoot.hpp"
@@ -129,11 +130,19 @@ class OriginalProcesses {
         uint32_t first() const;
         static uint32_t next(uint32_t child);
     };
+    struct NetworkUpdate {
+        AvsArenaSpan render{};
+        uint32_t lastUpdateSeconds = 0;
+        std::function<uint64_t()> milliseconds;
+        std::function<void(uint8_t *, size_t)> baseStep;
+        std::function<void()> exit;
+    };
     struct AppServices {
         std::function<void()> prepare, configure;
         std::function<void(uint32_t)> enter;
         AppSelection *selection = nullptr;
         Scene4 *scene4 = nullptr;
+        NetworkUpdate *networkUpdate = nullptr;
         using AuxiliaryCallback = std::function<void(uint32_t, uint8_t *, size_t)>;
         AuxiliaryCallback auxiliaryInit, auxiliaryUpdate, auxiliaryDraw, auxiliaryExit;
     };
