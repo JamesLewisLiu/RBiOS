@@ -75,12 +75,17 @@ menu graph and background object. Its update and draw callbacks forward to two
 global graphic objects. These callbacks remain provider-bound. No UIKit placeholder
 is inserted into the formal process path.
 
-The dispatcher now calls explicit native init/update/draw/exit providers for
-IDs 70, 71, 73 and 74 at their original process-pass boundaries. Missing
-callbacks fail with the process ID. A recording-provider fixture verifies
-callback order and Process 2's delayed child request. `stop()` is an interruption
-cleanup path and does not synthesize normal exit callbacks. Reverse removal via
-`100EDA60` is recorded in the outgoing queue, but graceful owner destruction
-and the visual output of these providers remain unverified.
-The attempted graceful-return fixture confirms child return routing is still incomplete. After the third-tick scene request, Process 2 remains in its child-wait state and does not yet consume the return transition that would let `100EDA60` remove owners 74 through 70. This remains an explicit integration gap and is not treated as a passing exit test.
+## Application child return
 
+The dispatcher posts child removal, parent resume and addressed mail through
+`10068190`. Frame completion drains the queue. On the following update,
+`100ED970` resolves a zero result through the selection service and restores
+offset 52 for the previous-scene sentinel. An explicit target runs entry
+handling before the end check. The common push path updates history without
+restarting the three-tick startup delay. The end sentinel uses `100680C0`.
+
+The host fixture uses process 0 as an isolated child and recording services.
+It exercises a zero return, re-admission, then an explicit end return.
+Retirement at frame completion releases 74 through 70 in reverse order,
+including the dedicated fade destructor. Interrupted stop remains separate.
+The fixture does not verify production scene selection, graphics, or uploads.

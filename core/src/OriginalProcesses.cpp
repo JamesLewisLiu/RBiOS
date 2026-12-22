@@ -752,8 +752,10 @@ struct OriginalProcesses::Impl {
                 put(seq + 16, m->previous);
             }
         }
-        info.previousScene = info.currentScene;
-        info.currentScene = id;
+        if (seq) {
+            info.previousScene = info.currentScene;
+            info.currentScene = id;
+        }
         switch (id) {
         case 0:
             initializeBoot(services);
@@ -836,8 +838,32 @@ struct OriginalProcesses::Impl {
                 return false;
             break;
         case 2: {
-            // 100ED970. A resume requires its own selection policy.
-            if (m) throw Error("Application return selection unavailable");
+            // 100ED970 dispatches explicit targets once before the end
+            // check and again in the common entry path.
+            if (m) {
+                if (m->mode != 3 || !services.app.enter)
+                    throw Error("Application resume unavailable");
+                uint32_t selected = argument;
+                if (argument) {
+                    put(scene + 44, selected);
+                    services.app.enter(selected);
+                    if (selected == emptyId) {
+                        router->unwind(id, seq, emptyId, 0);
+                        break;
+                    }
+                } else {
+                    if (!services.app.nextScene)
+                        throw Error("Application return selector unavailable");
+                    selected = services.app.nextScene(word(scene + 44));
+                    if (selected == 0x80000000u) selected = word(scene + 52);
+                    put(scene + 44, selected);
+                }
+                services.app.enter(selected);
+                put(scene + 52, word(scene + 48));
+                put(scene + 48, selected);
+                router->push(id, seq, selected, 0, false);
+                break;
+            }
             const auto phase = word(scene + 56);
             if (phase < 2) {
                 put(scene + 56, phase + 1);
@@ -852,17 +878,6 @@ struct OriginalProcesses::Impl {
                 put(scene + 52, child);
                 put(scene + 56, 3);
             } else {
-                const auto child = word(scene + 44);
-                const auto selected = services.app.nextScene ? services.app.nextScene(child) : emptyId;
-                if (selected != emptyId) {
-                    services.app.enter(selected);
-                    router->push(id, seq, selected, 0, false);
-                    put(scene + 44, selected);
-                    put(scene + 48, selected);
-                    put(scene + 52, selected);
-                    put(scene + 56, 1);
-                    break;
-                }
                 router->pop(id, seq, 0);
             }
             break;
@@ -962,7 +977,7 @@ struct OriginalProcesses::Impl {
             if (word(row) == 70 || word(row) == 71 || word(row) == 73 || word(row) == 74) {
                 if (!auxiliaryDraw)
                     throw Error("Application auxiliary draw provider unavailable for ID " + std::to_string(word(row)));
-                auxiliaryDraw(word(row), scene, word(row) == 74 ? 128 : 40);
+                auxiliaryDraw(word(row), scene, blocks.at(target(row + 12)).size);
                 return true;
             }
             if (!hasSequence(word(row)) || !*at(target(scene + 40), 4))
@@ -1028,7 +1043,7 @@ struct OriginalProcesses::Impl {
             if (fadeBlock != emptyId) release(fadeBlock);
             fadeBlock = emptyId;
         } else if (id == 70 || id == 71 || id == 73 || id == 74) {
-            if (auxiliaryExit) auxiliaryExit(id, at(owner), id == 74 ? 128 : 40);
+            if (auxiliaryExit) auxiliaryExit(id, at(owner), blocks.at(owner).size);
         } else if (id == OriginalTestFlow::id) {
             testFlow->leave();
             info.testActive = false;
@@ -1251,5 +1266,14 @@ OriginalProcesses::View OriginalProcesses::sequence() const {
 }
 bool OriginalProcesses::contains(uint32_t id) const {
     return impl_->find(id) != nullptr;
+}
+bool OriginalProcesses::returnProcess(uint32_t id, uint32_t argument) {
+    if (impl_->closed || impl_->pass != Impl::Pass::draw || !impl_->router)
+        throw Error("Process return outside an active frame");
+    auto *row = impl_->find(id, true);
+    if (!row || !(row[8] & 1) || !impl_->hasSequence(id)) return false;
+    auto *scene = impl_->at(impl_->target(row + 12));
+    auto *sequence = impl_->at(impl_->target(scene + 40));
+    return impl_->router->pop(id, sequence, argument);
 }
 } // namespace rb
