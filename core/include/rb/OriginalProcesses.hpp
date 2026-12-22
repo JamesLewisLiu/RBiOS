@@ -7,6 +7,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string_view>
 
 namespace rb {
@@ -104,6 +105,10 @@ class OriginalProcesses {
         virtual void end() = 0;
     };
     struct AppSelection {
+        bool startupTest = false, enable28 = false; // 10A57F52, 103706C4
+        uint32_t mode = 0, cabinet248 = 0;
+        std::optional<uint32_t> ownerState; // 12477E60 +4 when present
+        uint32_t first();
         bool testRequested = false, testEnabled = false; // 10A57F64, 10A57F53
         bool route12 = false, route27 = false; // 12477DD1, 10A71068 +112
         bool sessionFlag = false; // 10A7105C +24
@@ -115,7 +120,6 @@ class OriginalProcesses {
     struct AppServices {
         std::function<void()> prepare, configure;
         std::function<void(uint32_t)> enter;
-        std::function<uint32_t()> initialScene;
         AppSelection *selection = nullptr;
         using AuxiliaryCallback = std::function<void(uint32_t, uint8_t *, size_t)>;
         AuxiliaryCallback auxiliaryInit, auxiliaryUpdate, auxiliaryDraw, auxiliaryExit;

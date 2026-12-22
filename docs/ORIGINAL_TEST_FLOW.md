@@ -84,14 +84,18 @@ offset 52 for the previous-scene sentinel. An explicit target runs entry
 handling before the end check. The common push path updates history without
 restarting the three-tick startup delay. The end sentinel uses `100680C0`.
 
-The host fixture uses process 0 as an isolated child and recording services.
+At `100ED4F0`, route 12 takes priority over the one-shot startup TEST
+request. Mode 3 requires cabinet offset 248 to equal 1 for scene 28.
+That scene also requires state 6 at owner offset 4 and the enable byte.
+The immediate at `100ED54E` selects scene 4 otherwise.
+
+The host fixture enters process 3 through the startup TEST request with recording services.
 It exercises a zero return with a pending TEST request, admission of process 3,
 TEST data and network resets, then an explicit end return. The selector checks
 the request and enable bytes before inspecting the previous scene. TEST cleanup
 precedes the route-12 and route-28 checks. Scene 22 uses the signed session
 count and calls the preparation hook before returning 27. The main owner
-sets byte 60 on initial selection of 28. Live session inputs and the initial
-selector remain integration work.
+sets byte 60 on initial selection of 28. Live session inputs remain integration work.
 Retirement at frame completion releases 74 through 70 in reverse order,
 including the dedicated fade destructor. Interrupted stop remains separate.
 The fixture does not verify production scene selection, graphics, or uploads.

@@ -95,6 +95,17 @@ OriginalProcessTable OriginalProcessTable::read(const Bytes &module) {
         throw Error("Unterminated game process table");
     return table;
 }
+// 100ED4F0 plus the TEST acknowledgement at 100ED970.
+uint32_t OriginalProcesses::AppSelection::first() {
+    if (route12) return 12;
+    if (startupTest) {
+        startupTest = testRequested = false;
+        return 3;
+    }
+    if ((mode != 3 || cabinet248 == 1) && ownerState == 6 && enable28) return 28;
+    return 4;
+}
+
 // 100ED610 reads live flags after the TEST cleanup callback.
 uint32_t OriginalProcesses::AppSelection::next(uint32_t child, bool entered28) {
     if (testRequested && testEnabled) {
@@ -902,11 +913,10 @@ struct OriginalProcesses::Impl {
             if (phase < 2) {
                 put(scene + 56, phase + 1);
             } else if (phase == 2) {
-                if (!services.app.initialScene || !services.app.enter)
+                if (!services.app.selection || !services.app.enter)
                     throw Error("Application scene selection unavailable");
-                const auto child = services.app.initialScene();
+                const auto child = services.app.selection->first();
                 if (child == 28) scene[60] = 1;
-                if (child == 3 && services.app.selection) services.app.selection->testRequested = false;
                 put(scene + 44, child);
                 services.app.enter(child);
                 router->push(id, seq, child, 0, false);
