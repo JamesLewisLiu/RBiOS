@@ -113,3 +113,13 @@ outside event and free play, and 13 otherwise. 100EB9E0 reapplies sound
 for 13. 100EB4F0 maps returns through the nine entries at 100EB544.
 The draw slot is 1006ABE0. The host test uses isolated bindings and checks
 requests only. Production service bindings and child rendering remain open.
+
+## Network data update scene 13
+
+Factory 10001310 and constructor 10001250 allocate 0x1098 bytes on layer 4
+with vtable 1028CDB4. The dispatcher test verifies admission from flow 4,
+the cleared 4096-byte workspace, parent link, callback tag and disabled
+sequence drawing. Initialization 100EA210 binds 100EA100 and clears
+10A57F53. Only the drawing gate of 1006A860 is represented. The test
+expects an explicit stop before callback execution. Graphics setup,
+100EA490 updates, 100EA2C0 rendering and 100E92C0 exit remain open.

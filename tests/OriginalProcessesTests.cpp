@@ -78,10 +78,12 @@ Table fixture(uint32_t level = 4) {
 void scene4() {
     Dispatch d;
     Dispatch::Scene4 flow;
-    uint8_t *owner = nullptr;
+    uint8_t *owner = nullptr, *network = nullptr, *sequence = nullptr;
     test::ProcessRig::startScene4(d, [&](size_t size) {
         auto block = memory(size);
         if (size == 56) owner = block.get();
+        if (size == 0x1098) network = block.get();
+        if (network && size == 20) sequence = block.get();
         return block;
     });
     CHECK(owner && word(owner) == 0x1028cf54);
@@ -109,7 +111,21 @@ void scene4() {
     CHECK(word(owner + 44) == 2 && d.state().routed == 0);
     d.draw({}, {});
     d.finishFrame();
-    CHECK(d.state().routed == 3);
+    CHECK(d.state().routed == 3 && d.contains(13));
+    CHECK(network && sequence && word(network) == 0x1028cdb4 && network[0x1081]);
+    CHECK(std::all_of(network + 0x50, network + 0x1050, [](auto b) { return !b; }));
+    Dispatch::AppSelection selection;
+    selection.testEnabled = true;
+    services.app.selection = &selection;
+    try {
+        d.update(services);
+        CHECK(false);
+    } catch (const Error &e) {
+        CHECK(std::string(e.what()).find("100EA100") != std::string::npos);
+    }
+    CHECK(word(sequence + 8) == 4 && !sequence[4] && !selection.testEnabled);
+    CHECK(word(network + 0x1050) && word(network + 0x1058) == 0x100ea100);
+    CHECK(d.state().currentScene == 13 && d.state().previousScene == 4);
     const uint32_t expected[] = {16,14,15,16,17,18,13,19,13,Table::end,16};
     for (unsigned i = 0; i < std::size(expected); ++i)
         CHECK(flow.next(12+i) == expected[i]);

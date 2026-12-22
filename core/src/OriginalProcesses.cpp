@@ -504,6 +504,10 @@ struct OriginalProcesses::Impl {
                 before(Part::bootScene);
             createBoot();
             scene = boot;
+        } else if (id == 13 && level == 4 && row->factory == 0x10001310) {
+            // 10001250 clears the embedded 4096-byte workspace.
+            scene = createScene(0x1098, 0x1028cdb4);
+            *at(scene, 0x1081) = 1;
         } else if (id == 4 && level == 4 && row->factory == 0x10001580) {
             scene = createScene(56, 0x1028cf54);
         } else if (id == 2 && level == 4 && row->factory == 0x10001380) {
@@ -832,6 +836,17 @@ struct OriginalProcesses::Impl {
         case 0:
             initializeBoot(services);
             break;
+        case 13:
+            // 100EA210 binds a member callback before base scene setup.
+            if (!services.app.selection)
+                throw Error("Network data update selection state unavailable");
+            std::memset(scene + 0x48, 0, 0x1094 - 0x48);
+            put(scene + 0x1050, word(find(id) + 12));
+            put(scene + 0x1058, 0x100ea100);
+            scene[0x1081] = 1;
+            seq[4] = 0;
+            services.app.selection->testEnabled = false;
+            break;
         case 4:
             startScene4(services.app.scene4);
             put(scene + 44, 0);
@@ -913,6 +928,8 @@ struct OriginalProcesses::Impl {
             if (!stepBoot(services))
                 return false;
             break;
+        case 13:
+            throw Error("Network data update callback 100EA100 unavailable");
         case 4: {
             // 1006ABF0 and 1006AC90 share the TEST parent phase layout.
             const auto phase = word(scene + 44);
