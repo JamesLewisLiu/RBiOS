@@ -148,6 +148,12 @@ class OriginalProcesses {
         std::function<bool()> begin9A260, begin9A0D0;
         std::function<int32_t()> followupStatus;
         bool completed9A0D0 = false;
+        int32_t cursor = 0, batchSize = 0; // 124A3F28 and 10A71050 +16
+        uint16_t rangeStart = 0, rangeEnd = 0;
+        std::function<void()> reset81010, finish811F0;
+        std::function<bool(uint16_t, uint16_t)> begin99E70;
+        bool requestFinal = false; // 10A71050 +5
+        std::function<bool()> begin98290;
         AvsMountRegistry *files = nullptr;
         AvsArenaSpan render{};
         uint32_t lastUpdateSeconds = 0;

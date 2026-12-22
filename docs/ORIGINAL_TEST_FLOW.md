@@ -175,5 +175,18 @@ branch calls the 100B0060 binding before deferring to the alternate route.
 100E96A0 starts 1009A0D0 unless 124A3F25 is set. Success sets this flag
 and queues 100E9670, which defers 100E9470 by one update. Both requests
 wait on status 3 and schedule pop on refusal. The fixture exercises
-synthetic results and polling. Live transport, cabinet side effects and
-100E9470 remain unverified.
+synthetic results and polling. Live transport and cabinet side effects remain unverified.
+
+## Scene 13 range and final requests
+
+100E9470 reads the signed batch size at 10A71050 +16. On its first tick,
+a nonpositive size or cursor at or above 945 skips the range stage.
+Otherwise 10081010 runs once. The request at 10099E70 uses the current
+start and an inclusive last index. Status 3 waits and status 4 commits
+the exclusive end to 124A3F28. Phase 2 either repeats or calls 100811F0.
+A refused request or failed poll schedules 100E9290.
+
+100E9350 checks 10A71050 +5 before requesting 10098290. Any terminal
+status schedules pop on the next tick. The host fixture checks two batches
+from 940 through 944, skip conditions, refusal, waiting and failure.
+Services are injected. Production data binding and server behavior remain open.

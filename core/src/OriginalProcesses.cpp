@@ -457,8 +457,71 @@ struct OriginalProcesses::Impl {
             case 0x100e9670:
                 schedule(0x100e9470);
                 break;
-            case 0x100e9470:
-                throw Error("Network update callback 100E9470 unavailable");
+            case 0x100e9470: {
+                auto &u = *update13;
+                constexpr int32_t limit = 0x3b1;
+                const auto count = u.batchSize;
+                if (!word(c + 52)) {
+                    if (u.cursor >= limit || count <= 0) {
+                        schedule(0x100e9350);
+                        break;
+                    }
+                    if (!u.reset81010) throw Error("Missing range initialization");
+                    u.reset81010();
+                }
+                const auto phase = word(c + 40);
+                if (phase == 0) {
+                    u.rangeStart = uint16_t(u.cursor);
+                    const int64_t end = int64_t(int16_t(u.rangeStart)) + count;
+                    u.rangeEnd = uint16_t(std::min<int64_t>(end, limit));
+                    // 10099E70 receives an inclusive last index.
+                    if (!u.begin99E70 || !u.begin99E70(u.rangeStart, uint16_t(u.rangeEnd - 1))) {
+                        schedule(0x100e9290);
+                        break;
+                    }
+                    put(c + 44, 1);
+                    c[48] = 1;
+                } else if (phase == 1) {
+                    if (!u.followupStatus) throw Error("Missing range status");
+                    const auto status = u.followupStatus();
+                    if (status == 3) break;
+                    if (status != 4) {
+                        schedule(0x100e9290);
+                        break;
+                    }
+                    u.cursor = int16_t(u.rangeEnd);
+                    put(c + 44, 2);
+                    c[48] = 1;
+                } else if (phase == 2) {
+                    if (u.cursor >= limit) {
+                        if (!u.finish811F0) throw Error("Missing range completion");
+                        u.finish811F0();
+                        schedule(0x100e9350);
+                    } else {
+                        put(c + 44, 0);
+                        c[48] = 1;
+                    }
+                }
+                break;
+            }
+            case 0x100e9350: {
+                auto &u = *update13;
+                const auto phase = word(c + 40);
+                if (phase == 0 && u.requestFinal) {
+                    put(c + 44, 1);
+                    c[48] = 1;
+                } else if (phase == 1 && u.begin98290 && u.begin98290()) {
+                    put(c + 44, 2);
+                    c[48] = 1;
+                } else if (phase <= 2) {
+                    if (phase == 2) {
+                        if (!u.status9F1B0) throw Error("Missing final request status");
+                        if (u.status9F1B0() == 3) break;
+                    }
+                    schedule(0x100e9290);
+                }
+                break;
+            }
             case 0x100e9290:
                 router->pop(13, seq, 0);
                 break;

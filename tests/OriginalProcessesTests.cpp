@@ -78,7 +78,7 @@ void labels(bool output) {
 Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
-void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0) {
+void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0, unsigned batch = 0) {
     Dispatch d;
     Dispatch::Scene4 flow;
     uint8_t *owner = nullptr, *network = nullptr, *sequence = nullptr;
@@ -237,10 +237,50 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                             CHECK(update.completed9A0D0 && reads == 4);
                             tick();
                             CHECK(word(network + 0x1070) == 0x100e9470);
-                            d.stop();
-                            return;
-                        }
-                        tick();
+                            unsigned resets = 0, finished = 0, requests = 0, final = 0;
+                            update.cursor = batch == 4 ? 945 : 940;
+                            update.batchSize = batch ? 3 : 0;
+                            update.reset81010 = [&] { ++resets; };
+                            update.finish811F0 = [&] { ++finished; };
+                            update.begin99E70 = [&](uint16_t first, uint16_t last) {
+                                CHECK(first == (requests ? 943 : 940));
+                                CHECK(last == (requests ? 944 : 942));
+                                ++requests;
+                                return batch != 1;
+                            };
+                            update.followupStatus = [&] { return ++reads % 2 ? 3 : batch == 2 ? 1 : 4; };
+                            update.requestFinal = batch >= 3;
+                            update.begin98290 = [&] { ++final; return batch == 3; };
+                            update.status9F1B0 = [&] { return ++polls == 3 ? 3 : 4; };
+                            tick();
+                            if (batch >= 1 && batch <= 3) {
+                                CHECK(resets == 1 && requests == 1 && update.cursor == 940);
+                                if (batch != 1) {
+                                    tick();
+                                    CHECK(update.cursor == 940 && reads == 5);
+                                    tick();
+                                }
+                                if (batch == 3) {
+                                    CHECK(update.cursor == 943);
+                                    for (int i = 0; i < 5; ++i) tick();
+                                    CHECK(requests == 2 && resets == 1 && finished == 1 && update.cursor == 945);
+                                } else CHECK(!finished && update.cursor == 940);
+                            } else CHECK(!requests && !resets && !finished);
+                            if (batch == 0 || batch >= 3) {
+                                CHECK(word(network + 0x1070) == 0x100e9350);
+                                tick();
+                                if (batch >= 3) {
+                                    tick();
+                                    CHECK(final == 1);
+                                    if (batch == 3) {
+                                        tick();
+                                        CHECK(polls == 3 && !word(network + 0x1070));
+                                        tick();
+                                        CHECK(polls == 4);
+                                    }
+                                }
+                            }
+                        } else tick();
                     }
                 }
             }
@@ -767,6 +807,7 @@ int main(int argc, char **argv) {
         scene4(7199, false);
         for (int n : {-2,-1,0,1,4096,4097}) scene4(7200, false, n);
         for (unsigned route : {1u,2u,3u,4u,5u,6u}) scene4(7200, false, -1, route);
+        for (unsigned batch = 1; batch <= 4; ++batch) scene4(7200, false, -1, 5, batch);
         scene4(7200, true);
         appSelection();
         appAdmission();
