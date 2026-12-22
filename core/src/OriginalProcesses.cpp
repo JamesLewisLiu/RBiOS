@@ -1,5 +1,7 @@
 #include "rb/OriginalProcesses.hpp"
 #include "rb/Assets.hpp"
+#include "rb/AvsTasks.hpp"
+#include <atomic>
 #include "rb/AvsMountRegistry.hpp"
 #include "rb/OriginalTestFlow.hpp"
 #include "rb/OriginalTestIo.hpp"
@@ -290,6 +292,65 @@ struct OriginalProcesses::Impl {
     uint32_t fadeBlock = emptyId;
     Scene4 *flow4 = nullptr;
     NetworkUpdate *update13 = nullptr;
+    AvsTasks *sceneTasks = nullptr;
+    uint32_t sceneTask = 0;
+    std::atomic<bool> sceneReady{false};
+
+    static int32_t loadScene13(uintptr_t arg) {
+        // 1006A8E0 invokes vtable +116 (1006A760, a bare return).
+        reinterpret_cast<Impl *>(arg)->sceneReady.store(true, std::memory_order_release);
+        return 0;
+    }
+    void joinScene13() {
+        if (!sceneTask) return;
+        sceneTasks->wait(sceneTask);
+        sceneTasks->destroy(sceneTask);
+        sceneTask = 0;
+        sceneReady.store(false);
+    }
+    void stepBase13(uint8_t *scene, uint8_t *seq) {
+        const auto phase = word(scene + 44);
+        if (!phase) {
+            if (!sceneTask && !scene[66]) {
+                const auto token = sceneTasks->create(loadScene13, reinterpret_cast<uintptr_t>(this), 4096, 1);
+                if (token > 0) {
+                    sceneTask = uint32_t(token);
+                    put(scene + 68, sceneTask);
+                    scene[66] = 1;
+                }
+            }
+            if (sceneReady.load(std::memory_order_acquire)) {
+                scene[67] = 1;
+                put(scene + 48, 1);
+            }
+        } else if (phase == 1 || phase == 2) {
+            put(scene + 48, 3);
+        } else if (phase == 3 && !word(scene + 60)) {
+            seq[4] = 1;
+        } else if (phase == 4) {
+            put(scene + 48, 5);
+        }
+        for (unsigned offset : {52u, 60u}) put(scene + offset, word(scene + offset) + 1);
+        if (phase > 1) put(scene + 56, word(scene + 56) + 1);
+        if (phase != word(scene + 48)) {
+            put(scene + 44, word(scene + 48));
+            put(scene + 60, 0);
+        }
+    }
+    static BootLabel drawNetworkUpdate(uint8_t *scene) {
+        // 100EA2C0 uses the current callback, never the pending target.
+        static constexpr uint32_t stages[] = {
+            0x100e9dc0, 0x100e9c70, 0x100e9a30, 0x100e9920, 0x100e97f0,
+            0x100e96a0, 0x100e9670, 0x100e9470, 0x100e9350, 0x100e9290};
+        auto tick = word(scene + 72) + 1;
+        if (tick >= 280) tick = 0;
+        put(scene + 72, tick);
+        auto stage = std::find(std::begin(stages), std::end(stages), word(scene + 0x1058));
+        if (stage == std::end(stages) || word(scene + 0x105c)) stage = stages;
+        if (*stage == 0x100e9290) return {22,50,0xffffffff,"NETWORK DATA CHECK FINISHED"};
+        return {22,50,0xffffffff,"NOW CHECKING NETWORK DATA (" +
+            std::to_string(stage - stages + 1) + "/10) " + std::string(tick / 70, '.')};
+    }
     AppSelection *selection13 = nullptr;
 
     void stepNetworkUpdate(uint8_t *scene, uint8_t *seq) {
@@ -531,7 +592,7 @@ struct OriginalProcesses::Impl {
             put(c + 52, word(c + 52) + 1);
             put(c + 56, word(c + 56) + 1);
         }
-        update13->baseStep(scene, 0x1098);
+        stepBase13(scene, seq);
     }
     void startScene4(Scene4 *flow) {
         if (!flow || !flow->reset || !flow->initializeData || !flow->sound)
@@ -1102,8 +1163,9 @@ struct OriginalProcesses::Impl {
             scene[0x1081] = 1;
             auto *binding = services.app.networkUpdate;
             if (!binding || !binding->render.data || binding->render.size < 760 ||
-                !binding->milliseconds || !binding->baseStep || !binding->exit)
+                !binding->milliseconds || !binding->tasks || !binding->exit)
                 throw Error("Network data update services unavailable");
+            sceneTasks = binding->tasks;
             update13 = binding;
             selection13 = services.app.selection;
             seq[4] = 0;
@@ -1368,6 +1430,9 @@ struct OriginalProcesses::Impl {
                 out.boot = true;
                 out.dialog = panel;
                 break;
+            case 13:
+                out.labels.push_back(drawNetworkUpdate(scene));
+                break;
             case 4: // 1006ABE0
             case 2: // 100ED4E0
             case OriginalTestFlow::id:
@@ -1419,6 +1484,7 @@ struct OriginalProcesses::Impl {
         } else if (id == 13 && update13) {
             selection13->testEnabled = true;
             update13->exit();
+            joinScene13();
             update13 = nullptr;
             selection13 = nullptr;
         } else if (id == 4 && flow4) {
@@ -1533,6 +1599,7 @@ struct OriginalProcesses::Impl {
         if (closed)
             return;
         closed = true;
+        joinScene13();
         // Native interruption releases the dependent scene before its mailbox
         // and allocator. It does not synthesize a normal game exit callback.
         io = {};

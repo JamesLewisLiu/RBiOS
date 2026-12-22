@@ -1,6 +1,9 @@
 #include "WindowsFontDevice.hpp"
 #include "OriginalProcessRig.hpp"
 #include "rb/Assets.hpp"
+#include "rb/AvsTasks.hpp"
+#include "rb/AvsConfigImport.hpp"
+#include "rb/AvsThreadLocal.hpp"
 #include "rb/AvsMountRegistry.hpp"
 #include <fstream>
 #include <chrono>
@@ -79,6 +82,22 @@ Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
 void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0, unsigned batch = 0) {
+    AvsDescriptors descriptors(96);
+    AvsMutexes mutexes(descriptors,32);
+    const auto id = reinterpret_cast<uintptr_t>(&mutexes);
+    AvsThreadLocal::bind(id);
+    mutexes.registerCurrentThread(id);
+    struct Cleanup {
+        AvsMutexes &m;
+        uintptr_t id;
+        ~Cleanup() { m.unregisterCurrentThread(); AvsThreadLocal::unbind(id); }
+    } cleanup{mutexes,id};
+    auto image = importAvsBootConfig();
+    image[88] = 1;
+    const auto plan = planAvsThreadBootstrap(image,3);
+    AvsNativeWorkerPool workers(plan,mutexes);
+    AvsTasks tasks(descriptors,workers,plan);
+    const auto freeTasks = tasks.freeCount();
     Dispatch d;
     Dispatch::Scene4 flow;
     uint8_t *owner = nullptr, *network = nullptr, *sequence = nullptr;
@@ -126,22 +145,35 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     Dispatch::NetworkUpdate update{};
     update.render = {render, sizeof(render)};
     update.milliseconds = [&] { return 1000ull * seconds + 999; };
-    update.baseStep = [&](uint8_t *p, size_t n) { CHECK(p == network && n == 0x1098); ++steps; };
+    update.tasks = &tasks;
     update.exit = [&] { CHECK(selection.testEnabled); ++exits; };
     services.app.networkUpdate = &update;
     if (busy) selection.ownerState = 6;
     const auto tick = [&] {
         CHECK(d.update(services));
-        CHECK(d.draw({}, {}).labels.empty());
+        ++steps;
+        const auto labels = d.draw({}, {}).labels;
+        CHECK(labels.size() == unsigned(sequence[4]));
+        if (!labels.empty()) {
+            CHECK(labels.front().x == 22 && labels.front().y == 50);
+            if (word(network + 0x1058) == 0x100e9290)
+                CHECK(labels.front().text == "NETWORK DATA CHECK FINISHED");
+            else if (busy)
+                CHECK(labels.front().text == "NOW CHECKING NETWORK DATA (1/10) " +
+                      std::string(word(network + 72) / 70, '.'));
+        }
         d.finishFrame();
     };
     tick();
+    CHECK(network[66] && tasks.freeCount() + 1 == freeTasks);
+    CHECK(tasks.wait(word(network + 68)) == 0);
     CHECK(word(render+744)==1 && word(render+748)==40 && word(render+752)==40);
     CHECK(word(sequence + 8) == 4 && !sequence[4] && !selection.testEnabled);
     CHECK(word(network + 0x1050) && word(network + 0x1058) == 0x100ea100);
     CHECK(d.state().currentScene == 13 && d.state().previousScene == 4);
     if (busy) {
         while (steps < 181) tick();
+        CHECK(sequence[4] && word(network + 72) >= 177);
         CHECK(!word(network + 0x1070));
     }
     tick();
@@ -293,6 +325,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         tick();
         CHECK(!d.contains(13) && d.contains(4) && exits == 1 && selection.testEnabled);
     }
+    CHECK(tasks.freeCount() == freeTasks);
     d.stop();
     const uint32_t expected[] = {16,14,15,16,17,18,13,19,13,Table::end,16};
     for (unsigned i = 0; i < std::size(expected); ++i)

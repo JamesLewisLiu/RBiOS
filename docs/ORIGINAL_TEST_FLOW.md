@@ -130,9 +130,21 @@ nonzero. A busy owner waits through counter 180 and queues 100E9290 on
 The dispatcher applies both requests on the following tick.
 
 Host fixtures cover 7199 and 7200 seconds, the busy timeout and TEST
-restoration on retirement. Base worker and exit services are isolated.
-Refresh uses the offline branches below. Production bindings, graphics setup,
-drawing at 100EA2C0 and full 100E92C0 cleanup remain open.
+restoration on retirement. The fixture uses a native AVS task pool and an isolated exit hook.
+
+### Base scene worker and progress text
+
+1006A990 requests stack size 4096 and priority 1. The 1006A8E0 worker
+calls the empty 1006A760 slot and publishes completion. The native owner
+samples an atomic completion flag during update, keeps the descriptor at
+offset 68, and joins before releasing scene storage. Admission failure
+leaves phase zero eligible to retry. The first phase-3 tick enables drawing.
+
+100EA2C0 uses the active callback to select one of ten progress steps.
+The label at (22, 50) advances its dots every 70 draws and resets at 280.
+The pop callback selects the finished label. Native labels currently use
+white. Original color 1247C4E0, font slot 3, memory diagnostics, platform
+timing hooks and the remaining graphics cleanup still need verification.
 
 ## Scene 13 offline exception checks
 

@@ -12,6 +12,7 @@
 #include <string_view>
 
 namespace rb {
+class AvsTasks;
 class AvsMountRegistry;
 struct OriginalTestBindings;
 namespace test {
@@ -158,7 +159,7 @@ class OriginalProcesses {
         AvsArenaSpan render{};
         uint32_t lastUpdateSeconds = 0;
         std::function<uint64_t()> milliseconds;
-        std::function<void(uint8_t *, size_t)> baseStep;
+        AvsTasks *tasks = nullptr; // Must outlive the dispatcher.
         std::function<void()> exit;
     };
     struct AppServices {
