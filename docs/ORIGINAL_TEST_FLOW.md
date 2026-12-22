@@ -145,6 +145,20 @@ for termination. CRLF and Ctrl-Z are handled locally. The original
 With no usable input the next tick enters 100E9C70 and probes /dev/raw/uae
 without reading it. Either available report follows the unavailable
 10098700 service branch to 100E9290. Absent files schedule 100E9A30,
-which remains unbound. Online acceptance, retries and deletion are untested.
+described below. Online acceptance, retries and deletion are untested.
 The host test checks both probes, sizes 0, 1, 4096 and 4097, deferred
 transitions and mount release with temporary files.
+
+## Scene 13 request admission
+
+100E9A30 checks 124A3F24 before admission and polling. A set flag queues
+100E9920 for the next tick. The regular and alternate callbacks request
+10098D00 and 10097FE0 respectively. Missing or refusing services queue
+100E9290. Accepted requests defer polling to phase 1. Status 3 waits on
+both routes. Regular status 2 also waits while 100AFFF0 returns true.
+Alternate status 4 schedules 100E97F0. The regular status 4 result reader
+10098C00 and 100E97F0 still stop explicitly.
+
+OriginalProcessesTests uses isolated service callbacks to verify missing
+and refused admission, delayed polling, repeated waits and deferred pop.
+No live transport, successful response or server write was exercised.

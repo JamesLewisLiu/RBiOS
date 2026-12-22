@@ -78,7 +78,7 @@ void labels(bool output) {
 Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
-void scene4(unsigned seconds, bool busy, int diagnostic = -1) {
+void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0) {
     Dispatch d;
     Dispatch::Scene4 flow;
     uint8_t *owner = nullptr, *network = nullptr, *sequence = nullptr;
@@ -180,12 +180,34 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1) {
         CHECK(fs::remove(dir));
         if (diagnostic == -1) {
             CHECK(word(network + 0x1070) == 0x100e9a30);
-            rejects(tick);
-        } else {
-            CHECK(word(network + 0x1070) == 0x100e9290 && !exits);
+            unsigned starts = 0, polls = 0;
+            update.alternateRoute = route == 1 || route == 3;
+            if (route) {
+                update.begin98D00 = [&] { CHECK(route == 2); ++starts; return true; };
+                update.begin97FE0 = [&] { CHECK(update.alternateRoute); ++starts; return route == 3; };
+                update.status9F1B0 = [&] { return ++polls == 1 ? 3 : route == 2 ? 2 : 0; };
+                update.pendingAFFF0 = [&] { return polls == 2; };
+            }
             tick();
-            CHECK(!d.contains(13) && exits == 1 && selection.testEnabled);
+            if (update.alternateRoute) {
+                CHECK(!starts && word(network + 0x1070) == 0x100e9920);
+                tick();
+            }
+            CHECK(starts == unsigned(route != 0) && !polls);
+            if (route >= 2) {
+                tick();
+                CHECK(polls == 1 && !word(network + 0x1070));
+                if (route == 2) {
+                    tick();
+                    CHECK(polls == 2 && !word(network + 0x1070));
+                }
+                tick();
+                CHECK(polls == (route == 2 ? 3u : 2u) && starts == 1);
+            }
         }
+        CHECK(word(network + 0x1070) == 0x100e9290 && !exits);
+        tick();
+        CHECK(!d.contains(13) && exits == 1 && selection.testEnabled);
     } else {
         CHECK(word(network + 0x1070) == 0x100e9290);
         tick();
@@ -704,6 +726,7 @@ int main(int argc, char **argv) {
         failures();
         scene4(7199, false);
         for (int n : {-2,-1,0,1,4096,4097}) scene4(7200, false, n);
+        for (unsigned route : {1u,2u,3u}) scene4(7200, false, -1, route);
         scene4(7200, true);
         appSelection();
         appAdmission();

@@ -365,7 +365,38 @@ struct OriginalProcesses::Impl {
                 break;
             }
             case 0x100e9a30:
-                throw Error("Network update callback 100E9A30 unavailable");
+            case 0x100e9920: {
+                const bool alternate = word(c + 8) == 0x100e9920;
+                if (!alternate && update13->alternateRoute) {
+                    schedule(0x100e9920);
+                    break;
+                }
+                const auto phase = word(c + 40);
+                if (phase == 0) {
+                    const auto &begin = alternate ? update13->begin97FE0 : update13->begin98D00;
+                    // No service owner follows the same branch as refused admission.
+                    if (!begin || !begin()) {
+                        schedule(0x100e9290);
+                    } else {
+                        put(c + 44, 1);
+                        c[48] = 1;
+                    }
+                } else if (phase == 1) {
+                    if (!update13->status9F1B0) throw Error("Missing network update status");
+                    const auto status = update13->status9F1B0();
+                    if (status == 3) break;
+                    if (!alternate && status == 2) {
+                        if (!update13->pendingAFFF0) throw Error("Missing 100AFFF0 decision");
+                        if (update13->pendingAFFF0()) break;
+                    }
+                    if (!alternate && status == 4)
+                        throw Error("Network update result 10098C00 unavailable");
+                    schedule(status == 4 ? 0x100e97f0 : 0x100e9290);
+                }
+                break;
+            }
+            case 0x100e97f0:
+                throw Error("Network update callback 100E97F0 unavailable");
             case 0x100e9290:
                 router->pop(13, seq, 0);
                 break;

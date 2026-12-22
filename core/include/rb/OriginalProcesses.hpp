@@ -132,6 +132,9 @@ class OriginalProcesses {
         static uint32_t next(uint32_t child);
     };
     struct NetworkUpdate {
+        bool alternateRoute = false; // 124A3F24
+        std::function<bool()> begin98D00, begin97FE0, pendingAFFF0;
+        std::function<int32_t()> status9F1B0;
         AvsMountRegistry *files = nullptr;
         AvsArenaSpan render{};
         uint32_t lastUpdateSeconds = 0;
