@@ -135,6 +135,19 @@ class OriginalProcesses {
         bool alternateRoute = false; // 124A3F24
         std::function<bool()> begin98D00, begin97FE0, pendingAFFF0;
         std::function<int32_t()> status9F1B0;
+        struct Result {
+            uint8_t enabled;
+            std::array<char,25> name;
+            uint8_t option, hour, minute;
+            static Result read(AvsArenaSpan);
+        };
+        std::function<AvsArenaSpan()> resultOwner;
+        std::function<void(std::string_view)> setShopName;
+        std::function<void(unsigned)> applyMinutes;
+        std::function<void()> disabledResult;
+        std::function<bool()> begin9A260, begin9A0D0;
+        std::function<int32_t()> followupStatus;
+        bool completed9A0D0 = false;
         AvsMountRegistry *files = nullptr;
         AvsArenaSpan render{};
         uint32_t lastUpdateSeconds = 0;

@@ -183,11 +183,21 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             unsigned starts = 0, polls = 0;
             update.alternateRoute = route == 1 || route == 3;
             if (route) {
-                update.begin98D00 = [&] { CHECK(route == 2); ++starts; return true; };
+                update.begin98D00 = [&] { CHECK(route == 2 || route >= 4); ++starts; return true; };
                 update.begin97FE0 = [&] { CHECK(update.alternateRoute); ++starts; return route == 3; };
-                update.status9F1B0 = [&] { return ++polls == 1 ? 3 : route == 2 ? 2 : 0; };
+                update.status9F1B0 = [&] { return ++polls == 1 ? 3 : route == 2 ? 2 : route >= 4 ? 4 : 0; };
                 update.pendingAFFF0 = [&] { return polls == 2; };
             }
+            std::array<uint8_t,0x280> record{};
+            record[0x27f] = route != 6;
+            record[0x257] = 'A';
+            record[0x27c] = 8;
+            record[0x27d] = 9;
+            record[0x27e] = 17;
+            update.resultOwner = [&] { return AvsArenaSpan{record.data(),record.size()}; };
+            update.setShopName = [&](std::string_view name) { CHECK(name == "A"); calls += 'N'; };
+            update.applyMinutes = [&](unsigned minutes) { CHECK(minutes == 557); calls += 'M'; };
+            update.disabledResult = [&] { calls += 'X'; };
             tick();
             if (update.alternateRoute) {
                 CHECK(!starts && word(network + 0x1070) == 0x100e9920);
@@ -203,6 +213,36 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 }
                 tick();
                 CHECK(polls == (route == 2 ? 3u : 2u) && starts == 1);
+                if (route >= 4) {
+                    CHECK(update.alternateRoute && update.lastUpdateSeconds == 0);
+                    if (route == 6) {
+                        CHECK(calls == "RISSX");
+                        tick();
+                        CHECK(word(network + 0x1070) == 0x100e9920);
+                        tick();
+                    } else {
+                        CHECK(calls == "RISSNM" && word(network + 0x1070) == 0x100e97f0);
+                        if (route == 5) {
+                            update.begin9A260 = update.begin9A0D0 = [] { return true; };
+                            unsigned reads = 0;
+                            update.followupStatus = [&] { return ++reads % 2 ? 3 : 4; };
+                            tick();
+                            tick();
+                            CHECK(!update.lastUpdateSeconds);
+                            tick();
+                            CHECK(update.lastUpdateSeconds == seconds && !update.completed9A0D0);
+                            tick();
+                            tick();
+                            tick();
+                            CHECK(update.completed9A0D0 && reads == 4);
+                            tick();
+                            CHECK(word(network + 0x1070) == 0x100e9470);
+                            d.stop();
+                            return;
+                        }
+                        tick();
+                    }
+                }
             }
         }
         CHECK(word(network + 0x1070) == 0x100e9290 && !exits);
@@ -726,7 +766,7 @@ int main(int argc, char **argv) {
         failures();
         scene4(7199, false);
         for (int n : {-2,-1,0,1,4096,4097}) scene4(7200, false, n);
-        for (unsigned route : {1u,2u,3u}) scene4(7200, false, -1, route);
+        for (unsigned route : {1u,2u,3u,4u,5u,6u}) scene4(7200, false, -1, route);
         scene4(7200, true);
         appSelection();
         appAdmission();

@@ -96,6 +96,17 @@ OriginalProcessTable OriginalProcessTable::read(const Bytes &module) {
         throw Error("Unterminated game process table");
     return table;
 }
+OriginalProcesses::NetworkUpdate::Result OriginalProcesses::NetworkUpdate::Result::read(AvsArenaSpan owner) {
+    if (!owner.data || owner.size < 0x280) throw Error("Short network result owner");
+    const auto *p = owner.data;
+    Result result{p[0x27f], {}, p[0x27c], p[0x27d], p[0x27e]};
+    const auto *name = p + 0x257;
+    const auto *end = std::find(name, name + 25, 0);
+    if (end == name + 25) throw Error("Unterminated network shop name");
+    std::memcpy(result.name.data(), name, size_t(end - name));
+    return result;
+}
+
 uint32_t OriginalProcesses::Scene4::first() const {
     if (!checkA5E60) throw Error("Missing 100A5E60 decision");
     if (checkA5E60()) return 20;
@@ -389,14 +400,65 @@ struct OriginalProcesses::Impl {
                         if (!update13->pendingAFFF0) throw Error("Missing 100AFFF0 decision");
                         if (update13->pendingAFFF0()) break;
                     }
-                    if (!alternate && status == 4)
-                        throw Error("Network update result 10098C00 unavailable");
+                    if (!alternate && status == 4) {
+                        auto &u = *update13;
+                        u.alternateRoute = true;
+                        if (!u.resultOwner) throw Error("Missing network result owner");
+                        const auto result = NetworkUpdate::Result::read(u.resultOwner());
+                        if (!result.enabled) {
+                            if (!u.disabledResult) throw Error("Missing 100B0060 handler");
+                            u.disabledResult();
+                            put(c + 44, 2);
+                            c[48] = 1;
+                            break;
+                        }
+                        const std::string_view name(result.name.data());
+                        if (!u.applyMinutes) throw Error("Missing cabinet time handler");
+                        if (!name.empty() && name != "\x96\xa2\x90\xdd\x92\xe8") {
+                            if (!u.setShopName) throw Error("Missing cabinet shop handler");
+                            u.setShopName(name);
+                        }
+                        u.applyMinutes(60u * result.hour + result.minute);
+                    }
                     schedule(status == 4 ? 0x100e97f0 : 0x100e9290);
                 }
                 break;
             }
             case 0x100e97f0:
-                throw Error("Network update callback 100E97F0 unavailable");
+            case 0x100e96a0: {
+                auto &u = *update13;
+                const bool second = word(c + 8) == 0x100e96a0;
+                if (second && u.completed9A0D0) {
+                    schedule(0x100e9670);
+                    break;
+                }
+                if (!word(c + 40)) {
+                    const auto &begin = second ? u.begin9A0D0 : u.begin9A260;
+                    if (!begin || !begin()) schedule(0x100e9290);
+                    else {
+                        put(c + 44, 1);
+                        c[48] = 1;
+                    }
+                } else if (word(c + 40) == 1) {
+                    if (!u.followupStatus) throw Error("Missing follow-up status");
+                    const auto status = u.followupStatus();
+                    if (status == 3) break;
+                    if (status != 4) schedule(0x100e9290);
+                    else if (second) {
+                        u.completed9A0D0 = true;
+                        schedule(0x100e9670);
+                    } else {
+                        schedule(0x100e96a0);
+                        u.lastUpdateSeconds = uint32_t(u.milliseconds() / 1000);
+                    }
+                }
+                break;
+            }
+            case 0x100e9670:
+                schedule(0x100e9470);
+                break;
+            case 0x100e9470:
+                throw Error("Network update callback 100E9470 unavailable");
             case 0x100e9290:
                 router->pop(13, seq, 0);
                 break;

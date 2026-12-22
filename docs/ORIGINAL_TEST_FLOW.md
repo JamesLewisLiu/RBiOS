@@ -156,9 +156,24 @@ transitions and mount release with temporary files.
 10098D00 and 10097FE0 respectively. Missing or refusing services queue
 100E9290. Accepted requests defer polling to phase 1. Status 3 waits on
 both routes. Regular status 2 also waits while 100AFFF0 returns true.
-Alternate status 4 schedules 100E97F0. The regular status 4 result reader
-10098C00 and 100E97F0 still stop explicitly.
+Alternate status 4 schedules 100E97F0. The regular result reader and subsequent callbacks are described below.
 
 OriginalProcessesTests uses isolated service callbacks to verify missing
 and refused admission, delayed polling, repeated waits and deferred pop.
 No live transport, successful response or server write was exercised.
+
+## Scene 13 result and follow-up requests
+
+10098C00 reads the flag at 0x27f, 25-byte name at 0x257 and three bytes
+at 0x27c through 0x27e. Native decoding rejects a short owner or missing
+terminator. 100E9A30 sets 124A3F24 before reading. Empty names and the
+original CP932 unset marker skip the name handler. Cabinet hooks receive
+the other names and the final two bytes converted to minutes. The disabled
+branch calls the 100B0060 binding before deferring to the alternate route.
+
+100E97F0 starts 1009A260 and records selector-1 seconds only on status 4.
+100E96A0 starts 1009A0D0 unless 124A3F25 is set. Success sets this flag
+and queues 100E9670, which defers 100E9470 by one update. Both requests
+wait on status 3 and schedule pop on refusal. The fixture exercises
+synthetic results and polling. Live transport, cabinet side effects and
+100E9470 remain unverified.
