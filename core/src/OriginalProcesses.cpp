@@ -803,6 +803,119 @@ struct OriginalProcesses::Impl {
     std::atomic<bool> sceneReady{false};
 
     Title *title = nullptr;
+    void stepTitle(uint8_t *scene, uint8_t *seq, const AppServices &app) {
+        auto &t = *title;
+        auto *l = app.logo;
+        if (!flow4 || !flow4->checkA5E60 || !flow4->startCoins || !l || !l->timeState ||
+            !l->checkA5FF0 || !l->fade || !t.render.data || t.render.size < 760 ||
+            !t.play || !t.skip || !t.atBgm || !t.atSkip || !t.startReady || !t.timing ||
+            !t.updateObjects || !t.drawObjects || !t.fadeDone || !t.coinActive || !t.startSession)
+            throw Error("Title interaction services unavailable");
+        if (flow4->checkA5E60()) {
+            router->pop(16,seq,20);
+            return;
+        }
+        if (word(scene+104)) {
+            put(scene+88,word(scene+80));
+            put(scene+80,word(scene+104));
+            put(scene+104,0);
+            put(scene+124,0);
+            put(scene+128,0);
+            put(scene+132,0);
+            put(scene+136,0);
+            scene[120] = 0;
+        }
+        auto queue = [&](uint32_t target) {
+            put(scene+104,target);
+            put(scene+116,0);
+            scene[120] = 1;
+        };
+        auto music = [&] {
+            if (scene[184]) return;
+            if (t.sound) { t.sound(87); t.sound(189); }
+            scene[184] = 1;
+        };
+        auto transition = [&](bool entering) {
+            auto *r = t.render.data;
+            if (!entering) { r[741] = 0; r[742] = 1; }
+            put(r+744,entering ? 1 : 0);
+            put(r+748,40);
+            put(r+752,40);
+            put(r+756,0);
+        };
+        auto start = [&] {
+            if (!(flow4->startCoins().value_or(0) > 0 && t.startReady()) && !l->checkA5FF0())
+                return false;
+            t.timing(16,750);
+            queue(0x100c5a60);
+            return true;
+        };
+        const auto tick = word(scene+124);
+        switch (word(scene+80)) {
+        case 0x100c5c00: {
+            if (!tick) {
+                t.play();
+                t.timing(0,70);
+                if (fade && word(at(fadeBlock,56)) != 8) l->fade(2,10);
+                if (word(t.render.data+748)) transition(true);
+            }
+            if (!start()) {
+                if (t.atBgm()) music();
+                const auto press = lastInput.firstPanelPress();
+                if (press || flow4->startCoins().value_or(0) > 0) t.skip();
+                if (t.atSkip()) queue(0x100c5b10);
+                if (press) {
+                    info.lastContact = *press;
+                    if (t.touchSound) t.touchSound();
+                }
+            }
+            if (scene[184]) put(scene+188,word(scene+188)+1);
+            break;
+        }
+        case 0x100c5b10: {
+            if (!tick) music();
+            if (word(scene+188)+word(scene+132) >= 1500) queue(0x100c5020);
+            if (start()) break;
+            auto elapsed = word(scene+132)+1;
+            if (t.coinActive()) elapsed = std::min(elapsed,600u);
+            put(scene+132,elapsed);
+            if (auto press = lastInput.firstPanelPress()) {
+                info.lastContact = *press;
+                if (t.touchSound) t.touchSound();
+            }
+            break;
+        }
+        case 0x100c5a60:
+            if (!tick) {
+                if (t.stopSound) t.stopSound();
+                if (t.touchSound) t.touchSound();
+                transition(false);
+                if (t.sound) t.sound(190);
+                t.startSession();
+            } else if (tick > 60) router->pop(16,seq,emptyId);
+            break;
+        case 0x100c5020:
+            if (!tick) {
+                if (flow4->eventMode || flow4->freePlay || flow4->startCoins().value_or(0) <= 0) {
+                    transition(false);
+                    if (t.stopSound) t.stopSound();
+                    router->pop(16,seq,0);
+                    break;
+                }
+                l->fade(1,60);
+            }
+            if (t.fadeDone()) {
+                if (t.stopSound) t.stopSound();
+                router->pop(16,seq,16);
+            }
+            break;
+        default: throw Error("Unknown title callback");
+        }
+        put(scene+124,tick+1);
+        put(scene+128,word(scene+128)+1);
+        t.updateObjects();
+        if (l->timeState() == 3) router->pop(16,seq,19);
+    }
     std::function<bool(unsigned)> titleLoad;
     std::exception_ptr titleFailure;
     bool titleLoaded = false;
@@ -1843,7 +1956,7 @@ struct OriginalProcesses::Impl {
                 return false;
             break;
         case 16:
-            if (word(scene+44) == 3) throw Error("Title update 100C59A0 unavailable");
+            if (word(scene+44) == 3) stepTitle(scene,seq,services.app);
             stepBaseScene(scene,seq);
             break;
         case 15: {
@@ -2082,6 +2195,9 @@ struct OriginalProcesses::Impl {
                 break;
             case 13:
                 out.labels.push_back(drawNetworkUpdate(scene));
+                break;
+            case 16:
+                title->drawObjects();
                 break;
             case 15:
                 if (scene[152]) {

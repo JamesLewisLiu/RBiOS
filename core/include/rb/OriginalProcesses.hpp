@@ -165,6 +165,11 @@ class OriginalProcesses {
         std::function<void()> exit;
     };
     struct Title {
+        AvsArenaSpan render{};
+        std::function<void()> play, skip, touchSound, stopSound, startSession, updateObjects, drawObjects;
+        std::function<bool()> atBgm, atSkip, startReady, coinActive, fadeDone;
+        std::function<void(unsigned)> sound;
+        std::function<void(unsigned,double)> timing;
         AvsTasks *tasks = nullptr;
         std::function<bool(unsigned)> load;
         std::function<void(unsigned,std::string_view,unsigned,bool)> bind;

@@ -563,6 +563,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     services.app.selection = &app.selection;
     OriginalProcesses::Title title{};
     title.tasks = &tasks;
+    title.render = {app.textures.get(),0x2f8};
     services.app.title = &title;
     app.selection.mode = s.info.regionSetting;
     const auto cabinetBlock = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::cabinet));

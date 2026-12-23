@@ -568,7 +568,9 @@ void OriginalBm2d::advanceBootFrame(float seconds) {
     if (!s.info.reset || !s.residents || !s.fonts || s.info.advances != s.info.submissions ||
         !(seconds > 0))
         throw Error("Invalid BM2D boot frame");
-    // 10024600: registered resident streams have no playing movie layers yet.
+    // Advance before process updates so a newly started title shows frame zero.
+    for (auto &layer : s.titleLayers)
+        if (layer.playing && layer.frames) layer.tick = (layer.tick + 1) % layer.frames;
     // 1002AB80 hides, but does not destroy, the previous temporary sprite.
     for (auto &sprite : s.temporary)
         if (sprite.record)
@@ -678,6 +680,19 @@ void OriginalBm2d::releaseLayers() {
 }
 void OriginalBm2d::bindTitleGraphics(OriginalProcesses::Title &title, const OriginalGameTables &tables,
                                      AvsNativeFilesystem &files, uint32_t language) {
+    title.play = [this] {
+        auto &layer = impl_->titleLayers[0];
+        layer.tick = 0;
+        layer.playing = layer.visible = true;
+    };
+    auto label = [this](const char *name) {
+        auto &layer = impl_->titleLayers[0];
+        if (!layer.timeline) throw Error("Title timeline unavailable");
+        return layer.timeline->resolveExportedLabelFrame(layer.name,name,0);
+    };
+    title.atBgm = [this,label] { return impl_->titleLayers[0].tick >= label("bgm"); };
+    title.atSkip = [this,label] { return impl_->titleLayers[0].tick >= label("skip"); };
+    title.skip = [this,label] { impl_->titleLayers[0].tick = label("skip"); };
     title.release = [this] { impl_->releaseTitle(); };
     title.load = [this,&tables,&files,language](unsigned row) {
         auto &s = *impl_;

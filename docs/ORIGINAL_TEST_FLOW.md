@@ -425,5 +425,23 @@ The dispatcher fixture follows the license return through parent 4 and
 checks worker order and callback publication. The original resident
 inspection mounts both language variants and samples the first frame of
 all five exports. The remaining 100C5EF0 setup, dynamic object binding,
-100C59A0 updates, 100C5DD0 drawing and full teardown are still pending.
-The fixture expects an explicit stop before the first interactive update.
+100C53A0 object updates, 100C5DD0 drawing and full teardown are still pending.
+The dispatcher fixture supplies isolated object and session bindings.
+Production interaction still requires the platform services below.
+
+## Title callback sequence
+
+100C59A0 dispatches the member callback before object updates. 100C5C00
+starts the title movie and checks the bgm and skip labels. The supplied
+2040-frame export runs at 60 fps and has one-based labels 148, 658 and
+659 for bgm, skip and loop. The BM2D bindings resolve these from the
+timeline. A fresh unclaimed touch can skip the intro independently of
+100C5A10 admission. 100C5B10 schedules 100C5020 after 1500 combined
+ticks. A start request supersedes that timeout. 100C5A60 issues the
+session request on entry and pops when its counter exceeds 60.
+
+Host coverage includes claimed and fresh touches, delayed entry, sound
+request IDs, the exit boundary and worker release. The resident inspection
+checks play and skip for both regions. Dynamic object rendering, live
+sound, coin and session bindings and the timeout branch need further
+validation. Sampling the complete title requires mask and blend support.

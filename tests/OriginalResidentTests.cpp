@@ -316,6 +316,10 @@ void run(const fs::path &root, const Temporary *tmp) {
                 title.bind(2,"start_bt_text_00",18,true);
                 title.bind(3,"start_bt_text_01",18,true);
                 title.bind(4,"start_bt_text_02",18,true);
+                title.play();
+                CHECK(!title.atBgm() && !title.atSkip());
+                title.skip();
+                CHECK(title.atBgm() && title.atSkip());
                 title.release();
             }
             OriginalProcesses::Logo logo{};
