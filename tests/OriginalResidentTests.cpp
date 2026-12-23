@@ -307,6 +307,14 @@ void run(const fs::path &root, const Temporary *tmp) {
             CHECK(extras[0][0].y == 119 && extras[0][2].y == 167);
             CHECK(pages.front().front().style == 6 && pages.front().front().centered);
             for (unsigned language : {0u,2u}) {
+                OriginalProcesses::CardEntry card{};
+                bm.bindCardGraphics(card,tables,files,language);
+                CHECK(!card.load(20));
+                for (const auto row : OriginalProcesses::CardEntry::rows) {
+                    CHECK(card.load(row));
+                    CHECK(files.registry().mountedCount() == 1);
+                }
+                card.release();
                 OriginalProcesses::Title title{};
                 bm.bindTitleGraphics(title,tables,files,language);
                 CHECK(title.load(49) && title.load(50));

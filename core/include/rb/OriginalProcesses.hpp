@@ -165,6 +165,15 @@ class OriginalProcesses {
         AvsTasks *tasks = nullptr; // Must outlive the dispatcher.
         std::function<void()> exit;
     };
+    struct CardEntry {
+        static constexpr std::array<unsigned,12> rows{19,20,55,56,23,24,7,8,25,26,11,68};
+        AvsTasks *tasks = nullptr;
+        std::function<void(unsigned,double)> timing;
+        std::function<uint64_t()> milliseconds;
+        std::function<void(uint32_t)> configureCoin;
+        std::function<bool(unsigned)> load;
+        std::function<void()> release;
+    };
     struct Title {
         struct Prompt {
             unsigned layer = 0, cost = 0;
@@ -220,6 +229,7 @@ class OriginalProcesses {
         std::function<uint32_t()> timeState;
     };
     struct AppServices {
+        CardEntry *cardEntry = nullptr;
         Title *title = nullptr;
         Logo *logo = nullptr;
         License *license = nullptr;

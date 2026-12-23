@@ -576,6 +576,11 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     uint32_t language;
     std::memcpy(&language, cabinetBlock.bytes + 36, 4);
     s.graphics.bindTitleGraphics(title, tables, files, language);
+    OriginalProcesses::CardEntry cardEntry{};
+    cardEntry.tasks = &tasks;
+    cardEntry.milliseconds = [&] { return avsClock.milliseconds(1); };
+    s.graphics.bindCardGraphics(cardEntry, tables, files, language);
+    services.app.cardEntry = &cardEntry;
     std::memcpy(services.app.calibration.data(), cabinetBlock.bytes + 212, 32);
     std::memcpy(&app.selection.cabinet248, cabinetBlock.bytes + 248, 4);
     services.regionSetting = s.info.regionSetting;

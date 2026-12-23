@@ -115,6 +115,8 @@ class OriginalBm2d {
     std::array<uint32_t, 2> createProgressLayers();
     void setProgressEnabled(bool);
     void setDisplayCheck(uint32_t id);
+    void bindCardGraphics(OriginalProcesses::CardEntry &, const OriginalGameTables &, AvsNativeFilesystem &,
+                          uint32_t language);
     void bindTitleGraphics(OriginalProcesses::Title &, const OriginalGameTables &, AvsNativeFilesystem &,
                            uint32_t language);
     void bindLogoGraphics(OriginalProcesses::Logo &, const OriginalGameTables &, AvsNativeFilesystem &);

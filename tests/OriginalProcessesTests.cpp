@@ -99,6 +99,43 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
+    if (busy) for (unsigned fail : {0u,55u}) {
+        Dispatch::CardEntry card{};
+        Dispatch::BootServices bindings{};
+        bindings.app.cardEntry = &card;
+        card.tasks = &tasks;
+        bool timed = false;
+        card.timing = [&](unsigned mode,double value) { CHECK(mode == 5 && value == 140); timed = true; };
+        card.milliseconds = [] { return 1234999ull; };
+        card.configureCoin = [&](uint32_t seconds) { CHECK(timed && seconds == 1234); };
+        std::vector<unsigned> order;
+        card.load = [&](unsigned row) { order.push_back(row); return row != fail; };
+        card.release = [] {};
+        Dispatch cardFlow;
+        uint8_t *record = nullptr;
+        test::ProcessRig::startCard(cardFlow,[&](size_t n) {
+            auto block = memory(n);
+            if (n == 0x440) record = block.get();
+            return block;
+        });
+        CHECK(record && word(record) == 0x10292024 && record[121]);
+        std::string failure;
+        try {
+            for (unsigned pass = 0; pass < 3; ++pass) {
+                CHECK(cardFlow.update(bindings));
+                if (!pass) CHECK(tasks.wait(word(record+68)) == 0);
+                CHECK(cardFlow.draw({},{}).labels.empty());
+                cardFlow.finishFrame();
+            }
+        } catch (const Error &e) { failure = e.what(); }
+        CHECK(tasks.wait(word(record+68)) == 0);
+        CHECK(failure == (fail ? "Card entry package failed: 55" :
+                                 "Card entry worker continuation 100BEDD3 unavailable"));
+        CHECK(order.size() == (fail ? 3u : 12u));
+        CHECK(std::equal(order.begin(),order.end(),Dispatch::CardEntry::rows.begin()));
+        cardFlow.stop();
+        CHECK(tasks.freeCount() == freeTasks);
+    }
     Dispatch d;
     Dispatch::Scene4 flow;
     uint8_t *titleRecord = nullptr;
@@ -516,6 +553,9 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         CHECK(random.words == expectedWords);
         logoTick();
         CHECK(!d.contains(16) && d.contains(4));
+        flow.sound = [](int, bool enabled) { CHECK(!enabled); };
+        logoTick();
+        CHECK(!d.contains(4) && !d.state().active);
         d.stop();
     }
     d.stop();

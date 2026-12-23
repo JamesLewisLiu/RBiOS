@@ -883,6 +883,7 @@ struct OriginalProcesses::Impl {
     uint32_t sceneTask = 0;
     std::atomic<bool> sceneReady{false};
 
+    CardEntry *cardEntry = nullptr;
     Title *title = nullptr;
     Title::StartButton startButton;
     void stepTitle(uint8_t *scene, uint8_t *seq, const AppServices &app) {
@@ -1014,15 +1015,20 @@ struct OriginalProcesses::Impl {
         if (l->timeState() == 3) router->pop(16,seq,19);
     }
     std::function<bool(unsigned)> titleLoad;
-    std::exception_ptr titleFailure;
+    std::exception_ptr sceneLoadFailure;
     bool titleLoaded = false;
     static int32_t loadBaseScene(uintptr_t arg) {
         // 1006A8E0 invokes vtable +116 (1006A760, a bare return).
         auto &self = *reinterpret_cast<Impl *>(arg);
         // 100C5E60 runs only for CTitleScene. Publish after both reads.
-        if (self.titleLoad) {
+        if (self.cardEntry) {
+            try {
+                for (const auto row : CardEntry::rows)
+                    if (!self.cardEntry->load(row)) throw Error("Card entry package failed: " + std::to_string(row));
+            } catch (...) { self.sceneLoadFailure = std::current_exception(); }
+        } else if (self.titleLoad) {
             try { self.titleLoaded = self.titleLoad(49) && self.titleLoad(50); }
-            catch (...) { self.titleFailure = std::current_exception(); }
+            catch (...) { self.sceneLoadFailure = std::current_exception(); }
         }
         self.sceneReady.store(true, std::memory_order_release);
         return 0;
@@ -1046,8 +1052,8 @@ struct OriginalProcesses::Impl {
                 }
             }
             if (sceneReady.load(std::memory_order_acquire)) {
+                if (sceneLoadFailure) std::rethrow_exception(sceneLoadFailure);
                 if (title) {
-                    if (titleFailure) std::rethrow_exception(titleFailure);
                     if (!titleLoaded) throw Error("Title resources unavailable");
                     put(scene+72,word(find(16)+12));
                     put(scene+80,0x100c5c00);
@@ -1560,6 +1566,17 @@ struct OriginalProcesses::Impl {
                 before(Part::bootScene);
             createBoot();
             scene = boot;
+        } else if (id == 32 && level == 4 && row->factory == 0x10001f00) {
+            scene = createScene(0x440,0x10292024);
+            auto *p = at(scene);
+            p[121] = 1;
+            put(p+0x90,0x1028ed94);
+            auto *panel = p+0x12c;
+            put(panel,0x1028f13c);
+            panel[12] = panel[13] = panel[49] = 1;
+            put(panel+0x44,0x1028d6b4);
+            put(panel+0x64,0x1028d6b4);
+            panel[0x29e] = panel[0x29f] = 1;
         } else if (id == 16 && level == 4 && row->factory == 0x10003240) {
             scene = createScene(192, 0x10291ea4);
             *at(scene,121) = 1;
@@ -1906,6 +1923,19 @@ struct OriginalProcesses::Impl {
         case 0:
             initializeBoot(services);
             break;
+        case 32: {
+            auto *card = services.app.cardEntry;
+            if (sceneTask || !card || !card->tasks || !card->timing || !card->milliseconds ||
+                !card->configureCoin || !card->load || !card->release)
+                throw Error("Card entry services unavailable");
+            seq[4] = 0;
+            card->timing(5,140.0);
+            card->configureCoin(uint32_t(card->milliseconds()/1000));
+            sceneTasks = card->tasks;
+            cardEntry = card;
+            sceneLoadFailure = nullptr;
+            break;
+        }
         case 16:
             if (sceneTask || !services.app.title || !services.app.title->tasks ||
                 !services.app.title->load || !services.app.title->bind || !services.app.title->release)
@@ -1914,7 +1944,7 @@ struct OriginalProcesses::Impl {
             title = services.app.title;
             titleLoad = title->load;
             titleLoaded = false;
-            titleFailure = nullptr;
+            sceneLoadFailure = nullptr;
             sceneTasks = title->tasks;
             seq[4] = 0;
             break;
@@ -2052,6 +2082,10 @@ struct OriginalProcesses::Impl {
         case 0:
             if (!stepBoot(services))
                 return false;
+            break;
+        case 32:
+            if (word(scene+44)) throw Error("Card entry worker continuation 100BEDD3 unavailable");
+            stepBaseScene(scene,seq);
             break;
         case 16:
             if (word(scene+44) == 3) stepTitle(scene,seq,services.app);
@@ -2352,6 +2386,10 @@ struct OriginalProcesses::Impl {
             callback = 0;
             info.admitted = info.callbackBound = info.waitingForInput = false;
             info.bootFlags = 0;
+        } else if (id == 32 && cardEntry) {
+            joinBaseScene();
+            cardEntry->release();
+            cardEntry = nullptr;
         } else if (id == 16 && title) {
             joinBaseScene();
             title->release();

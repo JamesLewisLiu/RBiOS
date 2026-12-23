@@ -92,6 +92,7 @@ struct OriginalBm2d::Impl {
         uint32_t frames = 0, tick = 0;
         bool visible = false, playing = false;
     };
+    std::map<unsigned,std::unique_ptr<AfpPackage>> cardPackages;
     std::unique_ptr<AfpPackage> titleRegion, titlePackage;
     std::array<LogoLayer,5> titleLayers{};
     std::map<std::string,uint32_t> titleTextures;
@@ -589,6 +590,7 @@ struct OriginalBm2d::Impl {
         if (layerTable)
             afp->release(layerTable);
         fonts.reset();
+        cardPackages.clear();
         releaseTitle();
         releaseLogo();
         rippleFrames.clear();
@@ -774,6 +776,35 @@ void OriginalBm2d::releaseLayers() {
     s.info.afp = s.afp->stats();
     s.info.counters = s.memory->counters();
 }
+void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const OriginalGameTables &tables,
+                                    AvsNativeFilesystem &files, uint32_t language) {
+    card.release = [this] { impl_->cardPackages.clear(); };
+    card.load = [this,&tables,&files,language](unsigned row) {
+        auto &s = *impl_;
+        const auto &order = OriginalProcesses::CardEntry::rows;
+        if (s.cardPackages.size() >= order.size() || row != order[s.cardPackages.size()] ||
+            row >= tables.residents.size()) return false;
+        const auto &r = tables.residents[row];
+        if (r.group != 9 || r.storage != 2 || r.regional > 1) return false;
+        auto read = [&](unsigned region) {
+            auto name = r.name;
+            if (r.regional) {
+                const auto marker = name.find("%s");
+                if (marker == std::string::npos || region >= 5) throw Error("Invalid card resource region");
+                name.replace(marker,2,region == 2 ? "ka" : "ja");
+            }
+            return s.readTitle(files,row,name);
+        };
+        auto package = read(language);
+        if (!package && r.regional) package = read(0);
+        if (!package) return false;
+        const auto parent = row == 20 || row == 56 || row == 24 || row == 8 || row == 26 ? row-1 : 0;
+        if (parent) s.cardPackages.at(parent)->addTextureFallback(*package);
+        s.cardPackages.emplace(row,std::move(package));
+        return true;
+    };
+}
+
 void OriginalBm2d::bindTitleGraphics(OriginalProcesses::Title &title, const OriginalGameTables &tables,
                                      AvsNativeFilesystem &files, uint32_t language) {
     title.prompt = [this](OriginalProcesses::Title::Prompt value) {

@@ -522,3 +522,23 @@ The mixer fixture checks silence after stopping voices and subsequent
 playback. Original bank inspection confirms all seven slots are loaded.
 This callback does not establish a player session. Live volume changes,
 session entry and device audio timing still require validation.
+
+## Card entry scene 32
+
+The title end sentinel causes flow 4 to pop with result zero. The
+application selector maps a zero return from 4 to 32. The isolated flow
+test verifies retirement of 4. Card entry admission is tested separately.
+
+10001F00 and 100BEAC0 allocate a 0x440-byte layer-4 CCardEntryScene with
+tag 10292024. The native owner initializes the callback enable byte and
+embedded panel tags. 100BEA50 requests timing mode 5 with 140.0 and
+passes selector-1 seconds to the coin configuration boundary. 100BED30
+loads rows 19,20,55,56,23,24,7,8,25,26,11,68 in order on the base task.
+Regional variants retry with index zero. The host test checks the order,
+first failure and task release. Original resident inspection opens both
+language sets and checks mount counts after every archive.
+
+This is the worker prefix. The native path reports a load failure explicitly
+instead of continuing construction after a failed request. Embedded
+containers, live timing and coin configuration, 100BEDD3 onward, scene
+drawing and reader interaction remain pending. No card or server is used.
