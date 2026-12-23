@@ -325,6 +325,7 @@ void run(const fs::path &root, const Temporary *tmp) {
                 card.bindNameMovies();
                 card.bindStartMovies();
                 card.bindCommonMovies();
+                card.bindCommonGrade();
                 card.hideStartObject(2,"paseli_rogo");
                 card.bindMatchMovies(false);
                 card.bindMatchMovies(true);

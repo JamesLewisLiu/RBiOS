@@ -106,6 +106,7 @@ struct OriginalBm2d::Impl {
     std::array<LogoLayer,7> rivalMovies{};
     std::array<LogoLayer,21> startMovies{};
     std::array<LogoLayer,23> commonMovies{};
+    std::array<LogoLayer,5> gradeMovies{};
     std::map<unsigned,std::unique_ptr<AfpPackage>> cardPackages;
     std::unique_ptr<AfpPackage> titleRegion, titlePackage;
     std::array<LogoLayer,5> titleLayers{};
@@ -613,6 +614,7 @@ struct OriginalBm2d::Impl {
         rivalMovies = {};
         startMovies = {};
         commonMovies = {};
+        gradeMovies = {};
         cardPackages.clear();
         releaseTitle();
         releaseLogo();
@@ -806,6 +808,7 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         impl_->rivalMovies = {};
         impl_->startMovies = {};
         impl_->commonMovies = {};
+        impl_->gradeMovies = {};
         impl_->nameKeys = {};
         impl_->nameMovies = {};
         impl_->secondMovies = {};
@@ -815,7 +818,7 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
     };
     auto bindMovies = [this](const auto &descriptors, auto &destination, bool intro, unsigned row = 19) {
         auto &s = *impl_;
-        if (!s.cardPackages.count(row) || !s.cardPackages.count(row+1))
+        if (!s.cardPackages.count(row) || (row != 11 && !s.cardPackages.count(row+1)))
             throw Error("Card packages unavailable");
         const AfpPackage *common = nullptr;
         if (row == 55) {
@@ -853,6 +856,17 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         auto &layer = impl_->newMovies.at(slot);
         if (!layer.timeline) throw Error("Unbound new card movie");
         layer.userParams[0] = value;
+    };
+    card.bindCommonGrade = [this,bindMovies] {
+        constexpr std::array<OriginalProcesses::CardEntry::IntroMovie,5> icons{{
+            {"grade_icon_00",27,true},{"grade_icon_01",27,true},{"grade_icon_02",27,true},
+            {"grade_icon_03",27,true},{"grade_icon_04",27,true}
+        }};
+        bindMovies(icons,impl_->gradeMovies,false,11);
+        for (auto &icon : impl_->gradeMovies) icon.visible = icon.playing = false;
+        auto &panel = impl_->commonMovies[0];
+        panel.options.hiddenObjects.insert("pastel_lvgauge");
+        panel.visible = false;
     };
     card.bindCommonMovies = [this,bindMovies] {
         auto &layers = impl_->commonMovies;

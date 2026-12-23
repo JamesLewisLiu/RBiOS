@@ -764,6 +764,34 @@ slots use playdata.ifs. Slots 5 and 6 receive 0x80000001.
 Run `python tools/verify_original_common_panel.py <rboriginalprocesses> <reflecbeat.dll>`
 with pefile, Capstone and Unicorn available. The isolated reference
 fixture checks the module digest, intercepts external calls and captures
-the movie descriptors, list registrations and button triples. Its
-scope ends at 10133F7F before text color initialization. It does not
-exercise AFP drawing, service calls or button hit testing.
+the movie descriptors, list registrations and button triples. It also
+captures text fields, numeric descriptors and grade arguments through
+10134FE3. The comparison covers 153 records. It does not exercise
+AFP drawing, service calls or button hit testing.
+
+### Common panel text, numbers and grade
+
+10134115 creates three independent 0x4bc fields for name, torina and
+id at +0x1a4. They have empty content, level 27, style 10, layout 5
+and the color initialized by 10184020. They do not consume pooled rows.
+
+10134989 creates 20 numeric owners starting at +0x1c0. The two loops
+at 10134A68 and 10134CC0 create four more per score card. The first
+five cards use a 20-byte column stride and the remaining three use
+12 bytes. These 32 owners belong to the secondary list at +0x7c
+with count +0x80. The primary list at +0x5c ends with 94 entries.
+Native sentinels are allocated during setup and released even on
+partial construction failure.
+
+10071FE0, 10072330 and 10071B00 initialize 0x384 numeric objects,
+their ten formatted labels and 0xe4 digit children. The native fixture
+checks initial zero visibility, leading opacity and alignment. The
+reference comparison checks the descriptor parameters and first label.
+Animated value changes and later digit updates remain open.
+
+10134F53 calls 10129900 with grade zero. Five grade_icon timelines
+come from package 11. 10129660 selects the first and leaves it stopped.
+The panel hides pastel_lvgauge and installs 100050E0. The scene then
+installs 100BF940 at +0x50. The next unresolved branch at 100BFBDA
+reads 10A57F58 before invoking scene services. This boundary is reached
+by the card fixture, without claiming live device boot or card access.

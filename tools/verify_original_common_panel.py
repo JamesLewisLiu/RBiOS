@@ -1,4 +1,4 @@
-"""Compare 10132190 through 10133F7F with the native common panel fixture.
+"""Compare 10132190 through 10134FE3 with the native common panel fixture.
 
 Run only the verified module's descriptor construction in isolated memory.
 External calls, allocator, movie lookups and registration are test doubles.
@@ -17,6 +17,7 @@ from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
 from unicorn.x86_const import (
     UC_X86_REG_EAX as AX,
     UC_X86_REG_ECX as CX,
+    UC_X86_REG_ESI as SI,
     UC_X86_REG_ESP as SP,
     UC_X86_REG_EIP as IP,
 )
@@ -63,10 +64,15 @@ def trace(raw):
     put(panel + 0x5C, head)
     put(head, head)
     put(head + 4, head)
+    rank_head = allocate(12)
+    put(panel + 0x7C, rank_head)
+    put(rank_head, rank_head)
+    put(rank_head + 4, rank_head)
     movies = {0: 0}
     sizes = {}
     parts = {}
     buttons = []
+    details = {}
     rows = []
     decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
 
@@ -94,9 +100,72 @@ def trace(raw):
                     f"movie {string(word(desc+4))} {word(sp+12)+word(desc+8)} {word(desc+12)}"
                 )
             pop = 16
+        elif ins.op_str == "0x100248c0":
+            result, pop = owner, 16
+        elif ins.op_str == "0x10024800":
+            result, pop = owner, 4
+        elif ins.op_str == "0x100757d0":
+            result = owner
+        elif ins.op_str in ("0x10033a90", "0x100755d0"):
+            pass
+        elif address == 0x101341C5:
+            cpu.mem_write(x, bytes(cpu.mem_read(y, z)))
+        elif address == 0x10134222:
+            details[owner] = [
+                "text",
+                string(owner + 0x460),
+                movies[word(owner + 0x45C)],
+                word(owner + 16),
+                word(owner + 20),
+                word(owner + 24),
+            ]
+            pop = 8
+        elif ins.op_str == "0x100720a0":
+            result = cpu.reg_read(SI)
+        elif address == 0x10134F53:
+            details[owner] = ["grade", movies[x], string(y), z, word(sp + 12)]
+            pop = 16
+        elif ins.op_str == "0x10071dc0":
+            details[cpu.reg_read(AX)][-1] = 9
+        elif sizes.get(owner) == 0x384:
+            # 10071FE0 takes a descriptor, 10072330 takes eight stack arguments.
+            if address == 0x101349B7:
+                args = [word(x + 4 * i) for i in range(9)]
+                pop = 4
+            else:
+                args = [word(sp + 4 * i) for i in range(8)]
+                args.insert(7, 25)
+                pop = 32
+            field = next(i for i in range(0x1C0, 0x290, 4) if word(panel + i) == owner)
+            movie, width, spacing, level, path, fmt, pad, opacity, flags = args
+            details[owner] = [
+                "number",
+                field,
+                movies[movie],
+                width,
+                spacing,
+                level,
+                string(path),
+                string(fmt) % 0,
+                pad & 255,
+                opacity,
+                flags & 3,
+                0,
+            ]
+            result = 1
         elif ins.op_str == "0x1002f35d":
             result = allocate(x)
-            put(result, {0xD8: 0x10293C64, 0x1F0: 0x10294414, 0x5C: 0x10293A5C}[x])
+            put(
+                result,
+                {
+                    0xD8: 0x10293C64,
+                    0x1F0: 0x10294414,
+                    0x5C: 0x10293A5C,
+                    0x4BC: 0x102939C8,
+                    0x384: 0x10293BCC,
+                    0x68: 0x1028F4D4,
+                }[x],
+            )
             sizes[result] = x
         elif ins.op_str in ("0x10071440", "0x1005ddf0"):
             result = owner
@@ -106,7 +175,7 @@ def trace(raw):
                 put(result + 4 * offset, value)
             pop = 12
         elif ins.op_str == "0x10004510":
-            if owner != panel + 0x48:
+            if owner not in (panel + 0x48, panel + 0x68):
                 raise ValueError("Unexpected list")
         elif ins.op_str == "0x10029920" or address in (
             0x10132F88,
@@ -141,19 +210,28 @@ def trace(raw):
         cpu.reg_write(IP, address + size)
 
     cpu.hook_add(UC_HOOK_CODE, hook)
-    cpu.emu_start(0x10132190, 0x10133F7F, count=50000)
-    if cpu.reg_read(IP) != 0x10133F7F:
-        raise ValueError("Did not reach text initialization")
-    order = []
-    node = word(head)
-    while node != head and len(order) < 70:
-        order.append(word(node + 8))
-        node = word(node)
-    if node != head or len(order) != 70 or len(buttons) != 4:
-        raise ValueError("Bad registration list")
-    for obj in order + buttons:
+    cpu.emu_start(0x10132190, 0x10134FE3, count=50000)
+    if cpu.reg_read(IP) != 0x10134FE3:
+        raise ValueError("Did not reach final panel reset")
+
+    def registrations(head, count):
+        order = []
+        node = word(head)
+        while node != head and len(order) < count:
+            order.append(word(node + 8))
+            node = word(node)
+        if node != head or len(order) != count:
+            raise ValueError("Bad registration list")
+        return order
+
+    primary = registrations(head, 94)
+    order = primary[:-1] + registrations(rank_head, 32) + primary[-1:]
+    if len(buttons) != 4:
+        raise ValueError("Bad button count")
+    for obj in order[:70] + buttons:
         offset = next(i for i in range(0x8C, 0x1C0, 4) if word(panel + i) == obj)
         rows.append(" ".join(map(str, (offset, *parts[obj]))).rstrip())
+    rows.extend(" ".join(map(str, details[obj])) for obj in order[70:])
     return rows
 
 

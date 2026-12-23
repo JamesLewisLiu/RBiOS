@@ -1603,8 +1603,9 @@ struct OriginalProcesses::Impl {
     }
     void releaseCommonPanel(uint8_t *scene) {
         auto *p = scene+0x12c;
-        if (word(p+0x5c)) {
-            const auto head = target(p+0x5c);
+        for (unsigned field : {0x5c,0x7c}) {
+            if (!word(p+field)) continue;
+            const auto head = target(p+field);
             auto node = target(at(head));
             while (node != head) {
                 const auto next = target(at(node));
@@ -1612,8 +1613,8 @@ struct OriginalProcesses::Impl {
                 node = next;
             }
             release(head);
-            put(p+0x5c,0);
-            put(p+0x60,0);
+            put(p+field,0);
+            put(p+field+4,0);
         }
         auto drop = [&](unsigned field) {
             if (word(p+field)) release(target(p+field));
@@ -1628,8 +1629,72 @@ struct OriginalProcesses::Impl {
             drop(off);
         }
         for (unsigned i = 0; i < 4; ++i) drop(0x1b0+4*i);
+        for (unsigned i = 0; i < 3; ++i) drop(0x1a4+4*i);
+        for (unsigned off = 0x1c0; off < 0x290; off += 4) {
+            if (!word(p+off)) continue;
+            auto *number = at(target(p+off));
+            for (unsigned j = 0; j < 10; ++j) {
+                const auto *field = number+0x2c8+j*4;
+                if (word(field)) release(target(field));
+            }
+            drop(off);
+        }
+        if (word(p+0x290)) {
+            auto *grade = at(target(p+0x290));
+            if (word(grade+0x14)) release(target(grade+0x14));
+            drop(0x290);
+        }
         drop(0x84);
         put(p+0x88,0);
+    }
+    // 100720A0 / 10072330. The common panel initializes every number to zero.
+    void initCommonNumber(uint32_t id, unsigned movie, unsigned width, int spacing,
+                          unsigned level, const std::string &path, const std::string &format,
+                          bool pad, unsigned opacity, unsigned flags, int shift) {
+        auto *q = at(id);
+        put(q,0x10293bcc);
+        q[12] = q[13] = q[0x2f8] = q[0x314] = 1;
+        put(q+0x10,level);
+        put(q+0x14,movie);
+        put(q+0x18,width);
+        put(q+0x1c,uint32_t(-spacing));
+        put(q+0x20,level);
+        q[0x24] = pad;
+        std::memcpy(q+0x25,path.c_str(),path.size()+1);
+        if (format.size() < 4 || format.compare(format.size()-4,4,"%02d"))
+            throw Error("Invalid common digit format");
+        for (unsigned j = 0; j < 10; ++j) {
+            const auto label = format.substr(0,format.size()-4)+"0"+std::to_string(j);
+            std::memcpy(q+0x45+64*j,label.c_str(),label.size()+1);
+        }
+        put(q+0x2f4,100);
+        put(q+0x2fc,0x10293ebc);
+        put(q+0x308,1);
+        put(q+0x30c,1);
+        put(q+0x31c,opacity);
+        put(q+0x320,shift);
+        const auto alignment = flags & 3;
+        const int origin = (alignment == 1 ? spacing/2 : alignment == 0 ? spacing : 0)*int(width-1);
+        put(q+0x328,origin);
+        put(q+0x32c,alignment);
+        for (unsigned j = 0; j < 4; ++j) put(q+0x330+4*j,0x3f800000);
+        for (unsigned j = 0; j < width; ++j) {
+            const auto digit = create(0xe4);
+            link(id,0x2c8+4*j,digit);
+            auto *d = at(digit);
+            put(d,0x10293b5c);
+            d[12] = !j || pad;
+            d[13] = 1;
+            put(d+16,level);
+            put(d+20,movie);
+            std::memcpy(d+0x18,q+0x25,32);
+            std::memcpy(d+0x38,q+0x45,64);
+            put(d+0x84,!j ? 100u : pad ? opacity : UINT32_MAX);
+            put(d+0x94,uint32_t(origin+shift-int(j)*spacing));
+            put(d+0x9c,0xbf800000);
+            put(d+0xa0,0xbf800000);
+            for (unsigned k = 0; k < 4; ++k) put(d+0xa4+4*k,0x3f800000);
+        }
     }
     void setupCommonPanel(uint8_t *scene) {
         // 100BFB92 -> 10132190. The first argument is null for card entry.
@@ -1648,10 +1713,14 @@ struct OriginalProcesses::Impl {
             put(p+0x88,23);
             for (unsigned i = 0; i < 23; ++i) put(at(slots,4*i),i+1);
             cardEntry->bindCommonMovies();
-            const auto head = add(0x5c,12);
-            link(head,0,head);
-            link(head,4,head);
+            auto initList = [&](unsigned field) {
+                const auto sentinel = add(field,12);
+                link(sentinel,0,sentinel);
+                link(sentinel,4,sentinel);
+            };
             auto append = [&](unsigned field) {
+                const unsigned list = field >= 0x210 && field < 0x290 ? 0x7c : 0x5c;
+                const auto head = target(p+list);
                 const auto node = create(12);
                 const auto tail = target(at(head,4));
                 link(node,0,head);
@@ -1659,8 +1728,9 @@ struct OriginalProcesses::Impl {
                 put(at(node,8),word(p+field));
                 link(tail,0,node);
                 link(head,4,node);
-                put(p+0x60,word(p+0x60)+1);
+                put(p+list+4,word(p+list+4)+1);
             };
+            initList(0x5c);
             // 10132850..10132CC1, one-based layer handles, zero means unbound.
             struct Attachment { unsigned parent; const char *name; unsigned layer; };
             constexpr Attachment attachments[] = {
@@ -1785,6 +1855,67 @@ struct OriginalProcesses::Impl {
                 b[0xe4] = i < 2;
                 if (i < 2) std::memcpy(b+0xe5,"touch",6);
             }
+            // 10134115: independent empty fields, using color 12479494.
+            constexpr const char *names[] = {"name","torina","id"};
+            constexpr float color[] = {100.f/255,53.f/255,11.f/255,1.f};
+            for (unsigned i = 0; i < 3; ++i) {
+                const auto field = 0x1a4+4*i;
+                auto *label = at(add(field,0x4bc));
+                put(label,0x102939c8);
+                label[12] = label[13] = 1;
+                put(label+16,27);
+                put(label+20,10);
+                put(label+24,5);
+                for (unsigned off : {0x424u,0x428u,0x4acu}) put(label+off,0x3f800000);
+                std::memcpy(label+0x42c,color,sizeof(color));
+                put(label+0x45c,1);
+                std::memcpy(label+0x460,names[i],std::strlen(names[i])+1);
+                append(field);
+            }
+            auto number = [&](unsigned field,unsigned movie,unsigned width,int spacing,unsigned level,
+                              const std::string &path,const std::string &format,bool pad,
+                              unsigned opacity,unsigned flags,int shift = 0) {
+                const auto block = add(field,0x384);
+                initCommonNumber(block,movie,width,spacing,level,path,format,pad,opacity,flags,shift);
+                append(field);
+            };
+            constexpr const char *prefix[] = {"b","m","h","wh","fcb","fcm","fch","fcwh"};
+            for (unsigned i = 0; i < 16; ++i)
+                number(0x1c0+4*i,1,3,14,27,std::string(prefix[i/2])+(i%2 ? "_r" : "_l"),
+                       "result_as_f_%02d",true,30,i%2 ? 4 : 6);
+            number(0x200,1,7,14,27,"score_0","result_as_f_%02d",false,0,5);
+            number(0x204,1,5,14,27,"plus","result_as_f_%02d",false,0,5);
+            number(0x208,1,2,23,26,"ranking_title_00","ranking_title_%02d",true,100,6);
+            number(0x20c,1,2,23,26,"ranking_day_00","ranking_title_%02d",true,100,6);
+            initList(0x7c);
+            constexpr const char *ranks[] = {"all","b","m","h","wh","all","all","all"};
+            for (unsigned i = 0; i < 8; ++i) {
+                const unsigned base = i < 5 ? 0x210+4*i : 0x260+4*(i-5);
+                const unsigned stride = i < 5 ? 20 : 12;
+                number(base,8+i,7,15,26,"card_rank_nuki","ninnuki_as_%02d",false,25,6);
+                number(base+stride,8+i,7,18,26,"card_rank",
+                       std::string("scorerank_as_")+ranks[i]+"_%02d",false,25,6);
+                number(base+2*stride,8+i,7,18,26,"card_score","scorerank_as_%02d",false,25,5);
+                number(base+3*stride,8+i,5,18,26,"card_score_plus","scorerank_as_%02d",false,25,5,9);
+            }
+            const auto grade = add(0x290,0x68);
+            auto *g = at(grade);
+            put(g,0x1028f4d4);
+            g[12] = g[13] = 1;
+            put(g+16,27);
+            put(g+0x1c,1);
+            std::memcpy(g+0x20,"grade",6);
+            const auto icons = create(20);
+            link(grade,0x14,icons);
+            put(g+0x18,5);
+            for (unsigned i = 0; i < 5; ++i) put(at(icons,4*i),i+1);
+            if (!cardEntry->bindCommonGrade) throw Error("Missing grade graphics");
+            cardEntry->bindCommonGrade();
+            put(g+0x64,1);
+            append(0x290);
+            link(id,0x12c+0x14,id,0x12c);
+            put(p+0x18,0x100050e0);
+            p[13] = 0;
         } catch (...) {
             releaseCommonPanel(scene);
             throw;
@@ -3100,7 +3231,11 @@ struct OriginalProcesses::Impl {
                 setupMatchPanel(scene,true);
                 setupStartPanel(scene);
                 setupCommonPanel(scene);
-                throw Error("Card common text 10133F7F unavailable");
+                link(target(find(32)+12),0x48,target(find(32)+12));
+                put(scene+0x50,0x100bf940);
+                std::memset(scene+0x54,0,0x38);
+                scene[0x79] = 1;
+                throw Error("Card scene services 100BFBDA unavailable");
             }
             stepBaseScene(scene,seq);
             break;

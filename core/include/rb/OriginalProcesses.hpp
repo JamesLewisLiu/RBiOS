@@ -226,6 +226,7 @@ class OriginalProcesses {
             {"pastel_lvgauge",26,true},{"pastel_lvup",25,true}
         }};
         std::function<void()> bindCommonMovies;
+        std::function<void()> bindCommonGrade;
         std::function<void()> bindStartMovies;
         std::function<void(unsigned,const std::string &)> hideStartObject;
         std::function<int32_t(const std::string &)> price;

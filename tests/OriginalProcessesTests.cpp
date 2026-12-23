@@ -101,7 +101,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u}) {
+    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
         Dispatch::CardEntry card{};
         Dispatch::BootServices bindings{};
         bindings.app.cardEntry = &card;
@@ -148,6 +148,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(slot >= 2 && slot <= 4 && !name.empty());
             ++startHidden;
         };
+        card.bindCommonGrade = [] {};
         card.bindCommonMovies = [&] {
             CHECK(priceReads == 2 && startHidden == 13);
             if (fail == 522) throw Error("Movie failure");
@@ -251,10 +252,19 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(tasks.freeCount() == freeTasks);
                 continue;
             }
-            CHECK(failure == "Card common text 10133F7F unavailable");
+            CHECK(failure == "Card scene services 100BFBDA unavailable");
             const auto *common = record+0x12c;
             CHECK(word(common+16) == 21 && !word(common+0x294));
-            CHECK(word(common+0x88) == 23 && word(common+0x60) == 70);
+            CHECK(word(common+0x88) == 23 && word(common+0x60) == 94 && word(common+0x80) == 32);
+            CHECK(!common[13] && word(common+0x18) == 0x100050e0);
+            CHECK(word(record+0x50) == 0x100bf940 && record[0x79]);
+            CHECK(word(objects.at(899)) == 0x1028f4d4 && word(objects[899]+0x18) == 5);
+            CHECK(word(objects[899]+0x64) == 1 && word(objects[900]+16) == 5);
+            CHECK(word(objects[901]+8) == word(common+0x290));
+            CHECK(word(objects[523]+0x94) == 0 && word(objects[524]+0x94) == uint32_t(-14));
+            CHECK(word(objects[524]+0x84) == 30 && objects[524][12]);
+            CHECK(word(objects[528]+0x94) == 28);
+            CHECK(!objects.at(604)[12] && word(objects[603]+0x94) == 42);
             if (dumpCommon && !fail) {
                 for (const auto &movie : Dispatch::CardEntry::commonMovies)
                     std::cout << "movie " << movie.name << ' ' << movie.level << ' ' << movie.play << '\n';
@@ -275,6 +285,30 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                     std::cout << 0x1b0+4*i << ' ' << word(b+0x6c) << ' ' << b+0x70 << ' '
                               << word(b+0xc4) << '\n';
                 }
+                for (unsigned i = 0; i < 3; ++i) {
+                    const auto *text = objects[516+2*i];
+                    CHECK(!word(text+28) && word(text+0x438) == 0x3f800000);
+                    std::cout << "text " << text+0x460 << ' ' << word(text+0x45c) << ' '
+                              << word(text+16) << ' ' << word(text+20) << ' ' << word(text+24) << '\n';
+                }
+                unsigned index = 522;
+                for (unsigned i = 0; i < 52; ++i) {
+                    if (i == 20) ++index; // Second registration list sentinel.
+                    const auto *q = objects.at(index);
+                    const auto width = word(q+24);
+                    const auto *node = objects.at(index+width+1);
+                    unsigned field = 0x1c0;
+                    while (field < 0x290 && word(common+field) != word(node+8)) field += 4;
+                    CHECK(field < 0x290);
+                    std::cout << "number " << field << ' ' << word(q+20) << ' ' << width << ' '
+                              << (0u-word(q+28)) << ' ' << word(q+16) << ' ' << q+0x25 << ' '
+                              << q+0x45 << ' ' << unsigned(q[0x24]) << ' ' << word(q+0x31c)
+                              << ' ' << word(q+0x32c) << ' ' << word(q+0x320) << '\n';
+                    index += width+2;
+                }
+                const auto *grade = objects.at(index);
+                std::cout << "grade " << word(grade+0x1c) << ' ' << grade+0x20 << ' '
+                          << word(grade+16) << ' ' << word(grade+0x60) << '\n';
                 cardFlow.stop();
                 return;
             }
@@ -291,7 +325,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(word(objects.at(465)+8) == word(common+0x16c));
             CHECK(word(objects.at(471)+8) == word(common+0x144));
             CHECK(word(objects.at(511)+8) == word(common+0x1a0));
-            CHECK(word(objects[511]) == word(common+0x5c));
+            CHECK(word(objects[901]) == word(common+0x5c));
             for (unsigned i = 0; i < 4; ++i) {
                 const auto *b = objects.at(512+i);
                 CHECK(word(b+0x6c) == 1 && word(b+0xc4) == 2+i);
@@ -476,6 +510,15 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 expectedSizes.insert(expectedSizes.end(),{0x5c,n,12});
             for (unsigned i = 0; i < 54; ++i) expectedSizes.insert(expectedSizes.end(),{0xd8,12});
             expectedSizes.insert(expectedSizes.end(),4,0x1f0);
+            for (unsigned i = 0; i < 3; ++i) expectedSizes.insert(expectedSizes.end(),{0x4bc,12});
+            for (unsigned i = 0; i < 52; ++i) {
+                const unsigned width = i < 16 ? 3 : i == 16 ? 7 : i == 17 ? 5 : i < 20 ? 2 : i%4 == 3 ? 5 : 7;
+                if (i == 20) expectedSizes.push_back(12);
+                expectedSizes.push_back(0x384);
+                expectedSizes.insert(expectedSizes.end(),width,0xe4);
+                expectedSizes.push_back(12);
+            }
+            expectedSizes.insert(expectedSizes.end(),{0x68,20,12});
             CHECK(objectSizes == expectedSizes);
             CHECK(word(objects[0]+24) == 0x1028ec60 && word(objects[1]+88) == UINT32_MAX);
             CHECK(word(objects[2]+0xc4+10*0xc4) == 0x10294354);
