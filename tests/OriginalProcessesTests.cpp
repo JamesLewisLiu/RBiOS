@@ -100,7 +100,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u}) {
+    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u}) {
         Dispatch::CardEntry card{};
         Dispatch::BootServices bindings{};
         bindings.app.cardEntry = &card;
@@ -111,7 +111,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         fonts.intro[0] = {u"A",u"B"};
         fonts.intro[1] = {u"C",u"D"};
         for (const auto id : Dispatch::CardFonts::menuIds) {
-            fonts.menu[id].pool = id != 7;
+            fonts.menu[id].pool = id != 7 && id != 40 && id != 43;
             fonts.menu[id].text = {std::u16string(1,char16_t(100+id)),std::u16string(1,char16_t(200+id))};
         }
         unsigned nextMovie = 5;
@@ -119,6 +119,13 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(slot == nextMovie && value == 0x80000001u);
             ++nextMovie;
         };
+        std::vector<std::string> hidden;
+        card.hideMenuObject = [&](bool second,unsigned slot,const std::string &name) {
+            const std::string panels = second ? "hei" : "cdefg";
+            CHECK(name[3] == panels.at(slot));
+            hidden.push_back(name);
+        };
+        card.bindSecondMovies = [&] { CHECK(hidden.size() == 32); };
         card.bindIntro = [] {};
         card.bindNewMovies = [&] { if (fail == 15) throw Error("Movie failure"); };
         card.fonts = &fonts;
@@ -150,7 +157,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             auto block = memory(n);
             if (n == 0x440) record = block.get();
             if (collecting) {
-                const auto allocationFailure = fail <= 8 ? fail : fail >= 10 && fail <= 14 ? fail-1 : fail >= 16 && fail <= 41 ? fail-2 : 0;
+                const auto allocationFailure = fail <= 8 ? fail : fail >= 10 && fail <= 14 ? fail-1 : fail >= 16 && fail <= 67 && fail != 55 ? fail-2 : 0;
                 if (objects.size()+1 == allocationFailure) return std::unique_ptr<uint8_t[]>{};
                 objects.push_back(block.get());
                 objectSizes.push_back(n);
@@ -177,7 +184,12 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         } else {
             if (fail >= 10) {
                 CHECK(failure == (fail == 15 ? "Movie failure" : "Game process allocation failed"));
-                if (fail >= 22) {
+                if (fail >= 42) {
+                    if (fail == 42) CHECK(!word(objects[2]+0xac));
+                    else CHECK(hidden.size() == 32 && !objects[2][13]);
+                    if (fail >= 47 && fail <= 66) CHECK(!word(objects[3]+0x934));
+                    if (fail == 67) CHECK(!word(objects[3]+0x944));
+                } else if (fail >= 22) {
                     CHECK(cardFlow.state().allocations == baseline+19);
                     CHECK(!word(objects[2]+0x958));
                 } else if (fail >= 16) {
@@ -198,7 +210,33 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(tasks.freeCount() == freeTasks);
                 continue;
             }
-            CHECK(failure == "New card text object 10141B06 unavailable");
+            CHECK(failure == "Card child 1013F5D0 unavailable");
+            CHECK(hidden.size() == 50 && hidden[31] == "te_g_04" && hidden.back() == "te_i_02");
+            for (unsigned k = 0; k < 2; ++k) {
+                const auto *panel = objects.at(2+k);
+                const auto *label = objects.at(k ? 64 : 39);
+                CHECK(word(panel+0x18) == (k ? 0x1013c0c0u : 0x10141130u));
+                CHECK(!panel[13] && panel[0x31] && word(panel+0x14));
+                CHECK(word(panel+(k ? 0x944 : 0xac)) && word(label) == 0x1029398c);
+                CHECK(word(label+16) == 21 && word(label+20) == 10 && word(label+24) == 5);
+                CHECK(!word(label+28) && word(label+0x438) == 0x3f800000 && label[0x4b0]);
+                CHECK(word(label+0x45c) == (k ? 1u : 4u));
+                CHECK(std::memcmp(label+0x460,k ? "te_h_05" : "te_f_06",8) == 0);
+                for (unsigned i = 0; i < 11; ++i) {
+                    const auto *key = panel+(k ? 0xa0 : 0xc4)+0xc4*i;
+                    CHECK(word(key) == 0x10294354 && key[4] && key[5] && key[0x68]);
+                    CHECK(word(key+0x6c) == (k ? 1u : 4u));
+                    CHECK(std::memcmp(key+0x70,objects.at((k ? 45 : 20)+i)+0x18,8) == 0);
+                }
+            }
+            CHECK(word(objects[3]+0x4c) == 6 && word(objects.at(40)+20) == 6);
+            for (unsigned i = 0; i < 3; ++i) {
+                CHECK(word(objects.at(41+i)+0x6c) == (i ? 2u : 1u));
+                CHECK(word(objects[41+i]+0xc4) == 4+i);
+            }
+            CHECK(!word(objects[44]+0x60) && !objects[44][13]);
+            CHECK(std::memcmp(objects[60]+0x18,"f_passb_0",10) == 0);
+            for (unsigned i = 0; i < 19; ++i) CHECK(objects[45+i][12] == (i < 11));
             CHECK(word(objects[2]+0x958) && word(objects.at(19)) == 0x1028ee24);
             CHECK(objects[19][12] && !objects[19][13] && word(objects[19]+0x60) == 1);
             for (unsigned i = 0; i < 19; ++i) {
@@ -235,7 +273,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 const auto *data = objects.at(8+i);
                 const unsigned count = i ? 40 : 15;
                 CHECK(word(pool+16) == count && word(data) == count);
-                const unsigned used = i ? 15 : 2;
+                const unsigned used = i ? 26 : 4;
                 CHECK(word(pool+8) == word(pool+4)+used*0x4c0 && word(pool+12) == used);
                 for (unsigned j = 0; j < count; ++j) {
                     const auto *row = data+4+0x4c0*j;
@@ -246,6 +284,13 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                         CHECK(word(row+28) == unsigned((fail == 9 ? 'B' : 'A') + i*2));
                         CHECK(word(objects[1]+0x5c+4*i) == word(pool+4));
                         CHECK(word(row+0x45c) == 1 && row[0x466] == '0'+i);
+                    } else if (j >= (i ? 15u : 2u) && j < used) {
+                        constexpr unsigned ids[] = {40,33,13,15,16,43,35,17,18,19,21,23,20};
+                        constexpr unsigned indices[] = {1,2,3,4,6,7,8,9,10,11,12};
+                        const auto field = i ? indices[j-15] : (j == 2 ? 0u : 5u);
+                        CHECK(word(objects[3]+0x50+4*field) == word(pool+4)+j*0x4c0);
+                        CHECK(word(row+28) == (fail == 9 ? 200u : 100u)+ids[field]);
+                        CHECK(word(row+24) == (field < 6 ? 5u : field == 6 ? 1u : field == 12 ? 4u : 0u));
                     } else if (j < used) {
                         constexpr unsigned ids[] = {7,8,9,10,10,10,10,10,10,12,17,18,19,21,20};
                         constexpr unsigned layouts[] = {5,9,5,5,5,5,5,1,1,0,0,0,0,0,4};
@@ -262,6 +307,9 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             }
             std::vector<size_t> expectedSizes{44,100,0x95c,0x94c,84,0x164,0x83c,0x260,4+15*0x4c0,4+40*0x4c0,12,0x1f0,44,0x1f0,0x1f0,0x1f0,0x1f0,0x1f0,0x1f0,0x64};
             expectedSizes.insert(expectedSizes.end(),19,0xd8);
+            expectedSizes.insert(expectedSizes.end(),{0x4bc,24,0x1f0,0x1f0,0x1f0,0x64});
+            expectedSizes.insert(expectedSizes.end(),19,0xd8);
+            expectedSizes.push_back(0x4bc);
             CHECK(objectSizes == expectedSizes);
             CHECK(word(objects[0]+24) == 0x1028ec60 && word(objects[1]+88) == UINT32_MAX);
             CHECK(word(objects[2]+0xc4+10*0xc4) == 0x10294354);

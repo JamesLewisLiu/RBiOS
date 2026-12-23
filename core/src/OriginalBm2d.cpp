@@ -93,9 +93,11 @@ struct OriginalBm2d::Impl {
         uint32_t frames = 0, tick = 0;
         bool visible = false, playing = false;
         std::array<uint32_t,5> userParams{};
+        AfpSampleOptions options;
     };
     std::array<LogoLayer,3> cardIntro{};
     std::array<LogoLayer,11> newMovies{};
+    std::array<LogoLayer,6> secondMovies{};
     std::map<unsigned,std::unique_ptr<AfpPackage>> cardPackages;
     std::unique_ptr<AfpPackage> titleRegion, titlePackage;
     std::array<LogoLayer,5> titleLayers{};
@@ -596,6 +598,7 @@ struct OriginalBm2d::Impl {
         fonts.reset();
         cardIntro = {};
         newMovies = {};
+        secondMovies = {};
         cardPackages.clear();
         releaseTitle();
         releaseLogo();
@@ -784,7 +787,7 @@ void OriginalBm2d::releaseLayers() {
 }
 void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const OriginalGameTables &tables,
                                     AvsNativeFilesystem &files, uint32_t language) {
-    card.release = [this] { impl_->newMovies = {}; impl_->cardIntro = {}; impl_->cardPackages.clear(); };
+    card.release = [this] { impl_->secondMovies = {}; impl_->newMovies = {}; impl_->cardIntro = {}; impl_->cardPackages.clear(); };
     auto bindMovies = [this](const auto &descriptors, auto &destination, bool intro) {
         auto &s = *impl_;
         if (!s.cardPackages.count(19) || !s.cardPackages.count(20))
@@ -803,7 +806,7 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
             for (const auto &tag : t.root->tags)
                 if (tag.sprite && tag.id == symbol) layer.frames = uint32_t(tag.sprite->frames.size());
             if (!layer.frames) throw Error("Empty card export");
-            if (intro && i != 1) t.sampleExportedFrame(package,layer.name,0);
+            if (intro && i != 1) t.sampleExportedFrame(package,layer.name,0,layer.options);
         }
         destination = std::move(layers);
     };
@@ -814,6 +817,15 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         auto &layer = impl_->newMovies.at(slot);
         if (!layer.timeline) throw Error("Unbound new card movie");
         layer.userParams[0] = value;
+    };
+    card.bindSecondMovies = [this,bindMovies] {
+        bindMovies(OriginalProcesses::CardEntry::secondMovies,impl_->secondMovies,false);
+        for (unsigned i = 3; i < 6; ++i) impl_->secondMovies[i].userParams[0] = 0x80000001u;
+    };
+    card.hideMenuObject = [this](bool second, unsigned slot, const std::string &name) {
+        auto &layer = second ? impl_->secondMovies.at(slot) : impl_->newMovies.at(slot);
+        if (!layer.timeline) throw Error("Unbound card panel");
+        layer.options.hiddenObjects.insert(name);
     };
     card.bindNewMovies = [this,bindMovies] {
         bindMovies(OriginalProcesses::CardEntry::newMovies,impl_->newMovies,false);

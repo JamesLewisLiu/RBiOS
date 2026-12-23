@@ -1078,31 +1078,32 @@ struct OriginalProcesses::Impl {
             throw;
         }
     }
-    void releaseCardKeypad(uint8_t *menu) {
-        if (!word(menu+0x958)) return;
-        const auto child = target(menu+0x958);
+    void releaseCardKeypad(uint8_t *menu, unsigned offset) {
+        if (!word(menu+offset)) return;
+        const auto child = target(menu+offset);
         for (unsigned i = 0; i < 19; ++i) {
             auto *field = at(child,0x14+4*i);
             if (word(field)) release(target(field));
         }
         release(child);
-        put(menu+0x958,0);
+        put(menu+offset,0);
     }
-    void setupCardKeypad(uint8_t *scene) {
-        // 1013D160, group 1 at 10369FDC. These are AFP bindings only.
+    void setupCardKeypad(uint8_t *scene, bool second) {
+        // 1013D160, groups 0 and 1 at 10369F90 and 10369FDC. These are AFP bindings only.
         static constexpr const char *names[] = {
             "f_bt_00","f_bt_01","f_bt_02","f_bt_03","f_bt_04","f_bt_05",
             "f_bt_06","f_bt_07","f_bt_08","f_bt_09","f_bt_10",
             "f_passa_00","f_passa_01","f_passa_02","f_passa_03",
             "f_passb_00","f_passb_01","f_passb_02","f_passb_03"
         };
-        const auto menu = target(scene+0x10c);
+        const auto menu = target(scene+(second ? 0x110 : 0x10c));
+        const unsigned offset = second ? 0x934 : 0x958;
         const auto child = create(0x64);
-        link(menu,0x958,child);
+        link(menu,offset,child);
         auto *group = at(child);
         put(group,0x1028ee24);
         group[12] = group[13] = 1;
-        put(group+0x60,1);
+        put(group+0x60,second ? 0 : 1);
         try {
             for (unsigned i = 0; i < std::size(names); ++i) {
                 const auto id = create(0xd8);
@@ -1110,8 +1111,9 @@ struct OriginalProcesses::Impl {
                 auto *p = at(id);
                 put(p,0x10293c64);
                 p[12] = p[13] = 1;
-                put(p+0x14,4); // cmp_f
-                std::memcpy(p+0x18,names[i],std::strlen(names[i])+1);
+                put(p+0x14,second ? 1 : 4); // cmp_h or cmp_f
+                const char *name = second && i == 15 ? "f_passb_0" : names[i];
+                std::memcpy(p+0x18,name,std::strlen(name)+1);
                 put(p+0x84,UINT32_MAX);
                 put(p+0x9c,0xbf800000);
                 put(p+0xa0,0xbf800000);
@@ -1121,17 +1123,129 @@ struct OriginalProcesses::Impl {
             }
             group[13] = 0; // 1013D050 -> 10167130
         } catch (...) {
-            releaseCardKeypad(at(menu));
+            releaseCardKeypad(at(menu),offset);
             throw;
         }
+    }
+    void setupCardLabel(uint32_t menu, bool second) {
+        // 10141B06 / 1013CC03, standalone text outside the two pooled lists.
+        const auto label = create(0x4bc);
+        link(menu,second ? 0x944 : 0xac,label);
+        auto *p = at(label);
+        put(p,0x1029398c);
+        p[12] = p[13] = p[0x4b0] = 1;
+        put(p+16,21);
+        put(p+20,10);
+        put(p+24,5);
+        for (unsigned offset : {0x424u,0x428u,0x438u,0x4acu}) put(p+offset,0x3f800000);
+        if (second) {
+            constexpr float rgb[] = {100.f/255,53.f/255,11.f/255};
+            std::memcpy(p+0x42c,rgb,sizeof(rgb));
+        }
+        put(p+0x45c,second ? 1 : 4);
+        std::memcpy(p+0x460,second ? "te_h_05" : "te_f_06",8);
+    }
+    void finishCardPanel(uint32_t menu, bool second) {
+        auto *p = at(menu);
+        auto *input = p+(second ? 0x8c : 0xb0);
+        auto bindKeys = [&] {
+            // 10008390 calls 1005E490 on embedded controls, without a movie button tail.
+            std::memset(input,0,0x14);
+            std::memset(input+0x880,0,0x28);
+            for (unsigned i = 0; i < 11; ++i) {
+                auto *key = input+0x14+0xc4*i;
+                key[4] = key[0x68] = 1;
+                put(key+0x6c,second ? 1 : 4);
+                char name[] = "f_bt_00";
+                name[5] += i/10;
+                name[6] += i%10;
+                std::memcpy(key+0x70,name,sizeof(name));
+                put(key+0xb0,0);
+                put(key+0xb4,0);
+            }
+        };
+        if (!second) bindKeys();
+        if (!cardEntry->hideMenuObject) throw Error("Missing card panel visibility");
+        auto hide = [&](unsigned slot, char panel, unsigned count) {
+            char name[] = "te_c_00";
+            name[3] = panel;
+            for (unsigned i = 0; i < count; ++i) {
+                name[6] = char('0'+i);
+                cardEntry->hideMenuObject(second,slot,name);
+            }
+        };
+        if (second) {
+            hide(1,'e',6); hide(0,'h',9); hide(2,'i',3);
+            bindKeys();
+        } else {
+            hide(0,'c',4); hide(1,'d',7); hide(2,'e',6); hide(3,'f',10); hide(4,'g',5);
+        }
+        link(menu,0x14,menu);
+        put(p+0x18,second ? 0x1013c0c0 : 0x10141130);
+        std::memset(p+0x1c,0,0x28);
+        p[0x31] = 1;
+        if (second) {
+            const auto group = target(p+0x934);
+            for (unsigned i = 0; i < 8; ++i)
+                *at(target(at(group,0x40+4*i)),12) = 0;
+        }
+        p[13] = 0;
+    }
+    void setupSecondCardPanel(uint8_t *scene) {
+        // 1013C610, reached through 100BFB46.
+        const auto menu = target(scene+0x110);
+        auto *p = at(menu);
+        link(menu,0x44,target(find(32)+12),0x90);
+        if (!cardEntry->bindSecondMovies) throw Error("Missing second card graphics");
+        const auto slots = create(24);
+        try {
+            cardEntry->bindSecondMovies();
+        } catch (...) {
+            release(slots);
+            throw;
+        }
+        link(menu,0x48,slots);
+        put(p+0x4c,6);
+        for (unsigned i = 0; i < 6; ++i) put(at(slots,4*i),i+1);
+        struct Field { unsigned id, owner; const char *name; unsigned layout; };
+        static constexpr Field fields[] = {
+            {40,1,"te_h_00",5},{33,1,"te_h_01",5},{13,1,"te_h_04",5},
+            {15,1,"te_h_07",5},{16,1,"te_h_08",5},{43,3,"te_i_00",5},
+            {35,1,"te_h_06",1},{17,2,"te_e_00",0},{18,2,"te_e_01",0},
+            {19,2,"te_e_02",0},{21,2,"te_e_04",0},{23,3,"te_i_01",0},{20,2,"te_e_03",4}
+        };
+        for (unsigned i = 0; i < std::size(fields); ++i) {
+            const auto &f = fields[i];
+            const auto &source = cardEntry->fonts->menu[f.id];
+            put(p+0x50+4*i,takeCardText(target(scene+0x104),source.pool,source.text,
+                                       f.owner,f.name,f.layout));
+        }
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto button = create(0x1f0);
+            link(menu,0x938+4*i,button);
+            auto *b = at(button);
+            cardButton(b,true);
+            attachCardButton(b,i ? 2 : 1,CardEntry::secondMovies[3+i].name,4+i);
+            std::memcpy(b+0xe5,"touch",6);
+        }
+        setupCardKeypad(scene,true);
+        setupCardLabel(menu,true);
+        finishCardPanel(menu,true);
     }
     void releaseCardObjects(uint8_t *scene) {
         // 100BE8D0 releases the player-count and rival owners last.
         for (unsigned field : {0x118,0x114,0x110,0x10c,0x108,0x104,0x11c,0x120}) {
             if (!word(scene+field)) continue;
+            if (field == 0x110) {
+                auto *menu = at(target(scene+field));
+                releaseCardKeypad(menu,0x934);
+                for (unsigned offset : {0x944,0x938,0x93c,0x940,0x48})
+                    if (word(menu+offset)) release(target(menu+offset));
+            }
             if (field == 0x10c) {
                 auto *menu = at(target(scene+field));
-                releaseCardKeypad(menu);
+                releaseCardKeypad(menu,0x958);
+                if (word(menu+0xac)) release(target(menu+0xac));
                 releaseNewCardButtons(menu);
                 if (word(menu+0x48)) release(target(menu+0x48));
             }
@@ -2413,8 +2527,12 @@ struct OriginalProcesses::Impl {
                 setupCardIntro(scene);
                 setupNewCardMovies(scene);
                 setupNewCardButtons(scene);
-                setupCardKeypad(scene);
-                throw Error("New card text object 10141B06 unavailable");
+                setupCardKeypad(scene,false);
+                const auto menu = target(scene+0x10c);
+                setupCardLabel(menu,false);
+                finishCardPanel(menu,false);
+                setupSecondCardPanel(scene);
+                throw Error("Card child 1013F5D0 unavailable");
             }
             stepBaseScene(scene,seq);
             break;

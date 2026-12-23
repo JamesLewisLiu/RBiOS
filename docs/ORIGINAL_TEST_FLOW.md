@@ -632,4 +632,28 @@ f_pass for elements 11 through 18 at +0x38. 1013D050 dispatches to
 10167130 to clear group byte +13. Allocation tests exercise rollback
 at the group, first, middle and last element. No card data is used.
 
-The next dispatcher stop is the 0x4bc allocation at 10141B06.
+### Card menu completion and second panel
+
+10141B06 allocates an independent 0x4bc label at +0xac. The base
+constructor 100757D0 clears the UTF-16 buffer. The derived object
+uses vtable 1029398C, style 10, level 21, layout 5, origin (0,0)
+and the opaque black color initialized at 10183E10. Its attachment
+is cmp_f/te_f_06. The embedded keypad at +0xb0 binds eleven 0xc4
+controls through 10008390 and 1005E490. These retain byte +5.
+10141C48 requests 32 hidden text objects in cmp_c through cmp_g.
+10141F76 installs callback 10141130 and 1013F670 clears byte +13.
+
+100BFB46 invokes 1013C610 on scene +0x110. It uses separate package
+19 movie instances for cmp_h, cmp_e, cmp_i and cancel, yes, no.
+The last three receive user parameter 0x80000001. Thirteen pooled
+labels at +0x50 through +0x80 bring pool usage to 4 and 26.
+Three button handles start at +0x938. Group 0 at +0x934 binds cmp_h,
+including the exact f_passb_0 spelling from 10369F90. The independent
+label at +0x944 targets te_h_05 with the color from 10183E40.
+The second panel requests 18 hidden objects, binds the keypad at +0x8c
+and installs 1013C0C0. 1013B1D0 disables eight display elements via
+10070EC0 and clears the panel visibility byte.
+
+The native layers keep hidden names in AFP sampling options. Live
+movie traversal, callbacks, global input registration and drawing
+remain unverified. The next dispatcher stop is 1013F5D0 at 100BFB56.
