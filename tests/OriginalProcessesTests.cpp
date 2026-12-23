@@ -345,12 +345,21 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     bool timedExit = false;
     logo.timeState = [&] { return timedExit ? 3u : 0u; };
     logo.advanceServices = [&] { ++frames; };
+    selection.mode = logo.region;
+    selection.cabinet248 = batch == 1 ? 1 : 0;
+    unsigned cues = 0;
+    logo.cueMovie = [&](unsigned layer, bool play) {
+        CHECK(layer == 3 && play == (cues == 1));
+        ++cues;
+    };
     logo.fade = [&](unsigned mode, unsigned duration) {
-        CHECK(duration == 30);
+        CHECK(duration == (word(logoRecord+72)/3 == 1 ? 20u : 30u));
         events += mode == 2 ? 'I' : 'O';
     };
     logo.visible = [&](unsigned index, bool on) {
-        CHECK(index == (logo.region == 3 ? 1 : logo.region));
+        const auto region = logo.region == 3 ? 1u : logo.region;
+        const unsigned expected[] = {region,3,4+region,7,8+region};
+        CHECK(index == expected[word(logoRecord+72)/3]);
         events += on ? '+' : '-';
     };
     logo.finishWarning = [&] { events += 'W'; };
@@ -380,7 +389,34 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         CHECK(events == (n <= 210 ? "PI+" : n < 240 ? "PI+O" : "PI+OW-"));
     }
     CHECK(frames >= 242);
-    if (!busy) rejects(logoTick);
+    if (!busy) {
+        for (unsigned i = 1; i <= 240; ++i) {
+            logoTick();
+            CHECK(cues == (i < 20 ? 1u : 2u));
+            if (i < 240) CHECK(word(logoRecord+72) == (i < 20 ? 3u : i < 220 ? 4u : 5u));
+        }
+        const bool skip = selection.mode == 3 && selection.cabinet248 != 1;
+        for (unsigned start : {9u,6u,12u}) {
+            if (skip && start == 9) continue;
+            CHECK(word(logoRecord+72) == start);
+            for (unsigned i = 0; i < 30; ++i) logoTick();
+            const unsigned hold = route == 0 ? 180 : 31;
+            for (unsigned i = 1; i <= hold; ++i) {
+                CHECK(word(logoRecord+72) == start + 1);
+                OriginalCabinetInput::Frame input{};
+                if (route && i >= 29)
+                    input.contacts[0] = {91,true,true,i == 30,200,300,false};
+                CHECK(d.update(services,input));
+                d.draw({}, {});
+                d.finishFrame();
+            }
+            CHECK(word(logoRecord+72) == start + 2);
+            if (route) CHECK(d.state().lastContact == 91);
+            for (unsigned i = 0; i < 30; ++i) logoTick();
+        }
+        CHECK(!d.contains(14) && d.contains(4) && events.back() == 'X');
+        CHECK(tasks.freeCount() == freeTasks && selection.testEnabled);
+    }
     d.stop();
     CHECK(tasks.freeCount() == freeTasks);
     const uint32_t expected[] = {16,14,15,16,17,18,13,19,13,Table::end,16};

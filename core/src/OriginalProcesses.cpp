@@ -695,20 +695,46 @@ struct OriginalProcesses::Impl {
             const auto state = word(scene + 72), tick = word(scene + 76);
             const unsigned warning = logo->region == 2 ? 2 :
                 (logo->region == 1 || logo->region == 3 ? 1 : 0);
-            if (state > 2) throw Error("Logo sequence 100C7160 unavailable");
-            if (!tick && state == 0) {
-                logo->fade(2,30);
-                logo->visible(warning,true);
-            }
-            if (!tick && state == 2) logo->fade(3,30);
-            if (tick + 1 >= (state == 1 ? 180u : 30u)) {
-                if (state == 2) {
-                    logo->finishWarning();
-                    logo->visible(warning,false);
+            // 100C754C dispatches five groups of enter, hold and leave.
+            if (state < 15) {
+                const unsigned group = state / 3, part = state % 3;
+                const unsigned layers[] = {warning, 3, 4 + warning, 7, 8 + warning};
+                const auto layer = layers[group];
+                const unsigned fadeTicks = group == 1 ? 20 : 30;
+                const unsigned duration = part == 1 ? (group == 1 ? 200 : 180) : fadeTicks;
+                if (!tick && part != 1) {
+                    logo->fade(part == 0 ? 2 : 3, fadeTicks);
+                    if (part == 0) {
+                        if (group == 1) {
+                            if (!logo->cueMovie) throw Error("Logo movie playback unavailable");
+                            logo->cueMovie(layer, false);
+                        }
+                        logo->visible(layer, true);
+                    }
                 }
-                put(scene + 76, 0);
-                put(scene + 72, state + 1);
-            } else put(scene + 76, tick + 1);
+                bool advance = tick + 1 >= duration;
+                if (group >= 2 && part == 1 && tick + 1 >= 30) {
+                    if (const auto contact = lastInput.firstPanelPress()) {
+                        info.lastContact = *contact;
+                        advance = true;
+                    }
+                }
+                if (advance) {
+                    auto next = state + 1;
+                    if (state == 3) logo->cueMovie(layer, true);
+                    if (part == 2) {
+                        if (state == 2) logo->finishWarning();
+                        logo->visible(layer, false);
+                        if (state == 5 && (logoSelection->mode != 3 || logoSelection->cabinet248 == 1))
+                            next = 9;
+                        if (state == 8) next = 12;
+                        if (state == 11) next = 6;
+                        if (state == 14) router->pop(14, seq, 0);
+                    }
+                    put(scene + 76, 0);
+                    if (state != 14) put(scene + 72, next);
+                } else put(scene + 76, tick + 1);
+            }
         }
         if (logo->checkA5EF0()) router->pop(14, seq, 16);
         if (logo->checkA5FF0()) router->pop(14, seq, 21);

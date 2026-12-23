@@ -170,6 +170,7 @@ class OriginalProcesses {
         std::function<bool(unsigned)> load;
         std::function<void(unsigned, std::string_view, unsigned)> bind;
         std::function<void(unsigned, bool)> visible;
+        std::function<void(unsigned, bool)> cueMovie; // reset to frame 1, optionally play
         std::function<void(unsigned, unsigned)> fade;
         std::function<void()> prepare, finishWarning, exit;
         std::function<bool()> checkA5EF0, checkA5FF0, checkA5FA0;

@@ -356,5 +356,15 @@ the time-state exit and task cleanup. The three warning exports sampled
 from title_logo.ifs each yield one 768 by 1360 first-frame quad.
 
 The test records layer, fade and service requests. Production package
-loading, sound and graphics bindings are pending. The next logo state
-at 100C7160 currently reports an explicit error.
+loading, sound and graphics bindings are pending. The fixture now continues through all fifteen entries of 100C754C.
+100C7160, 100C6B80 and 100C70A0 cue the selected Konami movie, start
+playback after 20 ticks, hold for 200 and fade out over 20. Mode 3 skips
+e_logo unless cabinet offset 248 equals one. The remaining order is
+e_logo, regional BEMANI, regional RSA. 100C6FC0, 100C6E50 and 100C6D00
+allow a fresh unclaimed contact from hold tick 30 and expire at tick 180.
+100C6C80 hides the final layer and posts a zero return to parent 4.
+
+The host fixture verifies both routes, early and claimed input, timeouts
+and deferred retirement. Sampling frame zero of the twelve candidate
+movies in title_logo.ifs succeeded. Production playback and pixel fidelity
+are still pending.
