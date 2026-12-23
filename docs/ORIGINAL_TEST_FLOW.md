@@ -340,3 +340,21 @@ checks the four first-frame parts, position, blend selection and sheet
 availability through tick 120. It compares the vertex bytes on ticks 60
 and 120 against tick zero and exercises 15 concurrent ripple slots. This does not exercise hardware input or
 establish that the full application reaches the effect manager.
+
+## Logo scene 14
+
+10001A50 creates a 92-byte layer-4 scene with tag 10291DA4 and a
+self-reference at offset 80 to the state and counter at 72 and 76.
+100C7590 requests package 48 and eleven layer-17 movies. Variant 3
+selects konami_50. The base worker and sequence gate are shared with
+scene 13. The immediate draw slot 100C6BE0 returns without geometry.
+
+The 100C7420 switch starts with 100C7220, 100C6BB0 and 100C7350.
+The fixture follows a real dispatcher return from 13 through parent 4,
+checks regional warning selection and 30/180/30 ticks, and exercises
+the time-state exit and task cleanup. The three warning exports sampled
+from title_logo.ifs each yield one 768 by 1360 first-frame quad.
+
+The test records layer, fade and service requests. Production package
+loading, sound and graphics bindings are pending. The next logo state
+at 100C7160 currently reports an explicit error.

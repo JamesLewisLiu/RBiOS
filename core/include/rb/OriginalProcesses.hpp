@@ -164,7 +164,20 @@ class OriginalProcesses {
         AvsTasks *tasks = nullptr; // Must outlive the dispatcher.
         std::function<void()> exit;
     };
+    struct Logo {
+        AvsTasks *tasks = nullptr;
+        uint32_t region = 0, variant = 0;
+        std::function<bool(unsigned)> load;
+        std::function<void(unsigned, std::string_view, unsigned)> bind;
+        std::function<void(unsigned, bool)> visible;
+        std::function<void(unsigned, unsigned)> fade;
+        std::function<void()> prepare, finishWarning, exit;
+        std::function<bool()> checkA5EF0, checkA5FF0, checkA5FA0;
+        std::function<void()> advanceServices;
+        std::function<uint32_t()> timeState;
+    };
     struct AppServices {
+        Logo *logo = nullptr;
         FieldGeometry field{};
         bool effectsEnabled = true;
         bool multiTouch = false; // 10061C10, mode 1

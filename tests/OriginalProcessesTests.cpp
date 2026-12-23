@@ -100,9 +100,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     const auto freeTasks = tasks.freeCount();
     Dispatch d;
     Dispatch::Scene4 flow;
+    uint8_t *logoRecord = nullptr;
     uint8_t *owner = nullptr, *network = nullptr, *sequence = nullptr;
     test::ProcessRig::startScene4(d, [&](size_t size) {
         auto block = memory(size);
+        if (size == 92) logoRecord = block.get();
         if (size == 56) owner = block.get();
         if (size == 0x1098) network = block.get();
         if (network && size == 20) sequence = block.get();
@@ -327,7 +329,60 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         CHECK(!d.contains(13) && d.contains(4) && exits == 1 && selection.testEnabled);
     }
     CHECK(tasks.freeCount() == freeTasks);
+    Dispatch::Logo logo{};
+    logo.tasks = &tasks;
+    logo.region = route % 4;
+    logo.variant = route;
+    unsigned bound = 0, frames = 0;
+    std::string events;
+    logo.load = [](unsigned id) { return id == 48; };
+    logo.bind = [&](unsigned i, std::string_view name, unsigned layer) {
+        CHECK(i == bound++ && layer == 17);
+        if (i == 3) CHECK(name == (route == 3 ? "konami_50" : "konami"));
+    };
+    logo.prepare = [&] { events += 'P'; };
+    logo.checkA5FA0 = logo.checkA5EF0 = logo.checkA5FF0 = [] { return false; };
+    bool timedExit = false;
+    logo.timeState = [&] { return timedExit ? 3u : 0u; };
+    logo.advanceServices = [&] { ++frames; };
+    logo.fade = [&](unsigned mode, unsigned duration) {
+        CHECK(duration == 30);
+        events += mode == 2 ? 'I' : 'O';
+    };
+    logo.visible = [&](unsigned index, bool on) {
+        CHECK(index == (logo.region == 3 ? 1 : logo.region));
+        events += on ? '+' : '-';
+    };
+    logo.finishWarning = [&] { events += 'W'; };
+    logo.exit = [&] { events += 'X'; };
+    const auto logoTick = [&] {
+        CHECK(d.update(services));
+        CHECK(d.draw({}, {}).labels.empty());
+        d.finishFrame();
+    };
+    services.app.logo = &logo;
+    logoTick();
+    CHECK(d.contains(14) && !bound && logoRecord && word(logoRecord) == 0x10291da4);
+    CHECK((word(logoRecord + 80) & 65535) == 72);
+    logoTick();
+    CHECK(bound == 11 && events == "P" && tasks.wait(word(logoRecord + 68)) == 0);
+    for (unsigned i = 0; i < 3 && word(logoRecord+44) != 3; ++i) logoTick();
+    CHECK(word(logoRecord+44) == 3 && !word(logoRecord+72));
+    for (unsigned n = 1; n <= 240; ++n) {
+        timedExit = n == 240 && busy;
+        logoTick();
+        if (timedExit) {
+            CHECK(!d.contains(14) && d.contains(4) && events == "PI+OW-X");
+            CHECK(tasks.freeCount() == freeTasks && selection.testEnabled);
+            break;
+        }
+        CHECK(word(logoRecord+72) == (n < 30 ? 0u : n < 210 ? 1u : n < 240 ? 2u : 3u));
+        CHECK(events == (n <= 210 ? "PI+" : n < 240 ? "PI+O" : "PI+OW-"));
+    }
+    CHECK(frames >= 242);
+    if (!busy) rejects(logoTick);
     d.stop();
+    CHECK(tasks.freeCount() == freeTasks);
     const uint32_t expected[] = {16,14,15,16,17,18,13,19,13,Table::end,16};
     for (unsigned i = 0; i < std::size(expected); ++i)
         CHECK(flow.next(12+i) == expected[i]);

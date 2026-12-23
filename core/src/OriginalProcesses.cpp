@@ -660,28 +660,84 @@ struct OriginalProcesses::Impl {
         for (auto device : devices) release(device);
         devicesActive = false;
     }
+    Logo *logo = nullptr;
+    AppSelection *logoSelection = nullptr;
+    void startLogo(uint8_t *scene, uint8_t *seq, const AppServices &app) {
+        auto *l = app.logo;
+        if (!l || !l->tasks || !app.selection || !flow4 || !flow4->checkA5E60 ||
+            !l->load || !l->bind || !l->visible || !l->fade || !l->prepare ||
+            !l->finishWarning || !l->exit || !l->checkA5EF0 || !l->checkA5FF0 ||
+            !l->checkA5FA0 || !l->advanceServices || !l->timeState || sceneTask)
+            throw Error("Logo scene services unavailable");
+        seq[4] = 0;
+        if (!l->load(48)) throw Error("Logo package 48 unavailable");
+        constexpr std::string_view names[] = {
+            "warning_ja","warning_aa","warning_ka","konami","bemani_ja","bemani_aa",
+            "bemani_ka","e_logo","rsa_ja","rsa_aa","rsa_ka"};
+        for (unsigned i = 0; i < std::size(names); ++i)
+            l->bind(i, i == 3 && l->variant == 3 ? "konami_50" : names[i], 17);
+        put(scene + 88, 11);
+        l->prepare();
+        if (l->checkA5FA0()) {
+            if (flow4->state == 2) flow4->state = 3;
+            else flow4->flag13 = true;
+            flow4->flag18 = true;
+        }
+        logo = l;
+        logoSelection = app.selection;
+        sceneTasks = l->tasks;
+    }
+    void stepLogo(uint8_t *scene, uint8_t *seq) {
+        if (flow4->checkA5E60()) router->pop(14, seq, 20);
+        const auto phase = word(scene + 44);
+        if (phase == 5) router->pop(14, seq, 0);
+        if (phase == 3) {
+            const auto state = word(scene + 72), tick = word(scene + 76);
+            const unsigned warning = logo->region == 2 ? 2 :
+                (logo->region == 1 || logo->region == 3 ? 1 : 0);
+            if (state > 2) throw Error("Logo sequence 100C7160 unavailable");
+            if (!tick && state == 0) {
+                logo->fade(2,30);
+                logo->visible(warning,true);
+            }
+            if (!tick && state == 2) logo->fade(3,30);
+            if (tick + 1 >= (state == 1 ? 180u : 30u)) {
+                if (state == 2) {
+                    logo->finishWarning();
+                    logo->visible(warning,false);
+                }
+                put(scene + 76, 0);
+                put(scene + 72, state + 1);
+            } else put(scene + 76, tick + 1);
+        }
+        if (logo->checkA5EF0()) router->pop(14, seq, 16);
+        if (logo->checkA5FF0()) router->pop(14, seq, 21);
+        logo->advanceServices();
+        if (logo->timeState() == 3) router->pop(14, seq, 19);
+        stepBaseScene(scene, seq);
+    }
     NetworkUpdate *update13 = nullptr;
     AvsTasks *sceneTasks = nullptr;
     uint32_t sceneTask = 0;
     std::atomic<bool> sceneReady{false};
 
-    static int32_t loadScene13(uintptr_t arg) {
+    static int32_t loadBaseScene(uintptr_t arg) {
         // 1006A8E0 invokes vtable +116 (1006A760, a bare return).
         reinterpret_cast<Impl *>(arg)->sceneReady.store(true, std::memory_order_release);
         return 0;
     }
-    void joinScene13() {
+    void joinBaseScene() {
         if (!sceneTask) return;
         sceneTasks->wait(sceneTask);
         sceneTasks->destroy(sceneTask);
         sceneTask = 0;
         sceneReady.store(false);
     }
-    void stepBase13(uint8_t *scene, uint8_t *seq) {
+    void stepBaseScene(uint8_t *scene, uint8_t *seq) {
         const auto phase = word(scene + 44);
         if (!phase) {
             if (!sceneTask && !scene[66]) {
-                const auto token = sceneTasks->create(loadScene13, reinterpret_cast<uintptr_t>(this), 4096, 1);
+                const auto token = sceneTasks->create(loadBaseScene, reinterpret_cast<uintptr_t>(this), 4096, 1);
                 if (token > 0) {
                     sceneTask = uint32_t(token);
                     put(scene + 68, sceneTask);
@@ -961,7 +1017,7 @@ struct OriginalProcesses::Impl {
             put(c + 52, word(c + 52) + 1);
             put(c + 56, word(c + 56) + 1);
         }
-        stepBase13(scene, seq);
+        stepBaseScene(scene, seq);
     }
     void startScene4(Scene4 *flow) {
         if (!flow || !flow->reset || !flow->initializeData || !flow->sound)
@@ -1190,6 +1246,9 @@ struct OriginalProcesses::Impl {
                 before(Part::bootScene);
             createBoot();
             scene = boot;
+        } else if (id == 14 && level == 4 && row->factory == 0x10001a50) {
+            scene = createScene(92, 0x10291da4);
+            link(scene, 80, scene, 72);
         } else if (id == 13 && level == 4 && row->factory == 0x10001310) {
             // 10001250 clears the embedded 4096-byte workspace.
             scene = createScene(0x1098, 0x1028cdb4);
@@ -1527,6 +1586,9 @@ struct OriginalProcesses::Impl {
         case 0:
             initializeBoot(services);
             break;
+        case 14:
+            startLogo(scene, seq, services.app);
+            break;
         case 13: {
             // 100EA210 binds a member callback before base scene setup.
             if (!services.app.selection)
@@ -1629,6 +1691,9 @@ struct OriginalProcesses::Impl {
         case 0:
             if (!stepBoot(services))
                 return false;
+            break;
+        case 14:
+            stepLogo(scene, seq);
             break;
         case 13:
             stepNetworkUpdate(scene, seq);
@@ -1817,6 +1882,7 @@ struct OriginalProcesses::Impl {
             case 13:
                 out.labels.push_back(drawNetworkUpdate(scene));
                 break;
+            case 14: // 100C6BE0 submits no immediate geometry.
             case 4: // 1006ABE0
             case 2: // 100ED4E0
             case OriginalTestFlow::id:
@@ -1865,10 +1931,16 @@ struct OriginalProcesses::Impl {
             callback = 0;
             info.admitted = info.callbackBound = info.waitingForInput = false;
             info.bootFlags = 0;
+        } else if (id == 14 && logo) {
+            logo->exit();
+            logoSelection->testEnabled = true;
+            joinBaseScene();
+            logo = nullptr;
+            logoSelection = nullptr;
         } else if (id == 13 && update13) {
             selection13->testEnabled = true;
             update13->exit();
-            joinScene13();
+            joinBaseScene();
             update13 = nullptr;
             selection13 = nullptr;
         } else if (id == 4 && flow4) {
@@ -1986,7 +2058,7 @@ struct OriginalProcesses::Impl {
             return;
         closed = true;
         devicesActive = touchActive = false;
-        joinScene13();
+        joinBaseScene();
         // Native interruption releases the dependent scene before its mailbox
         // and allocator. It does not synthesize a normal game exit callback.
         io = {};
