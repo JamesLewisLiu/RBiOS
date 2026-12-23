@@ -259,3 +259,18 @@ second-axis values 10 through 1350 and subtracts the first axis from 1360.
 The test checks edge rejection, ordering and preservation on release.
 Platform IDs still supply contact identity. Raw tracking, touch effects
 and physical device polling remain open.
+
+## Mode-zero touch selection
+
+100613C0 saves the first pre-selection coordinate in the sample at +0x30C.
+100621E0 keeps the first accepted contact when the previous sample is empty.
+Otherwise 10005870 measures Euclidean distance from the previous selected
+point. Strict comparison retains the earlier candidate on ties. The dispatcher
+passes the selected contact to scene updates and drawing and retains the
+unfiltered input in the adapter. UIKit coordinates already use game space.
+
+Isolated x86 execution of 100621E0 and the native dispatcher fixture both
+selected (10,1359), (11,1358) and (10,1358) for first, nearest and tied
+candidates. The fixture also checks neutral input and claim release.
+Mode-one gameplay association, subsequent tracking passes and touch effects
+remain separate work. No original hardware or device performance is inferred.

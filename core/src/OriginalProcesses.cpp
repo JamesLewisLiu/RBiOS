@@ -7,6 +7,7 @@
 #include "rb/OriginalTestIo.hpp"
 #include <algorithm>
 #include <cstring>
+#include <cmath>
 #include <deque>
 #include <iterator>
 
@@ -302,7 +303,7 @@ struct OriginalProcesses::Impl {
         for (auto i = touchBlocks.rbegin(); i != touchBlocks.rend(); ++i) release(*i);
         touchActive = false;
     }
-    void sampleTouch(const CabinetControls::Contacts &contacts) {
+    void sampleTouch(CabinetControls::Contacts &contacts) {
         // 100623A0 preserves the preceding 25-point sample before 100611A0.
         auto *current = at(touchBlocks[0], 0xdc);
         std::memcpy(current + 0x118, current, 0x118);
@@ -321,15 +322,49 @@ struct OriginalProcesses::Impl {
         auto *input = at(touchBlocks[2], 4);
         std::memcpy(input, sample, 0x3a0);
         const auto inPanel = [](uint32_t x) { return x - 10u <= 0x53c; };
+        std::array<size_t, 15> sources{};
+        size_t source = 0;
         uint32_t accepted = 0;
         for (uint32_t i = 0; i < word(input) && accepted < 25; ++i) {
+            while (source < contacts.size() && !contacts[source].active) ++source;
+            const auto index = source++;
             const auto x = word(input + 8 + 8*i);
             if (!inPanel(x)) continue;
+            sources[accepted] = index;
             put(current + 4 + accepted*8, x);
             put(current + 8 + accepted*8, 1360u - word(input + 4 + 8*i));
             ++accepted;
         }
         put(current, accepted);
+        // 100613C0 retains the first pre-selection point even on an empty frame.
+        auto *first = at(touchBlocks[0], 0x30c);
+        std::memset(first, 0, 0x118);
+        put(first, 1);
+        std::memcpy(first + 4, current + 4, 8);
+        if (accepted && !word(at(touchBlocks[0], 0x424))) {
+            // 100621E0 compares against the previous filtered point.
+            const auto *previous = current + 0x118;
+            uint32_t selected = 0;
+            if (word(previous)) {
+                float best = 9999.f;
+                for (uint32_t i = 0; i < accepted; ++i) {
+                    const float dx = float(int32_t(word(current+4+8*i) - word(previous+4)));
+                    const float dy = float(int32_t(word(current+8+8*i) - word(previous+8)));
+                    const float distance = std::sqrt(float(double(dx)*dx + double(dy)*dy));
+                    if (distance < best) {
+                        selected = i;
+                        best = distance;
+                    }
+                }
+            }
+            const auto point = contacts[sources[selected]];
+            std::memset(current, 0, 0x118);
+            put(current, 1);
+            put(current + 4, uint32_t(point.x));
+            put(current + 8, uint32_t(point.y));
+            for (size_t i = 0; i < contacts.size(); ++i)
+                if (i != sources[selected]) contacts[i] = {};
+        }
         auto *slots = at(touchBlocks[1], 4);
         for (const auto &contact : contacts) {
             // Platform positions are already in game coordinates. Keep only
@@ -376,7 +411,8 @@ struct OriginalProcesses::Impl {
         put(at(touchBlocks[4]), UINT32_MAX);
         put(at(touchBlocks[3], 0xa50), 1360);
         put(at(touchBlocks[3], 0xa54), 768);
-        sampleTouch({});
+        CabinetControls::Contacts empty{};
+        sampleTouch(empty);
     }
     void startDevices() {
         constexpr uint32_t sizes[] = {40, 20, 40, 8, 72};
@@ -1510,7 +1546,7 @@ struct OriginalProcesses::Impl {
             throw Error("Invalid game update pass");
         info.lampRequestCount = 0;
         lastInput = frame;
-        if (touchActive) sampleTouch(frame.contacts);
+        if (touchActive) sampleTouch(lastInput.contacts);
         sampleDevices(frame);
         const bool ok = walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
             if (word(row) == 72) {
@@ -1538,7 +1574,7 @@ struct OriginalProcesses::Impl {
             if (state == 1)
                 initialize(word(row), scene, seq, services);
             return state > 4 || !(row[8] & 1) ||
-                   step(word(row), scene, seq, state == 4, services, frame);
+                   step(word(row), scene, seq, state == 4, services, lastInput);
         });
         if (ok)
             pass = Pass::draw;
