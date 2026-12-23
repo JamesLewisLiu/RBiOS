@@ -306,3 +306,18 @@ The mode-one fixture checks age advancement, replacement and wrap. Isolated
 x86 and native runs with 2, 3, 4 and 15 contacts agreed on second-contact
 claim bytes 0, 0, 1, 1 and write indices 2, 3, 4, 5. The three-contact
 case uses a 40-pixel separation and the others use 39.
+
+## Touch ripple commands
+
+10165880 and 10004820 initialize fifteen effect slots. 10165C00 selects
+package 0, eff_hamon, layer 9. The dispatcher emits slot state in Draw.
+10165740 advances the pool before accepting up to ten fresh unclaimed
+contacts in slot order (100614D0). 10165960 starts at the press position.
+10165A00 follows the ID through release, grows alpha and scale by 0.2
+up to one, then fades alpha by 0.05 after losing the ID. Disabling the
+manager clears the slots.
+
+The application binding supplies FieldGeometry for the held-contact gate.
+Tests compare top edges 199 and 200 for a hold at Y=200, track reordered
+IDs, exercise the ten-press limit and clear active slots. The native AFP
+movie binding, production field changes and device pixels remain open.

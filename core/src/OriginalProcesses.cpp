@@ -299,8 +299,55 @@ struct OriginalProcesses::Impl {
     // 10062410 binds the contact table and input adapter to the touch owner.
     std::array<uint32_t,5> touchBlocks{};
     bool touchActive = false;
+    FieldGeometry touchField{};
+    std::array<TouchEffect,15> effects{};
+    void advanceEffects(bool enabled) {
+        if (!enabled) {
+            effects = {};
+            return;
+        }
+        const auto *slots = at(touchBlocks[1], 4);
+        // 10165740 updates existing movies before admitting new presses.
+        for (auto &effect : effects) {
+            if (!effect.active) continue;
+            if (!effect.tracking) {
+                effect.alpha = std::max(0.f, effect.alpha - 0.05f);
+                if (!effect.alpha) effect = {};
+                continue;
+            }
+            const uint8_t *found = nullptr;
+            for (unsigned i = 0; i < 15; ++i) {
+                const auto *s = slots + 64*i;
+                if (s[0] && word(s+4) == effect.contact) {
+                    found = s;
+                    break;
+                }
+            }
+            if (found) {
+                effect.x = int32_t(word(found+24));
+                effect.y = int32_t(word(found+28));
+            } else {
+                effect.tracking = false;
+                effect.contact = UINT32_MAX;
+            }
+            // 10165A00 performs one last growth step on loss of contact.
+            effect.alpha = std::min(1.f, effect.alpha + 0.2f);
+            effect.scale = std::min(1.f, effect.scale + 0.2f);
+        }
+        unsigned admitted = 0;
+        for (unsigned i = 0; i < 15 && admitted < 10; ++i) {
+            const auto *s = slots + 64*i;
+            if (!s[0] || !(s[32] & 1) || s[56]) continue;
+            auto free = std::find_if(effects.begin(), effects.end(),
+                                     [](const auto &e) { return !e.active; });
+            if (free == effects.end()) break;
+            *free = {word(s+4), int32_t(word(s+8)), int32_t(word(s+12)), 0.f, 0.3f, true, true};
+            ++admitted;
+        }
+    }
     void releaseTouch() {
         if (!touchActive) return;
+        effects = {};
         for (auto i = touchBlocks.rbegin(); i != touchBlocks.rend(); ++i) release(*i);
         touchActive = false;
     }
@@ -324,8 +371,8 @@ struct OriginalProcesses::Impl {
         put(entry+12, id);
     }
     // 10061770 examines existing holds and earlier presses in this pass.
-    static bool suppressTouch(const uint8_t *slots, uint32_t x, uint32_t y) {
-        const FieldGeometry field{};
+    bool suppressTouch(const uint8_t *slots, uint32_t x, uint32_t y) const {
+        const auto &field = touchField;
         for (unsigned j = 0; j < 15; ++j) {
             const auto *s = slots + 64*j;
             if (!s[0]) continue;
@@ -515,6 +562,12 @@ struct OriginalProcesses::Impl {
             // Platform positions are already in game coordinates. Keep only
             // the fields consumed by 100616B0 and the original idle defaults.
             const bool active = contact.active && inPanel(uint32_t(contact.x));
+            if (active && (contact.pressed || !slots[0] || word(slots+4) != contact.id)) {
+                put(slots + 8, uint32_t(contact.x));
+                put(slots + 12, uint32_t(contact.y));
+            }
+            put(slots + 24, active ? uint32_t(contact.x) : 0);
+            put(slots + 28, active ? uint32_t(contact.y) : 0);
             slots[0] = active;
             put(slots + 4, active ? contact.id : UINT32_MAX);
             put(slots + 32, active ? uint32_t(contact.pressed) : 255u);
@@ -1692,7 +1745,11 @@ struct OriginalProcesses::Impl {
             throw Error("Invalid game update pass");
         info.lampRequestCount = 0;
         lastInput = frame;
-        if (touchActive) sampleTouch(lastInput.contacts, services.app.multiTouch);
+        if (touchActive) {
+            touchField = services.app.field;
+            sampleTouch(lastInput.contacts, services.app.multiTouch);
+            advanceEffects(services.app.effectsEnabled);
+        }
         sampleDevices(frame);
         const bool ok = walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
             if (word(row) == 72) {
@@ -1730,6 +1787,7 @@ struct OriginalProcesses::Impl {
         if (pass != Pass::draw)
             throw Error("Invalid game draw pass");
         Draw out;
+        out.effects = effects;
         panel = {};
         walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
             if (state > 4 || !(row[8] & 2)) return true;

@@ -1,6 +1,7 @@
 #pragma once
 #include "rb/AvsArena.hpp"
 #include "rb/Binary.hpp"
+#include "rb/Motion.hpp"
 #include "rb/OriginalCabinetInput.hpp"
 #include "rb/OriginalDeviceBoot.hpp"
 #include "rb/OriginalEntryIdentity.hpp"
@@ -164,6 +165,8 @@ class OriginalProcesses {
         std::function<void()> exit;
     };
     struct AppServices {
+        FieldGeometry field{};
+        bool effectsEnabled = true;
         bool multiTouch = false; // 10061C10, mode 1
         std::array<int32_t,8> calibration{}; // Cabinet +212
         std::function<void()> prepare, configure;
@@ -221,7 +224,16 @@ class OriginalProcesses {
         const uint8_t *data;
         uint32_t size;
     };
+    struct TouchEffect {
+        static constexpr std::string_view movie = "eff_hamon";
+        static constexpr unsigned package = 0, layer = 9;
+        uint32_t contact = UINT32_MAX;
+        int32_t x = 0, y = 0;
+        float alpha = 0, scale = 0.3f;
+        bool active = false, tracking = false;
+    };
     struct Draw {
+        std::array<TouchEffect,15> effects{};
         std::vector<BootLabel> labels;
         std::vector<BootPanel> sprites;
         BootPanel dialog;
