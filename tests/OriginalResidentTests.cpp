@@ -323,6 +323,8 @@ void run(const fs::path &root, const Temporary *tmp) {
                 card.hideMenuObject(false,3,"te_f_06");
                 card.bindSecondMovies();
                 card.bindNameMovies();
+                card.bindMatchMovies(false);
+                card.bindMatchMovies(true);
                 card.hideMenuObject(true,0,"te_h_05");
                 for (unsigned slot = 5; slot < 11; ++slot) card.setNewMovieParam(slot,0x80000001u);
                 for (auto id : OriginalProcesses::CardFonts::menuIds) {

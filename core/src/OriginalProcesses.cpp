@@ -1347,10 +1347,109 @@ struct OriginalProcesses::Impl {
             throw;
         }
     }
+    void releaseMatchPanel(uint8_t *p, bool rival) {
+        const unsigned effects = rival ? 0x50 : 0x80c;
+        const unsigned labels = rival ? 0x60 : 0x81c;
+        auto drop = [&](unsigned field) {
+            if (word(p+field)) release(target(p+field));
+            put(p+field,0);
+        };
+        for (unsigned i = 0; i < 4; ++i) {
+            const unsigned field = effects+4*i;
+            if (!word(p+field)) continue;
+            auto *effect = at(target(p+field));
+            if (word(effect+0x18)) release(target(effect+0x18));
+            drop(field);
+        }
+        for (unsigned i = 0; i < (rival ? 2u : 4u); ++i) drop(labels+4*i);
+        drop(rival ? 0x48 : 0x44);
+        put(p+(rival ? 0x4c : 0x48),0);
+    }
+    void setupMatchPanel(uint8_t *scene, bool rival) {
+        // 1013E020 and 1013D4F0 both reference package 25 at level 21.
+        if (!cardEntry->bindMatchMovies) throw Error("Missing match graphics");
+        const auto id = target(scene+(rival ? 0x120 : 0x11c));
+        auto *p = at(id);
+        link(id,rival ? 0x258 : 0x82c,target(find(32)+12),0x90);
+        if (rival) put(p+16,21);
+        else p[13] = 0;
+        auto add = [&](unsigned field, unsigned size) {
+            const auto block = create(size);
+            link(id,field,block);
+            return block;
+        };
+        try {
+            const unsigned count = rival ? CardEntry::rivalMovies.size() : CardEntry::playerMovies.size();
+            const unsigned table = rival ? 0x48 : 0x44;
+            const auto slots = add(table,count*4);
+            put(p+table+4,count);
+            for (unsigned i = 0; i < count; ++i) put(at(slots,4*i),i+1);
+            cardEntry->bindMatchMovies(rival);
+            if (!rival) {
+                constexpr const char *paths[] = {"bt_1p","bt_2p","bt_tuto","bt_notuto"};
+                for (unsigned i = 0; i < 4; ++i) {
+                    auto *button = p+0x4c+0x1f0*i;
+                    attachCardButton(button,i < 2 ? 1 : 2,paths[i],3+i);
+                    std::memcpy(button+0xe5,"touch",6);
+                    button[12] = 0; // 1005ED10
+                }
+            }
+            struct Attachment { unsigned parent; const char *path; unsigned layer; };
+            constexpr Attachment matching[] = {
+                {1,"matching",2},{3,"bt_eff",4},{1,"kyotai_1p",5},{1,"kyotai_2p",6}
+            };
+            for (unsigned i = 0; i < 4; ++i) {
+                const auto desc = rival ? matching[i] : Attachment{3+i,"bt_eff",7+i};
+                const auto effect = add((rival ? 0x50 : 0x80c)+4*i,0x5c);
+                auto *e = at(effect);
+                put(e,0x10293a5c);
+                e[12] = e[13] = 1;
+                put(e+0x14,desc.parent);
+                const auto bytes = std::strlen(desc.path)+1;
+                const auto name = create(uint32_t(bytes));
+                link(effect,0x18,name);
+                std::memcpy(at(name),desc.path,bytes);
+                put(e+0x1c,desc.layer);
+                put(e+0x48,UINT32_MAX);
+                for (unsigned off : {0x4c,0x50,0x54}) put(e+off,0xbf800000);
+            }
+            struct Label { unsigned movie; const char *path, *label; };
+            constexpr Label labels[] = {
+                {3,"bt_te_player","bt_player_1p"},{4,"bt_te_player","bt_player_2p"},
+                {5,"bt_te_yes","bt_te_yes"},{6,"bt_te_no","bt_te_no"},
+                {3,"bt_te_cancel","bt_te_cancel"},{1,"te_m_00","text_02"}
+            };
+            for (unsigned i = 0; i < (rival ? 2u : 4u); ++i) {
+                const auto &desc = labels[(rival ? 4 : 0)+i];
+                auto *part = at(add((rival ? 0x60 : 0x81c)+4*i,0xd8));
+                put(part,0x10293c64);
+                part[12] = part[13] = part[0xb4] = 1;
+                put(part+16,rival ? 0 : 22);
+                put(part+0x14,desc.movie);
+                std::memcpy(part+0x18,desc.path,std::strlen(desc.path)+1);
+                std::memcpy(part+0x38,desc.label,std::strlen(desc.label)+1);
+                put(part+0x84,UINT32_MAX);
+                put(part+0x9c,0xbf800000);
+                put(part+0xa0,0xbf800000);
+                for (unsigned j = 0; j < 4; ++j) put(part+0xa4+4*j,0x3f800000);
+            }
+            if (rival) {
+                attachCardButton(p+0x68,1,"bt_cancel",3);
+                p[0x68+0x2c] = 0;
+            }
+            link(id,0x14,id);
+            put(p+0x18,rival ? 0x1013d2f0 : 0x1013dd70);
+        } catch (...) {
+            releaseMatchPanel(p,rival);
+            throw;
+        }
+    }
     void releaseCardObjects(uint8_t *scene) {
         // 100BE8D0 releases the player-count and rival owners last.
         for (unsigned field : {0x118,0x114,0x110,0x10c,0x108,0x104,0x11c,0x120}) {
             if (!word(scene+field)) continue;
+            if (field == 0x11c || field == 0x120)
+                releaseMatchPanel(at(target(scene+field)),field == 0x120);
             if (field == 0x114) releaseNameEntry(at(target(scene+field)));
             if (field == 0x110) {
                 auto *menu = at(target(scene+field));
@@ -2649,7 +2748,9 @@ struct OriginalProcesses::Impl {
                 finishCardPanel(menu,false);
                 setupSecondCardPanel(scene);
                 setupNameEntry(scene);
-                throw Error("Card player count 1013E020 unavailable");
+                setupMatchPanel(scene,false);
+                setupMatchPanel(scene,true);
+                throw Error("Card panel 10147BF0 unavailable");
             }
             stepBaseScene(scene,seq);
             break;

@@ -95,12 +95,15 @@ struct OriginalBm2d::Impl {
         std::array<uint32_t,5> userParams{};
         AfpSampleOptions options;
         unsigned level = 0, mcParam1006 = 0;
+        std::optional<std::array<int,4>> layerMask;
     };
     std::array<LogoLayer,3> cardIntro{};
     std::array<LogoLayer,11> newMovies{};
     std::array<LogoLayer,6> secondMovies{};
     std::array<LogoLayer,7> nameMovies{};
     std::array<LogoLayer,60> nameKeys{};
+    std::array<LogoLayer,11> playerMovies{};
+    std::array<LogoLayer,7> rivalMovies{};
     std::map<unsigned,std::unique_ptr<AfpPackage>> cardPackages;
     std::unique_ptr<AfpPackage> titleRegion, titlePackage;
     std::array<LogoLayer,5> titleLayers{};
@@ -604,6 +607,8 @@ struct OriginalBm2d::Impl {
         secondMovies = {};
         nameMovies = {};
         nameKeys = {};
+        playerMovies = {};
+        rivalMovies = {};
         cardPackages.clear();
         releaseTitle();
         releaseLogo();
@@ -793,6 +798,8 @@ void OriginalBm2d::releaseLayers() {
 void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const OriginalGameTables &tables,
                                     AvsNativeFilesystem &files, uint32_t language) {
     card.release = [this] {
+        impl_->playerMovies = {};
+        impl_->rivalMovies = {};
         impl_->nameKeys = {};
         impl_->nameMovies = {};
         impl_->secondMovies = {};
@@ -830,6 +837,19 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         auto &layer = impl_->newMovies.at(slot);
         if (!layer.timeline) throw Error("Unbound new card movie");
         layer.userParams[0] = value;
+    };
+    card.bindMatchMovies = [this,bindMovies](bool rival) {
+        if (rival) {
+            auto &layers = impl_->rivalMovies;
+            bindMovies(OriginalProcesses::CardEntry::rivalMovies,layers,false,25);
+            layers[3].userParams[0] = 0x80000001u;
+            layers[5].layerMask = std::array<int,4>{0,733,768,393};
+            layers[2].visible = false;
+        } else {
+            auto &layers = impl_->playerMovies;
+            bindMovies(OriginalProcesses::CardEntry::playerMovies,layers,false,25);
+            for (unsigned i = 6; i < 10; ++i) layers[i].userParams[0] = 0x80000001u;
+        }
     };
     card.bindNameMovies = [this,bindMovies] {
         std::array<OriginalProcesses::CardEntry::IntroMovie,60> keys{};

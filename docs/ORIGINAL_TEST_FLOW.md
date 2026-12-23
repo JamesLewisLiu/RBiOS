@@ -686,4 +686,29 @@ The game region at 12478FF0 selects the initial sort at child +0x39c
   The resident fixture resolves the timelines against both languages.
   Live key interaction, text editing and confirmation remain open.
 
-The next dispatcher stop is 1013E020 at 100BFB66.
+### Player count, tutorial and rival matching
+
+100BFB66 invokes 1013E020 on scene +0x11c. The context is at +0x82c.
+1013DDB0 hides the owner before 1013E24A binds eleven package 25
+movies at +0x44. Slots 2 and 3 are distinct bt_player_sel instances.
+The four embedded buttons at +0x4c (stride 0x1f0) attach to bt_1p,
+bt_2p, bt_tuto and bt_notuto. 1005ED10 clears each button's byte +12.
+The four effect handles at +0x80c own copies of bt_eff. Each targets
+a separate movie in slots 6 through 9 with first user word 0x80000001.
+Four label handles at +0x81c select the two player labels and the
+tutorial yes/no labels at level 22. The callback is 1013DD70.
+
+100BFB76 invokes 1013D4F0 on scene +0x120. The context is at +0x258.
+Seven independent movies at +0x48 share the same package and regional
+fallback. Slot 3 receives 0x80000001. 1013D6C1 forwards the mask
+arguments (0,733,768,393) to afp_layer_set_mask via 1002B330 for
+kyotai_2p. Four controllers at +0x50 attach matching, bt_eff,
+kyotai_1p and kyotai_2p. The two labels at +0x60 use level zero.
+1005DA20 disables the embedded cancel control and its movie. The
+callback is 1013D2F0. Native state retains the mask for rendering.
+
+Host tests cover both owners, ordered allocations, binding failures,
+partial effect and label cleanup, and regional archive lookup.
+Live rendering, input dispatch and network matching remain open.
+100BFB86 next calls 10147BF0 on scene +0x118, which delegates to
+10146720 for the embedded start panel at +0x50.

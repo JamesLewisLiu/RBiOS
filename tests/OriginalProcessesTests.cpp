@@ -100,7 +100,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u}) {
+    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u}) {
         Dispatch::CardEntry card{};
         Dispatch::BootServices bindings{};
         bindings.app.cardEntry = &card;
@@ -130,6 +130,12 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         card.bindNameMovies = [&] {
             CHECK(hidden.size() == 50);
             if (fail == 272) throw Error("Movie failure");
+        };
+        unsigned matchBinds = 0;
+        card.bindMatchMovies = [&](bool rival) {
+            CHECK(matchBinds == unsigned(rival));
+            ++matchBinds;
+            if (fail == 297+unsigned(rival)) throw Error("Movie failure");
         };
         card.bindIntro = [] {};
         card.bindNewMovies = [&] { if (fail == 15) throw Error("Movie failure"); };
@@ -162,7 +168,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             auto block = memory(n);
             if (n == 0x440) record = block.get();
             if (collecting) {
-                const auto allocationFailure = fail <= 8 ? fail : fail >= 10 && fail <= 14 ? fail-1 : fail >= 16 && fail <= 271 && fail != 55 ? fail-2 : 0;
+                const auto allocationFailure = fail >= 273 && fail <= 296 ? fail-3 : fail <= 8 ? fail : fail >= 10 && fail <= 14 ? fail-1 : fail >= 16 && fail <= 271 && fail != 55 ? fail-2 : 0;
                 if (objects.size()+1 == allocationFailure) return std::unique_ptr<uint8_t[]>{};
                 objects.push_back(block.get());
                 objectSizes.push_back(n);
@@ -188,8 +194,15 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             for (unsigned i = 0; i < 8; ++i) CHECK(!word(record+0x104+4*i));
         } else {
             if (fail >= 10) {
-                CHECK(failure == (fail == 15 || fail == 272 ? "Movie failure" : "Game process allocation failed"));
-                if (fail >= 68) {
+                CHECK(failure == (fail == 15 || fail == 272 || fail >= 297 ? "Movie failure" : "Game process allocation failed"));
+                if (fail >= 273) {
+                    const bool rival = fail >= 286 && fail != 297;
+                    CHECK(cardFlow.state().allocations == baseline+(rival ? 282 : 269));
+                    auto *panel = objects.at(rival ? 7 : 6);
+                    CHECK(!word(panel+(rival ? 0x48 : 0x44)));
+                    for (unsigned i = 0; i < (rival ? 6u : 8u); ++i)
+                        CHECK(!word(panel+(rival ? 0x50 : 0x80c)+4*i));
+                } else if (fail >= 68) {
                     CHECK(cardFlow.state().allocations == baseline+65);
                     CHECK(!word(objects[4]+0x50));
                 } else if (fail >= 42) {
@@ -218,7 +231,27 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(tasks.freeCount() == freeTasks);
                 continue;
             }
-            CHECK(failure == "Card player count 1013E020 unavailable");
+            CHECK(failure == "Card panel 10147BF0 unavailable");
+            CHECK(matchBinds == 2);
+            CHECK(word(objects[6]+0x18) == 0x1013dd70 && !objects[6][13]);
+            CHECK(word(objects[7]+0x18) == 0x1013d2f0 && objects[7][13]);
+            CHECK(word(objects[6]+0x48) == 11 && word(objects[7]+0x4c) == 7);
+            CHECK(word(objects[6]+0x82c) == word(objects[7]+0x258));
+            CHECK(word(objects[7]+16) == 21 && !objects[7][0x68+0x2c]);
+            CHECK(word(objects[7]+0x68+0xc4) == 3);
+            constexpr const char *paths[] = {"bt_1p","bt_2p","bt_tuto","bt_notuto"};
+            constexpr const char *effects[] = {"matching","bt_eff","kyotai_1p","kyotai_2p"};
+            for (unsigned i = 0; i < 4; ++i) {
+                const auto *b = objects[6]+0x4c+i*0x1f0;
+                CHECK(!b[12] && word(b+0xc4) == i+3 && word(b+0x6c) == 1+i/2);
+                CHECK(std::strcmp(reinterpret_cast<const char *>(b+0x70),paths[i]) == 0);
+                CHECK(std::memcmp(b+0xe5,"touch",6) == 0);
+                CHECK(word(objects.at(270+2*i)+0x1c) == i+7);
+                CHECK(word(objects.at(278+i)+16) == 22 && objects[278+i][0xb4]);
+                CHECK(std::strcmp(reinterpret_cast<const char *>(objects.at(284+2*i)),effects[i]) == 0);
+            }
+            CHECK(std::memcmp(objects.at(292)+0x38,"text_02",8) == 0);
+            CHECK(!word(objects.at(291)+16));
             CHECK(word(objects[4]+0x18) == 0x1013f510 && !objects[4][13]);
             const auto *entry = objects.at(65);
             CHECK(word(entry) == 0x1028ecb4 && word(entry+0x18) == 0x10143170 && !entry[13]);
@@ -346,6 +379,10 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             expectedSizes.insert(expectedSizes.end(),5,0x1f0);
             for (unsigned i = 0; i < 60; ++i)
                 expectedSizes.insert(expectedSizes.end(),{0x1f0,0xd8,0xd8});
+            expectedSizes.push_back(44);
+            for (unsigned i = 0; i < 4; ++i) expectedSizes.insert(expectedSizes.end(),{0x5c,7});
+            expectedSizes.insert(expectedSizes.end(),4,0xd8);
+            expectedSizes.insert(expectedSizes.end(),{28,0x5c,9,0x5c,7,0x5c,10,0x5c,10,0xd8,0xd8});
             CHECK(objectSizes == expectedSizes);
             CHECK(word(objects[0]+24) == 0x1028ec60 && word(objects[1]+88) == UINT32_MAX);
             CHECK(word(objects[2]+0xc4+10*0xc4) == 0x10294354);

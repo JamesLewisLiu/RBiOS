@@ -196,6 +196,17 @@ class OriginalProcesses {
             {"bt_sortc",24,true},{"bt_sortd",24,true},{"bt_deside",24,true},{"bt_eff",23,false}
         }};
         uint32_t region = 0;
+        static constexpr std::array<IntroMovie,11> playerMovies{{
+            {"cmp_player",26,true},{"cmp_tuto",26,true},{"bt_player_sel",24,true},
+            {"bt_player_sel",24,true},{"bt_yes",24,true},{"bt_no",24,true},
+            {"bt_eff",23,false},{"bt_eff",23,false},{"bt_eff",23,false},
+            {"bt_eff",23,false},{"bg",28,true}
+        }};
+        static constexpr std::array<IntroMovie,7> rivalMovies{{
+            {"cmp_matching",26,true},{"matching",24,false},{"bt_cancel",23,true},
+            {"bt_eff",22,false},{"kyotai_1p",25,true},{"kyotai_2p",25,true},{"bg",27,true}
+        }};
+        std::function<void(bool)> bindMatchMovies;
         std::function<void()> bindNameMovies;
         std::function<void()> bindSecondMovies;
         std::function<void(bool,unsigned,const std::string &)> hideMenuObject;
