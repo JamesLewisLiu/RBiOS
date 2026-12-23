@@ -411,8 +411,12 @@ void appAdmission() {
     services.startDevice = [] { return true; };
     services.collectDevice = [] { return OriginalDeviceBoot::State{}; };
     CHECK(d.update(services) && calls == "PC" && d.state().currentScene == 2);
-    CHECK(sizes == std::vector<size_t>({0x438,0x3c4,0x3a4,40,20,40,8,72}));
+    CHECK(sizes == std::vector<size_t>({0x438,0x3c4,0x3a4,0xa60,4,40,20,40,8,72}));
     const auto *touch = records[0];
+    const auto *library = records[3];
+    const auto *adapter = records[2];
+    CHECK(word(library) && word(records[4]) == UINT32_MAX);
+    CHECK(word(library+0xa50) == 1360 && word(library+0xa54) == 768);
     const auto *lastSlot = records[1] + 4 + 14*64;
     CHECK(word(touch+164) == 0x40800000 && word(touch+168) == 0xc1a00000);
     CHECK(word(touch+172) == 0x40800000 && word(touch+176) == 0xc2200000);
@@ -420,11 +424,11 @@ void appAdmission() {
     CHECK(word(touch+212) && word(touch+216) && word(records[2]) == 0x10293ee8);
     CHECK(!lastSlot[0] && word(lastSlot+4) == UINT32_MAX && word(lastSlot+32) == 255);
     CHECK(word(lastSlot+40) == 1 && word(lastSlot+60) == 0xbf800000);
-    CHECK(records[3][4] && records[3][37] && !records[3][12]);
-    const auto *switches = records[4];
+    CHECK(records[5][4] && records[5][37] && !records[5][12]);
+    const auto *switches = records[6];
     CHECK(word(switches) == 0x102944e4 && switches[4]);
-    CHECK(records[5][21] && records[5][28] && records[6][4]);
-    CHECK(records[7][12] && !word(records[7]+8) && word(records[7]+64) == 1);
+    CHECK(records[7][21] && records[7][28] && records[8][4]);
+    CHECK(records[9][12] && !word(records[9]+8) && word(records[9]+64) == 1);
 
     CHECK(d.draw({}, {}).labels.empty());
     d.finishFrame();
@@ -445,11 +449,19 @@ void appAdmission() {
     };
     services.createFade = [&] { return std::make_unique<Fade>(aux); };
     OriginalCabinetInput::Frame input{};
+    input.contacts[0] = {11,true,true,false,9,30,false};
+    input.contacts[1] = {12,true,true,false,10,1359,false};
     input.contacts.back() = {77,true,true,true,100,200,false};
     input.driver.pressed = 9;
     input.driver.held = 3;
     input.driver.repeated = 4;
     CHECK(d.update(services, input));
+    CHECK(word(library+0x6b0) == 3 && word(adapter+4) == 3);
+    CHECK(!records[1][4] && records[1][68] && word(records[1]+72) == 12);
+    CHECK(word(adapter+8) == 1330 && word(adapter+12) == 9);
+    CHECK(word(touch+0xdc) == 2 && word(touch+0x1f4) == 0);
+    CHECK(word(touch+0xe0) == 10 && word(touch+0xe4) == 1359);
+    CHECK(word(touch+0xe8) == 100 && word(touch+0xec) == 200);
     CHECK(lastSlot[0] && word(lastSlot+4) == 77 && lastSlot[32] && lastSlot[56]);
     CHECK(word(switches + 8) == 0x4000 && word(switches + 12) == 0xc000);
     CHECK(word(switches + 16) == 0x1000000);
@@ -475,6 +487,8 @@ void appAdmission() {
     CHECK(d.update(services));
     CHECK(calls == "PCE");
     CHECK(!lastSlot[0] && !lastSlot[56] && word(lastSlot+4) == UINT32_MAX);
+    CHECK(!word(adapter+4) && !word(touch+0xdc) && !word(touch+0xe0));
+    CHECK(word(touch+0x1f4) == 2 && word(touch+0x1f8) == 10);
     CHECK(!word(switches + 8) && !word(switches + 12) && !word(switches + 16));
     d.draw({}, {});
     d.finishFrame();

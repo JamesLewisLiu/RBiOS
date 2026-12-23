@@ -250,5 +250,12 @@ are retained for raw input and are not applied twice.
 The 0x438 owner links a 0x3c4 contact table and 0x3a4 input record at
 212 and 216. The fixture checks the final slot of the fifteen 64-byte
 records from 10060E50, including the fields read by 100616B0 and the
-release transition. The input library constructor behind 10023AB0,
-touch effects and full raw-device processing remain open.
+release transition. 10023AB0 creates a 0xA60 library record and 10023C40 initializes its
+1360 by 768 dimensions and invalid four-byte device handle. The native
+adapter uses the synchronized cabinet frame instead of a Win32 USB thread.
+100623A0 saves the 0x118-byte sample at +0x1F4 before 100611A0 copies
+0x3A0 bytes from library +0x6B0 to adapter +4. The coordinate loop accepts
+second-axis values 10 through 1350 and subtracts the first axis from 1360.
+The test checks edge rejection, ordering and preservation on release.
+Platform IDs still supply contact identity. Raw tracking, touch effects
+and physical device polling remain open.

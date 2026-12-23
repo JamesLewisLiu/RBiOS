@@ -295,7 +295,7 @@ struct OriginalProcesses::Impl {
     std::array<uint32_t, 5> devices{};
     bool devicesActive = false;
     // 10062410 binds the contact table and input adapter to the touch owner.
-    std::array<uint32_t,3> touchBlocks{};
+    std::array<uint32_t,5> touchBlocks{};
     bool touchActive = false;
     void releaseTouch() {
         if (!touchActive) return;
@@ -303,22 +303,50 @@ struct OriginalProcesses::Impl {
         touchActive = false;
     }
     void sampleTouch(const CabinetControls::Contacts &contacts) {
+        // 100623A0 preserves the preceding 25-point sample before 100611A0.
+        auto *current = at(touchBlocks[0], 0xdc);
+        std::memcpy(current + 0x118, current, 0x118);
+        std::memset(current, 0, 0x118);
+        // CabinetControls already supplied one synchronized snapshot. Encode
+        // panel axes once, without a second polling thread or hardware handle.
+        auto *sample = at(touchBlocks[3], 0x6b0);
+        uint32_t count = 0;
+        for (const auto &point : contacts) {
+            if (!point.active) continue;
+            put(sample + 4 + count * 8, 1360u - uint32_t(point.y));
+            put(sample + 8 + count * 8, uint32_t(point.x));
+            ++count;
+        }
+        put(sample, count);
+        auto *input = at(touchBlocks[2], 4);
+        std::memcpy(input, sample, 0x3a0);
+        const auto inPanel = [](uint32_t x) { return x - 10u <= 0x53c; };
+        uint32_t accepted = 0;
+        for (uint32_t i = 0; i < word(input) && accepted < 25; ++i) {
+            const auto x = word(input + 8 + 8*i);
+            if (!inPanel(x)) continue;
+            put(current + 4 + accepted*8, x);
+            put(current + 8 + accepted*8, 1360u - word(input + 4 + 8*i));
+            ++accepted;
+        }
+        put(current, accepted);
         auto *slots = at(touchBlocks[1], 4);
         for (const auto &contact : contacts) {
             // Platform positions are already in game coordinates. Keep only
             // the fields consumed by 100616B0 and the original idle defaults.
-            slots[0] = contact.active;
-            put(slots + 4, contact.active ? contact.id : UINT32_MAX);
-            put(slots + 32, contact.active ? uint32_t(contact.pressed) : 255u);
+            const bool active = contact.active && inPanel(uint32_t(contact.x));
+            slots[0] = active;
+            put(slots + 4, active ? contact.id : UINT32_MAX);
+            put(slots + 32, active ? uint32_t(contact.pressed) : 255u);
             put(slots + 40, 1);
-            slots[56] = contact.active && contact.claimed;
+            slots[56] = active && contact.claimed;
             put(slots + 60, 0xbf800000);
             slots += 64;
         }
     }
     void startTouch(const std::array<int32_t,8> &v) {
         if (touchActive) throw Error("Duplicate touch owner");
-        constexpr uint32_t sizes[] = {0x438,0x3c4,0x3a4};
+        constexpr uint32_t sizes[] = {0x438,0x3c4,0x3a4,0xa60,4};
         size_t count = 0;
         try {
             for (; count < touchBlocks.size(); ++count) touchBlocks[count] = create(sizes[count]);
@@ -343,6 +371,11 @@ struct OriginalProcesses::Impl {
         put(at(touchBlocks[2]), 0x10293ee8);
         link(touchBlocks[0], 212, touchBlocks[1]);
         link(touchBlocks[0], 216, touchBlocks[2]);
+        // 10023AB0 / 10023C40 leave the physical handle invalid.
+        link(touchBlocks[3], 0, touchBlocks[4]);
+        put(at(touchBlocks[4]), UINT32_MAX);
+        put(at(touchBlocks[3], 0xa50), 1360);
+        put(at(touchBlocks[3], 0xa54), 768);
         sampleTouch({});
     }
     void startDevices() {
