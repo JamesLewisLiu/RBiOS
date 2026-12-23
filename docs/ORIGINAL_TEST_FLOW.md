@@ -274,3 +274,19 @@ selected (10,1359), (11,1358) and (10,1358) for first, nearest and tied
 candidates. The fixture also checks neutral input and claim release.
 Mode-one gameplay association, subsequent tracking passes and touch effects
 remain separate work. No original hardware or device performance is inferred.
+
+## Mode-one contact association
+
+The dispatcher samples the mode from the application binding. Mode 1 uses
+the 70-pixel limit from 10061C10. 100619D0 retires releases, 10061E50
+selects the globally nearest unused pair below the limit, and 10060FD0
+updates position history, stationary ticks and the 20-pixel movement flag.
+10061810 assigns IDs and uses the first vacant slot. Release state 4
+occupies its slot for one pass. Platform claims follow the matched point.
+
+The native fixture and isolated x86 passes at Y=200 used X pairs (100,300),
+(320,119), (189,320), then no contacts. IDs 0 and 1 held across reordering.
+The 70-pixel jump released ID 0 and allocated ID 2. The next pass cleared
+slot 0 and released IDs 1 and 2. This checks the default distance limit.
+Production mode selection, per-slot distance overrides, three-point
+suppression, the history ring and visual effects remain open.

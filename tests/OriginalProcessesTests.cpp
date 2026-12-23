@@ -370,7 +370,7 @@ void appSelection() {
     CHECK(s.next(22,false) == 27 && !s.route27);
     CHECK(s.next(32,false) == 22 && s.next(33,false) == 33 && s.next(0,false) == 5);
 }
-void appAdmission() {
+void appAdmission(bool multi = false) {
     std::vector<std::string> aux;
     Dispatch d;
     std::vector<size_t> sizes;
@@ -449,6 +449,44 @@ void appAdmission() {
     };
     services.createFade = [&] { return std::make_unique<Fade>(aux); };
     OriginalCabinetInput::Frame input{};
+    if (multi) {
+        services.app.multiTouch = true;
+        const auto *a = records[1]+4, *b = a+64;
+        const auto tick = [&](int x, int y) {
+            input.contacts[0] = {21,true,true,false,x,200,false};
+            input.contacts[1] = {22,true,true,false,y,200,false};
+            CHECK(d.update(services,input));
+            d.draw({}, {});
+            d.finishFrame();
+        };
+        tick(100,300);
+        CHECK(word(touch+0x428) == 70 && word(a+32) == 1 && word(b+32) == 1);
+        const auto firstId = word(a+4), secondId = word(b+4);
+        CHECK(firstId == 0 && secondId == 1);
+        Dispatch::AppSelection selection;
+        selection.startupTest = true;
+        services.app.selection = &selection;
+        services.app.enter = [](uint32_t child) { CHECK(child == 3); };
+        OriginalTestBindings bindings{};
+        uint8_t render[760]{};
+        bindings.render = {render, sizeof(render)};
+        bindings.main = []() -> std::unique_ptr<OriginalTestMain> { throw Error("Unexpected menu"); };
+        bindings.resetData = bindings.resetNetwork = [] {};
+        bindings.ticks = [] { return 1u; };
+        bindings.gates = [] { return OriginalTestMain::Gates{}; };
+        bindings.transferActive = [] { return false; };
+        d.bindTest(std::move(bindings));
+        tick(320,119);
+        CHECK(word(a+4) == firstId && word(a+24) == 119 && !a[52]);
+        CHECK(word(b+4) == secondId && word(b+24) == 320 && b[52]);
+        tick(189,320);
+        CHECK(word(a+32) == 4 && word(b+44) == 1 && word(b+64+24) == 189);
+        CHECK(word(a+48) == 3 && word(b+36) == 2 && word(b+64+4) == 2);
+        CHECK(d.update(services, {}));
+        CHECK(!a[0] && word(a+4) == UINT32_MAX && word(b+32) == 4);
+        d.stop();
+        return;
+    }
     input.contacts[0] = {11,true,true,false,9,30,false};
     input.contacts[1] = {12,true,true,false,10,1359,false};
     input.contacts.back() = {77,true,true,true,100,200,false};
@@ -919,6 +957,7 @@ int main(int argc, char **argv) {
         scene4(7200, true);
         appSelection();
         appAdmission();
+        appAdmission(true);
         fadePasses();
         clockChecks();
         std::cout << "PASS error labels, process registration, boot scene, allocation rollback and "

@@ -303,7 +303,110 @@ struct OriginalProcesses::Impl {
         for (auto i = touchBlocks.rbegin(); i != touchBlocks.rend(); ++i) release(*i);
         touchActive = false;
     }
-    void sampleTouch(CabinetControls::Contacts &contacts) {
+    uint32_t nextTouchId = 0;
+    void trackMultiple(CabinetControls::Contacts &contacts, uint8_t *current,
+                       const std::array<size_t, 15> &sources) {
+        auto *slots = at(touchBlocks[1], 4);
+        auto *owner = at(touchBlocks[0]);
+        const auto input = contacts;
+        contacts = {};
+        // 100619D0 retires last frame's releases before matching.
+        for (unsigned j = 0; j < contacts.size(); ++j) {
+            auto *s = slots + 64*j;
+            if (s[0] && (s[32] & 4)) {
+                std::memset(s, 0, 64);
+                put(s+4, UINT32_MAX);
+                put(s+32, 255);
+                put(s+40, 1);
+                put(s+60, 0xbf800000);
+            }
+            s[53] = s[54] = s[55] = 0;
+        }
+        auto *used = current + 0xcc;
+        const auto count = word(current);
+        const auto point = [&](unsigned i, unsigned axis) { return word(current+4+8*i+axis); };
+        // 10061E50 chooses a global minimum, scanning slots first on ties.
+        for (;;) {
+            float best = float(word(owner + 0x428));
+            uint8_t *match = nullptr;
+            unsigned index = 0;
+            for (unsigned j = 0; j < contacts.size(); ++j) {
+                auto *s = slots + 64*j;
+                if (!s[0] || s[55] || !(s[32] & 3)) continue;
+                for (unsigned i = 0; i < count; ++i) {
+                    if (used[i]) continue;
+                    const auto dx = int32_t(word(s+24) - point(i,0));
+                    const auto dy = int32_t(word(s+28) - point(i,4));
+                    const float distance = std::sqrt(float(double(dx)*dx + double(dy)*dy));
+                    if (distance < best) {
+                        best = distance;
+                        match = s;
+                        index = i;
+                    }
+                }
+            }
+            if (!match) break;
+            auto *s = match;
+            used[index] = 1;
+            if (input[sources[index]].claimed) s[56] = 1;
+            const auto x = point(index,0), y = point(index,4);
+            const bool stationary = word(s+24) == x && word(s+28) == y;
+            put(s+44, stationary ? word(s+44)+1 : 0);
+            std::memcpy(s+16, s+24, 8);
+            put(s+24, x);
+            put(s+28, y);
+            const auto dx = x - word(s+8), dy = y - word(s+12);
+            if (int32_t(dx*dx + dy*dy) >= 400) s[52] = 1;
+            put(s+32, 2);
+            put(s+36, word(s+36)+1);
+            put(s+40, 1);
+            put(s+48, word(s+48)+1);
+            s[55] = 1;
+        }
+        for (unsigned j = 0; j < contacts.size(); ++j) {
+            auto *s = slots + 64*j;
+            if (s[0] && !s[55]) {
+                put(s+32, 4);
+                put(s+48, word(s+48)+1);
+                s[55] = 1;
+            }
+        }
+        // 10061810 assigns new points to the first vacant record.
+        for (unsigned i = 0; i < count; ++i) {
+            if (used[i]) continue;
+            const auto id = nextTouchId;
+            nextTouchId = id == INT32_MAX ? 0 : id+1;
+            for (unsigned j = 0; j < contacts.size(); ++j) {
+                auto *s = slots + 64*j;
+                if (s[0]) continue;
+                s[0] = s[55] = 1;
+                s[56] = input[sources[i]].claimed;
+                put(s+4, id);
+                for (unsigned k : {8u,16u,24u}) {
+                    put(s+k, point(i,0));
+                    put(s+k+4, point(i,4));
+                }
+                put(s+32, 1);
+                put(s+48, 1);
+                break;
+            }
+            used[i] = 1;
+        }
+        for (unsigned j = 0; j < contacts.size(); ++j) {
+            auto *s = slots + 64*j;
+            if (!s[0] || !(s[32] & 3)) continue;
+            auto &out = contacts[j];
+            out.id = word(s+4);
+            out.active = true;
+            out.pressed = s[32] == 1;
+            out.x = int32_t(word(s+24));
+            out.y = int32_t(word(s+28));
+            out.claimed = s[56] != 0;
+        }
+    }
+    void sampleTouch(CabinetControls::Contacts &contacts, bool multi = false) {
+        put(at(touchBlocks[0], 0x424), multi ? 1 : 0);
+        put(at(touchBlocks[0], 0x428), multi ? 70 : 2720);
         // 100623A0 preserves the preceding 25-point sample before 100611A0.
         auto *current = at(touchBlocks[0], 0xdc);
         std::memcpy(current + 0x118, current, 0x118);
@@ -325,7 +428,7 @@ struct OriginalProcesses::Impl {
         std::array<size_t, 15> sources{};
         size_t source = 0;
         uint32_t accepted = 0;
-        for (uint32_t i = 0; i < word(input) && accepted < 25; ++i) {
+        for (uint32_t i = 0; i < word(input) && accepted < sources.size(); ++i) {
             while (source < contacts.size() && !contacts[source].active) ++source;
             const auto index = source++;
             const auto x = word(input + 8 + 8*i);
@@ -341,7 +444,11 @@ struct OriginalProcesses::Impl {
         std::memset(first, 0, 0x118);
         put(first, 1);
         std::memcpy(first + 4, current + 4, 8);
-        if (accepted && !word(at(touchBlocks[0], 0x424))) {
+        if (multi) {
+            trackMultiple(contacts, current, sources);
+            return;
+        }
+        if (accepted) {
             // 100621E0 compares against the previous filtered point.
             const auto *previous = current + 0x118;
             uint32_t selected = 0;
@@ -1546,7 +1653,7 @@ struct OriginalProcesses::Impl {
             throw Error("Invalid game update pass");
         info.lampRequestCount = 0;
         lastInput = frame;
-        if (touchActive) sampleTouch(lastInput.contacts);
+        if (touchActive) sampleTouch(lastInput.contacts, services.app.multiTouch);
         sampleDevices(frame);
         const bool ok = walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
             if (word(row) == 72) {
