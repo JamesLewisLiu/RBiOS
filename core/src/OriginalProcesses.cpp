@@ -953,6 +953,37 @@ struct OriginalProcesses::Impl {
             throw;
         }
     }
+    uint32_t takeCardText(uint32_t manager, unsigned index,
+                          const std::array<std::u16string,2> &texts,
+                          unsigned owner, const char *name, unsigned layout = 5) {
+        if (index > 1) throw Error("Invalid card text pool");
+        auto *pool = at(manager,4+20*index);
+        const auto token = word(pool+8);
+        if (!token) throw Error("Card text pool exhausted");
+        auto *row = at((token>>16)-1,token&65535);
+        put(pool+8,word(row+0x4bc));
+        put(row+0x4bc,0);
+        put(pool+12,word(pool+12)+1);
+        const auto lang = cardEntry->language;
+        const auto &text = texts[lang == 2];
+        put(row+20,cardEntry->fonts->style(index,lang));
+        put(row+24,layout);
+        std::memset(row+28,0,1024);
+        if (lang <= 4) std::memcpy(row+28,text.data(),2*std::min<size_t>(511,text.size()));
+        put(row+0x45c,owner);
+        std::memset(row+0x460,0,64);
+        std::memcpy(row+0x460,name,std::min<size_t>(63,std::strlen(name)));
+        return token;
+    }
+    static void attachCardButton(uint8_t *button, unsigned owner, const char *name,
+                                 unsigned movie) {
+        // 1005DEB0 with no global button manager (1005F9F0).
+        button[4] = button[0x68] = 1;
+        button[5] = 0;
+        put(button+0x6c,owner);
+        std::memcpy(button+0x70,name,std::min<size_t>(63,std::strlen(name))+1);
+        put(button+0xc4,movie);
+    }
     void setupCardIntro(uint8_t *scene) {
         const auto manager = target(scene+0x104), intro = target(scene+0x108);
         auto *p = at(intro);
@@ -975,25 +1006,10 @@ struct OriginalProcesses::Impl {
         link(intro,0x50,button);
         // One-based native slot handles, never original function pointers.
         for (unsigned i = 0; i < 3; ++i) put(at(movies,i*4),i+1);
-        *at(button,5) = 0;
-        put(at(button,0x6c),1); // cmp_a owns the bt_guest attachment.
-        put(at(button,0xc4),3);
-        std::memcpy(at(button,0x70),"bt_guest",9);
-        for (unsigned i = 0; i < 2; ++i) {
-            auto *pool = at(manager,4+20*i);
-            const auto token = word(pool+8);
-            auto *row = at((token>>16)-1,token&65535);
-            put(pool+8,word(row+0x4bc));
-            put(row+0x4bc,0);
-            put(pool+12,word(pool+12)+1);
-            put(p+0x5c+4*i,token);
-            const auto lang = cardEntry->language;
-            const auto &text = cardEntry->fonts->intro[i][lang == 2];
-            std::memset(row+28,0,1024);
-            if (lang <= 4) std::memcpy(row+28,text.data(),2*std::min<size_t>(511,text.size()));
-            put(row+0x45c,1);
-            std::memcpy(row+0x460,i ? "te_a_01" : "te_a_00",8);
-        }
+        attachCardButton(at(button),1,"bt_guest",3);
+        for (unsigned i = 0; i < 2; ++i)
+            put(p+0x5c+4*i,takeCardText(manager,i,cardEntry->fonts->intro[i],1,
+                                       i ? "te_a_01" : "te_a_00"));
         link(intro,0x14,intro);
         put(p+0x18,0x10144280);
         p[13] = 0;
@@ -1002,13 +1018,15 @@ struct OriginalProcesses::Impl {
         // 10141320 through 101414E2, package 19 at base level 21.
         const auto menu = target(scene+0x10c);
         auto *p = at(menu);
-        if (!cardEntry->bindNewMovies) throw Error("Missing new card graphics");
+        if (!cardEntry->bindNewMovies || !cardEntry->setNewMovieParam) throw Error("Missing new card graphics");
         if (word(p+0x48)) throw Error("Duplicate new card movies");
         link(menu,0x44,target(find(32)+12),0x90);
         constexpr unsigned count = CardEntry::newMovies.size();
         const auto slots = create(4*count);
         try {
             cardEntry->bindNewMovies();
+            // 10141509..101415BC dispatch to 1002B580 in movie vtable 1018A294.
+            for (unsigned i = 5; i < count; ++i) cardEntry->setNewMovieParam(i,0x80000001u);
         } catch (...) {
             release(slots);
             throw;
@@ -1016,13 +1034,107 @@ struct OriginalProcesses::Impl {
         for (unsigned i = 0; i < count; ++i) put(at(slots,4*i),i+1);
         link(menu,0x48,slots);
         put(p+0x4c,count);
+
+        // 101415BE..10141918. Owner handles are one-based, zero means unattached.
+        struct Field { unsigned id, owner; const char *name; unsigned layout; };
+        static constexpr Field fields[] = {
+            {7,1,"te_c_00",5},{8,1,"te_c_01",9},{9,1,"te_c_02",5},
+            {10,0,"",5},{10,0,"",5},{10,0,"",5},{10,0,"",5},
+            {10,1,"te_c_03",1},{10,0,"",1},{12,2,"te_d_01",0},
+            {17,3,"te_e_00",0},{18,3,"te_e_01",0},{19,3,"te_e_02",0},
+            {21,3,"te_e_04",0},{20,3,"te_e_03",4}
+        };
+        const auto manager = target(scene+0x104);
+        for (unsigned i = 0; i < std::size(fields); ++i) {
+            const auto &f = fields[i];
+            const auto &source = cardEntry->fonts->menu[f.id];
+            const auto token = takeCardText(manager,source.pool,source.text,f.owner,f.name,f.layout);
+            put(p+0x50+4*i,token);
+            if (i == 7) put(at((token>>16)-1,token&65535)+0x458,2);
+        }
+    }
+    void releaseNewCardButtons(uint8_t *menu) {
+        for (unsigned i = 0; i < 6; ++i) {
+            auto *field = menu+0x8c+4*i;
+            if (word(field)) release(target(field));
+            put(field,0);
+        }
+    }
+    void setupNewCardButtons(uint8_t *scene) {
+        const auto menu = target(scene+0x10c);
+        // 1014191E builds six triples of parent slot, attachment name and movie slot.
+        constexpr unsigned parents[] = {1,0,0,2,2,4};
+        try {
+            for (unsigned i = 0; i < std::size(parents); ++i) {
+                const auto button = create(0x1f0);
+                link(menu,0x8c+4*i,button);
+                auto *p = at(button);
+                cardButton(p,true);
+                attachCardButton(p,parents[i]+1,CardEntry::newMovies[5+i].name,6+i);
+                std::memcpy(p+0xe5,"touch",6);
+            }
+        } catch (...) {
+            releaseNewCardButtons(at(menu));
+            throw;
+        }
+    }
+    void releaseCardKeypad(uint8_t *menu) {
+        if (!word(menu+0x958)) return;
+        const auto child = target(menu+0x958);
+        for (unsigned i = 0; i < 19; ++i) {
+            auto *field = at(child,0x14+4*i);
+            if (word(field)) release(target(field));
+        }
+        release(child);
+        put(menu+0x958,0);
+    }
+    void setupCardKeypad(uint8_t *scene) {
+        // 1013D160, group 1 at 10369FDC. These are AFP bindings only.
+        static constexpr const char *names[] = {
+            "f_bt_00","f_bt_01","f_bt_02","f_bt_03","f_bt_04","f_bt_05",
+            "f_bt_06","f_bt_07","f_bt_08","f_bt_09","f_bt_10",
+            "f_passa_00","f_passa_01","f_passa_02","f_passa_03",
+            "f_passb_00","f_passb_01","f_passb_02","f_passb_03"
+        };
+        const auto menu = target(scene+0x10c);
+        const auto child = create(0x64);
+        link(menu,0x958,child);
+        auto *group = at(child);
+        put(group,0x1028ee24);
+        group[12] = group[13] = 1;
+        put(group+0x60,1);
+        try {
+            for (unsigned i = 0; i < std::size(names); ++i) {
+                const auto id = create(0xd8);
+                link(child,0x14+4*i,id);
+                auto *p = at(id);
+                put(p,0x10293c64);
+                p[12] = p[13] = 1;
+                put(p+0x14,4); // cmp_f
+                std::memcpy(p+0x18,names[i],std::strlen(names[i])+1);
+                put(p+0x84,UINT32_MAX);
+                put(p+0x9c,0xbf800000);
+                put(p+0xa0,0xbf800000);
+                for (unsigned j = 0; j < 4; ++j) put(p+0xa4+4*j,0x3f800000);
+                if (i == 10) std::memcpy(p+0x38,"f_bt_10",8);
+                if (i > 10) std::memcpy(p+0x38,"f_pass",7);
+            }
+            group[13] = 0; // 1013D050 -> 10167130
+        } catch (...) {
+            releaseCardKeypad(at(menu));
+            throw;
+        }
     }
     void releaseCardObjects(uint8_t *scene) {
         // 100BE8D0 releases the player-count and rival owners last.
         for (unsigned field : {0x118,0x114,0x110,0x10c,0x108,0x104,0x11c,0x120}) {
             if (!word(scene+field)) continue;
-            if (field == 0x10c && word(at(target(scene+field),0x48)))
-                release(target(at(target(scene+field),0x48)));
+            if (field == 0x10c) {
+                auto *menu = at(target(scene+field));
+                releaseCardKeypad(menu);
+                releaseNewCardButtons(menu);
+                if (word(menu+0x48)) release(target(menu+0x48));
+            }
             if (field == 0x108) {
                 auto *intro = at(target(scene+field));
                 if (word(intro+0x50)) release(target(intro+0x50));
@@ -2300,7 +2412,9 @@ struct OriginalProcesses::Impl {
                 setupCardFonts(scene);
                 setupCardIntro(scene);
                 setupNewCardMovies(scene);
-                throw Error("New card button operation 10141509 unavailable");
+                setupNewCardButtons(scene);
+                setupCardKeypad(scene);
+                throw Error("New card text object 10141B06 unavailable");
             }
             stepBaseScene(scene,seq);
             break;

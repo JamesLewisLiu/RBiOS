@@ -47,6 +47,14 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     readTexts(0x1024cf50,tables.cardFonts.initial);
     readTexts(0x1024cf80,tables.cardFonts.intro[0]);
     readTexts(0x1024cf90,tables.cardFonts.intro[1]);
+    for (const auto id : OriginalProcesses::CardFonts::menuIds) {
+        auto &entry = tables.cardFonts.menu[id];
+        const auto address = 0x1024cf40u + 16*id;
+        Reader descriptor(pe, table(address,16));
+        entry.pool = descriptor.u32();
+        if (entry.pool > 1) throw Error("Unsupported new card text pool");
+        readTexts(address,entry.text);
+    }
     // 100B2B50 walks all 103 rows for each requested resident group.
     Reader files(pe, table(0x103647f0, 103 * 16));
     for (size_t i = 0; i < 103; ++i) {

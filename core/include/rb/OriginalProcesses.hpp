@@ -169,6 +169,12 @@ class OriginalProcesses {
         std::array<std::array<uint32_t,5>,2> styles{};
         std::array<std::u16string,2> initial;
         std::array<std::array<std::u16string,2>,2> intro;
+        struct MenuText {
+            unsigned pool = 0;
+            std::array<std::u16string,2> text;
+        };
+        std::array<MenuText,22> menu{};
+        static constexpr std::array<unsigned,10> menuIds{7,8,9,10,12,17,18,19,20,21};
         uint32_t style(unsigned pool, uint32_t language) const;
     };
     struct CardEntry {
@@ -182,6 +188,7 @@ class OriginalProcesses {
             {"bt_yes",22,false},{"bt_no",22,false},{"bt_skip",22,false}
         }};
         std::function<void()> bindNewMovies;
+        std::function<void(unsigned,uint32_t)> setNewMovieParam;
         std::function<void()> bindIntro;
         const CardFonts *fonts = nullptr;
         uint32_t language = 0;

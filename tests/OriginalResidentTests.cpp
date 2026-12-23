@@ -320,6 +320,12 @@ void run(const fs::path &root, const Temporary *tmp) {
                 }
                 card.bindIntro();
                 card.bindNewMovies();
+                for (unsigned slot = 5; slot < 11; ++slot) card.setNewMovieParam(slot,0x80000001u);
+                for (auto id : OriginalProcesses::CardFonts::menuIds) {
+                    const auto &entry = tables.cardFonts.menu[id];
+                    CHECK(entry.pool == unsigned(id != 7));
+                    CHECK(!entry.text[0].empty() && !entry.text[1].empty());
+                }
                 for (const auto &pair : tables.cardFonts.intro)
                     CHECK(!pair[0].empty() && !pair[1].empty() && pair[0] != pair[1]);
                 card.release();

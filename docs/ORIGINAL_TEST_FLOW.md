@@ -600,6 +600,36 @@ with count at +0x4c. Binding publishes only after all exports resolve.
 Allocation and binding failures leave the intro intact and the menu
 table empty. This rollback is a native safeguard.
 
-The next unresolved operation at 10141509 invokes movie vtable +0x70
-on slot 5 with 0x80000001. Export resolution does not verify rendering,
-hit testing, or card service behavior.
+### New-card layer parameters, labels and controls
+
+10066C30 obtains movies from 1002B7A0. Static initializer 10188600
+constructs 0x800 entries of stride 0x22c with 10029A00, which installs
+vtable 1018A294. Slot +0x70 resolves to 1002B580. Calls at 10141509
+through 101415BC set word zero of each button movie's 20-byte AFP
+user parameter block to 0x80000001. The original forwards +0x210 to
+afp_layer_set_user_params via 10189460. Native layers retain the block.
+Script consumption remains unverified.
+
+101415BE through 10141918 attach fifteen distinct text rows at menu
++0x50 through +0x88. The 16-byte descriptors at 1024CF40 supply the
+pool and localized UTF-16 pointers. ID 10 is reused six times. The
+final pair uses IDs 21 and 20 in that order. Including the intro,
+the two used counts are 2 and 15. Tests check row identity, language,
+layout, ownership, and free lists.
+
+1014191E through 10141A86 create six 0x1f0 controls at +0x8c through
++0xa0. Movie slots 5 through 10 attach to parent slots 1, 0, 0, 2,
+2, 4 respectively. 1005DEB0 calls 1005F9F0 and disables byte +5.
+Each control selects the touch label at +0xe5. The native path covers
+the absent global manager branch. Global registration, hit testing,
+rendering and card service behavior remain unverified.
+
+The child at +0x958 uses cmp_f and group 1. Its initializer 1013D160
+is called at 10141B04 and walks 19 entries at 10369FDC. Each 0xd8
+object (10071440) receives the movie and attachment at +0x14 and
++0x18 via 10070FC0. 10070F30 writes f_bt_10 for element 10 and
+f_pass for elements 11 through 18 at +0x38. 1013D050 dispatches to
+10167130 to clear group byte +13. Allocation tests exercise rollback
+at the group, first, middle and last element. No card data is used.
+
+The next dispatcher stop is the 0x4bc allocation at 10141B06.

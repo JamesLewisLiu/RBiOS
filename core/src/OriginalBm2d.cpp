@@ -92,6 +92,7 @@ struct OriginalBm2d::Impl {
         std::unique_ptr<AfpTimeline> timeline;
         uint32_t frames = 0, tick = 0;
         bool visible = false, playing = false;
+        std::array<uint32_t,5> userParams{};
     };
     std::array<LogoLayer,3> cardIntro{};
     std::array<LogoLayer,11> newMovies{};
@@ -808,6 +809,11 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
     };
     card.bindIntro = [this,bindMovies] {
         bindMovies(OriginalProcesses::CardEntry::movies,impl_->cardIntro,true);
+    };
+    card.setNewMovieParam = [this](unsigned slot, uint32_t value) {
+        auto &layer = impl_->newMovies.at(slot);
+        if (!layer.timeline) throw Error("Unbound new card movie");
+        layer.userParams[0] = value;
     };
     card.bindNewMovies = [this,bindMovies] {
         bindMovies(OriginalProcesses::CardEntry::newMovies,impl_->newMovies,false);
