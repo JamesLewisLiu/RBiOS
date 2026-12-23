@@ -1,5 +1,7 @@
 #include "rb/OriginalBm2d.hpp"
 #include "rb/Binary.hpp"
+#include "rb/AfpTimeline.hpp"
+#include <cmath>
 #include "rb/OriginalProcesses.hpp"
 #include <algorithm>
 #include <cstdlib>
@@ -614,6 +616,57 @@ void OriginalBm2d::releaseLayers() {
     s.info.afp = s.afp->stats();
     s.info.counters = s.memory->counters();
 }
+void OriginalBm2d::appendTouchEffects(BootFrame &frame, const OriginalProcesses::Draw &commands) const {
+    using Effect = OriginalProcesses::TouchEffect;
+    if (std::none_of(commands.effects.begin(), commands.effects.end(),
+                     [](const auto &e) { return e.active && e.alpha > 0; })) return;
+    const auto &bank = residents();
+    const auto &state = bank.state();
+    size_t stream = 0;
+    for (const auto id : state.packageIds) {
+        const auto &package = bank.package(id);
+        for (const auto &movie : package.movies()) {
+            const auto handle = state.streamIds.at(stream++);
+            if (movie.name != Effect::movie) continue;
+            const auto &timeline = bank.timeline(handle);
+            const auto symbol = timeline.exports.at(movie.name);
+            const auto &tags = timeline.root->tags;
+            const auto def = std::find_if(tags.begin(), tags.end(),
+                [&](const auto &tag) { return tag.id == symbol && tag.sprite; });
+            if (def == tags.end() || def->sprite->frames.empty() || !(timeline.fps > 0))
+                throw Error("Invalid eff_hamon timeline");
+            for (const auto &effect : commands.effects) {
+                if (!effect.active || effect.alpha <= 0) continue;
+                const auto tick = uint64_t(double(effect.elapsed) * timeline.fps / 60.0);
+                const auto index = uint32_t(tick % def->sprite->frames.size());
+                for (const auto &part : timeline.sampleExportedFrame(package, movie.name, index)) {
+                    if (part.solidColor || !part.clips.empty() || (part.blend != 0 && part.blend != 8))
+                        throw Error("Unsupported eff_hamon layer");
+                    const auto bitmap = bank.bitmap(part.texture);
+                    const auto &m = part.matrix;
+                    auto channel = [](float v) { return uint32_t(std::lround(std::clamp(v,0.f,1.f)*255)); };
+                    const auto &mul = part.multiply;
+                    const auto color = (channel(mul[3]*effect.alpha)<<24) | (channel(mul[0])<<16) |
+                                       (channel(mul[1])<<8) | channel(mul[2]);
+                    const auto vertex = [&](unsigned right, unsigned bottom) {
+                        const float x = part.bounds[right], y = part.bounds[2+bottom];
+                        // The exported common ripple has a centered 200 by 200 stage.
+                        return FontVertex{effect.x + (m.a*x + m.c*y + m.tx - 100.f)*effect.scale - 0.5f,
+                                          effect.y + (m.b*x + m.d*y + m.ty - 100.f)*effect.scale - 0.5f,
+                                          0,1,color,bitmap.uv[right],bitmap.uv[2+bottom]};
+                    };
+                    frame.sprites.push_back({bitmap.sheet,
+                        {vertex(0,0),vertex(1,0),vertex(0,1),vertex(1,0),vertex(0,1),vertex(1,1)},
+                        part.blend == 8});
+                    frame.clearOnly = false;
+                }
+            }
+            return;
+        }
+    }
+    throw Error("Missing resident eff_hamon movie");
+}
+
 BootFrame OriginalBm2d::composeBootFrame(const std::vector<BootLabel> &lines,
                                          const BootPanel &panel) {
     return impl_->compose(lines, &panel, panel.image.empty() ? 0 : 1, true);

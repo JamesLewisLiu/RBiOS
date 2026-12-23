@@ -223,7 +223,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
     id<MTLDevice> device_;
     id<MTLCommandQueue> queue_;
     id<MTLRenderPipelineState> pipeline_;
-    id<MTLRenderPipelineState> glyphPipeline_;
+    id<MTLRenderPipelineState> glyphPipeline_, additivePipeline_;
     id<MTLRenderPipelineState> solidPipeline_;
     CAMetalLayer *surface_;
     id<MTLDepthStencilState> depthState_;
@@ -297,6 +297,10 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
             desc.fragmentFunction=[library newFunctionWithName:@"rbOriginalGlyphFragment"];
             if (!desc.fragmentFunction) return false;
             glyphPipeline_=[device_ newRenderPipelineStateWithDescriptor:desc error:&error];
+            attachment.destinationRGBBlendFactor=MTLBlendFactorOne;
+            additivePipeline_=[device_ newRenderPipelineStateWithDescriptor:desc error:&error];
+            attachment.destinationRGBBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
+            if (!additivePipeline_) return false;
             desc.vertexFunction=[library newFunctionWithName:@"rbOriginalSolidVertex"];
             desc.fragmentFunction=[library newFunctionWithName:@"rbOriginalSolidFragment"];
             if (!desc.vertexFunction || !desc.fragmentFunction) return false;
@@ -391,18 +395,18 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
     void presentGameFrame(const rb::BootFrame &frame) override {
         @autoreleasepool {
             const auto &vertices=frame.glyphs;
-            if (!bm_ || cancelled_->load() || vertices.empty()!=frame.clearOnly ||
+            if (!bm_ || cancelled_->load() || (vertices.empty() && frame.sprites.empty())!=frame.clearOnly ||
                 (frame.clearOnly && !frame.sprites.empty()) || vertices.size()%6)
                 throw rb::Error("Invalid or cancelled boot frame");
             auto atlas=bm_->sheet(rb::OriginalFonts::textureId);
             for(const auto &sprite:frame.sprites)
                 if (!bm_->sheet(sprite.sheet)) throw rb::Error("BM2D sprite texture is not resident");
             id<MTLBuffer> buffer=nil;
-            if (!frame.clearOnly)
+            if (!vertices.empty())
                 buffer=[device_ newBufferWithBytes:vertices.data() length:vertices.size()*sizeof(rb::FontVertex)
                                            options:MTLResourceStorageModeShared];
             id<CAMetalDrawable> drawable=[surface_ nextDrawable];
-            if ((!frame.clearOnly && (!buffer || !atlas)) || drawable.texture.width!=Setup::width || drawable.texture.height!=Setup::height)
+            if ((!vertices.empty() && (!buffer || !atlas)) || drawable.texture.width!=Setup::width || drawable.texture.height!=Setup::height)
                 throw rb::Error("Boot frame resources unavailable");
             auto command=[queue_ commandBuffer];
             const auto draw=[&](id<MTLTexture> target,id<MTLTexture> depth,id<MTLTexture> source,
@@ -432,6 +436,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                     // Both boot and main TEST submit their temporary sprites
                     // behind the level-zero glyphs on existing resident sheets.
                     for(const auto &sprite:frame.sprites){
+                        [encoder setRenderPipelineState:(sprite.additive ? additivePipeline_ : pipeline)];
                         [encoder setVertexBytes:sprite.vertices.data() length:sizeof(sprite.vertices) atIndex:0];
                         [encoder setFragmentTexture:bm_->sheet(sprite.sheet) atIndex:0];
                         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:sprite.vertices.size()];
@@ -448,6 +453,10 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                     solid(frame.geometry.triangles,MTLPrimitiveTypeTriangle);
                     solid(frame.geometry.lines,MTLPrimitiveTypeLine);
                     [encoder setRenderPipelineState:pipeline];
+                }
+                if (!screen && vertices.empty()) {
+                    [encoder endEncoding];
+                    return;
                 }
                 [encoder setVertexBuffer:data offset:0 atIndex:0];
                 [encoder setFragmentTexture:source atIndex:0];
@@ -529,7 +538,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
         for(auto &b:quads_) b=nil;
         for(auto &t:colors_) t=nil;
         for(auto &t:depths_) t=nil;
-        surface_=nil;solidPipeline_=nil;glyphPipeline_=nil;initialDepth_=nil;depthState_=nil;pipeline_=nil;queue_=nil;device_=nil;
+        surface_=nil;additivePipeline_=nil;solidPipeline_=nil;glyphPipeline_=nil;initialDepth_=nil;depthState_=nil;pipeline_=nil;queue_=nil;device_=nil;
     }
     ~AppleGameDisplay() override {close();}
 };

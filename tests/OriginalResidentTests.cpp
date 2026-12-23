@@ -262,6 +262,25 @@ void run(const fs::path &root, const Temporary *tmp) {
         bm.start(t.descriptors, t.mutexes, gpu, {});
         bm.startResidents(tables, files, tasks);
         const auto &res = bm.residents().state();
+        if (!tmp) {
+            OriginalProcesses::Draw commands;
+            auto &effect = commands.effects[0];
+            effect = {1,384,680,1.f,1.f,true,true};
+            BootFrame frame;
+            frame.clearOnly = true;
+            bm.appendTouchEffects(frame, commands);
+            CHECK(!frame.clearOnly && frame.sprites.size() == 4);
+            CHECK(!frame.sprites[0].additive && frame.sprites[1].additive);
+            CHECK(frame.sprites[0].vertices[0].x == 333.5f);
+            CHECK(frame.sprites[0].vertices[0].y == 629.5f);
+            for (unsigned i = 1; i <= 120; ++i) {
+                frame.sprites.clear();
+                effect.elapsed = i;
+                bm.appendTouchEffects(frame, commands);
+                CHECK(!frame.sprites.empty());
+                for (const auto &sprite : frame.sprites) CHECK(gpu.sheets.count(sprite.sheet));
+            }
+        }
         if (!pass)
             records(bm, gpu, !tmp);
         else {

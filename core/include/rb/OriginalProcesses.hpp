@@ -231,6 +231,7 @@ class OriginalProcesses {
         int32_t x = 0, y = 0;
         float alpha = 0, scale = 0.3f;
         bool active = false, tracking = false;
+        uint32_t elapsed = 0;
     };
     struct Draw {
         std::array<TouchEffect,15> effects{};

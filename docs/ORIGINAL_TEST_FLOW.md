@@ -321,3 +321,19 @@ The application binding supplies FieldGeometry for the held-contact gate.
 Tests compare top edges 199 and 200 for a hold at Y=200, track reordered
 IDs, exercise the ten-press limit and clear active slots. The native AFP
 movie binding, production field changes and device pixels remain open.
+
+## Touch ripple rendering
+
+The game frame now passes active touch effects to OriginalBm2d after
+scene composition. It resolves eff_hamon from the resident cmn.ifs
+timeline, samples at movie FPS against 60 Hz updates and applies placement,
+scale and opacity to sheet-backed triangles. Blend 8 selects a separate
+Metal source-alpha additive pipeline. Empty glyph lists permit sprite-only
+frames. The original stage center is assumed to be (100,100) from the
+first-frame bounds. Exact anchoring, layer ordering relative to other
+movies and Metal pixel parity still require comparison.
+
+The read-only rboriginalresident --inspect run with the supplied directory
+checks the four first-frame parts, position, blend selection and sheet
+availability through tick 120. This does not exercise hardware input or
+establish that the full application reaches the effect manager.

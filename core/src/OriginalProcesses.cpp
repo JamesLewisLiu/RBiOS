@@ -310,6 +310,7 @@ struct OriginalProcesses::Impl {
         // 10165740 updates existing movies before admitting new presses.
         for (auto &effect : effects) {
             if (!effect.active) continue;
+            ++effect.elapsed;
             if (!effect.tracking) {
                 effect.alpha = std::max(0.f, effect.alpha - 0.05f);
                 if (!effect.alpha) effect = {};

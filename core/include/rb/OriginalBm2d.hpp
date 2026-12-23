@@ -1,6 +1,7 @@
 #pragma once
 #include "rb/AfpHeap.hpp"
 #include "rb/OriginalFonts.hpp"
+#include "rb/OriginalProcesses.hpp"
 #include "rb/OriginalResident.hpp"
 #include "rb/OriginalTestDisplay.hpp"
 #include <functional>
@@ -13,6 +14,7 @@ struct BootFrame {
     struct Sprite {
         uint32_t sheet = 0;
         std::array<FontVertex, 6> vertices{};
+        bool additive = false;
     };
     std::vector<FontVertex> glyphs;
     std::vector<Sprite> sprites;
@@ -112,6 +114,7 @@ class OriginalBm2d {
     std::array<uint32_t, 2> createProgressLayers();
     void setProgressEnabled(bool);
     void setDisplayCheck(uint32_t id);
+    void appendTouchEffects(BootFrame &, const OriginalProcesses::Draw &) const;
     BootFrame composeBootFrame(const std::vector<BootLabel> &, const BootPanel &);
     BootFrame composeTestFrame(const std::vector<BootLabel> &, const std::vector<BootPanel> &,
                                const TestGeometry & = {});

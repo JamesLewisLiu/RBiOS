@@ -640,6 +640,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                              ? s.graphics.composeBootFrame(commands.labels, commands.dialog)
                              : s.graphics.composeTestFrame(commands.labels, commands.sprites,
                                                            commands.geometry);
+            s.graphics.appendTouchEffects(frame, commands);
             std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);
             frames.labels = uint32_t(commands.labels.size());
             frames.vertices = uint32_t(frame.glyphs.size());
