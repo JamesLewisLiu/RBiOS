@@ -563,6 +563,11 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     services.app.selection = &app.selection;
     OriginalProcesses::Title title{};
     title.tasks = &tasks;
+    title.random = &app.stream;
+    title.sound = [&s](unsigned slot) {
+        s.sound->play(int32_t(0x2000u + slot * OriginalSoundTable::variations));
+    };
+    title.stopSound = [&s] { s.sound->stopSceneVoices(); };
     title.render = {app.textures.get(),0x2f8};
     services.app.title = &title;
     app.selection.mode = s.info.regionSetting;

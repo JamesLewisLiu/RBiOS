@@ -437,8 +437,8 @@ starts the title movie and checks the bgm and skip labels. The supplied
 659 for bgm, skip and loop. The BM2D bindings resolve these from the
 timeline. A fresh unclaimed touch can skip the intro independently of
 100C5A10 admission. 100C5B10 schedules 100C5020 after 1500 combined
-ticks. A start request supersedes that timeout. 100C5A60 issues the
-session request on entry and pops when its counter exceeds 60.
+ticks. A start request supersedes that timeout. 100C5A60 plays the
+confirmation sounds on entry and pops when its counter exceeds 60.
 
 Host coverage includes claimed and fresh touches, delayed entry, sound
 request IDs, the exit boundary and worker release. The resident inspection
@@ -506,3 +506,19 @@ Isolated original instructions and the native fixture produced states
 another press. The 30 and 31 tick boundaries produced 6 and 5. A separate
 original event run gave 5,2,4 on press, hold and cancel. Platform event
 ordering and exact touch object geometry still need device comparison.
+
+## Title audio
+
+100C5350 requests slots 87 and 189 once. On entry to 100C5A60,
+100522F0(-1) stops six stream slots and 10052240 stops effects 1 through
+233. The bank and output device remain available. Slot 190 precedes
+100A6A10, which consumes one draw from the shared 10371FD0 stream.
+The lookup at 102925B4 selects commands 15232, 15312, 15392 or 15472
+for 1006BC80. These select variation zero of slots 88 through 91.
+
+The isolated instruction probe used states (0,1,2,w) for w from 0 to 3.
+The dispatcher tests check the resulting (1,2,w,w) state and effect order.
+The mixer fixture checks silence after stopping voices and subsequent
+playback. Original bank inspection confirms all seven slots are loaded.
+This callback does not establish a player session. Live volume changes,
+session entry and device audio timing still require validation.

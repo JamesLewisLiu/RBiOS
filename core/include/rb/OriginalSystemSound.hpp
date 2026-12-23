@@ -96,6 +96,7 @@ class OriginalSystemSound {
     // Original 1006BC80 command IDs. A successful effect also refreshes
     // the selection mirror and returns its original 234-entry count.
     int32_t play(int32_t id, int32_t pan = 50);
+    void stopSceneVoices();
     int32_t requestMusic(const std::string &virtualPath, bool asynchronous);
     int32_t setEffectVolume(uint16_t index, int16_t value);
     void updateBootFrame(const std::array<uint32_t, 4> &ids, uint8_t volume);

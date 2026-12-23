@@ -1,6 +1,7 @@
 #include "WindowsFontDevice.hpp"
 #include "OriginalProcessRig.hpp"
 #include "rb/Assets.hpp"
+#include "rb/CPU.hpp"
 #include "rb/AvsTasks.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsThreadLocal.hpp"
@@ -464,7 +465,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         CHECK(loads == std::vector<unsigned>({49,50}));
         for (unsigned i = 0; i < 2 && !bindings; ++i) logoTick();
         CHECK(bindings == 5 && word(titleRecord+80) == 0x100c5c00 && titleRecord[121]);
-        unsigned played = 0, skipped = 0, sessions = 0, draws = 0;
+        unsigned played = 0, skipped = 0, stops = 0, draws = 0;
         bool credit = false;
         std::vector<unsigned> sounds;
         title.render = {render,sizeof(render)};
@@ -475,7 +476,10 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         title.startArea = [] {
             return Dispatch::Title::StartArea{1,0,0,1,179,1023,{0,412,0,88}};
         };
-        title.startSession = [&] { ++sessions; };
+        const unsigned w = route % 4;
+        OriginalRandom random{{0,1,2,w}};
+        title.random = &random;
+        title.stopSound = [&] { ++stops; };
         title.timing = [](unsigned mode,double v) { CHECK((mode == 0 && v == 70) || (mode == 16 && v == 750)); };
         title.updateObjects = [] {};
         title.drawObjects = [&] { ++draws; };
@@ -487,7 +491,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         d.draw({}, {});
         d.finishFrame();
         press.contacts[0].claimed = false;
-        CHECK(d.update(services,press) && skipped == 1 && !sessions);
+        CHECK(d.update(services,press) && skipped == 1 && !stops);
         d.draw({}, {});
         d.finishFrame();
         logoTick();
@@ -495,7 +499,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         CHECK(sounds == std::vector<unsigned>({87,189}));
         credit = true;
         logoTick();
-        CHECK(!sessions && !word(titleRecord+104));
+        CHECK(!stops && !word(titleRecord+104));
         press.contacts[0] = {42,true,true,false,179,1067,false};
         CHECK(d.update(services,press) && !word(titleRecord+104));
         d.draw({}, {});
@@ -504,9 +508,12 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         CHECK(d.update(services,press) && d.state().lastContact == 42);
         d.draw({}, {});
         d.finishFrame();
-        CHECK(!sessions && word(titleRecord+104) == 0x100c5a60);
+        CHECK(!stops && word(titleRecord+104) == 0x100c5a60);
         for (unsigned i = 0; i < 61; ++i) logoTick();
-        CHECK(d.contains(16) && sessions == 1 && sounds.back() == 190);
+        CHECK(d.contains(16) && stops == 1);
+        CHECK(sounds == std::vector<unsigned>({87,189,190,88+w}));
+        const std::array<uint32_t,4> expectedWords{1,2,w,w};
+        CHECK(random.words == expectedWords);
         logoTick();
         CHECK(!d.contains(16) && d.contains(4));
         d.stop();

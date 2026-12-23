@@ -131,6 +131,10 @@ void cold(Rig &rig) {
     CHECK(!sound.state().musicPending && !sound.state().musicResult &&
           sound.state().musicEntries == 1);
     CHECK(sound.play(1, 50) == 0 && pull(8) && left[0] > 0 && left[0] == -right[0]);
+    CHECK(sound.play(1, 50) == 0 && sound.play(effect(2)) == 234);
+    sound.stopSceneVoices();
+    CHECK(!pull(8) && !left[0] && !right[0]);
+    CHECK(sound.play(effect(2)) == 234 && pull(8) && left[0] != 0);
     CHECK(sound.requestMusic("/absent.2dx", true) == 1 && !sound.state().musicPending);
     CHECK(Sound::musicVolume(0, 127, 127) == -10000 && Sound::musicVolume(127, 0, 127) == 0);
     CHECK(Sound::musicPan(0, -1, 64) == 0 && Sound::musicPan(10, 100, 64) == 10000);

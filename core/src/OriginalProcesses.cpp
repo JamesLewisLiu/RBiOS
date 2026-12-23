@@ -891,7 +891,7 @@ struct OriginalProcesses::Impl {
         if (!flow4 || !flow4->checkA5E60 || !flow4->startCoins || !l || !l->timeState ||
             !l->checkA5FF0 || !l->fade || !t.render.data || t.render.size < 760 ||
             !t.play || !t.skip || !t.atBgm || !t.atSkip || !t.startArea || !t.timing ||
-            !t.updateObjects || !t.drawObjects || !t.fadeDone || !t.coinActive || !t.startSession)
+            !t.updateObjects || !t.drawObjects || !t.fadeDone || !t.coinActive || !t.random)
             throw Error("Title interaction services unavailable");
         if (flow4->checkA5E60()) {
             router->pop(16,seq,20);
@@ -975,7 +975,10 @@ struct OriginalProcesses::Impl {
                 if (t.touchSound) t.touchSound();
                 transition(false);
                 if (t.sound) t.sound(190);
-                t.startSession();
+                // 100A6A10 consumes one shared draw even without a sound owner.
+                // 102925B4 holds 0x2000 + 80 * slot for slots 88 through 91.
+                const auto slot = 88u + (t.random->next() & 3u);
+                if (t.sound) t.sound(slot);
             } else if (tick > 60) router->pop(16,seq,emptyId);
             break;
         case 0x100c5020:

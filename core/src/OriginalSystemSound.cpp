@@ -705,6 +705,17 @@ void OriginalSystemSound::updateBootFrame(const std::array<uint32_t, 4> &ids, ui
         }
     }
 }
+void OriginalSystemSound::stopSceneVoices() {
+    auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(s.gate);
+    if (!s.info.reset || s.closing) return;
+    // 100522F0(-1) then 10052240. Slot zero belongs to the primary bank.
+    for (size_t i = Table::effects; i < voices; ++i)
+        if (s.sounds[i]) s.sounds[i]->halt();
+    for (size_t i = 1; i < Table::effects; ++i)
+        if (s.sounds[i]) s.sounds[i]->halt();
+}
+
 int32_t OriginalSystemSound::play(int32_t id, int32_t pan) {
     auto &s = *impl_;
     std::lock_guard<std::mutex> lock(s.gate);
