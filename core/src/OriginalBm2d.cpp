@@ -94,7 +94,12 @@ struct OriginalBm2d::Impl {
     };
     std::unique_ptr<AfpPackage> titleRegion, titlePackage;
     std::array<LogoLayer,5> titleLayers{};
+    std::map<std::string,uint32_t> titleTextures;
+    bool titleSubmitted = false;
     void releaseTitle() noexcept {
+        titleSubmitted = false;
+        for (const auto &entry : titleTextures) device->bmReleaseSheet(entry.second);
+        titleTextures.clear();
         titleLayers = {};
         titlePackage.reset();
         titleRegion.reset();
@@ -123,16 +128,59 @@ struct OriginalBm2d::Impl {
         logoLayers = {};
         logoPackage.reset();
     }
-    uint32_t logoTexture(const std::string &key) {
-        auto found = logoTextures.find(key);
-        if (found != logoTextures.end()) return found->second;
-        const auto handle = 0x70000000u + uint32_t(logoTextures.size());
-        auto bitmap = key.empty() ? AfpBitmap{{},1,1,{255,255,255,255}} : logoPackage->bitmap(key);
+    uint32_t movieTexture(const std::string &key, bool title) {
+        auto &textures = title ? titleTextures : logoTextures;
+        const auto &package = title ? titlePackage : logoPackage;
+        auto found = textures.find(key);
+        if (found != textures.end()) return found->second;
+        const auto handle = (title ? 0x71000000u : 0x70000000u) + uint32_t(textures.size());
+        auto bitmap = key.empty() ? AfpBitmap{{},1,1,{255,255,255,255}} : package->bitmap(key);
         if (!device->bmUploadSheet(handle,bitmap.width,bitmap.height,bitmap.bgra.data()))
-            throw Error("Logo texture upload failed");
-        try { logoTextures.emplace(key,handle); }
+            throw Error("Movie texture upload failed");
+        try { textures.emplace(key,handle); }
         catch (...) { device->bmReleaseSheet(handle); throw; }
         return handle;
+    }
+    void appendMovie(BootFrame &frame, const LogoLayer &layer, bool title) {
+        const auto &package = title ? titlePackage : logoPackage;
+        if (!layer.visible) return;
+        if (!layer.timeline || !package) throw Error("Unbound scene movie");
+        const auto &t = *layer.timeline;
+        const auto index = uint32_t(uint64_t(layer.tick * double(t.fps) / 60.) % layer.frames);
+        for (const auto &part : t.sampleExportedFrame(*package,layer.name,index)) {
+            if (part.blend != 0 && part.blend != 8)
+                throw Error("Unsupported movie blend");
+            int left = 0, top = 0, right = 768, bottom = 1360;
+            for (const auto &q : part.clips) {
+                if (q[0][0] != q[2][0] || q[1][0] != q[3][0] ||
+                    q[0][1] != q[1][1] || q[2][1] != q[3][1])
+                    throw Error("Non-axis-aligned movie mask");
+                auto edge = [](float v) {
+                    if (!std::isfinite(v)) throw Error("Invalid movie mask");
+                    return int(std::ceil(std::clamp(v,0.f,1360.f) - 0.5f));
+                };
+                left = std::max(left, edge(std::min(q[0][0],q[1][0])));
+                right = std::min(right, edge(std::max(q[0][0],q[1][0])));
+                top = std::max(top, edge(std::min(q[0][1],q[2][1])));
+                bottom = std::min(bottom, edge(std::max(q[0][1],q[2][1])));
+            }
+            if (left >= right || top >= bottom) continue;
+            auto rgba = part.multiply;
+            if (part.solidColor)
+                for (unsigned i = 0; i < 4; ++i) rgba[i] *= (*part.solidColor)[i];
+            auto byte = [](float f) { return uint32_t(std::lround(std::clamp(f,0.f,1.f)*255)); };
+            const auto color = (byte(rgba[3])<<24) | (byte(rgba[0])<<16) | (byte(rgba[1])<<8) | byte(rgba[2]);
+            const auto &m = part.matrix;
+            auto vertex = [&](unsigned u, unsigned v) {
+                const float x = part.bounds[u], y = part.bounds[2+v];
+                return FontVertex{m.a*x+m.c*y+m.tx-0.5f,m.b*x+m.d*y+m.ty-0.5f,
+                                  0,1,color,float(u),float(v)};
+            };
+            frame.sprites.push_back({movieTexture(part.texture,title),
+                {vertex(0,0),vertex(1,0),vertex(0,1),vertex(1,0),vertex(0,1),vertex(1,1)},part.blend==8,
+                {uint32_t(left),uint32_t(top),uint32_t(right-left),uint32_t(bottom-top)}});
+            frame.clearOnly = false;
+        }
     }
     std::unique_ptr<OriginalFonts> fonts;
     // AFP and AFPU use 32-bit offsets in their local arenas. Render backends
@@ -569,8 +617,7 @@ void OriginalBm2d::advanceBootFrame(float seconds) {
         !(seconds > 0))
         throw Error("Invalid BM2D boot frame");
     // Advance before process updates so a newly started title shows frame zero.
-    for (auto &layer : s.titleLayers)
-        if (layer.playing && layer.frames) layer.tick = (layer.tick + 1) % layer.frames;
+    advanceTitle();
     // 1002AB80 hides, but does not destroy, the previous temporary sprite.
     for (auto &sprite : s.temporary)
         if (sprite.record)
@@ -680,6 +727,7 @@ void OriginalBm2d::releaseLayers() {
 }
 void OriginalBm2d::bindTitleGraphics(OriginalProcesses::Title &title, const OriginalGameTables &tables,
                                      AvsNativeFilesystem &files, uint32_t language) {
+    title.drawObjects = [this] { impl_->titleSubmitted = true; };
     title.play = [this] {
         auto &layer = impl_->titleLayers[0];
         layer.tick = 0;
@@ -700,7 +748,8 @@ void OriginalBm2d::bindTitleGraphics(OriginalProcesses::Title &title, const Orig
         const auto &r = tables.residents[row];
         if (r.group != 9 || r.storage != 2 || r.regional != unsigned(row == 50)) return false;
         if (row == 49) {
-            s.releaseTitle();
+            // The AVS worker must not reset live frame-thread layers or textures.
+            if (s.titlePackage || s.titleRegion) return false;
             s.titlePackage = s.readTitle(files,row,r.name);
             return bool(s.titlePackage);
         }
@@ -787,32 +836,23 @@ void OriginalBm2d::bindLogoGraphics(OriginalProcesses::Logo &logo, const Origina
     logo.exit = [this] { impl_->releaseLogo(); };
 }
 
+void OriginalBm2d::advanceTitle() {
+    for (auto &layer : impl_->titleLayers)
+        if (layer.playing && layer.frames) layer.tick = (layer.tick + 1) % layer.frames;
+}
+
+void OriginalBm2d::appendTitle(BootFrame &frame) {
+    auto &s = *impl_;
+    if (!s.titleSubmitted) return;
+    s.titleSubmitted = false;
+    for (const auto &layer : s.titleLayers) s.appendMovie(frame,layer,true);
+}
+
 void OriginalBm2d::appendLogo(BootFrame &frame) {
     auto &s = *impl_;
     for (auto &layer : s.logoLayers) {
-        if (!layer.visible) continue;
-        if (!layer.timeline || !s.logoPackage) throw Error("Unbound logo movie");
-        const auto &t = *layer.timeline;
-        const auto index = uint32_t(uint64_t(layer.tick * double(t.fps) / 60.) % layer.frames);
-        for (const auto &part : t.sampleExportedFrame(*s.logoPackage,layer.name,index)) {
-            if (!part.clips.empty() || (part.blend != 0 && part.blend != 8))
-                throw Error("Unsupported logo geometry");
-            auto rgba = part.multiply;
-            if (part.solidColor)
-                for (unsigned i = 0; i < 4; ++i) rgba[i] *= (*part.solidColor)[i];
-            auto byte = [](float f) { return uint32_t(std::lround(std::clamp(f,0.f,1.f)*255)); };
-            const auto color = (byte(rgba[3])<<24) | (byte(rgba[0])<<16) | (byte(rgba[1])<<8) | byte(rgba[2]);
-            const auto &m = part.matrix;
-            auto vertex = [&](unsigned u, unsigned v) {
-                const float x = part.bounds[u], y = part.bounds[2+v];
-                return FontVertex{m.a*x+m.c*y+m.tx-0.5f,m.b*x+m.d*y+m.ty-0.5f,
-                                  0,1,color,float(u),float(v)};
-            };
-            frame.sprites.push_back({s.logoTexture(part.texture),
-                {vertex(0,0),vertex(1,0),vertex(0,1),vertex(1,0),vertex(0,1),vertex(1,1)},part.blend==8});
-            frame.clearOnly = false;
-        }
-        if (layer.playing) ++layer.tick;
+        s.appendMovie(frame,layer,false);
+        if (layer.visible && layer.playing) ++layer.tick;
     }
 }
 

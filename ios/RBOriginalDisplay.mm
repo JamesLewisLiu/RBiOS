@@ -436,11 +436,16 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                     // Both boot and main TEST submit their temporary sprites
                     // behind the level-zero glyphs on existing resident sheets.
                     for(const auto &sprite:frame.sprites){
+                        const auto &clip = sprite.scissor;
+                        const MTLScissorRect rect = {clip[0],clip[1],clip[2],clip[3]};
+                        [encoder setScissorRect:rect];
                         [encoder setRenderPipelineState:(sprite.additive ? additivePipeline_ : pipeline)];
                         [encoder setVertexBytes:sprite.vertices.data() length:sizeof(sprite.vertices) atIndex:0];
                         [encoder setFragmentTexture:bm_->sheet(sprite.sheet) atIndex:0];
                         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:sprite.vertices.size()];
                     }
+                    const MTLScissorRect full = {0,0,Setup::width,Setup::height};
+                    [encoder setScissorRect:full];
                     const auto solid=[&](const std::vector<rb::TestGeometry::Vertex> &v,MTLPrimitiveType type) {
                         if (v.empty()) return;
                         id<MTLBuffer> geometry=[device_ newBufferWithBytes:v.data() length:v.size()*sizeof(v[0])

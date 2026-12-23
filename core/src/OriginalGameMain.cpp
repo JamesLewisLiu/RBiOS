@@ -665,6 +665,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                              : s.graphics.composeTestFrame(commands.labels, commands.sprites,
                                                            commands.geometry);
             s.graphics.appendLogo(frame);
+            s.graphics.appendTitle(frame);
             s.graphics.appendTouchEffects(frame, commands);
             std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);
             frames.labels = uint32_t(commands.labels.size());

@@ -15,6 +15,7 @@ struct BootFrame {
         uint32_t sheet = 0;
         std::array<FontVertex, 6> vertices{};
         bool additive = false;
+        std::array<uint32_t,4> scissor{0,0,768,1360};
     };
     std::vector<FontVertex> glyphs;
     std::vector<Sprite> sprites;
@@ -118,6 +119,8 @@ class OriginalBm2d {
                            uint32_t language);
     void bindLogoGraphics(OriginalProcesses::Logo &, const OriginalGameTables &, AvsNativeFilesystem &);
     void appendLogo(BootFrame &);
+    void advanceTitle();
+    void appendTitle(BootFrame &);
     void appendTouchEffects(BootFrame &, const OriginalProcesses::Draw &) const;
     BootFrame composeBootFrame(const std::vector<BootLabel> &, const BootPanel &);
     BootFrame composeTestFrame(const std::vector<BootLabel> &, const std::vector<BootPanel> &,

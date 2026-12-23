@@ -445,3 +445,19 @@ request IDs, the exit boundary and worker release. The resident inspection
 checks play and skip for both regions. Dynamic object rendering, live
 sound, coin and session bindings and the timeout branch need further
 validation. Sampling the complete title requires mask and blend support.
+
+## Title AFP frame submission
+
+The title draw callback requests one submission per draw pass. BM2D
+uses the visible title timeline and regional texture fallback. Texture
+handles have a separate lifetime from the logo scene. A duplicate load
+is rejected so the worker cannot reset live layers. Screen-aligned masks
+intersect the game viewport at pixel centers. Metal resets its scissor
+before drawing geometry and text. Rotated masks remain unsupported.
+
+OriginalResidentTests --inspect samples 2040 frames in each of the ja
+and ka variants. Frame index 293 includes an additive layer clipped to
+(0,515,73,214). The test checks texture ownership, label boundaries,
+duplicate load refusal and one-shot submission. This covers the main
+movie without dynamic object updates, game-service decisions, original
+loop scripts or a device pixel comparison.

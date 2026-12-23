@@ -316,11 +316,39 @@ void run(const fs::path &root, const Temporary *tmp) {
                 title.bind(2,"start_bt_text_00",18,true);
                 title.bind(3,"start_bt_text_01",18,true);
                 title.bind(4,"start_bt_text_02",18,true);
+                const auto beforeTitle = gpu.sheets.size();
                 title.play();
+                for (unsigned tick = 0; tick < 2040; ++tick) {
+                    BootFrame frame;
+                    frame.clearOnly = true;
+                    title.drawObjects();
+                    bm.appendTitle(frame);
+                    CHECK(title.atBgm() == (tick >= 147));
+                    CHECK(title.atSkip() == (tick >= 657));
+                    bool clipped = false;
+                    for (const auto &sprite : frame.sprites) {
+                        CHECK(gpu.sheets.count(sprite.sheet));
+                        const auto &r = sprite.scissor;
+                        CHECK(r[2] && r[3] && r[0]+r[2] <= 768 && r[1]+r[3] <= 1360);
+                        if (r[2] == 73 && r[1] == 515 && r[3] == 214 && sprite.additive)
+                            clipped = true;
+                    }
+                    if (tick == 293) CHECK(clipped);
+                    bm.advanceTitle();
+                }
                 CHECK(!title.atBgm() && !title.atSkip());
                 title.skip();
                 CHECK(title.atBgm() && title.atSkip());
+                CHECK(!title.load(49) && title.atSkip());
+                BootFrame skipped;
+                title.drawObjects();
+                bm.appendTitle(skipped);
+                CHECK(!skipped.sprites.empty());
+                BootFrame idle;
+                bm.appendTitle(idle);
+                CHECK(idle.sprites.empty());
                 title.release();
+                CHECK(gpu.sheets.size() == beforeTitle);
             }
             OriginalProcesses::Logo logo{};
             bm.bindLogoGraphics(logo,tables,files);
