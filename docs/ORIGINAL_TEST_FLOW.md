@@ -559,3 +559,17 @@ checks that the links and allocation count return to baseline.
 the 44-byte continuation owner. Only a set byte at +4 permits copying
 the two 17-byte fields and the word at +40. Tests use synthetic bytes.
 No identity is logged or sent. Font setup follows at 101449A0.
+
+## Card entry text pools
+
+101449A0 creates two arrays via 10007EC0 with a four-byte count followed
+by 15 and 40 records of stride 0x4C0. 10008000 links free records through
++0x4BC. Native block references retain the count prefix and payload offset.
+The style table at 1024D4D0 maps language 2 to styles 19 and 18. Missing
+entries fall back to 10 and 9. The UTF-16 strings are read from the
+module pointers at 1024CF54 and 1024CF5C. 10183DE0 supplies the color.
+
+The dispatcher fixture checks all 55 links and both allocation failures.
+Original resident inspection verifies the source styles and distinct strings.
+This checks initialization only. The next stop is the intro binding at
+10144550. Card interaction and rendered text remain unverified.
