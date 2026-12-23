@@ -99,10 +99,16 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u}) {
+    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u}) {
         Dispatch::CardEntry card{};
         Dispatch::BootServices bindings{};
         bindings.app.cardEntry = &card;
+        Dispatch::CardFonts fonts{};
+        fonts.styles[0] = {10,UINT32_MAX,19,UINT32_MAX,UINT32_MAX};
+        fonts.styles[1] = {9,UINT32_MAX,18,UINT32_MAX,UINT32_MAX};
+        fonts.initial = {u"J",u"K"};
+        card.fonts = &fonts;
+        card.language = fail == 9 ? 2 : 1;
         std::array<uint8_t,44> continuation{};
         continuation[4] = fail == 9;
         continuation[5] = 42;
@@ -130,7 +136,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             auto block = memory(n);
             if (n == 0x440) record = block.get();
             if (collecting) {
-                if (objects.size()+1 == fail) return std::unique_ptr<uint8_t[]>{};
+                const auto allocationFailure = fail <= 8 ? fail : fail == 10 || fail == 11 ? fail-1 : 0;
+                if (objects.size()+1 == allocationFailure) return std::unique_ptr<uint8_t[]>{};
                 objects.push_back(block.get());
                 objectSizes.push_back(n);
             }
@@ -154,8 +161,30 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(cardFlow.state().allocations == baseline);
             for (unsigned i = 0; i < 8; ++i) CHECK(!word(record+0x104+4*i));
         } else {
-            CHECK(failure == "Card entry font setup 101449A0 unavailable");
-            CHECK(objectSizes == std::vector<size_t>({44,100,0x95c,0x94c,84,0x164,0x83c,0x260}));
+            if (fail >= 10) {
+                CHECK(failure == "Game process allocation failed");
+                CHECK(cardFlow.state().allocations == baseline+8);
+                CHECK(!word(objects[0]+8) && !word(objects[0]+28));
+                cardFlow.stop();
+                CHECK(tasks.freeCount() == freeTasks);
+                continue;
+            }
+            CHECK(failure == "Card entry intro 10144550 unavailable");
+            for (unsigned i = 0; i < 2; ++i) {
+                const auto *pool = objects.at(0)+4+i*20;
+                const auto *data = objects.at(8+i);
+                const unsigned count = i ? 40 : 15;
+                CHECK(word(pool+16) == count && word(data) == count);
+                CHECK(word(pool+4) == word(pool+8) && (word(pool+4)&65535) == 4);
+                for (unsigned j = 0; j < count; ++j) {
+                    const auto *row = data+4+0x4c0*j;
+                    CHECK(word(row) == 0x102939c8 && word(row+16) == 21 && word(row+24) == 5);
+                    CHECK(word(row+20) == (fail == 9 ? 19u : 10u)-i);
+                    CHECK(word(row+28) == (fail == 9 ? 'K' : 'J'));
+                    CHECK(word(row+0x4bc) == (j+1 == count ? 0 : word(pool+4)+(j+1)*0x4c0));
+                }
+            }
+            CHECK(objectSizes == std::vector<size_t>({44,100,0x95c,0x94c,84,0x164,0x83c,0x260,4+15*0x4c0,4+40*0x4c0}));
             CHECK(word(objects[0]+24) == 0x1028ec60 && word(objects[1]+88) == UINT32_MAX);
             CHECK(word(objects[2]+0xc4+10*0xc4) == 0x10294354);
             CHECK(word(objects[6]+0x4c+3*0x1f0) == 0x10294414);

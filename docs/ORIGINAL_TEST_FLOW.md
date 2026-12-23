@@ -558,4 +558,4 @@ checks that the links and allocation count return to baseline.
 100BFA60 binds the font manager and embedded panel, then 100BFAC1 reads
 the 44-byte continuation owner. Only a set byte at +4 permits copying
 the two 17-byte fields and the word at +40. Tests use synthetic bytes.
-No identity is logged or sent. The next explicit stop is 101449A0.
+No identity is logged or sent. Font setup follows at 101449A0.

@@ -299,6 +299,10 @@ void run(const fs::path &root, const Temporary *tmp) {
             CHECK(frame.sprites[4].vertices[0].x == 74.5f && frame.sprites[4].vertices[0].y == 174.5f);
         }
         if (!tmp) {
+            CHECK(tables.cardFonts.style(0,0) == 10 && tables.cardFonts.style(1,4) == 9);
+            CHECK(tables.cardFonts.style(0,2) == 19 && tables.cardFonts.style(1,2) == 18);
+            CHECK(!tables.cardFonts.initial[0].empty() && !tables.cardFonts.initial[1].empty());
+            CHECK(tables.cardFonts.initial[0] != tables.cardFonts.initial[1]);
             const auto pages = OriginalProcesses::License::read(files,tables,[](uint32_t){return 1u;},false);
             CHECK(!pages.empty() && !pages.front().empty() && files.registry().mountedCount() == 1);
             CHECK(pages.front().front().color == 0xff000000 && pages.front().front().x == 384);

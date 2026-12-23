@@ -246,6 +246,12 @@ OriginalProcesses::Title::Prompt OriginalProcesses::Title::Prompt::select(
     return {value < 10 ? 4u : 3u,value};
 }
 
+uint32_t OriginalProcesses::CardFonts::style(unsigned pool, uint32_t language) const {
+    const auto &row = styles.at(pool);
+    const auto value = row[language < row.size() ? language : 0];
+    return value == UINT32_MAX ? row.front() : value;
+}
+
 uint32_t OriginalProcesses::Scene4::first() const {
     if (!checkA5E60) throw Error("Missing 100A5E60 decision");
     if (checkA5E60()) return 20;
@@ -898,10 +904,60 @@ struct OriginalProcesses::Impl {
             p[0xe4] = p[0x1e5] = p[0x1e6] = 1;
         }
     }
+    void releaseCardFonts(uint32_t manager) {
+        for (unsigned offset : {24u,4u}) {
+            auto *pool = at(manager,offset);
+            const auto token = word(pool+4);
+            if (token) release((token >> 16)-1);
+            std::memset(pool+4,0,16);
+        }
+    }
+    void setupCardFonts(uint8_t *scene) {
+        const auto manager = target(scene+0x104);
+        if (!cardEntry->fonts) throw Error("Card font table unavailable");
+        const auto &fonts = *cardEntry->fonts;
+        const auto language = cardEntry->language;
+        const auto &text = fonts.initial[language == 2];
+        if (text.size() >= 512) throw Error("Card font text exceeds field");
+        constexpr uint32_t stride = 0x4c0;
+        constexpr float color[] = {100.f/255,53.f/255,11.f/255,1.f};
+        releaseCardFonts(manager);
+        try {
+            for (unsigned i = 0; i < 2; ++i) {
+                const auto field = 4 + 20*i;
+                const unsigned count = i ? 40 : 15;
+                const auto block = create(4 + count*stride);
+                put(at(block),count);
+                link(manager,field+4,block,4);
+                link(manager,field+8,block,4);
+                put(at(manager,field+16),count);
+                for (unsigned j = 0; j < count; ++j) {
+                    const auto base = 4 + stride*j;
+                    auto *p = at(block,base);
+                    put(p,0x102939c8);
+                    p[12] = p[13] = 1;
+                    put(p+16,21);
+                    put(p+20,fonts.style(i,language));
+                    put(p+24,5);
+                    if (language <= 4) std::memcpy(p+28,text.data(),2*text.size());
+                    for (unsigned offset : {0x424u,0x428u,0x4acu}) put(p+offset,0x3f800000);
+                    std::memcpy(p+0x42c,color,sizeof(color));
+                    put(p+0x458,4);
+                    put(p+0x4a4,2);
+                    p[0x4b0] = 1;
+                    if (j+1 < count) link(block,base+0x4bc,block,base+stride);
+                }
+            }
+        } catch (...) {
+            releaseCardFonts(manager);
+            throw;
+        }
+    }
     void releaseCardObjects(uint8_t *scene) {
         // 100BE8D0 releases the player-count and rival owners last.
         for (unsigned field : {0x118,0x114,0x110,0x10c,0x108,0x104,0x11c,0x120}) {
             if (!word(scene+field)) continue;
+            if (field == 0x104) releaseCardFonts(target(scene+field));
             release(target(scene+field));
             put(scene+field,0);
         }
@@ -2170,7 +2226,8 @@ struct OriginalProcesses::Impl {
                     std::memcpy(scene+0xb8,source+40,4);
                     std::memcpy(scene+0xa5,source+22,17);
                 }
-                throw Error("Card entry font setup 101449A0 unavailable");
+                setupCardFonts(scene);
+                throw Error("Card entry intro 10144550 unavailable");
             }
             stepBaseScene(scene,seq);
             break;

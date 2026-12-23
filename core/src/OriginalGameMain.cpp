@@ -578,6 +578,8 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     s.graphics.bindTitleGraphics(title, tables, files, language);
     OriginalProcesses::CardEntry cardEntry{};
     cardEntry.tasks = &tasks;
+    cardEntry.fonts = &tables.cardFonts;
+    cardEntry.language = language;
     const auto continuation = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::continuation));
     cardEntry.continuation = continuation.bytes;
     cardEntry.continuationBytes = continuation.size;

@@ -27,6 +27,7 @@ struct OriginalGameTables {
     OriginalFontTables fonts;
     OriginalProcessTable processes;
     OriginalBootText bootText;
+    OriginalProcesses::CardFonts cardFonts;
     OriginalControlTable controls;
     OriginalTestContent test;
     struct SongRule {

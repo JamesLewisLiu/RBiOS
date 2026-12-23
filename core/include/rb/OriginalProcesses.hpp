@@ -165,7 +165,14 @@ class OriginalProcesses {
         AvsTasks *tasks = nullptr; // Must outlive the dispatcher.
         std::function<void()> exit;
     };
+    struct CardFonts {
+        std::array<std::array<uint32_t,5>,2> styles{};
+        std::array<std::u16string,2> initial;
+        uint32_t style(unsigned pool, uint32_t language) const;
+    };
     struct CardEntry {
+        const CardFonts *fonts = nullptr;
+        uint32_t language = 0;
         static constexpr std::array<unsigned,12> rows{19,20,55,56,23,24,7,8,25,26,11,68};
         AvsTasks *tasks = nullptr;
         std::function<void(unsigned,double)> timing;
