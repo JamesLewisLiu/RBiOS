@@ -76,6 +76,7 @@ class AfpTimeline {
         std::optional<std::array<float, 4>> rectangularMask;
     };
     ScriptEffect script(const Bytes &) const;
+    uint32_t resolveFrame(const std::string &,const std::string &,uint32_t,unsigned) const;
 
   public:
     std::string name;
@@ -94,6 +95,9 @@ class AfpTimeline {
     std::vector<AfpSpriteCommand> sampleExportedFrame(const AfpPackage &, const std::string &symbol,
                                                       uint32_t frame,
                                                       const AfpSampleOptions &options = {}) const;
+    // afp_mc_op 0xf09 reads zero-based AP2 label offsets directly.
+    uint32_t resolveMovieClipFrame(const std::string &symbol,const std::string &label,
+                                   uint32_t elapsed) const;
     uint32_t resolveExportedLabelFrame(const std::string &symbol, const std::string &label,
                                        uint32_t elapsed) const;
     // Label API frame numbers are 1-based. Executes supported stop/goto actions.

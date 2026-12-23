@@ -826,8 +826,8 @@ The normal intro now follows root frame actions. The cmp_a/bt_guest
 placement supplies the transform and local bounds for both input and
 the bt_guest display list. On the sampled waiting frame the original
 rectangle runs from (264,870) to (504,960). A press must be inside the
-edges. The out label starts at one-based frame 60 and reaches frame
-120 after 61 submissions. Both regions check the center, an excluded
+edges. The out label starts at zero-based frame 60 and reaches frame
+119 after 60 submissions. Both regions check the center, an excluded
 edge, the absence of the control on cmp_b and the exit duration.
 
 101442F5 reads the previous update's button state at +0x28 through
@@ -853,6 +853,46 @@ time, card presence, movie completion and request status are inputs.
 The comparison covers state transitions, result fields and call order.
 It does not validate network behavior or input sampling on a device.
 
-Production bindings for guest request admission, status and results
-remain open, as do the live process 71 owners, continuation at 10143FC4
-and scene callback 100BF590. No network success is inferred.
+### Card continuation and result display
+
+10143FC4 resolves the session identifier and type from the current
+context, falling back to the borrowed card source. 100B17F0 admits
+the request once. 100B1780 polls on later ticks. Status 3 waits,
+status 9 selects result 2, and status 4 imports the 17-byte result
+and three flags at context +0x2c and +0x54 before selecting result 3.
+Rejection or another status selects the error path with result 1.
+
+101440C5 and 10144182 use the original text tables at 1024CF50 and
+1024CF60, with sound commands 0x25f0 and 0x2640. Both check new,
+unclaimed contact edges from tick 30. The automatic limits are ticks
+90 and 180. 10144228 starts cmp_b/out, hides the movie at its last
+frame and publishes completion. The next parent tick queues 100BEC40,
+100BF8A0 or 100BF7E0 according to the result.
+
+The resident fixture checks both language variants. The direct label
+operation 0xf09 goes through libafp RVAs B1EED, B2050, 235D0 and
+2F0F8. The label index is used directly. Subtracting one incorrectly
+lands on the preceding loop at index 529. The continuation exit now
+covers indices 530 through 569. Legacy numeric-frame callers keep
+their existing indexing.
+
+Run `python tools/verify_original_card_resume.py <rboriginalprocesses> <reflecbeat.dll>`
+to compare 353 ticks of 10008D60 and 10143EB0 in isolated memory.
+The four cases cover admission refusal, pending status, the two success
+routes, failure, touch gating and automatic expiry. Request, sound,
+movie and text services use test doubles. No real identifier is used.
+
+### Player summary preparation
+
+1000DEC0 moves the queued callback and resets the two tick domains.
+100BF590 reads 50 floats from musicRecord +0x8895c at stride 12 via
+100AD0E0. Each addition rounds to float. The result times ten is
+truncated and stored at playerInfo +0x124 and +0x128. The descending
+100AD020 threshold lookup stops at tier 10. The previous +0xcc value
+is copied to +0x130. A zero playerConfig +8 permits the first equipped
+entry from item group 6 to select the initial value. Two isolated
+reference samples yielded (10000,10000,1,19) and (59901,59901,10,19).
+
+The next summary boundary is 101309E0. Live process 71, guest request
+services, real card admission and the result-specific parent callbacks
+remain open. No network success is inferred.

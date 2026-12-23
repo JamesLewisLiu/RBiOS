@@ -362,6 +362,50 @@ void tableBounds() {
     bytes.resize(0x3643f7 - delta);
     rejects([&] { OriginalGameTables::read(bytes); });
 }
+void cardSummary() {
+    auto tables = inputs();
+    tables.itemCounts[6] = 3;
+    auto services = offline();
+    const auto clock = [] { return 42; };
+    std::vector<uint8_t *> blocks;
+    Data data([&](size_t n) {
+        auto block = alloc(n);
+        blocks.push_back(block.get());
+        return block;
+    });
+    rejects([&] { data.prepareCardSummary(); });
+    data.construct(tables,0,clock);
+    data.initialize(tables,clock,[] { return std::nullopt; },{},&services);
+    auto rng = OriginalRandom::seeded(123);
+    data.finish(tables,rng);
+    auto *records = blocks.at(data.owner(Kind::musicRecord));
+    auto *player = blocks.at(data.owner(Kind::playerInfo));
+    auto *items = blocks.at(data.block(data.owner(Kind::item)).links.at(6).target);
+    auto *config = blocks.at(data.owner(Kind::playerConfig));
+    player[0xcc] = 19;
+    for (unsigned i = 0; i < 50; ++i) {
+        const float value = 20;
+        std::memcpy(records+0x8895c+12*i,&value,4);
+    }
+    for (unsigned i : {0u,1u,2u}) {
+        config[8] = 0;
+        items[24*i+12] = 2;
+        data.prepareCardSummary();
+        CHECK(field(data,Kind::playerConfig,8) == i);
+        items[24*i+12] = 0;
+    }
+    CHECK(field(data,Kind::playerInfo,0x124) == 10000);
+    CHECK(field(data,Kind::playerInfo,0x128) == 10000);
+    CHECK(field(data,Kind::playerInfo,0x12c) == 1);
+    CHECK(field(data,Kind::playerInfo,0x130) == 19);
+    const float high = 5010.125f;
+    std::memcpy(records+0x8895c+49*12,&high,4);
+    items[12] = 2;
+    data.prepareCardSummary();
+    CHECK(field(data,Kind::playerInfo,0x124) == 59901);
+    CHECK(field(data,Kind::playerInfo,0x12c) == 10);
+    CHECK(field(data,Kind::playerConfig,8) == 2);
+}
 void rankings() {
     auto tables = inputs();
     for (size_t i = 0; i < tables.catalog.size(); ++i) {
@@ -492,6 +536,7 @@ int main(int argc, char **argv) {
         for (uint32_t i = 0; i < 4; ++i)
             regionDefaults(i);
         tableBounds();
+        cardSummary();
         rankings();
         faults();
         std::cout << "PASS 33 original game data owners, 33 initializers, 89 allocation "

@@ -355,7 +355,7 @@ void run(const fs::path &root, const Temporary *tmp) {
                     CHECK(card.guestArea().press(points).has_value() == (slot == 0));
                     points[0].x = 264;
                     CHECK(!card.guestArea().press(points));
-                    if (!slot) {
+                    {
                         CHECK(!card.introFinished());
                         card.introOut();
                         unsigned ticks = 0;
@@ -365,7 +365,12 @@ void run(const fs::path &root, const Temporary *tmp) {
                             bm.appendCardIntro(out);
                             ++ticks;
                         }
-                        CHECK(ticks == 61 && card.introFinished());
+                        CHECK(ticks == (slot ? 40u : 60u) && card.introFinished());
+                        card.hideIntro();
+                        card.drawIntro();
+                        BootFrame hidden;
+                        bm.appendCardIntro(hidden);
+                        CHECK(hidden.sprites.empty());
                     }
                 }
                 BootFrame consumed;

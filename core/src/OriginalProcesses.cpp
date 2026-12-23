@@ -2164,6 +2164,92 @@ struct OriginalProcesses::Impl {
         default: throw Error("Unknown guest entry substate");
         }
     }
+    void stepCardResume(uint8_t *scene,uint8_t *intro) {
+        // 10143EB0 states 1..4. The session owner supplies the actual card.
+        auto &card = *cardEntry;
+        const auto tick = word(intro+0x38);
+        auto queue = [&](unsigned state) {
+            put(intro+0x2c,state);
+            intro[0x30] = 1;
+        };
+        switch (word(intro+0x28)) {
+        case 1:
+            if (!tick) {
+                if (!card.beginCard) throw Error("Card request 100B17F0 unavailable");
+                if (!word(scene+0xb8) && card.cardPresent) put(scene+0xb8,card.sessionType);
+                if (!scene[0x94] && card.cardPresent) {
+                    if (card.sessionCard.size() > 16) throw Error("Card identifier exceeds field");
+                    std::memset(scene+0x94,0,17);
+                    if (!card.sessionCard.empty())
+                        std::memcpy(scene+0x94,card.sessionCard.data(),card.sessionCard.size());
+                }
+                const auto *first = reinterpret_cast<const char *>(scene+0x94);
+                const auto *end = std::find(first,first+17,'\0');
+                if (end == first+17) throw Error("Unterminated card identifier");
+                if (!card.beginCard(std::string_view(first,size_t(end-first)),word(scene+0xb8)))
+                    queue(3);
+                break;
+            }
+            if (!card.cardStatus) throw Error("Card status 100B1780 unavailable");
+            switch (card.cardStatus()) {
+            case 3: break;
+            case 9:
+                put(intro+0x58,2);
+                queue(2);
+                break;
+            case 4: {
+                if (!card.cardResult) throw Error("Card result 100B1720 unavailable");
+                const auto result = card.cardResult();
+                if (result.identifier.back()) throw Error("Unterminated card response");
+                std::memcpy(scene+0xbc,result.identifier.data(),17);
+                for (unsigned i = 0; i < 3; ++i) scene[0xe4+i] = result.flags[i];
+                put(intro+0x58,3);
+                queue(2);
+                break;
+            }
+            default: queue(3); break;
+            }
+            break;
+        case 2:
+        case 3: {
+            const bool error = word(intro+0x28) == 3;
+            if (!tick) {
+                const auto token = word(intro+0x5c);
+                auto *row = at((token>>16)-1,token&65535);
+                const auto &texts = error ? card.fonts->cardError : card.fonts->initial;
+                const auto &text = texts[card.language == 2];
+                std::memset(row+28,0,1024);
+                if (card.language <= 4) std::memcpy(row+28,text.data(),2*std::min<size_t>(511,text.size()));
+                put(row+20,card.fonts->style(0,card.language));
+                put(row+24,5);
+                if (error) put(intro+0x58,1);
+                if (!card.playCommand) throw Error("Card result sound unavailable");
+                card.playCommand(error ? 0x2640 : 0x25f0);
+            }
+            if (tick >= 30) {
+                bool pressed = false;
+                for (const auto &point : lastInput.contacts)
+                    if (point.active && point.pressed && !point.claimed) {
+                        info.lastContact = point.id;
+                        pressed = true;
+                        break;
+                    }
+                if (pressed || tick >= (error ? 180u : 90u)) queue(4);
+            }
+            break;
+        }
+        case 4:
+            if (!card.introOut || !card.introFinished || !card.hideIntro)
+                throw Error("Card result movie unavailable");
+            if (!tick) card.introOut();
+            if (card.introFinished()) {
+                card.hideIntro();
+                intro[0x54] = 1;
+            }
+            break;
+        default: throw Error("Unknown card continuation state");
+        }
+    }
     void stepCardIntro(uint8_t *scene,uint8_t *intro,const AppServices &app) {
         if (!intro[13]) return;
         // 10143D30 -> 10008D60, pending callback and substate commit independently.
@@ -2184,8 +2270,8 @@ struct OriginalProcesses::Impl {
         auto &card = *cardEntry;
         const bool resume = word(intro+0x18) == 0x10143eb0;
         if (word(intro+0x28)) {
-            if (resume) throw Error("Card resume 10143FC4 unavailable");
-            stepGuest(scene,intro,app);
+            if (resume) stepCardResume(scene,intro);
+            else stepGuest(scene,intro,app);
         } else if (!word(intro+0x38)) {
             if (!card.cueIntro) throw Error("Card intro timeline unavailable");
             if (resume && card.timer) card.timer(false);
@@ -2210,7 +2296,16 @@ struct OriginalProcesses::Impl {
     }
     void stepCard(uint8_t *scene,const AppServices &app) {
         // 100BE830 -> 1000DEC0. Scene-local counters start at +0x7c.
-        if (word(scene+0x68)) throw Error("Pending card scene callback unavailable");
+        if (word(scene+0x68)) {
+            put(scene+0x58,word(scene+0x50));
+            put(scene+0x5c,word(scene+0x54));
+            put(scene+0x50,word(scene+0x68));
+            put(scene+0x54,word(scene+0x6c));
+            put(scene+0x68,0);
+            put(scene+0x6c,0);
+            put(scene+0x7c,0);
+            put(scene+0x84,0);
+        }
         if (scene[0x78]) {
             put(scene+0x70,word(scene+0x74));
             scene[0x78] = 0;
@@ -2220,6 +2315,16 @@ struct OriginalProcesses::Impl {
         auto &card = *cardEntry;
         auto *intro = at(target(scene+0x108));
         if (scene[0x79]) {
+            if (word(scene+0x50) == 0x100bf590) {
+                if (!word(scene+0x7c)) {
+                    if (!card.prepareSummary) throw Error("Card player data unavailable");
+                    card.prepareSummary();
+                    scene[0x12c+13] = 0;
+                    scene[0x12c+0x29f] = !scene[0xea];
+                }
+                throw Error("Card summary binding 101309E0 unavailable");
+            }
+            if (word(scene+0x50) != 0x100bf940) throw Error("Card scene callback unavailable");
             switch (word(scene+0x70)) {
             case 0:
                 if (!card.stopIntroSound) throw Error("Card intro sound owner unavailable");

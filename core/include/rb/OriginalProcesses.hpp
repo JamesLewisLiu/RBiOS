@@ -167,7 +167,7 @@ class OriginalProcesses {
     };
     struct CardFonts {
         std::array<std::array<uint32_t,5>,2> styles{};
-        std::array<std::u16string,2> initial;
+        std::array<std::u16string,2> initial, cardError;
         std::array<std::array<std::u16string,2>,3> intro;
         struct MenuText {
             unsigned pool = 0;
@@ -269,6 +269,17 @@ class OriginalProcesses {
         std::function<void()> introOut;
         std::function<bool()> introFinished;
         std::function<void(int32_t)> playCommand;
+        struct CardResult {
+            std::array<char,17> identifier{};
+            std::array<bool,3> flags{};
+        };
+        std::function<bool(std::string_view,uint32_t)> beginCard;
+        std::function<int32_t()> cardStatus;
+        std::function<CardResult()> cardResult;
+        std::function<void()> hideIntro;
+        std::string_view sessionCard;
+        uint32_t sessionType = 0;
+        std::function<void()> prepareSummary;
         std::function<void()> beginGuest;
         std::function<int32_t()> guestStatus;
         std::function<uint32_t()> guestResult;

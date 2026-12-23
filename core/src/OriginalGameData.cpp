@@ -658,6 +658,43 @@ void OriginalGameData::resetSession(const Tables &t, const Clock &clock, const L
     }
     d.initialItems(t, clock);
 }
+void OriginalGameData::prepareCardSummary() {
+    auto &d = *impl_;
+    if (d.info.initialized != count) throw Error("Card summary requires initialized game data");
+    // 100AD0E0 rounds the accumulator to float after each of 50 additions.
+    const auto *records = d.bytes(Kind::musicRecord);
+    float total = 0;
+    for (unsigned i = 0; i < 50; ++i) {
+        float value;
+        std::memcpy(&value,records+0x8895c+12*i,4);
+        total += value;
+    }
+    const double scaled = double(total)*10;
+    const auto score = scaled >= -2147483648. && scaled < 2147483648. ?
+                       uint32_t(int32_t(scaled)) : 0x80000000u;
+    unsigned tier = 10;
+    while (tier && !(total >= float(500+500*tier))) --tier;
+    auto *player = d.bytes(Kind::playerInfo);
+    put(player+0x128,score);
+    put(player+0x124,score);
+    put(player+0x12c,tier);
+    put(player+0x130,word(player+0xcc));
+
+    auto *config = d.bytes(Kind::playerConfig);
+    if (word(config+8)) return;
+    const auto &links = d.storage.at(d.index(Kind::item)).links;
+    const auto row = std::find_if(links.begin(),links.end(),[](const auto &v){ return v.field == 0x1c; });
+    if (row == links.end()) throw Error("Missing card item group");
+    const auto &group = d.storage.at(row->target);
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto offset = row->offset+24*i+12;
+        if (offset+4 > group.size) throw Error("Incomplete card item group");
+        if (word(group.memory.get()+offset) == 2) {
+            put(config+8,i);
+            break;
+        }
+    }
+}
 OriginalCabinet::TestAccess OriginalGameData::testCabinet() {
     auto &s = *impl_;
     if (s.info.initialized != count)

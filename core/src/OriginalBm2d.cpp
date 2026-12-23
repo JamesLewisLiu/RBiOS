@@ -205,8 +205,8 @@ struct OriginalBm2d::Impl {
         if (!layer.timeline || !package) throw Error("Unbound scene movie");
         const auto &t = *layer.timeline;
         auto index = uint32_t(uint64_t(layer.tick * double(t.fps) / 60.) % layer.frames);
-        if (card && layer.name == "cmp_a") {
-            index = t.resolveExportedLabelFrame(layer.name,cardLeaving ? "out" : "",layer.tick);
+        if (card && (layer.name == "cmp_a" || layer.name == "cmp_b")) {
+            index = t.resolveMovieClipFrame(layer.name,cardLeaving ? "out" : "",layer.tick);
             cardFinished = index+1 == layer.frames;
         }
         auto parts = t.sampleExportedFrame(*package,layer.name,index,layer.options);
@@ -903,10 +903,17 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
     };
     card.guestArea = [this] { return impl_->guestArea; };
     card.introOut = [this] {
-        impl_->cardIntro[0].tick = 0;
+        auto &layers = impl_->cardIntro;
+        auto &active = layers[layers[1].visible ? 1 : 0];
+        if (!active.visible) throw Error("Card exit without active movie");
+        active.tick = 0;
         impl_->guestArea = {};
         impl_->cardLeaving = true;
         impl_->cardFinished = false;
+    };
+    card.hideIntro = [this] {
+        for (auto &layer : impl_->cardIntro) layer.visible = layer.playing = false;
+        impl_->guestArea = {};
     };
     card.introFinished = [this] { return impl_->cardFinished; };
     card.drawIntro = [this] { impl_->cardSubmitted = true; };

@@ -679,6 +679,14 @@ std::vector<AfpSpriteCommand> AfpTimeline::sampleExportedLabelFrame(const AfpPac
 }
 uint32_t AfpTimeline::resolveExportedLabelFrame(const std::string &symbol, const std::string &label,
                                                 uint32_t elapsed) const {
+    return resolveFrame(symbol,label,elapsed,1);
+}
+uint32_t AfpTimeline::resolveMovieClipFrame(const std::string &symbol,const std::string &label,
+                                            uint32_t elapsed) const {
+    return resolveFrame(symbol,label,elapsed,0);
+}
+uint32_t AfpTimeline::resolveFrame(const std::string &symbol,const std::string &label,
+                                    uint32_t elapsed,unsigned base) const {
     auto ex = exports.find(symbol);
     if (ex == exports.end())
         throw Error("AFP export absent");
@@ -691,10 +699,10 @@ uint32_t AfpTimeline::resolveExportedLabelFrame(const std::string &symbol, const
         throw Error("AFP label absent: " + label);
     if (elapsed > 1000000)
         throw Error("AFP playback tick limit");
-    // AFP movie APIs use 1-based frame numbers; display-list indices are 0-based.
-    if (!label.empty() && !start->second)
+    // Numeric frame requests and direct movie-clip label lookup use different bases.
+    if (!label.empty() && start->second < base)
         throw Error("AFP zero frame label unsupported");
-    uint32_t frame = label.empty() ? 0 : start->second - 1;
+    uint32_t frame = label.empty() ? 0 : start->second - base;
     bool stopped = false;
     std::map<uint32_t, uint32_t> visited;
     for (uint32_t tick = 0;; ++tick) {
@@ -715,9 +723,9 @@ uint32_t AfpTimeline::resolveExportedLabelFrame(const std::string &symbol, const
                 break;
             }
             auto next = tl.labels.find(go);
-            if (next == tl.labels.end() || !next->second)
+            if (next == tl.labels.end() || next->second < base)
                 throw Error("AFP goto label absent/zero");
-            frame = next->second - 1;
+            frame = next->second - base;
             stopped = false;
             if (++jumps > 64)
                 throw Error("AFP same-tick script jump limit");

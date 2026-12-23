@@ -144,6 +144,7 @@ class OriginalGameData {
     // 10090650: dispatch +40, not the cold +0 table. No cabinet or log reload.
     void resetSession(const OriginalGameTables &, const Clock &, const Location &,
                       const Before & = {});
+    void prepareCardSummary();
     const Rankings &rankings() const;
     const OriginalGameTables::Shop &shop() const;
     size_t auxiliary(Auxiliary) const;
