@@ -219,3 +219,21 @@ TEST-enabled error row to check both transitions at frame completion.
 The disabled USB row still waits. No physical device pass is synthesized.
 The real hardware success path in OriginalDeviceBoot and application
 preparation, graphics and audio bindings remain incomplete.
+
+## Application device records
+
+After the preparation hook and before the five auxiliary requests,
+1005BCB0 allocates the coin, switch, tower LED, security key and card
+unit owners in that order. Their sizes are 40, 20, 40, 8 and 72 bytes.
+The native records mirror the no-driver fields from 1005D060, 1005C180,
+1005B1F0, 1005BB00 and 1005D7D0. The card constructor 1005D880 seeds
+state 4 before 1005D7B0 clears it. Activation bytes describe software
+owners only. Physical outputs, card polling and the /coin/reset command
+are unavailable.
+
+The dispatcher samples the existing driver before the process walk.
+1005C0D0 maps the three low bits to pressed, held and repeated masks at
+offsets 8, 12 and 16. The application fixture checks allocation order,
+initial values, exclusion of bit 3 and neutral input on the next tick.
+The earlier touch manager preparation and post-device configuration
+hooks still require production bindings.

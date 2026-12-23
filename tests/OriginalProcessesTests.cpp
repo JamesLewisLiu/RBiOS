@@ -410,6 +410,12 @@ void appAdmission() {
     services.startDevice = [] { return true; };
     services.collectDevice = [] { return OriginalDeviceBoot::State{}; };
     CHECK(d.update(services) && calls == "PC" && d.state().currentScene == 2);
+    CHECK(sizes == std::vector<size_t>({40,20,40,8,72}));
+    CHECK(records[0][4] && records[0][37] && !records[0][12]);
+    const auto *switches = records[1];
+    CHECK(word(switches) == 0x102944e4 && switches[4]);
+    CHECK(records[2][21] && records[2][28] && records[3][4]);
+    CHECK(records[4][12] && !word(records[4]+8) && word(records[4]+64) == 1);
 
     CHECK(d.draw({}, {}).labels.empty());
     d.finishFrame();
@@ -429,7 +435,13 @@ void appAdmission() {
         void end() override {}
     };
     services.createFade = [&] { return std::make_unique<Fade>(aux); };
-    CHECK(d.update(services));
+    OriginalCabinetInput::Frame input{};
+    input.driver.pressed = 9;
+    input.driver.held = 3;
+    input.driver.repeated = 4;
+    CHECK(d.update(services, input));
+    CHECK(word(switches + 8) == 0x4000 && word(switches + 12) == 0xc000);
+    CHECK(word(switches + 16) == 0x1000000);
     CHECK(aux == std::vector<std::string>({"i71","u71","i73","u73","i74","u74"}));
     CHECK(d.draw({}, {}).labels.empty());
     CHECK(aux.size() == 10 && aux[6] == "d70" && aux[7] == "d71" &&
@@ -451,6 +463,7 @@ void appAdmission() {
     services.app.enter = [&](uint32_t id) { CHECK(id == 3 || id == Table::end); calls += 'E'; };
     CHECK(d.update(services));
     CHECK(calls == "PCE");
+    CHECK(!word(switches + 8) && !word(switches + 12) && !word(switches + 16));
     d.draw({}, {});
     d.finishFrame();
     CHECK(d.contains(3));

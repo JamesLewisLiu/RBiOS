@@ -291,6 +291,55 @@ struct OriginalProcesses::Impl {
     std::unique_ptr<FadeLayer> fade;
     uint32_t fadeBlock = emptyId;
     Scene4 *flow4 = nullptr;
+    // 1005BCB0 creates all five owners before calling virtual +4.
+    std::array<uint32_t, 5> devices{};
+    bool devicesActive = false;
+    void startDevices() {
+        constexpr uint32_t sizes[] = {40, 20, 40, 8, 72};
+        constexpr uint32_t tags[] = {0x102944b8, 0x102944e4, 0x10294568, 0x1029453c, 0x10294488};
+        if (devicesActive) throw Error("Duplicate application device initialization");
+        size_t allocated = 0;
+        try {
+            for (auto &device : devices) {
+                device = create(sizes[allocated]);
+                put(at(device), tags[allocated]);
+                ++allocated;
+            }
+        } catch (...) {
+            while (allocated) release(devices[--allocated]);
+            throw;
+        }
+        auto *coin = at(devices[0]);
+        auto *tower = at(devices[2]);
+        auto *reader = at(devices[4]);
+        coin[12] = 1;
+        put(reader + 8, 4);
+        put(reader + 64, 1);
+        // 1005D060 and 1005CF00 with no physical driver. The coin
+        // command is unavailable and no accounting records are changed.
+        coin[4] = coin[37] = 1;
+        coin[12] = 0;
+        *at(devices[1], 4) = 1;
+        tower[21] = tower[28] = 1;
+        *at(devices[3], 4) = 1;
+        reader[4] = reader[12] = 1;
+        put(reader + 8, 0);
+        devicesActive = true;
+    }
+    void sampleDevices(const OriginalCabinetInput::Frame &frame) {
+        if (!devicesActive) return;
+        auto *switches = at(devices[1]);
+        if (!switches[4]) return;
+        // 1005C0D0 reads the three physical button bits only.
+        put(switches + 8, OriginalCabinetInput::translate(frame.driver.pressed));
+        put(switches + 12, OriginalCabinetInput::translate(frame.driver.held));
+        put(switches + 16, OriginalCabinetInput::translate(frame.driver.repeated));
+    }
+    void releaseDevices() {
+        if (!devicesActive) return;
+        for (auto device : devices) release(device);
+        devicesActive = false;
+    }
     NetworkUpdate *update13 = nullptr;
     AvsTasks *sceneTasks = nullptr;
     uint32_t sceneTask = 0;
@@ -1186,6 +1235,7 @@ struct OriginalProcesses::Impl {
             if (!services.app.prepare || !services.app.configure)
                 throw Error("Application startup services unavailable");
             services.app.prepare();
+            startDevices();
             for (uint32_t child = 70; child <= 74; ++child)
                 router->outgoing.append({2, child, 0});
             services.app.configure();
@@ -1374,6 +1424,7 @@ struct OriginalProcesses::Impl {
             throw Error("Invalid game update pass");
         info.lampRequestCount = 0;
         lastInput = frame;
+        sampleDevices(frame);
         const bool ok = walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
             if (word(row) == 72) {
                 if (state == 1) startFade(services);
@@ -1498,6 +1549,7 @@ struct OriginalProcesses::Impl {
         } else if (id == 2) {
             for (uint32_t child = 74; child >= 70; --child)
                 router->outgoing.append({3, child, 0});
+            releaseDevices();
         } else if (id == 72) {
             fade.reset();
             if (fadeBlock != emptyId) release(fadeBlock);
@@ -1604,6 +1656,7 @@ struct OriginalProcesses::Impl {
         if (closed)
             return;
         closed = true;
+        devicesActive = false;
         joinScene13();
         // Native interruption releases the dependent scene before its mailbox
         // and allocator. It does not synthesize a normal game exit callback.
