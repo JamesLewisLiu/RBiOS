@@ -883,6 +883,74 @@ struct OriginalProcesses::Impl {
     uint32_t sceneTask = 0;
     std::atomic<bool> sceneReady{false};
 
+    // 100BEDD3..100BEF55. Allocate on the dispatcher after the worker
+    // release fence so it never mutates the shared block directory.
+    static void cardButton(uint8_t *p, bool movie) {
+        put(p, movie ? 0x10294414 : 0x10294354);
+        p[5] = p[12] = p[44] = 1;
+        put(p+8,7);
+        put(p+40,7);
+        put(p+100,UINT32_MAX);
+        if (movie) {
+            put(p+0xc8,0x10293ecc);
+            put(p+0xcc,0x3f800000);
+            put(p+0xd4,0x3f800000);
+            p[0xe4] = p[0x1e5] = p[0x1e6] = 1;
+        }
+    }
+    void releaseCardObjects(uint8_t *scene) {
+        // 100BE8D0 releases the player-count and rival owners last.
+        for (unsigned field : {0x118,0x114,0x110,0x10c,0x108,0x104,0x11c,0x120}) {
+            if (!word(scene+field)) continue;
+            release(target(scene+field));
+            put(scene+field,0);
+        }
+    }
+    void createCardObjects(uint8_t *scene) {
+        constexpr uint32_t sizes[] = {44,100,0x95c,0x94c,84,0x164,0x83c,0x260};
+        constexpr uint32_t tags[] = {0x1028ec58,0x1028ec6c,0x1028ed04,0x1028ee6c,
+                                     0x1028ed4c,0x1028ebc4,0x1028ed9c,0x1028ede4};
+        const auto owner = target(find(32)+12);
+        try {
+            for (unsigned i = 0; i < std::size(tags); ++i) {
+                const auto id = create(sizes[i]);
+                link(owner,0x104+4*i,id);
+                auto *p = at(id);
+                put(p,tags[i]);
+                if (!i) {
+                    put(p+4,0x1028ec60);
+                    put(p+24,0x1028ec60);
+                    continue;
+                }
+                p[12] = p[13] = p[49] = 1;
+                switch (i) {
+                case 1: put(p+0x58,UINT32_MAX); break;
+                case 2: case 3: {
+                    put(p+(i == 2 ? 0xa8 : 0x88),UINT32_MAX);
+                    auto *buttons = p+(i == 2 ? 0xb0 : 0x8c)+0x14;
+                    for (unsigned j = 0; j < 11; ++j) cardButton(buttons+j*0xc4,false);
+                    break;
+                }
+                case 4: put(p+0x4c,UINT32_MAX); break;
+                case 5:
+                    put(p+0x4c,UINT32_MAX);
+                    put(p+0x50,0x1028ec0c);
+                    p[0x5c] = p[0x5d] = p[0xad] = 1;
+                    put(p+0x68,0x1028d6b4);
+                    put(p+0x8c,UINT32_MAX);
+                    break;
+                case 6:
+                    for (unsigned j = 0; j < 4; ++j) cardButton(p+0x4c+j*0x1f0,true);
+                    put(p+0x834,1);
+                    break;
+                case 7: cardButton(p+0x68,true); break;
+                }
+            }
+        } catch (...) {
+            releaseCardObjects(scene);
+            throw;
+        }
+    }
     CardEntry *cardEntry = nullptr;
     Title *title = nullptr;
     Title::StartButton startButton;
@@ -1053,6 +1121,7 @@ struct OriginalProcesses::Impl {
             }
             if (sceneReady.load(std::memory_order_acquire)) {
                 if (sceneLoadFailure) std::rethrow_exception(sceneLoadFailure);
+                if (cardEntry) createCardObjects(scene);
                 if (title) {
                     if (!titleLoaded) throw Error("Title resources unavailable");
                     put(scene+72,word(find(16)+12));
@@ -2084,7 +2153,25 @@ struct OriginalProcesses::Impl {
                 return false;
             break;
         case 32:
-            if (word(scene+44)) throw Error("Card entry worker continuation 100BEDD3 unavailable");
+            if (word(scene+44)) {
+                const auto *selection = services.app.selection;
+                if (!selection) throw Error("Card entry selection unavailable");
+                // 100BFA60 resets the entry context and binds font and panel owners.
+                std::memset(scene+0x94,0,0x70);
+                scene[0xeb] = (selection->mode != 3 || selection->cabinet248 == 1) &&
+                              selection->ownerState.value_or(0) == 0;
+                put(scene+0xfc,word(scene+0x104));
+                link(target(find(id)+12),0x100,target(find(id)+12),0x12c);
+                const auto *source = cardEntry->continuation;
+                if (!source || cardEntry->continuationBytes < 44)
+                    throw Error("Card entry continuation unavailable");
+                if (source[4]) {
+                    std::memcpy(scene+0x94,source+5,17);
+                    std::memcpy(scene+0xb8,source+40,4);
+                    std::memcpy(scene+0xa5,source+22,17);
+                }
+                throw Error("Card entry font setup 101449A0 unavailable");
+            }
             stepBaseScene(scene,seq);
             break;
         case 16:
@@ -2388,6 +2475,7 @@ struct OriginalProcesses::Impl {
             info.bootFlags = 0;
         } else if (id == 32 && cardEntry) {
             joinBaseScene();
+            releaseCardObjects(at(owner));
             cardEntry->release();
             cardEntry = nullptr;
         } else if (id == 16 && title) {

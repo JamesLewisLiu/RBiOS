@@ -171,6 +171,8 @@ class OriginalProcesses {
         std::function<void(unsigned,double)> timing;
         std::function<uint64_t()> milliseconds;
         std::function<void(uint32_t)> configureCoin;
+        const uint8_t *continuation = nullptr; // Borrowed 44-byte game data owner.
+        size_t continuationBytes = 0;
         std::function<bool(unsigned)> load;
         std::function<void()> release;
     };

@@ -542,3 +542,20 @@ This is the worker prefix. The native path reports a load failure explicitly
 instead of continuing construction after a failed request. Embedded
 containers, live timing and coin configuration, 100BEDD3 onward, scene
 drawing and reader interaction remain pending. No card or server is used.
+
+## Card entry object records
+
+After the AVS worker publishes package completion, the dispatcher constructs
+the eight records from 100BEDD3 through 100BEF55. Moving allocation onto
+the dispatcher avoids concurrent changes to its block directory.
+Offsets 104h through 120h link the font manager, intro, new and used card
+menus, new player menu, consume panel, player count and rival wait window.
+The records preserve the primary tags, button arrays and initial sentinels.
+Nested containers and backend resources remain incomplete. 100BE8D0 gives
+the cleanup order. The fixture injects all eight allocation failures and
+checks that the links and allocation count return to baseline.
+
+100BFA60 binds the font manager and embedded panel, then 100BFAC1 reads
+the 44-byte continuation owner. Only a set byte at +4 permits copying
+the two 17-byte fields and the word at +40. Tests use synthetic bytes.
+No identity is logged or sent. The next explicit stop is 101449A0.

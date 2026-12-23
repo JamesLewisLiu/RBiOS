@@ -99,26 +99,46 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (busy) for (unsigned fail : {0u,55u}) {
+    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u}) {
         Dispatch::CardEntry card{};
         Dispatch::BootServices bindings{};
         bindings.app.cardEntry = &card;
+        std::array<uint8_t,44> continuation{};
+        continuation[4] = fail == 9;
+        continuation[5] = 42;
+        continuation[22] = 43;
+        continuation[40] = 44;
+        card.continuation = continuation.data();
+        card.continuationBytes = continuation.size();
+        Dispatch::AppSelection gates;
+        gates.mode = fail == 9 ? 3 : 0;
+        bindings.app.selection = &gates;
         card.tasks = &tasks;
         bool timed = false;
         card.timing = [&](unsigned mode,double value) { CHECK(mode == 5 && value == 140); timed = true; };
         card.milliseconds = [] { return 1234999ull; };
         card.configureCoin = [&](uint32_t seconds) { CHECK(timed && seconds == 1234); };
         std::vector<unsigned> order;
-        card.load = [&](unsigned row) { order.push_back(row); return row != fail; };
+        card.load = [&](unsigned row) { order.push_back(row); return fail != 55 || row != 55; };
         card.release = [] {};
         Dispatch cardFlow;
         uint8_t *record = nullptr;
+        std::vector<const uint8_t *> objects;
+        std::vector<size_t> objectSizes;
+        bool collecting = false;
         test::ProcessRig::startCard(cardFlow,[&](size_t n) {
             auto block = memory(n);
             if (n == 0x440) record = block.get();
+            if (collecting) {
+                if (objects.size()+1 == fail) return std::unique_ptr<uint8_t[]>{};
+                objects.push_back(block.get());
+                objectSizes.push_back(n);
+            }
             return block;
         });
         CHECK(record && word(record) == 0x10292024 && record[121]);
+        collecting = true;
+        const auto baseline = cardFlow.state().allocations;
         std::string failure;
         try {
             for (unsigned pass = 0; pass < 3; ++pass) {
@@ -129,9 +149,24 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             }
         } catch (const Error &e) { failure = e.what(); }
         CHECK(tasks.wait(word(record+68)) == 0);
-        CHECK(failure == (fail ? "Card entry package failed: 55" :
-                                 "Card entry worker continuation 100BEDD3 unavailable"));
-        CHECK(order.size() == (fail ? 3u : 12u));
+        if (fail == 55 || (fail && fail <= 8)) {
+            CHECK(failure == (fail == 55 ? "Card entry package failed: 55" : "Game process allocation failed"));
+            CHECK(cardFlow.state().allocations == baseline);
+            for (unsigned i = 0; i < 8; ++i) CHECK(!word(record+0x104+4*i));
+        } else {
+            CHECK(failure == "Card entry font setup 101449A0 unavailable");
+            CHECK(objectSizes == std::vector<size_t>({44,100,0x95c,0x94c,84,0x164,0x83c,0x260}));
+            CHECK(word(objects[0]+24) == 0x1028ec60 && word(objects[1]+88) == UINT32_MAX);
+            CHECK(word(objects[2]+0xc4+10*0xc4) == 0x10294354);
+            CHECK(word(objects[6]+0x4c+3*0x1f0) == 0x10294414);
+            CHECK(word(objects[7]+0x68+40) == 7 && objects[7][0x68+0x1e6]);
+            CHECK(record[0x94] == (fail == 9 ? 42 : 0));
+            CHECK(record[0xa5] == (fail == 9 ? 43 : 0));
+            CHECK(word(record+0xb8) == (fail == 9 ? 44u : 0u));
+            CHECK(record[0xeb] == (fail != 9) && word(record+0xfc) == word(record+0x104));
+            CHECK((word(record+0x100)&0xffff) == 0x12c);
+        }
+        CHECK(order.size() == (fail == 55 ? 3u : 12u));
         CHECK(std::equal(order.begin(),order.end(),Dispatch::CardEntry::rows.begin()));
         cardFlow.stop();
         CHECK(tasks.freeCount() == freeTasks);
