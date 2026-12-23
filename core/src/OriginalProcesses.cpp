@@ -802,9 +802,19 @@ struct OriginalProcesses::Impl {
     uint32_t sceneTask = 0;
     std::atomic<bool> sceneReady{false};
 
+    Title *title = nullptr;
+    std::function<bool(unsigned)> titleLoad;
+    std::exception_ptr titleFailure;
+    bool titleLoaded = false;
     static int32_t loadBaseScene(uintptr_t arg) {
         // 1006A8E0 invokes vtable +116 (1006A760, a bare return).
-        reinterpret_cast<Impl *>(arg)->sceneReady.store(true, std::memory_order_release);
+        auto &self = *reinterpret_cast<Impl *>(arg);
+        // 100C5E60 runs only for CTitleScene. Publish after both reads.
+        if (self.titleLoad) {
+            try { self.titleLoaded = self.titleLoad(49) && self.titleLoad(50); }
+            catch (...) { self.titleFailure = std::current_exception(); }
+        }
+        self.sceneReady.store(true, std::memory_order_release);
         return 0;
     }
     void joinBaseScene() {
@@ -826,10 +836,23 @@ struct OriginalProcesses::Impl {
                 }
             }
             if (sceneReady.load(std::memory_order_acquire)) {
+                if (title) {
+                    if (titleFailure) std::rethrow_exception(titleFailure);
+                    if (!titleLoaded) throw Error("Title resources unavailable");
+                    put(scene+72,word(find(16)+12));
+                    put(scene+80,0x100c5c00);
+                }
                 scene[67] = 1;
                 put(scene + 48, 1);
             }
         } else if (phase == 1 || phase == 2) {
+            if (title && phase == 1) {
+                static constexpr std::string_view movies[] = {
+                    "title","start","start_bt_text_00","start_bt_text_01","start_bt_text_02"};
+                for (unsigned i = 0; i < std::size(movies); ++i)
+                    title->bind(i,movies[i],i == 0 ? 21 : i == 1 ? 19 : 18,i >= 2);
+                put(scene+148,5);
+            }
             put(scene + 48, 3);
         } else if (phase == 3 && !word(scene + 60)) {
             seq[4] = 1;
@@ -1327,6 +1350,9 @@ struct OriginalProcesses::Impl {
                 before(Part::bootScene);
             createBoot();
             scene = boot;
+        } else if (id == 16 && level == 4 && row->factory == 0x10003240) {
+            scene = createScene(192, 0x10291ea4);
+            *at(scene,121) = 1;
         } else if (id == 15 && level == 4 && row->factory == 0x10001af0) {
             scene = createScene(160, 0x10291d24);
             *at(scene,121) = 1;
@@ -1670,6 +1696,17 @@ struct OriginalProcesses::Impl {
         case 0:
             initializeBoot(services);
             break;
+        case 16:
+            if (sceneTask || !services.app.title || !services.app.title->tasks ||
+                !services.app.title->load || !services.app.title->bind || !services.app.title->release)
+                throw Error("Title services unavailable");
+            title = services.app.title;
+            titleLoad = title->load;
+            titleLoaded = false;
+            titleFailure = nullptr;
+            sceneTasks = title->tasks;
+            seq[4] = 0;
+            break;
         case 15: {
             const auto &app = services.app;
             auto *l = app.license;
@@ -1804,6 +1841,10 @@ struct OriginalProcesses::Impl {
         case 0:
             if (!stepBoot(services))
                 return false;
+            break;
+        case 16:
+            if (word(scene+44) == 3) throw Error("Title update 100C59A0 unavailable");
+            stepBaseScene(scene,seq);
             break;
         case 15: {
             if (flow4->checkA5E60()) router->pop(id, seq, 20);
@@ -2097,6 +2138,11 @@ struct OriginalProcesses::Impl {
             callback = 0;
             info.admitted = info.callbackBound = info.waitingForInput = false;
             info.bootFlags = 0;
+        } else if (id == 16 && title) {
+            joinBaseScene();
+            title->release();
+            titleLoad = {};
+            title = nullptr;
         } else if ((id == 14 || id == 15) && logo) {
             licensePages.clear();
             logo->exit();

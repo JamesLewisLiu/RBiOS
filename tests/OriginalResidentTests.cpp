@@ -306,6 +306,18 @@ void run(const fs::path &root, const Temporary *tmp) {
             CHECK(extras.size() == 1 && extras.front().size() == 3);
             CHECK(extras[0][0].y == 119 && extras[0][2].y == 167);
             CHECK(pages.front().front().style == 6 && pages.front().front().centered);
+            for (unsigned language : {0u,2u}) {
+                OriginalProcesses::Title title{};
+                bm.bindTitleGraphics(title,tables,files,language);
+                CHECK(title.load(49) && title.load(50));
+                CHECK(files.registry().mountedCount() == 1);
+                title.bind(0,"title",21,false);
+                title.bind(1,"start",19,false);
+                title.bind(2,"start_bt_text_00",18,true);
+                title.bind(3,"start_bt_text_01",18,true);
+                title.bind(4,"start_bt_text_02",18,true);
+                title.release();
+            }
             OriginalProcesses::Logo logo{};
             bm.bindLogoGraphics(logo,tables,files);
             CHECK(logo.load(48) && files.registry().mountedCount() == 1);

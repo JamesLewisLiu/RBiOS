@@ -164,6 +164,12 @@ class OriginalProcesses {
         AvsTasks *tasks = nullptr; // Must outlive the dispatcher.
         std::function<void()> exit;
     };
+    struct Title {
+        AvsTasks *tasks = nullptr;
+        std::function<bool(unsigned)> load;
+        std::function<void(unsigned,std::string_view,unsigned,bool)> bind;
+        std::function<void()> release;
+    };
     struct License {
         using Pages = std::vector<std::vector<BootLabel>>;
         static Pages read(class AvsNativeFilesystem &, const struct OriginalGameTables &,
@@ -186,6 +192,7 @@ class OriginalProcesses {
         std::function<uint32_t()> timeState;
     };
     struct AppServices {
+        Title *title = nullptr;
         Logo *logo = nullptr;
         License *license = nullptr;
         FieldGeometry field{};

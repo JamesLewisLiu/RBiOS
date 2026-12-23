@@ -92,6 +92,28 @@ struct OriginalBm2d::Impl {
         uint32_t frames = 0, tick = 0;
         bool visible = false, playing = false;
     };
+    std::unique_ptr<AfpPackage> titleRegion, titlePackage;
+    std::array<LogoLayer,5> titleLayers{};
+    void releaseTitle() noexcept {
+        titleLayers = {};
+        titlePackage.reset();
+        titleRegion.reset();
+    }
+    std::unique_ptr<AfpPackage> readTitle(AvsNativeFilesystem &files, unsigned row, const std::string &name) {
+        const auto path = "/data/graphics_rb6/" + name;
+        const auto target = "/afp" + std::to_string(row) + path;
+        if (files.mount({target,path,"imagefs",""}) <= 0) return {};
+        auto &registry = files.registry();
+        std::unique_ptr<AfpPackage> package;
+        try {
+            package = std::make_unique<AfpPackage>(registry.readImage(target));
+        } catch (...) {
+            registry.unmount(target);
+            throw;
+        }
+        if (registry.unmount(target) < 0) throw Error("Title package unmount failed");
+        return package;
+    }
     std::unique_ptr<AfpPackage> logoPackage;
     std::array<LogoLayer,11> logoLayers{};
     std::map<std::string,uint32_t> logoTextures;
@@ -470,6 +492,7 @@ struct OriginalBm2d::Impl {
         if (layerTable)
             afp->release(layerTable);
         fonts.reset();
+        releaseTitle();
         releaseLogo();
         rippleFrames.clear();
         residents.reset();
@@ -653,6 +676,56 @@ void OriginalBm2d::releaseLayers() {
     s.info.afp = s.afp->stats();
     s.info.counters = s.memory->counters();
 }
+void OriginalBm2d::bindTitleGraphics(OriginalProcesses::Title &title, const OriginalGameTables &tables,
+                                     AvsNativeFilesystem &files, uint32_t language) {
+    title.release = [this] { impl_->releaseTitle(); };
+    title.load = [this,&tables,&files,language](unsigned row) {
+        auto &s = *impl_;
+        if ((row != 49 && row != 50) || row >= tables.residents.size()) return false;
+        const auto &r = tables.residents[row];
+        if (r.group != 9 || r.storage != 2 || r.regional != unsigned(row == 50)) return false;
+        if (row == 49) {
+            s.releaseTitle();
+            s.titlePackage = s.readTitle(files,row,r.name);
+            return bool(s.titlePackage);
+        }
+        if (!s.titlePackage || s.titleRegion || language >= 5) return false;
+        const auto marker = r.name.find("%s");
+        if (marker == std::string::npos) return false;
+        // 103765CC selects ka only at index 2. 100A2840 retries index zero.
+        auto read = [&](const char *suffix) {
+            auto name = r.name;
+            name.replace(marker,2,suffix);
+            return s.readTitle(files,row,name);
+        };
+        s.titleRegion = read(language == 2 ? "ka" : "ja");
+        if (!s.titleRegion) s.titleRegion = read("ja");
+        if (!s.titleRegion) return false;
+        s.titlePackage->addTextureFallback(*s.titleRegion);
+        return true;
+    };
+    title.bind = [this](unsigned i, std::string_view name, unsigned level, bool play) {
+        auto &s = *impl_;
+        if (!s.titlePackage || !s.titleRegion || level != (i == 0 ? 21u : i == 1 ? 19u : 18u))
+            throw Error("Invalid title movie binding");
+        auto &layer = s.titleLayers.at(i);
+        layer = {};
+        layer.name = name;
+        auto &p = *s.titlePackage;
+        layer.timeline = std::make_unique<AfpTimeline>(p.movieBytes(layer.name),p.bitStreamBytes(layer.name));
+        layer.playing = play;
+        const auto &t = *layer.timeline;
+        const auto symbol = t.exports.at(layer.name);
+        for (const auto &tag : t.root->tags)
+            if (tag.sprite && tag.id == symbol) layer.frames = uint32_t(tag.sprite->frames.size());
+        if (!layer.frames) throw Error("Empty title export");
+        // Resolve cross-package texture dependencies before publishing the layer.
+        const auto first = t.sampleExportedFrame(p, layer.name, 0);
+        for (const auto &part : first)
+            if (!part.solidColor) (void)p.texture(part.texture);
+    };
+}
+
 void OriginalBm2d::bindLogoGraphics(OriginalProcesses::Logo &logo, const OriginalGameTables &tables,
                                     AvsNativeFilesystem &files) {
     logo.load = [this,&tables,&files](unsigned row) {

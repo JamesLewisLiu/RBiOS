@@ -6,7 +6,7 @@ namespace rb::test {
 // with process 3 as an isolated root, just like the instruction oracle.
 struct ProcessRig {
     static void startScene4(OriginalProcesses &d, OriginalProcesses::Allocate allocate) {
-        d.prepare({{{0, 4, OriginalProcessTable::bootFactory}, {4, 4, 0x10001580}, {13, 4, 0x10001310}, {14, 4, 0x10001a50}, {15, 4, 0x10001af0}}},
+        d.prepare({{{0, 4, OriginalProcessTable::bootFactory}, {4, 4, 0x10001580}, {13, 4, 0x10001310}, {14, 4, 0x10001a50}, {15, 4, 0x10001af0}, {16, 4, 0x10003240}}},
                   std::move(allocate), {});
         if (!d.admit(4, {})) throw Error("Missing scene 4");
     }

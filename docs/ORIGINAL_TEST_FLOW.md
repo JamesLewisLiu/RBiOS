@@ -406,3 +406,24 @@ with forced category inputs and checks the optional final three labels.
 Native loading currently rereads the archive on entry. Text measurement,
 equal-key ordering, fade mode selection, the skip path, live service gates
 and device pixels still require comparison.
+
+## Title scene 16
+
+Factory 10003240 calls 100C5290 for a 192-byte layer-4 CTitleScene with
+tag 10291EA4. 100C4FB0 starts with drawing disabled. Its worker slot at
+100C5E60 requests resident rows 49 and 50 in order. The native AVS worker
+publishes completion with release/acquire ordering. The owner installs
+the 100C5C00 callback tag after publication. A failed load stops explicitly.
+
+100B2A40 selects the regional suffix from 103765CC using cabinet offset 36.
+Index 2 selects ka. Other supported entries select ja. The fallback at
+100A2840 uses entry zero. BM2D retains the regional texture package for
+the entire lifetime of the main package. The first five bindings in
+100C5EF0 use layers 21, 19 and 18.
+
+The dispatcher fixture follows the license return through parent 4 and
+checks worker order and callback publication. The original resident
+inspection mounts both language variants and samples the first frame of
+all five exports. The remaining 100C5EF0 setup, dynamic object binding,
+100C59A0 updates, 100C5DD0 drawing and full teardown are still pending.
+The fixture expects an explicit stop before the first interactive update.

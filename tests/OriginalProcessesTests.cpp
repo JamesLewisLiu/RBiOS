@@ -100,11 +100,13 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     const auto freeTasks = tasks.freeCount();
     Dispatch d;
     Dispatch::Scene4 flow;
+    uint8_t *titleRecord = nullptr;
     uint8_t *logoRecord = nullptr, *licenseRecord = nullptr;
     uint8_t *owner = nullptr, *network = nullptr, *sequence = nullptr;
     test::ProcessRig::startScene4(d, [&](size_t size) {
         auto block = memory(size);
         if (size == 160) licenseRecord = block.get();
+        if (size == 192) titleRecord = block.get();
         if (size == 92) logoRecord = block.get();
         if (size == 56) owner = block.get();
         if (size == 0x1098) network = block.get();
@@ -444,6 +446,26 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(d.contains(15) == (i < 186));
         }
         CHECK(second && fades == "2321" && d.contains(4));
+        Dispatch::Title title{};
+        title.tasks = &tasks;
+        std::vector<unsigned> loads;
+        title.load = [&](unsigned row) { loads.push_back(row); return true; };
+        unsigned bindings = 0;
+        title.bind = [&](unsigned i, std::string_view, unsigned level, bool play) {
+            CHECK(i == bindings++ && level == (i == 0 ? 21u : i == 1 ? 19u : 18u));
+            CHECK(play == (i >= 2));
+        };
+        title.release = [] {};
+        services.app.title = &title;
+        logoTick();
+        CHECK(d.contains(16) && titleRecord && word(titleRecord) == 0x10291ea4);
+        logoTick();
+        CHECK(tasks.wait(word(titleRecord+68)) == 0);
+        CHECK(loads == std::vector<unsigned>({49,50}));
+        for (unsigned i = 0; i < 2 && !bindings; ++i) logoTick();
+        CHECK(bindings == 5 && word(titleRecord+80) == 0x100c5c00 && titleRecord[121]);
+        rejects(logoTick);
+        d.stop();
     }
     d.stop();
     CHECK(tasks.freeCount() == freeTasks);

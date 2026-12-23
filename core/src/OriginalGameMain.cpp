@@ -561,9 +561,15 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
         },common.bytes[6] != 0);
     };
     services.app.selection = &app.selection;
+    OriginalProcesses::Title title{};
+    title.tasks = &tasks;
+    services.app.title = &title;
     app.selection.mode = s.info.regionSetting;
     const auto cabinetBlock = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::cabinet));
     if (cabinetBlock.size < 252) throw Error("Missing cabinet startup fields");
+    uint32_t language;
+    std::memcpy(&language, cabinetBlock.bytes + 36, 4);
+    s.graphics.bindTitleGraphics(title, tables, files, language);
     std::memcpy(services.app.calibration.data(), cabinetBlock.bytes + 212, 32);
     std::memcpy(&app.selection.cabinet248, cabinetBlock.bytes + 248, 4);
     services.regionSetting = s.info.regionSetting;
