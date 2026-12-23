@@ -66,7 +66,8 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     Reader catalog(pe, table(0x101b4198, 556 * songs));
     for (auto &row : tables.catalog) {
         row.id = catalog.u32();
-        catalog.skip(8);
+        catalog.skip(4);
+        const auto excluded = catalog.u32();
         row.groups = catalog.u8();
         catalog.skip(435);
         row.sortKey = catalog.i32();
@@ -76,7 +77,13 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         catalog.skip(16);
         row.category = catalog.u32();
         row.fourth = catalog.u8() != 0;
-        catalog.skip(71);
+        catalog.skip(32);
+        const auto stem = catalog.take(39);
+        if (!excluded) {
+            const auto end = std::find(stem.begin(),stem.end(),0);
+            if (end == stem.end()) throw Error("Unterminated song license stem");
+            row.licenseStem.assign(stem.begin(),end);
+        }
     }
     // 1008EA40 binds the record at 102349C4. Keep its pointed-to text as
     // owned bytes; the source pointer must never become a native pointer.

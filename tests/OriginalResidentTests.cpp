@@ -299,6 +299,13 @@ void run(const fs::path &root, const Temporary *tmp) {
             CHECK(frame.sprites[4].vertices[0].x == 74.5f && frame.sprites[4].vertices[0].y == 174.5f);
         }
         if (!tmp) {
+            const auto pages = OriginalProcesses::License::read(files,tables,[](uint32_t){return 1u;},false);
+            CHECK(!pages.empty() && !pages.front().empty() && files.registry().mountedCount() == 1);
+            CHECK(pages.front().front().color == 0xff000000 && pages.front().front().x == 384);
+            const auto extras = OriginalProcesses::License::read(files,tables,[](uint32_t){return 0u;},true);
+            CHECK(extras.size() == 1 && extras.front().size() == 3);
+            CHECK(extras[0][0].y == 119 && extras[0][2].y == 167);
+            CHECK(pages.front().front().style == 6 && pages.front().front().centered);
             OriginalProcesses::Logo logo{};
             bm.bindLogoGraphics(logo,tables,files);
             CHECK(logo.load(48) && files.registry().mountedCount() == 1);

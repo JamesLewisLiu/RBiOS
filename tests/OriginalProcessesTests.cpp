@@ -100,10 +100,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     const auto freeTasks = tasks.freeCount();
     Dispatch d;
     Dispatch::Scene4 flow;
-    uint8_t *logoRecord = nullptr;
+    uint8_t *logoRecord = nullptr, *licenseRecord = nullptr;
     uint8_t *owner = nullptr, *network = nullptr, *sequence = nullptr;
     test::ProcessRig::startScene4(d, [&](size_t size) {
         auto block = memory(size);
+        if (size == 160) licenseRecord = block.get();
         if (size == 92) logoRecord = block.get();
         if (size == 56) owner = block.get();
         if (size == 0x1098) network = block.get();
@@ -416,6 +417,33 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         }
         CHECK(!d.contains(14) && d.contains(4) && events.back() == 'X');
         CHECK(tasks.freeCount() == freeTasks && selection.testEnabled);
+    }
+    Dispatch::License license{};
+    if (!busy) {
+        license.load = [] { return Dispatch::License::Pages{{{384,71,0xffffffff,"A",true,6}},
+                                                            {{384,71,0xffffffff,"B",true,6}}}; };
+        license.checkA5DF0 = [] { return true; };
+        services.app.license = &license;
+        std::string fades;
+        logo.fade = [&](unsigned mode,unsigned duration) {
+            CHECK(duration == 15);
+            fades += char('0'+mode);
+        };
+        logoTick();
+        CHECK(d.contains(15) && licenseRecord && word(licenseRecord) == 0x10291d24);
+        bool second = false;
+        for (unsigned i = 1; i <= 186; ++i) {
+            CHECK(d.update(services));
+            if (i == 1) CHECK(tasks.wait(word(licenseRecord+68)) == 0);
+            const auto labels = d.draw({},{}).labels;
+            if (!labels.empty()) {
+                CHECK(labels[0].text == (i >= 93 ? "B" : "A"));
+                second |= labels[0].text == "B";
+            }
+            d.finishFrame();
+            CHECK(d.contains(15) == (i < 186));
+        }
+        CHECK(second && fades == "2321" && d.contains(4));
     }
     d.stop();
     CHECK(tasks.freeCount() == freeTasks);

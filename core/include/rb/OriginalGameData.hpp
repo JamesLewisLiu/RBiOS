@@ -35,6 +35,7 @@ struct OriginalGameTables {
         bool fourth = false;
         uint8_t groups = 0;
         int32_t sortKey = 0; // +448, signed tie break in both hit chart passes
+        std::string licenseStem{};
     };
     struct Shop {
         std::array<uint32_t, 9> fields{};

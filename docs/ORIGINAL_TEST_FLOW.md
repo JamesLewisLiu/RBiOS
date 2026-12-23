@@ -384,3 +384,25 @@ over 1000 frames, including the 200-frame konami variants, and checks
 sheet lifetime. The recording device does not establish Metal pixel parity.
 The earlier application services, logo fade, variant source, sound and
 session gates still prevent full production playback.
+
+## License scene 15
+
+Factory 10001AF0 calls 100C7D60 for a 160-byte CLicenseScene on layer 4.
+Its tag is 10291D24. Initialization 100C7F70 binds the shared worker and
+a member callback at +72. The three states 100C7CF0, 100C7820 and 100C7DF0
+queue transitions after counter values 15, 60 and 15. This includes tick
+zero and yields 93 updates per page. The final pop returns zero to flow 4.
+
+100C7900 mounts /data/others/license.ifs and checks at most 136 matching
+records using the stems at catalog offset 517. The native loader sorts
+by signed key at +448 and applies the live music category with fallback
+to the catalog when the rule equals 5. The page advances after a record
+takes the line count above 80. 100C7B80 draws centered style-6 text at
+X 384 with 12-pixel spacing. 10187640 initializes opaque black.
+
+The dispatcher fixture verifies the transition from 14, two synthetic
+pages and cleanup. The read-only resident test loads the original archive
+with forced category inputs and checks the optional final three labels.
+Native loading currently rereads the archive on entry. Text measurement,
+equal-key ordering, fade mode selection, the skip path, live service gates
+and device pixels still require comparison.

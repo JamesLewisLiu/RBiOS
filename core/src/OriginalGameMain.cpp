@@ -549,6 +549,17 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     logo.region = s.info.region;
     s.graphics.bindLogoGraphics(logo, tables, files);
     services.app.logo = &logo;
+    OriginalProcesses::License license{};
+    services.app.license = &license;
+    license.load = [&] {
+        const auto common = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::common));
+        const auto music = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::musicInfo));
+        return OriginalProcesses::License::read(files,tables,[&](uint32_t id) {
+            uint32_t value;
+            std::memcpy(&value,music.bytes + 0x1ebe30 + 144*id,4);
+            return value;
+        },common.bytes[6] != 0);
+    };
     services.app.selection = &app.selection;
     app.selection.mode = s.info.regionSetting;
     const auto cabinetBlock = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::cabinet));
@@ -618,6 +629,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             // submit a payment, alter a check or choose a scene.
             frames.input = app.input.advance(controls->sample());
             services.pressed = frames.input.cabinet.pressed;
+            license.skip = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::common)).bytes[4] != 0;
             if (first)
                 enter(FramePart::graphics);
             s.graphics.advanceBootFrame(0.016676668f);

@@ -164,6 +164,14 @@ class OriginalProcesses {
         AvsTasks *tasks = nullptr; // Must outlive the dispatcher.
         std::function<void()> exit;
     };
+    struct License {
+        using Pages = std::vector<std::vector<BootLabel>>;
+        static Pages read(class AvsNativeFilesystem &, const struct OriginalGameTables &,
+                          const std::function<uint32_t(uint32_t)> &category, bool extra);
+        std::function<Pages()> load;
+        std::function<bool()> checkA5DF0;
+        bool skip = false;
+    };
     struct Logo {
         AvsTasks *tasks = nullptr;
         uint32_t region = 0, variant = 0;
@@ -179,6 +187,7 @@ class OriginalProcesses {
     };
     struct AppServices {
         Logo *logo = nullptr;
+        License *license = nullptr;
         FieldGeometry field{};
         bool effectsEnabled = true;
         bool multiTouch = false; // 10061C10, mode 1

@@ -1,5 +1,7 @@
 #include "rb/OriginalProcesses.hpp"
 #include "rb/Assets.hpp"
+#include "rb/OriginalGameData.hpp"
+#include "rb/AvsNativeFilesystem.hpp"
 #include "rb/Motion.hpp"
 #include "rb/AvsTasks.hpp"
 #include <atomic>
@@ -109,6 +111,58 @@ OriginalProcesses::NetworkUpdate::Result OriginalProcesses::NetworkUpdate::Resul
     if (end == name + 25) throw Error("Unterminated network shop name");
     std::memcpy(result.name.data(), name, size_t(end - name));
     return result;
+}
+
+OriginalProcesses::License::Pages OriginalProcesses::License::read(
+    AvsNativeFilesystem &files, const OriginalGameTables &tables,
+    const std::function<uint32_t(uint32_t)> &category, bool extra) {
+    auto &registry = files.registry();
+    if (files.mount({"/license","/data/others/license.ifs","imagefs",""}) <= 0)
+        throw Error("License mount failed");
+    struct Record { int32_t key; uint32_t id, fallback; std::string text; };
+    std::vector<Record> rows;
+    try {
+        for (const auto &song : tables.catalog) {
+            if (rows.size() == 136) break;
+            if (song.licenseStem.empty()) continue;
+            if (song.licenseStem.find_first_of("/\\:") != std::string::npos)
+                throw Error("Invalid license filename");
+            std::unique_ptr<AvsMountedFile> file;
+            if (registry.open("/license/"+song.licenseStem+"_lc.txt",file,1,0644)) continue;
+            std::array<char,513> bytes{};
+            const auto n = file->read(bytes.data(),513);
+            if (n < 0 || n > 512) throw Error("Invalid license record length");
+            rows.push_back({song.sortKey,song.id,song.category,std::string(bytes.data())});
+        }
+    } catch (...) { registry.unmount("/license"); throw; }
+    if (registry.unmount("/license") < 0) throw Error("License unmount failed");
+    std::stable_sort(rows.begin(),rows.end(),[](const auto &a,const auto &b){return a.key < b.key;});
+    Pages pages(1);
+    int line = 0;
+    for (const auto &row : rows) {
+        const auto value = category(row.id < 945 ? row.id : 0);
+        if (!(value == 5 ? row.fallback : value)) continue;
+        size_t start = 0;
+        do {
+            const auto end = row.text.find('\n',start);
+            auto text = row.text.substr(start,end-start);
+            text.erase(std::remove(text.begin(),text.end(),'\r'),text.end());
+            if (!text.empty()) pages.back().push_back({384,71+12*line,0xff000000,text,true,6});
+            ++line;
+            if (end == std::string::npos) break;
+            start = end+1;
+        } while (true);
+        if (line > 80) { pages.emplace_back(); line = 0; }
+    }
+    if (extra) {
+        int y = 119 + 12*line;
+        for (const auto *text : {"(C) EXIT TUNES INC.","(C) INTERNET Co., Ltd.",
+                                 "(C)\x8f\xe3\x8a\x43\x83\x41\x83\x8a\x83\x58\x8c\xb6\x9e\xd9\x92\x63"}) {
+            pages.back().push_back({384,y,0xff000000,text,true,6});
+            y += 24;
+        }
+    }
+    return pages;
 }
 
 uint32_t OriginalProcesses::Scene4::first() const {
@@ -660,6 +714,7 @@ struct OriginalProcesses::Impl {
         for (auto device : devices) release(device);
         devicesActive = false;
     }
+    License::Pages licensePages;
     Logo *logo = nullptr;
     AppSelection *logoSelection = nullptr;
     void startLogo(uint8_t *scene, uint8_t *seq, const AppServices &app) {
@@ -1272,6 +1327,9 @@ struct OriginalProcesses::Impl {
                 before(Part::bootScene);
             createBoot();
             scene = boot;
+        } else if (id == 15 && level == 4 && row->factory == 0x10001af0) {
+            scene = createScene(160, 0x10291d24);
+            *at(scene,121) = 1;
         } else if (id == 14 && level == 4 && row->factory == 0x10001a50) {
             scene = createScene(92, 0x10291da4);
             link(scene, 80, scene, 72);
@@ -1612,6 +1670,35 @@ struct OriginalProcesses::Impl {
         case 0:
             initializeBoot(services);
             break;
+        case 15: {
+            const auto &app = services.app;
+            auto *l = app.license;
+            if (!l || !app.logo || !app.selection || !flow4 || !l->checkA5DF0 ||
+                !app.logo->tasks || !app.logo->prepare || !app.logo->fade || !app.logo->exit ||
+                !app.logo->checkA5EF0 || !app.logo->checkA5FF0 || !app.logo->advanceServices ||
+                !app.logo->timeState || !flow4->checkA5E60 || (!l->skip && !l->load))
+                throw Error("License scene services unavailable");
+            seq[4] = 0;
+            logo = app.logo;
+            logoSelection = app.selection;
+            sceneTasks = logo->tasks;
+            if (!l->skip) {
+                licensePages = l->load();
+                scene[152] = !licensePages.empty();
+                if (scene[152]) put(scene+144, uint32_t(licensePages.size()-1));
+            }
+            logo->prepare();
+            const auto time = logo->timeState();
+            if (time != 2 && time != 3 && (logoSelection->mode != 3 || logoSelection->cabinet248 == 1)
+                && !logoSelection->ownerState.value_or(0) && !l->checkA5DF0()) {
+                if (flow4->state == 2) flow4->state = 3;
+                else flow4->flag13 = true;
+                flow4->flag18 = true;
+            }
+            put(scene+72, word(find(id)+12));
+            put(scene+80, 0x100c7cf0);
+            break;
+        }
         case 14:
             startLogo(scene, seq, services.app);
             break;
@@ -1718,6 +1805,53 @@ struct OriginalProcesses::Impl {
             if (!stepBoot(services))
                 return false;
             break;
+        case 15: {
+            if (flow4->checkA5E60()) router->pop(id, seq, 20);
+            if (word(scene+104)) {
+                put(scene+88, word(scene+80));
+                put(scene+80, word(scene+104));
+                put(scene+104, 0);
+                put(scene+124, 0);
+                put(scene+128, 0);
+                scene[120] = 0;
+            }
+            const auto tick = word(scene+124);
+            auto queue = [&](uint32_t callback) {
+                put(scene+104,callback);
+                scene[120] = 1;
+            };
+            switch (word(scene+80)) {
+            case 0x100c7cf0:
+                if (!tick) {
+                    if (scene[152]) logo->fade(2,15);
+                    else put(scene+48,4);
+                }
+                if (tick >= 15) queue(0x100c7820);
+                break;
+            case 0x100c7820:
+                if (tick >= 60) queue(0x100c7df0);
+                break;
+            case 0x100c7df0: {
+                const bool more = word(scene+148) < word(scene+144);
+                if (!tick) logo->fade(more ? 3 : 1,15);
+                if (tick >= 15) {
+                    if (more) {
+                        put(scene+148,word(scene+148)+1);
+                        queue(0x100c7cf0);
+                    } else router->pop(id,seq,0);
+                }
+                break;
+            }
+            }
+            put(scene+124,tick+1);
+            put(scene+128,word(scene+128)+1);
+            if (logo->checkA5EF0()) router->pop(id,seq,0);
+            if (logo->checkA5FF0()) router->pop(id,seq,21);
+            logo->advanceServices();
+            if (logo->timeState() == 3) router->pop(id,seq,19);
+            stepBaseScene(scene,seq);
+            break;
+        }
         case 14:
             stepLogo(scene, seq);
             break;
@@ -1908,6 +2042,12 @@ struct OriginalProcesses::Impl {
             case 13:
                 out.labels.push_back(drawNetworkUpdate(scene));
                 break;
+            case 15:
+                if (scene[152]) {
+                    const auto &page = licensePages.at(word(scene+148));
+                    out.labels.insert(out.labels.end(), page.begin(), page.end());
+                }
+                break;
             case 14: // 100C6BE0 submits no immediate geometry.
             case 4: // 1006ABE0
             case 2: // 100ED4E0
@@ -1957,7 +2097,8 @@ struct OriginalProcesses::Impl {
             callback = 0;
             info.admitted = info.callbackBound = info.waitingForInput = false;
             info.bootFlags = 0;
-        } else if (id == 14 && logo) {
+        } else if ((id == 14 || id == 15) && logo) {
+            licensePages.clear();
             logo->exit();
             logoSelection->testEnabled = true;
             joinBaseScene();
