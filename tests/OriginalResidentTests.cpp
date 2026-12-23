@@ -322,11 +322,12 @@ void run(const fs::path &root, const Temporary *tmp) {
                 card.bindNewMovies();
                 card.hideMenuObject(false,3,"te_f_06");
                 card.bindSecondMovies();
+                card.bindNameMovies();
                 card.hideMenuObject(true,0,"te_h_05");
                 for (unsigned slot = 5; slot < 11; ++slot) card.setNewMovieParam(slot,0x80000001u);
                 for (auto id : OriginalProcesses::CardFonts::menuIds) {
                     const auto &entry = tables.cardFonts.menu[id];
-                    CHECK(entry.pool == unsigned(id != 7 && id != 40 && id != 43));
+                    CHECK(entry.pool == unsigned(id != 7 && id != 40 && id != 43 && id != 44));
                     CHECK(!entry.text[0].empty() && !entry.text[1].empty());
                 }
                 for (const auto &pair : tables.cardFonts.intro)

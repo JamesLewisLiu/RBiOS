@@ -173,8 +173,8 @@ class OriginalProcesses {
             unsigned pool = 0;
             std::array<std::u16string,2> text;
         };
-        std::array<MenuText,44> menu{};
-        static constexpr std::array<unsigned,18> menuIds{7,8,9,10,12,13,15,16,17,18,19,20,21,23,33,35,40,43};
+        std::array<MenuText,45> menu{};
+        static constexpr std::array<unsigned,19> menuIds{7,8,9,10,12,13,15,16,17,18,19,20,21,23,33,35,40,43,44};
         uint32_t style(unsigned pool, uint32_t language) const;
     };
     struct CardEntry {
@@ -191,6 +191,12 @@ class OriginalProcesses {
             {"cmp_h",26,true},{"cmp_e",26,true},{"cmp_i",26,true},
             {"bt_cancel",22,false},{"bt_yes",22,false},{"bt_no",22,false}
         }};
+        static constexpr std::array<IntroMovie,7> nameMovies{{
+            {"name",27,true},{"bt_sorta",24,true},{"bt_sortb",24,true},
+            {"bt_sortc",24,true},{"bt_sortd",24,true},{"bt_deside",24,true},{"bt_eff",23,false}
+        }};
+        uint32_t region = 0;
+        std::function<void()> bindNameMovies;
         std::function<void()> bindSecondMovies;
         std::function<void(bool,unsigned,const std::string &)> hideMenuObject;
         std::function<void()> bindNewMovies;

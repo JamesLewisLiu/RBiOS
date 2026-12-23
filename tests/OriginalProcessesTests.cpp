@@ -100,7 +100,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u}) {
+    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u}) {
         Dispatch::CardEntry card{};
         Dispatch::BootServices bindings{};
         bindings.app.cardEntry = &card;
@@ -111,7 +111,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         fonts.intro[0] = {u"A",u"B"};
         fonts.intro[1] = {u"C",u"D"};
         for (const auto id : Dispatch::CardFonts::menuIds) {
-            fonts.menu[id].pool = id != 7 && id != 40 && id != 43;
+            fonts.menu[id].pool = id != 7 && id != 40 && id != 43 && id != 44;
             fonts.menu[id].text = {std::u16string(1,char16_t(100+id)),std::u16string(1,char16_t(200+id))};
         }
         unsigned nextMovie = 5;
@@ -126,6 +126,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             hidden.push_back(name);
         };
         card.bindSecondMovies = [&] { CHECK(hidden.size() == 32); };
+        card.region = fail == 9 ? 2 : 0;
+        card.bindNameMovies = [&] {
+            CHECK(hidden.size() == 50);
+            if (fail == 272) throw Error("Movie failure");
+        };
         card.bindIntro = [] {};
         card.bindNewMovies = [&] { if (fail == 15) throw Error("Movie failure"); };
         card.fonts = &fonts;
@@ -157,7 +162,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             auto block = memory(n);
             if (n == 0x440) record = block.get();
             if (collecting) {
-                const auto allocationFailure = fail <= 8 ? fail : fail >= 10 && fail <= 14 ? fail-1 : fail >= 16 && fail <= 67 && fail != 55 ? fail-2 : 0;
+                const auto allocationFailure = fail <= 8 ? fail : fail >= 10 && fail <= 14 ? fail-1 : fail >= 16 && fail <= 271 && fail != 55 ? fail-2 : 0;
                 if (objects.size()+1 == allocationFailure) return std::unique_ptr<uint8_t[]>{};
                 objects.push_back(block.get());
                 objectSizes.push_back(n);
@@ -183,8 +188,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             for (unsigned i = 0; i < 8; ++i) CHECK(!word(record+0x104+4*i));
         } else {
             if (fail >= 10) {
-                CHECK(failure == (fail == 15 ? "Movie failure" : "Game process allocation failed"));
-                if (fail >= 42) {
+                CHECK(failure == (fail == 15 || fail == 272 ? "Movie failure" : "Game process allocation failed"));
+                if (fail >= 68) {
+                    CHECK(cardFlow.state().allocations == baseline+65);
+                    CHECK(!word(objects[4]+0x50));
+                } else if (fail >= 42) {
                     if (fail == 42) CHECK(!word(objects[2]+0xac));
                     else CHECK(hidden.size() == 32 && !objects[2][13]);
                     if (fail >= 47 && fail <= 66) CHECK(!word(objects[3]+0x934));
@@ -210,7 +218,26 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(tasks.freeCount() == freeTasks);
                 continue;
             }
-            CHECK(failure == "Card child 1013F5D0 unavailable");
+            CHECK(failure == "Card player count 1013E020 unavailable");
+            CHECK(word(objects[4]+0x18) == 0x1013f510 && !objects[4][13]);
+            const auto *entry = objects.at(65);
+            CHECK(word(entry) == 0x1028ecb4 && word(entry+0x18) == 0x10143170 && !entry[13]);
+            CHECK(word(entry+0x39c) == (fail == 9 ? 2u : 0u));
+            CHECK(word(entry+0x4c) == 7 && word(entry+0x54) == 60);
+            CHECK(word(objects[68]+0x14) == 6 && word(objects[68]+0x1c) == 7);
+            CHECK(std::memcmp(objects[69],"bt_eff",7) == 0);
+            CHECK(objects[75][0xb4] && word(objects[75]+16) == 1);
+            for (unsigned i = 0; i < 8; ++i) {
+                CHECK(word(entry+0x37c+4*i) == UINT32_MAX && !objects[76+i][12]);
+            }
+            for (unsigned i = 0; i < 60; ++i) {
+                const auto *key = objects.at(89+3*i);
+                CHECK(word(objects[67]+4*i) == i+1 && word(key+0xc4) == i+1);
+                CHECK(std::string(reinterpret_cast<const char *>(key+0x70)) ==
+                      "as/bt_"+std::to_string(i/10)+std::to_string(i%10));
+                CHECK(std::memcmp(objects[90+3*i]+0x18,"bt_base",8) == 0);
+                CHECK(std::memcmp(objects[91+3*i]+0x18,"as",3) == 0);
+            }
             CHECK(hidden.size() == 50 && hidden[31] == "te_g_04" && hidden.back() == "te_i_02");
             for (unsigned k = 0; k < 2; ++k) {
                 const auto *panel = objects.at(2+k);
@@ -273,7 +300,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 const auto *data = objects.at(8+i);
                 const unsigned count = i ? 40 : 15;
                 CHECK(word(pool+16) == count && word(data) == count);
-                const unsigned used = i ? 26 : 4;
+                const unsigned used = i ? 26 : 5;
                 CHECK(word(pool+8) == word(pool+4)+used*0x4c0 && word(pool+12) == used);
                 for (unsigned j = 0; j < count; ++j) {
                     const auto *row = data+4+0x4c0*j;
@@ -284,6 +311,10 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                         CHECK(word(row+28) == unsigned((fail == 9 ? 'B' : 'A') + i*2));
                         CHECK(word(objects[1]+0x5c+4*i) == word(pool+4));
                         CHECK(word(row+0x45c) == 1 && row[0x466] == '0'+i);
+                    } else if (!i && j == 4) {
+                        CHECK(word(entry+0x198) == word(pool+4)+j*0x4c0);
+                        CHECK(word(row+28) == (fail == 9 ? 244u : 144u));
+                        CHECK(std::memcmp(row+0x460,"text",5) == 0);
                     } else if (j >= (i ? 15u : 2u) && j < used) {
                         constexpr unsigned ids[] = {40,33,13,15,16,43,35,17,18,19,21,23,20};
                         constexpr unsigned indices[] = {1,2,3,4,6,7,8,9,10,11,12};
@@ -310,6 +341,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             expectedSizes.insert(expectedSizes.end(),{0x4bc,24,0x1f0,0x1f0,0x1f0,0x64});
             expectedSizes.insert(expectedSizes.end(),19,0xd8);
             expectedSizes.push_back(0x4bc);
+            expectedSizes.insert(expectedSizes.end(),{0x3a8,28,240,0x5c,7});
+            expectedSizes.insert(expectedSizes.end(),14,0xd8);
+            expectedSizes.insert(expectedSizes.end(),5,0x1f0);
+            for (unsigned i = 0; i < 60; ++i)
+                expectedSizes.insert(expectedSizes.end(),{0x1f0,0xd8,0xd8});
             CHECK(objectSizes == expectedSizes);
             CHECK(word(objects[0]+24) == 0x1028ec60 && word(objects[1]+88) == UINT32_MAX);
             CHECK(word(objects[2]+0xc4+10*0xc4) == 0x10294354);

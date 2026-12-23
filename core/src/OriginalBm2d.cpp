@@ -94,10 +94,13 @@ struct OriginalBm2d::Impl {
         bool visible = false, playing = false;
         std::array<uint32_t,5> userParams{};
         AfpSampleOptions options;
+        unsigned level = 0, mcParam1006 = 0;
     };
     std::array<LogoLayer,3> cardIntro{};
     std::array<LogoLayer,11> newMovies{};
     std::array<LogoLayer,6> secondMovies{};
+    std::array<LogoLayer,7> nameMovies{};
+    std::array<LogoLayer,60> nameKeys{};
     std::map<unsigned,std::unique_ptr<AfpPackage>> cardPackages;
     std::unique_ptr<AfpPackage> titleRegion, titlePackage;
     std::array<LogoLayer,5> titleLayers{};
@@ -599,6 +602,8 @@ struct OriginalBm2d::Impl {
         cardIntro = {};
         newMovies = {};
         secondMovies = {};
+        nameMovies = {};
+        nameKeys = {};
         cardPackages.clear();
         releaseTitle();
         releaseLogo();
@@ -787,18 +792,26 @@ void OriginalBm2d::releaseLayers() {
 }
 void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const OriginalGameTables &tables,
                                     AvsNativeFilesystem &files, uint32_t language) {
-    card.release = [this] { impl_->secondMovies = {}; impl_->newMovies = {}; impl_->cardIntro = {}; impl_->cardPackages.clear(); };
-    auto bindMovies = [this](const auto &descriptors, auto &destination, bool intro) {
+    card.release = [this] {
+        impl_->nameKeys = {};
+        impl_->nameMovies = {};
+        impl_->secondMovies = {};
+        impl_->newMovies = {};
+        impl_->cardIntro = {};
+        impl_->cardPackages.clear();
+    };
+    auto bindMovies = [this](const auto &descriptors, auto &destination, bool intro, unsigned row = 19) {
         auto &s = *impl_;
-        if (!s.cardPackages.count(19) || !s.cardPackages.count(20))
+        if (!s.cardPackages.count(row) || !s.cardPackages.count(row+1))
             throw Error("Card packages unavailable");
-        const auto &package = *s.cardPackages.at(19);
+        const auto &package = *s.cardPackages.at(row);
         std::decay_t<decltype(destination)> layers{};
         for (size_t i = 0; i < layers.size(); ++i) {
             const auto &desc = descriptors[i];
             auto &layer = layers[i];
             layer.name = desc.name;
             layer.playing = desc.play;
+            layer.level = desc.level;
             layer.timeline = std::make_unique<AfpTimeline>(package.movieBytes(layer.name),
                                                            package.bitStreamBytes(layer.name));
             const auto &t = *layer.timeline;
@@ -817,6 +830,16 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         auto &layer = impl_->newMovies.at(slot);
         if (!layer.timeline) throw Error("Unbound new card movie");
         layer.userParams[0] = value;
+    };
+    card.bindNameMovies = [this,bindMovies] {
+        std::array<OriginalProcesses::CardEntry::IntroMovie,60> keys{};
+        keys.fill({"bt_font",24,true});
+        std::array<Impl::LogoLayer,7> main{};
+        bindMovies(OriginalProcesses::CardEntry::nameMovies,main,false,23);
+        main[6].userParams[0] = 0x80000001u;
+        bindMovies(keys,impl_->nameKeys,false,23);
+        main[6].mcParam1006 = 8; // 1002A2D0, selector 1.
+        impl_->nameMovies = std::move(main);
     };
     card.bindSecondMovies = [this,bindMovies] {
         bindMovies(OriginalProcesses::CardEntry::secondMovies,impl_->secondMovies,false);

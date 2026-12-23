@@ -1232,10 +1232,126 @@ struct OriginalProcesses::Impl {
         setupCardLabel(menu,true);
         finishCardPanel(menu,true);
     }
+    void releaseNameEntry(uint8_t *owner) {
+        if (!word(owner+0x50)) return;
+        const auto child = target(owner+0x50);
+        auto *p = at(child);
+        auto drop = [&](unsigned offset) {
+            if (word(p+offset)) release(target(p+offset));
+        };
+        for (unsigned i = 0; i < 60; ++i) {
+            drop(0x28c+4*i);
+            drop(0x19c+4*i);
+            drop(0xa8+4*i);
+        }
+        for (unsigned offset = 0x5c; offset < 0xa8; offset += 4) drop(offset);
+        if (word(p+0x58)) {
+            auto *effect = at(target(p+0x58));
+            if (word(effect+0x18)) release(target(effect+0x18));
+            drop(0x58);
+        }
+        drop(0x50);
+        drop(0x48);
+        release(child);
+        put(owner+0x50,0);
+    }
+    void setupNameEntry(uint8_t *scene) {
+        // 1013F5D0 -> 10142740 -> 101434D0.
+        if (!cardEntry->bindNameMovies) throw Error("Missing name entry graphics");
+        const auto owner = target(scene+0x114);
+        const auto context = target(find(32)+12);
+        link(owner,0x44,context,0x90);
+        const auto child = create(0x3a8);
+        link(owner,0x50,child);
+        auto *p = at(child);
+        put(p,0x1028ecb4);
+        p[12] = p[13] = p[0x31] = 1;
+        link(child,0x44,context,0x90);
+        put(p+0x39c,cardEntry->region ? 2 : 0);
+        auto add = [&](unsigned offset, unsigned size) {
+            const auto id = create(size);
+            link(child,offset,id);
+            return id;
+        };
+        try {
+            for (unsigned off : {0x48u,0x50u}) {
+                const unsigned count = off == 0x48 ? 7 : 60;
+                const auto table = add(off,4*count);
+                put(p+off+4,count);
+                for (unsigned i = 0; i < count; ++i) put(at(table,4*i),i+1);
+            }
+            cardEntry->bindNameMovies();
+            const auto effect = add(0x58,0x5c);
+            auto *e = at(effect);
+            put(e,0x10293a5c);
+            e[12] = e[13] = 1;
+            put(e+0x14,6);
+            constexpr char effectName[] = "bt_eff";
+            const auto name = create(sizeof(effectName));
+            link(effect,0x18,name);
+            std::memcpy(at(name),effectName,sizeof(effectName));
+            put(e+0x1c,7);
+            put(e+0x48,UINT32_MAX);
+            for (unsigned offset : {0x4c,0x50,0x54}) put(e+offset,0xbf800000);
+            auto part = [&](unsigned offset, unsigned movie, const std::string &path,
+                            const char *label = "") {
+                auto *partData = at(add(offset,0xd8));
+                put(partData,0x10293c64);
+                partData[12] = partData[13] = 1;
+                put(partData+0x14,movie);
+                std::memcpy(partData+0x18,path.c_str(),path.size()+1);
+                std::memcpy(partData+0x38,label,std::strlen(label)+1);
+                put(partData+0x84,UINT32_MAX);
+                put(partData+0x9c,0xbf800000);
+                put(partData+0xa0,0xbf800000);
+                for (unsigned i = 0; i < 4; ++i) put(partData+0xa4+4*i,0x3f800000);
+                return partData;
+            };
+            part(0x5c,1,"as/title_sort","title_sort_00");
+            for (unsigned i = 0; i < 4; ++i)
+                part(0x60+4*i,1,"as/position_point_0"+std::to_string(i),"position_point_y");
+            auto *confirm = part(0x70,6,"bt_deside","bt_deside");
+            confirm[0xb4] = 1;
+            put(confirm+16,1);
+            for (unsigned i = 0; i < 8; ++i) {
+                auto *glyph = part(0x74+4*i,1,"ok_as_0"+std::to_string(i));
+                glyph[12] = 0; // 10142560 -> 10142240
+                put(p+0x37c+4*i,UINT32_MAX);
+            }
+            auto button = [&](unsigned offset, unsigned movie, const char *path) {
+                auto *b = at(add(offset,0x1f0));
+                cardButton(b,true);
+                attachCardButton(b,1,path,movie);
+                std::memcpy(b+0xe5,"touch",6);
+            };
+            for (unsigned i = 0; i < 5; ++i)
+                button(0x94+4*i,i+2,CardEntry::nameMovies[i+1].name);
+            for (unsigned i = 0; i < 60; ++i) {
+                char key[] = "as/bt_00";
+                key[6] += i/10;
+                key[7] += i%10;
+                button(0xa8+4*i,i+1,key);
+                part(0x28c+4*i,i+1,"bt_base");
+                part(0x19c+4*i,i+1,"as");
+            }
+            const auto &text = cardEntry->fonts->menu[44];
+            put(p+0x198,takeCardText(target(scene+0x104),0,text.text,1,"text"));
+            link(child,0x14,child);
+            put(p+0x18,0x10143170);
+            p[13] = 0;
+            link(owner,0x14,owner);
+            put(at(owner,0x18),0x1013f510);
+            *at(owner,13) = 0;
+        } catch (...) {
+            releaseNameEntry(at(owner));
+            throw;
+        }
+    }
     void releaseCardObjects(uint8_t *scene) {
         // 100BE8D0 releases the player-count and rival owners last.
         for (unsigned field : {0x118,0x114,0x110,0x10c,0x108,0x104,0x11c,0x120}) {
             if (!word(scene+field)) continue;
+            if (field == 0x114) releaseNameEntry(at(target(scene+field)));
             if (field == 0x110) {
                 auto *menu = at(target(scene+field));
                 releaseCardKeypad(menu,0x934);
@@ -2532,7 +2648,8 @@ struct OriginalProcesses::Impl {
                 setupCardLabel(menu,false);
                 finishCardPanel(menu,false);
                 setupSecondCardPanel(scene);
-                throw Error("Card child 1013F5D0 unavailable");
+                setupNameEntry(scene);
+                throw Error("Card player count 1013E020 unavailable");
             }
             stepBaseScene(scene,seq);
             break;

@@ -656,4 +656,34 @@ and installs 1013C0C0. 1013B1D0 disables eight display elements via
 
 The native layers keep hidden names in AFP sampling options. Live
 movie traversal, callbacks, global input registration and drawing
-remain unverified. The next dispatcher stop is 1013F5D0 at 100BFB56.
+remain unverified.
+
+### Name entry initialization
+
+100BFB56 invokes 1013F5D0 on scene +0x114. It owns the 0x3a8 child
+at +0x50 constructed by 10142740 and initialized by 101434D0.
+The game region at 12478FF0 selects the initial sort at child +0x39c
+(zero for Japan, two otherwise). The text language is independent.
+
+* 10143649 and 101436CD bind package 23 with fallback 24. The first
+  table contains name, four sort buttons, bt_deside and bt_eff.
+  The second contains sixty bt_font instances with independent state.
+  10143671 sets the effect user parameter. 101437C0 selects value 8
+  for AFP parameter 0x1006 via 1002A2D0. Both values are retained
+  on the native layer pending live AFP traversal.
+* The effect controller at +0x58 owns a copy of the attachment name.
+  Six parts at +0x5c cover sorting, positions and confirmation. Eight
+  more at +0x74 bind ok_as_00 through ok_as_07. Reset 10142560 sets
+  the eight indices at +0x37c to -1 and 10142240 disables their parts.
+* 10143A00 creates five controls at +0x94. 10143A7C binds sixty
+  as/bt_XX controls at +0xa8 and their bt_base and as parts at
+  +0x28c and +0x19c. Movie handles are one-based within each table.
+  10143BB4 takes text ID 44 from the first pool for the text target
+  at +0x198. Pool usage now reaches 5 and 26.
+* The child installs 10143170 and its owner installs 1013F510.
+  Both start hidden. The host fixture exercises two region values,
+  individual key names, allocation order and failure cleanup.
+  The resident fixture resolves the timelines against both languages.
+  Live key interaction, text editing and confirmation remain open.
+
+The next dispatcher stop is 1013E020 at 100BFB66.
