@@ -232,6 +232,12 @@ void synthetic(const fs::path &root) {
         CHECK(vertices[5].x == 11 && vertices[5].y == 17 &&
               vertices[1].u - vertices[0].u == 3.f / 4096.f);
         batch.beginFrame();
+        const auto mixed = batch.compose(
+            {{22, 50, 0xffffffff, "AB", false, 3}, {7, 13, 0xffffffff, "A"}}, flags.data());
+        CHECK(mixed.size() == 18 && mixed[6].x - mixed[0].x == 7);
+        CHECK(mixed[7].u - mixed[6].u == 5.f / 4096.f);
+        CHECK(mixed[12].u == vertices[0].u && mixed[12].v == vertices[0].v);
+        batch.beginFrame();
         const auto centered = batch.compose(
             {{384, 16, 0xffffffff, "A?B", true}, {384, 34, 0xffffffff, "A", true}}, flags.data());
         CHECK(centered.size() == 18 && centered[0].x == 380 && centered[6].x == 385 &&

@@ -37,6 +37,7 @@ struct BootLabel {
     uint32_t color;
     std::string text;
     bool centered = false;
+    uint8_t style = 2;
 };
 struct BootPanel {
     std::string image;

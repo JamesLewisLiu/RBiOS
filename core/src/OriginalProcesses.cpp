@@ -347,9 +347,9 @@ struct OriginalProcesses::Impl {
         put(scene + 72, tick);
         auto stage = std::find(std::begin(stages), std::end(stages), word(scene + 0x1058));
         if (stage == std::end(stages) || word(scene + 0x105c)) stage = stages;
-        if (*stage == 0x100e9290) return {22,50,0xffffffff,"NETWORK DATA CHECK FINISHED"};
+        if (*stage == 0x100e9290) return {22,50,0xffffffff,"NETWORK DATA CHECK FINISHED", false, 3};
         return {22,50,0xffffffff,"NOW CHECKING NETWORK DATA (" +
-            std::to_string(stage - stages + 1) + "/10) " + std::string(tick / 70, '.')};
+            std::to_string(stage - stages + 1) + "/10) " + std::string(tick / 70, '.'), false, 3};
     }
     AppSelection *selection13 = nullptr;
 

@@ -155,6 +155,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         const auto labels = d.draw({}, {}).labels;
         CHECK(labels.size() == unsigned(sequence[4]));
         if (!labels.empty()) {
+            CHECK(labels.front().style == 3 && labels.front().color == 0xffffffff);
             CHECK(labels.front().x == 22 && labels.front().y == 50);
             if (word(network + 0x1058) == 0x100e9290)
                 CHECK(labels.front().text == "NETWORK DATA CHECK FINISHED");

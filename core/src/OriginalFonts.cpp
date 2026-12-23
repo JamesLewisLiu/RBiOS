@@ -433,6 +433,7 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
         const auto codes = s.device->decode932(label.text);
         if (codes.empty())
             throw Error("Invalid game label encoding");
+        put(s.owner.data(), uint32_t(label.style));
         rgba(s.owner.data() + 12, label.color);
         float pen = float(label.x);
         const auto start = s.drawCursor;
@@ -441,7 +442,7 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
             // 10026E30 consumes a doubled '<' as one literal character.
             if (c == u'<' && i + 1 < codes.size() && codes[i + 1] == u'<')
                 ++i;
-            const auto *g = s.lookup(2, c);
+            const auto *g = s.lookup(label.style, c);
             if (!g)
                 continue;
             if (g->width > 0 && g->height > 0) {

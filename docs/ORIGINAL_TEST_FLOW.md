@@ -142,8 +142,11 @@ leaves phase zero eligible to retry. The first phase-3 tick enables drawing.
 
 100EA2C0 uses the active callback to select one of ten progress steps.
 The label at (22, 50) advances its dots every 70 draws and resets at 280.
-The pop callback selects the finished label. Native labels currently use
-white. Original color 1247C4E0, font slot 3, memory diagnostics, platform
+The pop callback selects the finished label. Both labels select style 3
+at 100EA32A. Initializer 10184E40 loads 1.0 from 102924D4 for all four
+components of 1247C4E0 via 10024940. The native font composer looks up
+each label independently. Mixed-style tests check glyph widths, advances
+and the next default label's atlas coordinates. Device pixels, memory diagnostics, platform
 timing hooks and the remaining graphics cleanup still need verification.
 
 ## Scene 13 offline exception checks
