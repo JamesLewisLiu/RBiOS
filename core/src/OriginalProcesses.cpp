@@ -166,7 +166,7 @@ OriginalProcesses::License::Pages OriginalProcesses::License::read(
     return pages;
 }
 
-std::optional<uint32_t> OriginalProcesses::Title::StartArea::press(
+std::optional<uint32_t> OriginalProcesses::StartArea::press(
     const CabinetControls::Contacts &contacts) const {
     const double determinant = double(a)*d - double(b)*c;
     if (!std::isfinite(determinant) || !determinant) return {};
@@ -252,6 +252,14 @@ uint32_t OriginalProcesses::CardFonts::style(unsigned pool, uint32_t language) c
     return value == UINT32_MAX ? row.front() : value;
 }
 
+uint32_t OriginalProcesses::CardEntry::guestCost(uint32_t eventMode,uint16_t freePlay,
+                                                  uint32_t ratio,uint32_t multiplier) {
+    // 100AFC30(0) truncates after multiplying the cabinet ratio by 100.
+    if (eventMode == 1 || freePlay == 1) return 0;
+    constexpr uint32_t rates[] = {100,50,33,200,66,300,400,500,600,700,800,900,1000};
+    return ratio < std::size(rates) ? rates[ratio]*(multiplier <= 9 ? multiplier+1 : 1) : 0;
+}
+
 void OriginalProcesses::SceneOverlays::enterCard() {
     // 100BFBDA: the two owners are independently nullable.
     if (menu) {
@@ -259,7 +267,7 @@ void OriginalProcesses::SceneOverlays::enterCard() {
         m.requested = 9;
         if (m.current != 9) {
             m.ready = false;
-            m.countdown = -1;
+            m.countdown = 30*60; // 10286508 row 9 and 1013A1E0.
             m.timerEnabled = m.timerPending = false;
             if (m.current) {
                 m.callback = 0x10167d80;
@@ -2041,9 +2049,13 @@ struct OriginalProcesses::Impl {
     }
     CardEntry *cardEntry = nullptr;
     Title *title = nullptr;
-    Title::StartButton startButton;
+    Title::StartButton startButton, guestButton;
     void enterCardServices(const AppServices &app) {
-        if (app.overlays) app.overlays->enterCard();
+        if (app.overlays) {
+            app.overlays->enterCard();
+            if (app.overlays->menu && cardEntry->eventMode)
+                app.overlays->menu->countdown = 99*60;
+        }
         else if (find(71)) throw Error("Process 71 card overlays unavailable");
         auto *flow = flow4 ? flow4 : app.scene4;
         if (!flow) throw Error("Card flow owner unavailable");
@@ -2062,12 +2074,7 @@ struct OriginalProcesses::Impl {
         const auto &s = *app.selection;
         if (time == 2 || time == 3 || (s.mode == 3 && s.cabinet248 != 1) ||
             s.ownerState.value_or(0) || app.license->checkA5DF0() || !scene[0xeb]) {
-            scene[0xea] = 1;
-            card.bypassed = true;
-            put(intro+0x58,5);
-            intro[0x54] = 1;
-            if (!card.skippedResult) throw Error("Card bypass result 100AFC30 unavailable");
-            put(scene+0xf4,card.skippedResult());
+            finishGuest(scene,intro);
             return;
         }
         put(intro+0x24,card.cardPresent || card.continuation[4] ? 0x10143eb0 : 0x10144280);
@@ -2075,7 +2082,89 @@ struct OriginalProcesses::Impl {
         put(intro+0x2c,0);
         intro[13] = 1;
     }
-    void stepCardIntro(uint8_t *intro) {
+    void finishGuest(uint8_t *scene,uint8_t *intro) {
+        auto &card = *cardEntry;
+        scene[0xea] = 1;
+        card.bypassed = true;
+        put(intro+0x58,5);
+        intro[0x54] = 1;
+        if (!card.skippedResult) throw Error("Card bypass result 100AFC30 unavailable");
+        put(scene+0xf4,card.skippedResult());
+    }
+    void stepGuest(uint8_t *scene,uint8_t *intro,const AppServices &app) {
+        auto &card = *cardEntry;
+        auto *button = at(target(intro+0x50));
+        auto *menu = app.overlays ? app.overlays->menu : nullptr;
+        auto timer = [&](bool enabled) {
+            if (card.timer) card.timer(enabled);
+            if (menu) {
+                menu->timerPending = !menu->ready;
+                menu->timerEnabled = enabled && !card.eventMode;
+            }
+        };
+        auto queue = [&](unsigned state) {
+            put(intro+0x2c,state);
+            intro[0x30] = 1;
+        };
+        const bool first = !word(intro+0x38);
+        if (!card.introFinished || !card.introOut || !card.playCommand)
+            throw Error("Card wait services unavailable");
+        switch (word(intro+0x28)) {
+        case 1: {
+            // 101442F5 consumes the previous button update (10060D90).
+            if (first) timer(true);
+            const auto edge = word(button+0x28);
+            if (menu && menu->ready && menu->timerEnabled && menu->countdown <= 0) {
+                put(intro+0x58,1);
+                intro[0x54] = 1;
+                break;
+            }
+            if (!app.logo || !app.logo->checkA5FA0) throw Error("Card admission gate unavailable");
+            if (app.logo->checkA5FA0() && card.cardPresent) {
+                queue(2);
+                card.playCommand(0x25a0);
+            } else if (edge == 5 || edge == 6) {
+                if (!card.beginGuest) throw Error("Guest request 100B1610 unavailable");
+                card.beginGuest();
+                card.playCommand(0x6470);
+                card.introOut();
+                timer(false);
+                button[12] = 0;
+                queue(3);
+            }
+            break;
+        }
+        case 2:
+            if (first) {
+                card.introOut();
+                timer(false);
+            }
+            if (card.introFinished()) {
+                put(intro+0x24,0x10143eb0);
+                queue(0);
+            }
+            break;
+        case 3:
+            if (!app.selection) throw Error("Guest session owner unavailable");
+            if (!app.selection->ownerState.value_or(0)) {
+                if (!card.introFinished()) break;
+                if (!card.guestStatus) throw Error("Guest request status 100B15A0 unavailable");
+                const auto status = card.guestStatus();
+                if (status == 3) break;
+                if (status == 4) {
+                    if (!card.guestResult) throw Error("Guest result 100B1580 unavailable");
+                    put(scene+0xf0,card.guestResult());
+                }
+            }
+            queue(4);
+            break;
+        case 4:
+            if (card.introFinished()) finishGuest(scene,intro);
+            break;
+        default: throw Error("Unknown guest entry substate");
+        }
+    }
+    void stepCardIntro(uint8_t *scene,uint8_t *intro,const AppServices &app) {
         if (!intro[13]) return;
         // 10143D30 -> 10008D60, pending callback and substate commit independently.
         if (word(intro+0x24)) {
@@ -2094,9 +2183,10 @@ struct OriginalProcesses::Impl {
         if (!intro[0x31]) return;
         auto &card = *cardEntry;
         const bool resume = word(intro+0x18) == 0x10143eb0;
-        if (word(intro+0x28)) throw Error(resume ? "Card resume 10143FC4 unavailable" :
-                                                   "Card wait 101442F5 unavailable");
-        if (!word(intro+0x38)) {
+        if (word(intro+0x28)) {
+            if (resume) throw Error("Card resume 10143FC4 unavailable");
+            stepGuest(scene,intro,app);
+        } else if (!word(intro+0x38)) {
             if (!card.cueIntro) throw Error("Card intro timeline unavailable");
             if (resume && card.timer) card.timer(false);
             card.cueIntro(resume ? 1 : 0);
@@ -2112,7 +2202,7 @@ struct OriginalProcesses::Impl {
                 put(row+24,5);
             }
         }
-        if (!word(card.render.data+748)) {
+        if (!word(intro+0x28) && !word(card.render.data+748)) {
             put(intro+0x2c,1);
             intro[0x30] = 1;
         }
@@ -2171,7 +2261,27 @@ struct OriginalProcesses::Impl {
             }
             for (unsigned off : {0x7c,0x80}) put(scene+off,word(scene+off)+1);
         }
-        stepCardIntro(intro);
+        stepCardIntro(scene,intro,app);
+        if (intro[13] && word(intro+0x18) == 0x10144280) {
+            auto *button = at(target(intro+0x50));
+            if (button[12]) {
+                if (!card.guestArea) throw Error("Guest button geometry unavailable");
+                guestButton.update(card.guestArea(),lastInput.contacts);
+                put(button+0x28,uint32_t(guestButton.state));
+                if (guestButton.ready()) info.lastContact = *guestButton.captured;
+            }
+        }
+        if (app.overlays && app.overlays->menu) {
+            auto &menu = *app.overlays->menu;
+            // 1013A3F0 runs after the card callback, once per logic tick.
+            if (menu.timerEnabled && menu.countdown > 0) {
+                --menu.countdown;
+                if (menu.countdown >= 60 && menu.countdown <= 600 && menu.countdown%60 == 0) {
+                    if (!card.playCommand) throw Error("Missing countdown sound");
+                    card.playCommand(0x5d90);
+                }
+            }
+        }
         // 1013D350 calls the no-op 1013D2F0 while the matching UI is idle.
         auto *rival = at(target(scene+0x120));
         if (rival[0x31] && word(rival+0x18) == 0x1013d2f0)
@@ -3221,6 +3331,7 @@ struct OriginalProcesses::Impl {
                 !card->configureCoin || !card->load || !card->release)
                 throw Error("Card entry services unavailable");
             seq[4] = 0;
+            guestButton = {};
             card->bypassed = false;
             card->timing(5,140.0);
             card->configureCoin(uint32_t(card->milliseconds()/1000));

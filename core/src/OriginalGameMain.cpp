@@ -583,6 +583,19 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     cardEntry.language = language;
     cardEntry.render = title.render;
     cardEntry.stopIntroSound = [&s] { s.sound->stopEffect(189); };
+    uint32_t cardEventMode;
+    std::memcpy(&cardEventMode,cabinetBlock.bytes+4,4);
+    cardEntry.eventMode = cardEventMode == 1;
+    cardEntry.playCommand = [&s](int32_t command) { s.sound->play(command); };
+    cardEntry.skippedResult = [cabinetBlock] {
+        uint32_t mode, ratio, multiplier;
+        uint16_t freePlay;
+        std::memcpy(&mode,cabinetBlock.bytes+4,4);
+        std::memcpy(&freePlay,cabinetBlock.bytes+60,2);
+        std::memcpy(&ratio,cabinetBlock.bytes+64,4);
+        std::memcpy(&multiplier,cabinetBlock.bytes+68,4);
+        return OriginalProcesses::CardEntry::guestCost(mode,freePlay,ratio,multiplier);
+    };
     cardEntry.playIntroSound = [&s] { s.sound->play(0x5b11); };
     cardEntry.region = s.info.region;
     cardEntry.price = [&coin](const std::string &path) { return coin.price(path); };

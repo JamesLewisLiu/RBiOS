@@ -197,6 +197,11 @@ class OriginalProcesses {
         Background *background = nullptr;
         void enterCard();
     };
+    struct StartArea {
+        float a=1, b=0, c=0, d=1, tx=0, ty=0;
+        std::array<float,4> bounds{};
+        std::optional<uint32_t> press(const CabinetControls::Contacts &) const;
+    };
     struct CardEntry {
         struct IntroMovie { const char *name; unsigned level; bool play; };
         static constexpr std::array<IntroMovie,3> movies{{
@@ -260,10 +265,19 @@ class OriginalProcesses {
         AvsArenaSpan render{};
         std::function<void()> stopIntroSound, playIntroSound, drawIntro;
         std::function<void(unsigned)> cueIntro;
+        std::function<StartArea()> guestArea;
+        std::function<void()> introOut;
+        std::function<bool()> introFinished;
+        std::function<void(int32_t)> playCommand;
+        std::function<void()> beginGuest;
+        std::function<int32_t()> guestStatus;
+        std::function<uint32_t()> guestResult;
+        static uint32_t guestCost(uint32_t eventMode, uint16_t freePlay,
+                                  uint32_t ratio, uint32_t multiplier);
         std::function<void(bool)> timer;
         std::function<uint32_t()> skippedResult;
         bool cardPresent = false; // 10A74364 +0x10
-        bool bypassed = false;
+        bool bypassed = false, eventMode = false;
         const CardFonts *fonts = nullptr;
         uint32_t language = 0;
         static constexpr std::array<unsigned,12> rows{19,20,55,56,23,24,7,8,25,26,11,68};
@@ -287,11 +301,7 @@ class OriginalProcesses {
         OriginalRandom *random = nullptr;
         std::function<void()> play, skip, touchSound, stopSound, updateObjects, drawObjects;
         std::function<bool()> atBgm, atSkip, coinActive, fadeDone;
-        struct StartArea {
-            float a=1, b=0, c=0, d=1, tx=0, ty=0;
-            std::array<float,4> bounds{};
-            std::optional<uint32_t> press(const CabinetControls::Contacts &) const;
-        };
+        using StartArea = OriginalProcesses::StartArea;
         struct StartButton {
             enum class State : uint8_t { outside = 1, held = 2, moved = 3, cancelled = 4,
                                          pressed = 5, doublePressed = 6, idle = 7 };

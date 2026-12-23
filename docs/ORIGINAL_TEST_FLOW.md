@@ -818,7 +818,41 @@ queues 100BF590 after result 5.
 100BE7C0 submits the active intro through the BM2D sprite path.
 Resource tests exercise 120 ticks of each cue in each language,
 verify nonempty sprite output, check sheet ownership and verify
-release. No physical iPad comparison has been performed. The next
-unimplemented callback branches are 101442F5 (wait), 10143FC4
-(continuation) and the queued bypass handler. Remaining providers
-include cabinet timing, the live process 71 owners and bypass result.
+release. No physical iPad comparison has been performed.
+
+### Guest button and card wait
+
+The normal intro now follows root frame actions. The cmp_a/bt_guest
+placement supplies the transform and local bounds for both input and
+the bt_guest display list. On the sampled waiting frame the original
+rectangle runs from (264,870) to (504,960). A press must be inside the
+edges. The out label starts at one-based frame 60 and reaches frame
+120 after 61 submissions. Both regions check the center, an excluded
+edge, the absence of the control on cmp_b and the exit duration.
+
+101442F5 reads the previous update's button state at +0x28 through
+10060D90. Timeout takes precedence over card admission, which in
+turn precedes guest input. Menu row 9 provides 30 seconds at 60 Hz.
+1013A1E0 substitutes 99 seconds in event mode and 101664E0 suppresses
+the timer there. The final ten seconds use sound 0x5d90.
+
+* Timeout publishes result 1. Card admission plays 0x25a0 and queues
+  state 2. Completion of out selects 10143EB0 on the following pass.
+* Guest input invokes 100B1610 with an empty identifier, plays 0x6470,
+  starts out, disables the timer and button, and queues state 3.
+  Status 3 waits. Status 4 copies the session result to scene +0xf0.
+  State 4 publishes result 5 via 10143E80 and queues 100BF590.
+* 100AFC30(0) uses cabinet fields +4, +60, +64 and +68. The native
+  result applies the truncated percentage before the multiplier and
+  returns zero for event mode or free play.
+
+Run `python tools/verify_original_guest.py <rboriginalprocesses> <reflecbeat.dll>`
+to compare 12 updates across three routes. The reference runs 10008D60
+and 10144280 with isolated service responses. Button edges, remaining
+time, card presence, movie completion and request status are inputs.
+The comparison covers state transitions, result fields and call order.
+It does not validate network behavior or input sampling on a device.
+
+Production bindings for guest request admission, status and results
+remain open, as do the live process 71 owners, continuation at 10143FC4
+and scene callback 100BF590. No network success is inferred.

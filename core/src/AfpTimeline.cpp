@@ -687,14 +687,14 @@ uint32_t AfpTimeline::resolveExportedLabelFrame(const std::string &symbol, const
         throw Error("AFP export is not sprite");
     const auto &tl = *def->second->sprite;
     auto start = tl.labels.find(label);
-    if (start == tl.labels.end())
+    if (!label.empty() && start == tl.labels.end())
         throw Error("AFP label absent: " + label);
     if (elapsed > 1000000)
         throw Error("AFP playback tick limit");
     // AFP movie APIs use 1-based frame numbers; display-list indices are 0-based.
-    if (!start->second)
+    if (!label.empty() && !start->second)
         throw Error("AFP zero frame label unsupported");
-    uint32_t frame = start->second - 1;
+    uint32_t frame = label.empty() ? 0 : start->second - 1;
     bool stopped = false;
     std::map<uint32_t, uint32_t> visited;
     for (uint32_t tick = 0;; ++tick) {

@@ -111,9 +111,11 @@ struct OriginalBm2d::Impl {
     std::unique_ptr<AfpPackage> titleRegion, titlePackage;
     std::array<LogoLayer,5> titleLayers{};
     std::map<std::string,uint32_t> titleTextures, cardTextures;
-    bool cardSubmitted = false;
+    bool cardSubmitted = false, cardLeaving = false, cardFinished = false;
+    OriginalProcesses::StartArea guestArea{};
     void releaseCardTextures() noexcept {
-        cardSubmitted = false;
+        guestArea = {};
+        cardSubmitted = cardLeaving = cardFinished = false;
         for (const auto &entry : cardTextures) device->bmReleaseSheet(entry.second);
         cardTextures.clear();
     }
@@ -202,8 +204,39 @@ struct OriginalBm2d::Impl {
         if (!layer.visible) return;
         if (!layer.timeline || !package) throw Error("Unbound scene movie");
         const auto &t = *layer.timeline;
-        const auto index = uint32_t(uint64_t(layer.tick * double(t.fps) / 60.) % layer.frames);
+        auto index = uint32_t(uint64_t(layer.tick * double(t.fps) / 60.) % layer.frames);
+        if (card && layer.name == "cmp_a") {
+            index = t.resolveExportedLabelFrame(layer.name,cardLeaving ? "out" : "",layer.tick);
+            cardFinished = index+1 == layer.frames;
+        }
         auto parts = t.sampleExportedFrame(*package,layer.name,index,layer.options);
+        if (card && layer.name == "cmp_a") {
+            std::vector<AfpSpriteCommand> expanded;
+            for (auto &parent : parts) {
+                if (parent.instancePath != "cmp_a/bt_guest") {
+                    expanded.push_back(std::move(parent));
+                    continue;
+                }
+                if (parent.multiply[3] <= 0) continue;
+                const auto &m = parent.matrix;
+                if (!cardLeaving) guestArea = {m.a,m.b,m.c,m.d,m.tx,m.ty,parent.bounds};
+                const auto &guest = cardIntro[2];
+                for (auto child : guest.timeline->sampleExportedFrame(*package,guest.name,guest.tick%guest.frames)) {
+                    const auto b = child.matrix;
+                    child.matrix = {m.a*b.a+m.c*b.b,m.b*b.a+m.d*b.b,m.a*b.c+m.c*b.d,m.b*b.c+m.d*b.d,
+                                    m.a*b.tx+m.c*b.ty+m.tx,m.b*b.tx+m.d*b.ty+m.ty};
+                    for (auto &clip : child.clips) for (auto &point : clip) {
+                        const auto x = point[0], y = point[1];
+                        point = {m.a*x+m.c*y+m.tx,m.b*x+m.d*y+m.ty};
+                    }
+                    child.clips.insert(child.clips.end(),parent.clips.begin(),parent.clips.end());
+                    for (unsigned j = 0; j < 4; ++j) child.multiply[j] *= parent.multiply[j];
+                    if (!child.blend) child.blend = parent.blend;
+                    expanded.push_back(std::move(child));
+                }
+            }
+            parts = std::move(expanded);
+        }
         if (title && prompt && layer.name == "title") {
             std::vector<AfpSpriteCommand> expanded;
             for (auto &part : parts) {
@@ -861,10 +894,21 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         auto &layers = impl_->cardIntro;
         if (slot >= 2 || !layers[slot].timeline) throw Error("Unbound card intro");
         for (auto &layer : layers) layer.visible = false;
+        impl_->guestArea = {};
+        impl_->cardLeaving = impl_->cardFinished = false;
+        layers[2].tick = 0;
         auto &layer = layers[slot];
         layer.visible = layer.playing = true;
         layer.tick = 0;
     };
+    card.guestArea = [this] { return impl_->guestArea; };
+    card.introOut = [this] {
+        impl_->cardIntro[0].tick = 0;
+        impl_->guestArea = {};
+        impl_->cardLeaving = true;
+        impl_->cardFinished = false;
+    };
+    card.introFinished = [this] { return impl_->cardFinished; };
     card.drawIntro = [this] { impl_->cardSubmitted = true; };
     card.bindIntro = [this,bindMovies] {
         bindMovies(OriginalProcesses::CardEntry::movies,impl_->cardIntro,true);
@@ -1091,10 +1135,12 @@ void OriginalBm2d::appendCardIntro(BootFrame &frame) {
     auto &s = *impl_;
     if (!s.cardSubmitted) return;
     s.cardSubmitted = false;
+    s.guestArea = {};
     for (auto &layer : s.cardIntro) {
         if (!layer.visible) continue;
         s.appendMovie(frame,layer,false,true);
-        if (layer.playing) ++layer.tick;
+        if (layer.playing && !s.cardFinished) ++layer.tick;
+        if (layer.name == "cmp_a") ++s.cardIntro[2].tick;
     }
 }
 void OriginalBm2d::appendTitle(BootFrame &frame) {

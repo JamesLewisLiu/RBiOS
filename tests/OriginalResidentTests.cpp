@@ -350,6 +350,23 @@ void run(const fs::path &root, const Temporary *tmp) {
                         for (const auto &sprite : introFrame.sprites) CHECK(gpu.sheets.count(sprite.sheet));
                     }
                     CHECK(introSprites && gpu.sheets.size() > beforeCard);
+                    CabinetControls::Contacts points{};
+                    points[0] = {42,true,true,false,384,915,false};
+                    CHECK(card.guestArea().press(points).has_value() == (slot == 0));
+                    points[0].x = 264;
+                    CHECK(!card.guestArea().press(points));
+                    if (!slot) {
+                        CHECK(!card.introFinished());
+                        card.introOut();
+                        unsigned ticks = 0;
+                        while (!card.introFinished() && ticks < 120) {
+                            BootFrame out;
+                            card.drawIntro();
+                            bm.appendCardIntro(out);
+                            ++ticks;
+                        }
+                        CHECK(ticks == 61 && card.introFinished());
+                    }
                 }
                 BootFrame consumed;
                 bm.appendCardIntro(consumed);
