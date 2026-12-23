@@ -1601,7 +1601,197 @@ struct OriginalProcesses::Impl {
         put(at(id,0x18),0x10147b20);
         *at(id,13) = 0;
     }
+    void releaseCommonPanel(uint8_t *scene) {
+        auto *p = scene+0x12c;
+        if (word(p+0x5c)) {
+            const auto head = target(p+0x5c);
+            auto node = target(at(head));
+            while (node != head) {
+                const auto next = target(at(node));
+                release(node);
+                node = next;
+            }
+            release(head);
+            put(p+0x5c,0);
+            put(p+0x60,0);
+        }
+        auto drop = [&](unsigned field) {
+            if (word(p+field)) release(target(p+field));
+            put(p+field,0);
+        };
+        for (unsigned off = 0x8c; off <= 0x1a0; off += 4) {
+            if (!word(p+off)) continue;
+            if (off < 0xcc) {
+                auto *effect = at(target(p+off));
+                if (word(effect+0x18)) release(target(effect+0x18));
+            }
+            drop(off);
+        }
+        for (unsigned i = 0; i < 4; ++i) drop(0x1b0+4*i);
+        drop(0x84);
+        put(p+0x88,0);
+    }
+    void setupCommonPanel(uint8_t *scene) {
+        // 100BFB92 -> 10132190. The first argument is null for card entry.
+        if (!cardEntry->bindCommonMovies) throw Error("Missing common panel graphics");
+        const auto id = target(find(32)+12);
+        auto *p = scene+0x12c;
+        auto add = [&](unsigned field,unsigned bytes) {
+            const auto block = create(bytes);
+            link(id,0x12c+field,block);
+            return block;
+        };
+        put(p+0x10,21);
+        put(p+0x294,0);
+        try {
+            const auto slots = add(0x84,23*4);
+            put(p+0x88,23);
+            for (unsigned i = 0; i < 23; ++i) put(at(slots,4*i),i+1);
+            cardEntry->bindCommonMovies();
+            const auto head = add(0x5c,12);
+            link(head,0,head);
+            link(head,4,head);
+            auto append = [&](unsigned field) {
+                const auto node = create(12);
+                const auto tail = target(at(head,4));
+                link(node,0,head);
+                link(node,4,tail);
+                put(at(node,8),word(p+field));
+                link(tail,0,node);
+                link(head,4,node);
+                put(p+0x60,word(p+0x60)+1);
+            };
+            // 10132850..10132CC1, one-based layer handles, zero means unbound.
+            struct Attachment { unsigned parent; const char *name; unsigned layer; };
+            constexpr Attachment attachments[] = {
+                {16,"connect",0},
+                {1,"characard",19},
+                {1,"pastel",20},
+                {20,"pastelcard",21},
+                {2,"bt_eff",6},
+                {3,"bt_eff",7},
+                {1,"pastel_lvgauge",22},
+                {1,"pastel_lvup",23},
+                {1,"ranking_00",8},
+                {1,"ranking_01",9},
+                {1,"ranking_02",10},
+                {1,"ranking_03",11},
+                {1,"ranking_04",12},
+                {1,"ranking_05",13},
+                {1,"ranking_06",14},
+                {1,"ranking_07",15},
+            };
+            for (unsigned i = 0; i < std::size(attachments); ++i) {
+                const auto &a = attachments[i];
+                const auto field = 0x8c+4*i;
+                const auto effect = add(field,0x5c);
+                auto *e = at(effect);
+                put(e,0x10293a5c);
+                e[12] = i != 7;
+                e[13] = 1;
+                put(e+0x14,a.parent);
+                const auto bytes = uint32_t(std::strlen(a.name)+1);
+                const auto name = create(bytes);
+                link(effect,0x18,name);
+                std::memcpy(at(name),a.name,bytes);
+                put(e+0x1c,a.layer);
+                put(e+0x48,UINT32_MAX);
+                for (unsigned off : {0x4c,0x50,0x54}) put(e+off,0xbf800000);
+                append(field);
+            }
+            // Registration order differs from field order for the two score groups.
+            struct Part { unsigned field, parent; const char *path, *label; };
+            constexpr Part parts[] = {
+                {0xcc,1,"grade",""},
+                {0xd0,1,"plus","result_as_plus"},
+                {0xd4,1,"sp_01",""},
+                {0xd8,19,"characard_s",""},
+                {0xdc,1,"property",""},
+                {0xe0,2,"bt_te_next","next_bt"},
+                {0xe4,3,"bt_te_score","score_bt_text_00"},
+                {0xe8,4,"bt_rank","bt_rank_on_00"},
+                {0xec,5,"bt_rank","bt_rank_off_01"},
+                {0xf0,1,"class",""},
+                {0xf4,1,"sp_00",""},
+                {0xf8,1,"sp_10",""},
+                {0xfc,1,"sp_100",""},
+                {0x100,1,"sp_1000",""},
+                {0x104,1,"rank_00",""},
+                {0x108,1,"rank_10",""},
+                {0x10c,1,"level_00",""},
+                {0x110,1,"level_10",""},
+                {0x114,1,"hp_00",""},
+                {0x118,1,"hp_10",""},
+                {0x11c,1,"hp_100",""},
+                {0x120,1,"hp_1000",""},
+                {0x124,1,"hit_00",""},
+                {0x128,1,"hit_10",""},
+                {0x12c,1,"hit_100",""},
+                {0x130,8,"ninnuki","score_card_ninnuki"},
+                {0x134,9,"ninnuki","score_card_ninnuki"},
+                {0x138,10,"ninnuki","score_card_ninnuki"},
+                {0x13c,11,"ninnuki","score_card_ninnuki"},
+                {0x140,12,"ninnuki","score_card_ninnuki"},
+                {0x16c,13,"ninnuki","score_card_ninnuki"},
+                {0x170,14,"ninnuki","score_card_ninnuki"},
+                {0x174,15,"ninnuki","score_card_ninnuki"},
+                {0x144,8,"card_title","bg_scorerank_all"},
+                {0x148,9,"card_title","bg_scorerank_b"},
+                {0x14c,10,"card_title","bg_scorerank_m"},
+                {0x150,11,"card_title","bg_scorerank_h"},
+                {0x154,12,"card_title","bg_scorerank_wh"},
+                {0x178,13,"card_title","bg_rankquest_b"},
+                {0x17c,14,"card_title","bg_rankquest_m"},
+                {0x180,15,"card_title","bg_rankquest_h"},
+                {0x158,8,"card_score_plus","scorerank_as_plus"},
+                {0x15c,9,"card_score_plus","scorerank_as_plus"},
+                {0x160,10,"card_score_plus","scorerank_as_plus"},
+                {0x164,11,"card_score_plus","scorerank_as_plus"},
+                {0x168,12,"card_score_plus","scorerank_as_plus"},
+                {0x184,13,"card_score_plus","scorerank_as_plus"},
+                {0x188,14,"card_score_plus","scorerank_as_plus"},
+                {0x18c,15,"card_score_plus","scorerank_as_plus"},
+                {0x190,21,"head",""},
+                {0x194,21,"top",""},
+                {0x198,21,"under",""},
+                {0x19c,21,"arm_r",""},
+                {0x1a0,21,"arm_l",""},
+            };
+            for (const auto &part : parts) {
+                auto *q = at(add(part.field,0xd8));
+                put(q,0x10293c64);
+                q[12] = q[13] = 1;
+                put(q+0x14,part.parent);
+                std::memcpy(q+0x18,part.path,std::strlen(part.path)+1);
+                std::memcpy(q+0x38,part.label,std::strlen(part.label)+1);
+                put(q+0x84,UINT32_MAX);
+                put(q+0x9c,0xbf800000);
+                put(q+0xa0,0xbf800000);
+                for (unsigned j = 0; j < 4; ++j) put(q+0xa4+4*j,0x3f800000);
+                if (part.field == 0xd0) {
+                    put(q+16,27);
+                    q[0xb4] = 1;
+                }
+                if (part.field == 0xe0 || part.field == 0xe4) put(q+16,23);
+                append(part.field);
+            }
+            constexpr const char *buttons[] = {
+                "playdata_score_bt","playdata_next_bt","bt_rank_00","bt_rank_01"
+            };
+            for (unsigned i = 0; i < 4; ++i) {
+                auto *b = at(add(0x1b0+4*i,0x1f0));
+                cardButton(b,true);
+                attachCardButton(b,1,buttons[i],2+i);
+                b[0xe4] = i < 2;
+                if (i < 2) std::memcpy(b+0xe5,"touch",6);
+            }
+        } catch (...) {
+            releaseCommonPanel(scene);
+            throw;
+        }
+    }
     void releaseCardObjects(uint8_t *scene) {
+        releaseCommonPanel(scene);
         // 100BE8D0 releases the player-count and rival owners last.
         for (unsigned field : {0x118,0x114,0x110,0x10c,0x108,0x104,0x11c,0x120}) {
             if (!word(scene+field)) continue;
@@ -2909,7 +3099,8 @@ struct OriginalProcesses::Impl {
                 setupMatchPanel(scene,false);
                 setupMatchPanel(scene,true);
                 setupStartPanel(scene);
-                throw Error("Card common panel 10132190 unavailable");
+                setupCommonPanel(scene);
+                throw Error("Card common text 10133F7F unavailable");
             }
             stepBaseScene(scene,seq);
             break;

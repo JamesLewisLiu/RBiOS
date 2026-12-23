@@ -739,4 +739,31 @@ AFP user word 0x80000001.
 The fixture checks positive and unavailable prices, leading digits,
 both language pools and partial allocation cleanup. Actual input,
 rendered prices and callback execution remain open. The next dispatcher
-stop is 100BFB92 calling 10132190 on the common panel at scene +0x12c.
+call is 100BFB92 invoking 10132190 on the common panel at scene +0x12c.
+
+### Common player data panel
+
+101325DE initializes 23 layers at +0x84. The base level is 21.
+Slots 15 through 17 use the existing cmn.ifs resident (row 0).
+Slot 20 uses p_wear.ifs (row 68), while slot 19 loads the same
+export name from playdata.ifs (row 55 with fallback 56). The other
+slots use playdata.ifs. Slots 5 and 6 receive 0x80000001.
+
+* 10132850 through 10132CC1 register 16 attachments in +0x8c
+  through +0xc8. The level-up effect starts disabled. Eight score
+  cards request three hidden objects each, spelled nopaly_0 through
+  nopaly_2 in the module.
+* 10132EE4 through 10133E78 register 54 parts at +0xcc through
+  +0x1a0. The original appends both groups of ninnuki parts before
+  their titles and then their plus indicators. The field order differs
+  from the circular list order. The head is at +0x5c and size at +0x60.
+  Native allocation of the head is deferred to this initialization.
+* 10133F00 attaches four embedded movie controls via handles at
+  +0x1b0 through +0x1bc. Only score and next select the touch label.
+
+Run `python tools/verify_original_common_panel.py <rboriginalprocesses> <reflecbeat.dll>`
+with pefile, Capstone and Unicorn available. The isolated reference
+fixture checks the module digest, intercepts external calls and captures
+the movie descriptors, list registrations and button triples. Its
+scope ends at 10133F7F before text color initialization. It does not
+exercise AFP drawing, service calls or button hit testing.

@@ -83,7 +83,8 @@ void labels(bool output) {
 Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
-void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0, unsigned batch = 0) {
+void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0, unsigned batch = 0,
+            bool dumpCommon = false) {
     AvsDescriptors descriptors(96);
     AvsMutexes mutexes(descriptors,32);
     const auto id = reinterpret_cast<uintptr_t>(&mutexes);
@@ -100,7 +101,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u}) {
+    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u}) {
         Dispatch::CardEntry card{};
         Dispatch::BootServices bindings{};
         bindings.app.cardEntry = &card;
@@ -147,6 +148,10 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(slot >= 2 && slot <= 4 && !name.empty());
             ++startHidden;
         };
+        card.bindCommonMovies = [&] {
+            CHECK(priceReads == 2 && startHidden == 13);
+            if (fail == 522) throw Error("Movie failure");
+        };
         card.bindIntro = [] {};
         card.bindNewMovies = [&] { if (fail == 15) throw Error("Movie failure"); };
         card.fonts = &fonts;
@@ -178,7 +183,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             auto block = memory(n);
             if (n == 0x440) record = block.get();
             if (collecting) {
-                const auto allocationFailure = fail >= 299 ? fail-5 : fail >= 273 && fail <= 296 ? fail-3 : fail <= 8 ? fail : fail >= 10 && fail <= 14 ? fail-1 : fail >= 16 && fail <= 271 && fail != 55 ? fail-2 : 0;
+                const auto allocationFailure = fail == 522 ? 0 : fail >= 299 ? fail-5 : fail >= 273 && fail <= 296 ? fail-3 : fail <= 8 ? fail : fail >= 10 && fail <= 14 ? fail-1 : fail >= 16 && fail <= 271 && fail != 55 ? fail-2 : 0;
                 if (objects.size()+1 == allocationFailure) return std::unique_ptr<uint8_t[]>{};
                 objects.push_back(block.get());
                 objectSizes.push_back(n);
@@ -204,8 +209,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             for (unsigned i = 0; i < 8; ++i) CHECK(!word(record+0x104+4*i));
         } else {
             if (fail >= 10) {
-                CHECK(failure == (fail == 15 || fail == 272 || (fail == 297 || fail == 298) ? "Movie failure" : "Game process allocation failed"));
-                if (fail >= 299) {
+                CHECK(failure == (fail == 15 || fail == 272 || (fail == 297 || fail == 298 || fail == 522) ? "Movie failure" : "Game process allocation failed"));
+                if (fail >= 360) {
+                    CHECK(cardFlow.state().allocations == baseline+354);
+                    CHECK(!word(record+0x12c+0x5c) && !word(record+0x12c+0x84));
+                } else if (fail >= 299) {
                     CHECK(!word(objects[5]+0x18));
                 } else if (fail >= 273) {
                     const bool rival = fail >= 286 && fail != 297;
@@ -243,7 +251,52 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(tasks.freeCount() == freeTasks);
                 continue;
             }
-            CHECK(failure == "Card common panel 10132190 unavailable");
+            CHECK(failure == "Card common text 10133F7F unavailable");
+            const auto *common = record+0x12c;
+            CHECK(word(common+16) == 21 && !word(common+0x294));
+            CHECK(word(common+0x88) == 23 && word(common+0x60) == 70);
+            if (dumpCommon && !fail) {
+                for (const auto &movie : Dispatch::CardEntry::commonMovies)
+                    std::cout << "movie " << movie.name << ' ' << movie.level << ' ' << movie.play << '\n';
+                for (unsigned i = 0; i < 70; ++i) {
+                    const unsigned index = i < 16 ? 356+3*i : 404+2*(i-16);
+                    const auto *item = objects.at(index);
+                    const auto *node = objects.at(index+(i < 16 ? 2 : 1));
+                    unsigned field = 0x8c;
+                    while (field <= 0x1a0 && word(common+field) != word(node+8)) field += 4;
+                    CHECK(field <= 0x1a0);
+                    std::cout << field << ' ' << word(item+0x14) << ' ';
+                    if (i < 16) std::cout << objects.at(index+1) << ' ' << word(item+0x1c);
+                    else std::cout << item+0x18 << ' ' << item+0x38;
+                    std::cout << '\n';
+                }
+                for (unsigned i = 0; i < 4; ++i) {
+                    const auto *b = objects.at(512+i);
+                    std::cout << 0x1b0+4*i << ' ' << word(b+0x6c) << ' ' << b+0x70 << ' '
+                              << word(b+0xc4) << '\n';
+                }
+                cardFlow.stop();
+                return;
+            }
+            CHECK(word(objects.at(354)+88) == 23);
+            for (unsigned i = 0; i < 16; ++i) {
+                const auto *effect = objects.at(356+3*i);
+                CHECK(word(effect) == 0x10293a5c && effect[12] == (i != 7));
+                CHECK(word(objects[358+3*i]+8) == word(common+0x8c+4*i));
+                if (i >= 8) CHECK(word(effect+0x1c) == i);
+            }
+            CHECK(word(objects.at(406)+16) == 27 && objects[406][0xb4]);
+            CHECK(word(objects.at(414)+16) == 23 && word(objects.at(416)+16) == 23);
+            CHECK(word(objects.at(405)+8) == word(common+0xcc));
+            CHECK(word(objects.at(465)+8) == word(common+0x16c));
+            CHECK(word(objects.at(471)+8) == word(common+0x144));
+            CHECK(word(objects.at(511)+8) == word(common+0x1a0));
+            CHECK(word(objects[511]) == word(common+0x5c));
+            for (unsigned i = 0; i < 4; ++i) {
+                const auto *b = objects.at(512+i);
+                CHECK(word(b+0x6c) == 1 && word(b+0xc4) == 2+i);
+                CHECK(b[0xe4] == (i < 2));
+            }
             const auto *start = objects.at(5)+0x50;
             CHECK(word(objects[5]+0x18) == 0x10147b20 && !objects[5][13]);
             CHECK(word(start+0x44) == 0x10145520 && !start[13]);
@@ -418,6 +471,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             for (unsigned i = 0; i < 17; ++i) expectedSizes.insert(expectedSizes.end(),{0xd8,12});
             expectedSizes.insert(expectedSizes.end(),6,0x1f0);
             expectedSizes.insert(expectedSizes.end(),10,12);
+            expectedSizes.insert(expectedSizes.end(),{92,12});
+            for (size_t n : {8,10,7,11,7,7,15,12,11,11,11,11,11,11,11,11})
+                expectedSizes.insert(expectedSizes.end(),{0x5c,n,12});
+            for (unsigned i = 0; i < 54; ++i) expectedSizes.insert(expectedSizes.end(),{0xd8,12});
+            expectedSizes.insert(expectedSizes.end(),4,0x1f0);
             CHECK(objectSizes == expectedSizes);
             CHECK(word(objects[0]+24) == 0x1028ec60 && word(objects[1]+88) == UINT32_MAX);
             CHECK(word(objects[2]+0xc4+10*0xc4) == 0x10294354);
@@ -1527,6 +1585,10 @@ void batch() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--common-panel") {
+            scene4(7200,true,-1,0,0,true);
+            return 0;
+        }
         if (argc == 3 && std::string(argv[1]) == "--inspect") {
             labels(true);
             cold(Table::read(readFile(argv[2])), true);

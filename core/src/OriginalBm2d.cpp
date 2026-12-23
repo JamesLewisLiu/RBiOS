@@ -105,6 +105,7 @@ struct OriginalBm2d::Impl {
     std::array<LogoLayer,11> playerMovies{};
     std::array<LogoLayer,7> rivalMovies{};
     std::array<LogoLayer,21> startMovies{};
+    std::array<LogoLayer,23> commonMovies{};
     std::map<unsigned,std::unique_ptr<AfpPackage>> cardPackages;
     std::unique_ptr<AfpPackage> titleRegion, titlePackage;
     std::array<LogoLayer,5> titleLayers{};
@@ -611,6 +612,7 @@ struct OriginalBm2d::Impl {
         playerMovies = {};
         rivalMovies = {};
         startMovies = {};
+        commonMovies = {};
         cardPackages.clear();
         releaseTitle();
         releaseLogo();
@@ -803,6 +805,7 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         impl_->playerMovies = {};
         impl_->rivalMovies = {};
         impl_->startMovies = {};
+        impl_->commonMovies = {};
         impl_->nameKeys = {};
         impl_->nameMovies = {};
         impl_->secondMovies = {};
@@ -814,9 +817,19 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         auto &s = *impl_;
         if (!s.cardPackages.count(row) || !s.cardPackages.count(row+1))
             throw Error("Card packages unavailable");
-        const auto &package = *s.cardPackages.at(row);
+        const AfpPackage *common = nullptr;
+        if (row == 55) {
+            const auto &bank = residents();
+            const auto &state = bank.state();
+            const auto first = std::find(state.rows.begin(),state.rows.end(),0u);
+            if (first == state.rows.end()) throw Error("Common resident missing");
+            common = &bank.package(state.packageIds.at(size_t(first-state.rows.begin())));
+        }
         std::decay_t<decltype(destination)> layers{};
         for (size_t i = 0; i < layers.size(); ++i) {
+            // The common panel mixes cmn.ifs, playdata.ifs and p_wear.ifs.
+            const auto &package = common && i >= 15 && i <= 17 ? *common :
+                                  *s.cardPackages.at(common && i == 20 ? 68 : row);
             const auto &desc = descriptors[i];
             auto &layer = layers[i];
             layer.name = desc.name;
@@ -840,6 +853,15 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         auto &layer = impl_->newMovies.at(slot);
         if (!layer.timeline) throw Error("Unbound new card movie");
         layer.userParams[0] = value;
+    };
+    card.bindCommonMovies = [this,bindMovies] {
+        auto &layers = impl_->commonMovies;
+        bindMovies(OriginalProcesses::CardEntry::commonMovies,layers,false,55);
+        for (unsigned i : {5,6}) layers[i].userParams[0] = 0x80000001u;
+        layers[22].visible = false;
+        for (unsigned i = 7; i <= 14; ++i)
+            for (unsigned j = 0; j < 3; ++j)
+                layers[i].options.hiddenObjects.insert("nopaly_"+std::to_string(j));
     };
     card.bindStartMovies = [this,bindMovies] {
         bindMovies(OriginalProcesses::CardEntry::startMovies,impl_->startMovies,false,7);

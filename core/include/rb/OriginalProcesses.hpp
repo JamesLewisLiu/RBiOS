@@ -216,6 +216,16 @@ class OriginalProcesses {
             {"start_bt_text_02",23,true},{"start_bt_text_03",23,true},
             {"cancel",26,true},{"bt_cancel",22,false}
         }};
+        static constexpr std::array<IntroMovie,23> commonMovies{{
+            {"playdata_in",28,true},{"playdata_score_bt",25,true},{"playdata_next_bt",25,true},
+            {"bt_rank",25,true},{"bt_rank",25,true},{"eff_bt",24,false},{"eff_bt",24,false},
+            {"score_card",27,true},{"score_card",27,true},{"score_card",27,true},{"score_card",27,true},
+            {"score_card",27,true},{"score_card",27,true},{"score_card",27,true},{"score_card",27,true},
+            {"connect_base",22,true},{"connecting",21,false},{"connect_failed",21,false},
+            {"characard",27,true},{"pastel",26,true},{"pastel",27,true},
+            {"pastel_lvgauge",26,true},{"pastel_lvup",25,true}
+        }};
+        std::function<void()> bindCommonMovies;
         std::function<void()> bindStartMovies;
         std::function<void(unsigned,const std::string &)> hideStartObject;
         std::function<int32_t(const std::string &)> price;
