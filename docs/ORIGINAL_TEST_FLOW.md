@@ -710,5 +710,33 @@ callback is 1013D2F0. Native state retains the mask for rendering.
 Host tests cover both owners, ordered allocations, binding failures,
 partial effect and label cleanup, and regional archive lookup.
 Live rendering, input dispatch and network matching remain open.
-100BFB86 next calls 10147BF0 on scene +0x118, which delegates to
-10146720 for the embedded start panel at +0x50.
+
+### Start panel and EA3 prices
+
+100BFB86 calls 10147BF0 on scene +0x118. It delegates to 10146720
+for the embedded start panel at +0x50. Offsets below are relative to
+that panel. 10146AC9 binds 21 independent timelines from package 7
+with texture fallback 8. Slots 6 through 10 and 20 receive the first
+AFP user word 0x80000001.
+
+* 10146C51 builds three start_bt_text attachments at +0xbc.
+  10147063 creates 17 parts at +0xc8. The circular list at +0x30
+  contains these objects followed by ten borrowed font rows.
+  100044D0 writes next, previous and object into a 12-byte node.
+  Native code defers sentinel allocation to panel initialization.
+* 101470F8 and 1014723F read /eacoin/start and /eacoin/nstart.
+  EA3 ordinal 78 at 100085E0 returns the unsigned 16-bit rule price
+  or propagates an error. 10007390 returns -15 when unavailable.
+  The display takes signed remainders and hides higher digits once
+  the quotient is nonpositive. An absent rule on a ready service
+  raises a native error. The original assertion handler is unverified.
+  No transaction is submitted.
+* 10147460 creates six buttons at +0x78. 10147708 assigns ten text
+  rows at +0x90, overriding the sixth style to 7. The pools now hold
+  9 and 32 active rows. Thirteen hide requests include the original
+  paseli_rogo spelling. Callbacks 10145520 and 10147B20 start hidden.
+
+The fixture checks positive and unavailable prices, leading digits,
+both language pools and partial allocation cleanup. Actual input,
+rendered prices and callback execution remain open. The next dispatcher
+stop is 100BFB92 calling 10132190 on the common panel at scene +0x12c.

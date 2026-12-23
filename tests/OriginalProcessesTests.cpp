@@ -100,7 +100,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u}) {
+    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u}) {
         Dispatch::CardEntry card{};
         Dispatch::BootServices bindings{};
         bindings.app.cardEntry = &card;
@@ -111,7 +111,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         fonts.intro[0] = {u"A",u"B"};
         fonts.intro[1] = {u"C",u"D"};
         for (const auto id : Dispatch::CardFonts::menuIds) {
-            fonts.menu[id].pool = id != 7 && id != 40 && id != 43 && id != 44;
+            fonts.menu[id].pool = id != 7 && id != 40 && id != 43 && id != 44 && id != 52 && id != 56;
             fonts.menu[id].text = {std::u16string(1,char16_t(100+id)),std::u16string(1,char16_t(200+id))};
         }
         unsigned nextMovie = 5;
@@ -136,6 +136,16 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(matchBinds == unsigned(rival));
             ++matchBinds;
             if (fail == 297+unsigned(rival)) throw Error("Movie failure");
+        };
+        unsigned priceReads = 0, startHidden = 0;
+        card.bindStartMovies = [&] { CHECK(matchBinds == 2); };
+        card.price = [&](const std::string &path) {
+            CHECK(path == (priceReads ? "/eacoin/nstart" : "/eacoin/start"));
+            return ++priceReads == 1 ? (fail == 9 ? -15 : 1032) : 40;
+        };
+        card.hideStartObject = [&](unsigned slot,const std::string &name) {
+            CHECK(slot >= 2 && slot <= 4 && !name.empty());
+            ++startHidden;
         };
         card.bindIntro = [] {};
         card.bindNewMovies = [&] { if (fail == 15) throw Error("Movie failure"); };
@@ -168,7 +178,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             auto block = memory(n);
             if (n == 0x440) record = block.get();
             if (collecting) {
-                const auto allocationFailure = fail >= 273 && fail <= 296 ? fail-3 : fail <= 8 ? fail : fail >= 10 && fail <= 14 ? fail-1 : fail >= 16 && fail <= 271 && fail != 55 ? fail-2 : 0;
+                const auto allocationFailure = fail >= 299 ? fail-5 : fail >= 273 && fail <= 296 ? fail-3 : fail <= 8 ? fail : fail >= 10 && fail <= 14 ? fail-1 : fail >= 16 && fail <= 271 && fail != 55 ? fail-2 : 0;
                 if (objects.size()+1 == allocationFailure) return std::unique_ptr<uint8_t[]>{};
                 objects.push_back(block.get());
                 objectSizes.push_back(n);
@@ -194,8 +204,10 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             for (unsigned i = 0; i < 8; ++i) CHECK(!word(record+0x104+4*i));
         } else {
             if (fail >= 10) {
-                CHECK(failure == (fail == 15 || fail == 272 || fail >= 297 ? "Movie failure" : "Game process allocation failed"));
-                if (fail >= 273) {
+                CHECK(failure == (fail == 15 || fail == 272 || (fail == 297 || fail == 298) ? "Movie failure" : "Game process allocation failed"));
+                if (fail >= 299) {
+                    CHECK(!word(objects[5]+0x18));
+                } else if (fail >= 273) {
                     const bool rival = fail >= 286 && fail != 297;
                     CHECK(cardFlow.state().allocations == baseline+(rival ? 282 : 269));
                     auto *panel = objects.at(rival ? 7 : 6);
@@ -231,7 +243,20 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(tasks.freeCount() == freeTasks);
                 continue;
             }
-            CHECK(failure == "Card panel 10147BF0 unavailable");
+            CHECK(failure == "Card common panel 10132190 unavailable");
+            const auto *start = objects.at(5)+0x50;
+            CHECK(word(objects[5]+0x18) == 0x10147b20 && !objects[5][13]);
+            CHECK(word(start+0x44) == 0x10145520 && !start[13]);
+            CHECK(word(start+0x74) == 21 && word(start+0x34) == 30);
+            CHECK(priceReads == 2 && startHidden == 13);
+            CHECK(std::memcmp(objects.at(296),"start_bt_text",14) == 0);
+            CHECK(!objects.at(316)[12]);
+            CHECK(std::strcmp(reinterpret_cast<const char *>(objects.at(318)+0x38),
+                              fail == 9 ? "start_paseli_as_-5" : "start_paseli_as_02") == 0);
+            CHECK(objects.at(324)[12] == (fail != 9));
+            CHECK(std::memcmp(objects.at(330)+0x38,"start_paseli_as_04",19) == 0);
+            CHECK(!objects.at(332)[12] && !objects.at(334)[12]);
+            CHECK(word(objects.at(338)+0xc4) == 21 && word(objects.at(343)+0xc4) == 11);
             CHECK(matchBinds == 2);
             CHECK(word(objects[6]+0x18) == 0x1013dd70 && !objects[6][13]);
             CHECK(word(objects[7]+0x18) == 0x1013d2f0 && objects[7][13]);
@@ -333,17 +358,22 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 const auto *data = objects.at(8+i);
                 const unsigned count = i ? 40 : 15;
                 CHECK(word(pool+16) == count && word(data) == count);
-                const unsigned used = i ? 26 : 5;
+                const unsigned used = i ? 32 : 9;
                 CHECK(word(pool+8) == word(pool+4)+used*0x4c0 && word(pool+12) == used);
                 for (unsigned j = 0; j < count; ++j) {
                     const auto *row = data+4+0x4c0*j;
                     CHECK(word(row) == 0x102939c8 && word(row+16) == 21);
                     if (!j || j >= used) CHECK(word(row+24) == 5);
-                    CHECK(word(row+20) == (fail == 9 ? 19u : 10u)-i);
+                    CHECK(word(row+20) == (i && j == 28 ? 7u : (fail == 9 ? 19u : 10u)-i));
                     if (!j) {
                         CHECK(word(row+28) == unsigned((fail == 9 ? 'B' : 'A') + i*2));
                         CHECK(word(objects[1]+0x5c+4*i) == word(pool+4));
                         CHECK(word(row+0x45c) == 1 && row[0x466] == '0'+i);
+                    } else if (j >= (i ? 26u : 5u) && j < used) {
+                        constexpr unsigned order[] = {0,1,4,9,2,3,5,6,7,8};
+                        const unsigned field = order[i ? j-22 : j-5];
+                        CHECK(word(start+0x90+4*field) == word(pool+4)+j*0x4c0);
+                        CHECK(word(row+24) == (!i ? 9u : field == 5 ? 6u : 5u));
                     } else if (!i && j == 4) {
                         CHECK(word(entry+0x198) == word(pool+4)+j*0x4c0);
                         CHECK(word(row+28) == (fail == 9 ? 244u : 144u));
@@ -383,6 +413,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             for (unsigned i = 0; i < 4; ++i) expectedSizes.insert(expectedSizes.end(),{0x5c,7});
             expectedSizes.insert(expectedSizes.end(),4,0xd8);
             expectedSizes.insert(expectedSizes.end(),{28,0x5c,9,0x5c,7,0x5c,10,0x5c,10,0xd8,0xd8});
+            expectedSizes.insert(expectedSizes.end(),{12,84});
+            for (unsigned i = 0; i < 3; ++i) expectedSizes.insert(expectedSizes.end(),{0x5c,14,12});
+            for (unsigned i = 0; i < 17; ++i) expectedSizes.insert(expectedSizes.end(),{0xd8,12});
+            expectedSizes.insert(expectedSizes.end(),6,0x1f0);
+            expectedSizes.insert(expectedSizes.end(),10,12);
             CHECK(objectSizes == expectedSizes);
             CHECK(word(objects[0]+24) == 0x1028ec60 && word(objects[1]+88) == UINT32_MAX);
             CHECK(word(objects[2]+0xc4+10*0xc4) == 0x10294354);

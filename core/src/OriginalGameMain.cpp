@@ -1,5 +1,6 @@
 #include "rb/OriginalGameMain.hpp"
 #include "rb/AvsBootClock.hpp"
+#include "rb/Ea3Eacoin.hpp"
 #include "rb/AvsMount.hpp"
 #include "rb/AvsNativeFilesystem.hpp"
 #include "rb/Binary.hpp"
@@ -581,6 +582,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     cardEntry.fonts = &tables.cardFonts;
     cardEntry.language = language;
     cardEntry.region = s.info.region;
+    cardEntry.price = [&coin](const std::string &path) { return coin.price(path); };
     const auto continuation = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::continuation));
     cardEntry.continuation = continuation.bytes;
     cardEntry.continuationBytes = continuation.size;

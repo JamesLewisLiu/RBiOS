@@ -1444,10 +1444,168 @@ struct OriginalProcesses::Impl {
             throw;
         }
     }
+    void releaseStartPanel(uint8_t *owner) {
+        auto *p = owner+0x50;
+        if (word(p+0x30)) {
+            const auto head = target(p+0x30);
+            auto node = target(at(head));
+            while (node != head) {
+                const auto next = target(at(node));
+                release(node);
+                node = next;
+            }
+            release(head);
+            put(p+0x30,0);
+            put(p+0x34,0);
+        }
+        auto drop = [&](unsigned field) {
+            if (word(p+field)) release(target(p+field));
+            put(p+field,0);
+        };
+        for (unsigned i = 0; i < 3; ++i) {
+            const unsigned field = 0xbc+4*i;
+            if (word(p+field)) {
+                auto *effect = at(target(p+field));
+                if (word(effect+0x18)) release(target(effect+0x18));
+                drop(field);
+            }
+        }
+        for (unsigned i = 0; i < 17; ++i) drop(0xc8+4*i);
+        for (unsigned i = 0; i < 6; ++i) drop(0x78+4*i);
+        drop(0x70);
+        put(p+0x74,0);
+    }
+    void setupStartPanel(uint8_t *scene) {
+        // 10147BF0 delegates to 10146720 on the embedded owner at +0x50.
+        if (!cardEntry->bindStartMovies || !cardEntry->hideStartObject || !cardEntry->price)
+            throw Error("Missing start panel services");
+        const auto id = target(scene+0x118);
+        const auto context = target(find(32)+12);
+        const auto manager = target(scene+0x104);
+        link(id,0x44,context,0x90);
+        link(id,0x64,context,0x90);
+        auto *p = at(id,0x50);
+        auto add = [&](unsigned field,unsigned bytes) {
+            const auto block = create(bytes);
+            link(id,0x50+field,block);
+            return block;
+        };
+        // Native allocation timing of the list sentinel is deferred until first use.
+        const auto head = add(0x30,12);
+        link(head,0,head);
+        link(head,4,head);
+        auto append = [&](uint32_t token) {
+            const auto node = create(12);
+            const auto tail = target(at(head,4));
+            link(node,0,head);
+            link(node,4,tail);
+            put(at(node,8),token);
+            link(tail,0,node);
+            link(head,4,node);
+            put(p+0x34,word(p+0x34)+1);
+        };
+        const auto slots = add(0x70,21*4);
+        put(p+0x74,21);
+        for (unsigned i = 0; i < 21; ++i) put(at(slots,4*i),i+1);
+        cardEntry->bindStartMovies();
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto effect = add(0xbc+4*i,0x5c);
+            auto *e = at(effect);
+            put(e,0x10293a5c);
+            e[12] = e[13] = 1;
+            put(e+0x14,7+i);
+            constexpr char path[] = "start_bt_text";
+            const auto name = create(sizeof(path));
+            link(effect,0x18,name);
+            std::memcpy(at(name),path,sizeof(path));
+            put(e+0x48,UINT32_MAX);
+            for (unsigned off : {0x4c,0x50,0x54}) put(e+off,0xbf800000);
+            append(word(p+0xbc+4*i));
+        }
+        auto part = [&](unsigned i,unsigned movie,const char *path,const char *label) {
+            const unsigned field = 0xc8+4*i;
+            auto *q = at(add(field,0xd8));
+            put(q,0x10293c64);
+            q[12] = q[13] = 1;
+            put(q+0x14,movie);
+            std::memcpy(q+0x18,path,std::strlen(path)+1);
+            std::memcpy(q+0x38,label,std::strlen(label)+1);
+            put(q+0x84,UINT32_MAX);
+            put(q+0x9c,0xbf800000);
+            put(q+0xa0,0xbf800000);
+            for (unsigned j = 0; j < 4; ++j) put(q+0xa4+4*j,0x3f800000);
+            append(word(p+field));
+        };
+        part(0,1,"bg","bg_green");
+        part(1,1,"paseli_logo","paseli_logo");
+        for (unsigned i = 0; i < 2; ++i) {
+            part(2+2*i,14+4*i,"start_coin_as_001","start_coin_as_01");
+            part(3+2*i,14+4*i,"start_coin_as_010","start_coin_as_00");
+        }
+        part(6,2,"free_p","free_p");
+        constexpr const char *digits[] = {"start_paseli_as_001","start_paseli_as_010",
+                                         "start_paseli_as_100","start_paseli_as_1000"};
+        for (unsigned i = 0; i < 2; ++i) {
+            for (unsigned j = 0; j < 4; ++j) part(7+5*i+j,10+i,digits[j],"");
+            part(11+5*i,10+i,"start_bt_base","start_bt_base_01");
+        }
+        // Signed division and remainder also apply to EA3 errors (101470F8).
+        for (unsigned i = 0; i < 2; ++i) {
+            auto value = cardEntry->price(i ? "/eacoin/nstart" : "/eacoin/start");
+            for (unsigned j = 0; j < 4; ++j,value /= 10) {
+                auto *q = at(target(p+0xe4+20*i+4*j));
+                if (j && value <= 0) {
+                    q[12] = 0;
+                    continue;
+                }
+                const auto digit = value%10;
+                const auto label = std::string("start_paseli_as_")+(digit < 0 ? "" : "0")+std::to_string(digit);
+                std::memcpy(q+0x38,label.c_str(),label.size()+1);
+            }
+        }
+        *at(target(p+0xe0),12) = 0;
+        struct Button { unsigned parent, movie; const char *path; };
+        constexpr Button controls[] = {
+            {20,21,"bt_cancel"},{2,7,"bt_start"},{3,8,"bt_paseli"},
+            {3,9,"bt_start"},{4,10,"bt_paseli_00"},{4,11,"bt_paseli_01"}
+        };
+        for (unsigned i = 0; i < 6; ++i) {
+            auto *b = at(add(0x78+4*i,0x1f0));
+            cardButton(b,true);
+            attachCardButton(b,controls[i].parent,controls[i].path,controls[i].movie);
+            if (!i) std::memcpy(b+0xe5,"touch",6);
+        }
+        struct Text { unsigned movie,id,layout; const char *path; };
+        constexpr Text texts[] = {
+            {5,52,9,"te_i_00"},{3,56,9,"te_s_00"},{3,60,5,"te_s_02"},{3,59,5,"te_s_03"},
+            {4,56,9,"te_s_00"},{4,74,6,"te_s_01"},{4,58,5,"te_s_02"},{4,57,5,"te_s_03"},
+            {4,59,5,"te_s_04"},{6,56,9,"te_sta_00"}
+        };
+        for (unsigned i = 0; i < 10; ++i) {
+            const auto &t = texts[i];
+            const auto &source = cardEntry->fonts->menu[t.id];
+            const auto token = takeCardText(manager,source.pool,source.text,t.movie,t.path,t.layout);
+            put(p+0x90+4*i,token);
+            append(token);
+        }
+        put(at((word(p+0xa4)>>16)-1,word(p+0xa4)&65535)+20,7);
+        cardEntry->hideStartObject(4,"te_i_01");
+        for (unsigned slot : {2,3})
+            for (unsigned i = 0; i < 5; ++i)
+                cardEntry->hideStartObject(slot,"te_s_0"+std::to_string(i));
+        for (unsigned slot : {2,3}) cardEntry->hideStartObject(slot,"paseli_rogo");
+        link(id,0x90,id,0x50);
+        put(p+0x44,0x10145520);
+        p[13] = 0;
+        link(id,0x14,id);
+        put(at(id,0x18),0x10147b20);
+        *at(id,13) = 0;
+    }
     void releaseCardObjects(uint8_t *scene) {
         // 100BE8D0 releases the player-count and rival owners last.
         for (unsigned field : {0x118,0x114,0x110,0x10c,0x108,0x104,0x11c,0x120}) {
             if (!word(scene+field)) continue;
+            if (field == 0x118) releaseStartPanel(at(target(scene+field)));
             if (field == 0x11c || field == 0x120)
                 releaseMatchPanel(at(target(scene+field)),field == 0x120);
             if (field == 0x114) releaseNameEntry(at(target(scene+field)));
@@ -2750,7 +2908,8 @@ struct OriginalProcesses::Impl {
                 setupNameEntry(scene);
                 setupMatchPanel(scene,false);
                 setupMatchPanel(scene,true);
-                throw Error("Card panel 10147BF0 unavailable");
+                setupStartPanel(scene);
+                throw Error("Card common panel 10132190 unavailable");
             }
             stepBaseScene(scene,seq);
             break;

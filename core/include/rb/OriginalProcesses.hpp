@@ -173,8 +173,8 @@ class OriginalProcesses {
             unsigned pool = 0;
             std::array<std::u16string,2> text;
         };
-        std::array<MenuText,45> menu{};
-        static constexpr std::array<unsigned,19> menuIds{7,8,9,10,12,13,15,16,17,18,19,20,21,23,33,35,40,43,44};
+        std::array<MenuText,75> menu{};
+        static constexpr std::array<unsigned,26> menuIds{7,8,9,10,12,13,15,16,17,18,19,20,21,23,33,35,40,43,44,52,56,57,58,59,60,74};
         uint32_t style(unsigned pool, uint32_t language) const;
     };
     struct CardEntry {
@@ -206,6 +206,19 @@ class OriginalProcesses {
             {"cmp_matching",26,true},{"matching",24,false},{"bt_cancel",23,true},
             {"bt_eff",22,false},{"kyotai_1p",25,true},{"kyotai_2p",25,true},{"bg",27,true}
         }};
+        static constexpr std::array<IntroMovie,21> startMovies{{
+            {"bg",27,true},{"single_base",26,true},{"double_base",26,true},{"triple_base",26,true},
+            {"cmp_info",26,true},{"cmp_status",26,true},{"bt_start",24,false},{"bt_start",24,false},
+            {"bt_start",24,false},{"bt_paseli",24,false},{"bt_paseli",24,false},
+            {"start_bt_text_00",23,true},{"start_bt_text_01",23,true},
+            {"start_bt_text_02",23,true},{"start_bt_text_03",23,true},
+            {"start_bt_text_00",23,true},{"start_bt_text_01",23,true},
+            {"start_bt_text_02",23,true},{"start_bt_text_03",23,true},
+            {"cancel",26,true},{"bt_cancel",22,false}
+        }};
+        std::function<void()> bindStartMovies;
+        std::function<void(unsigned,const std::string &)> hideStartObject;
+        std::function<int32_t(const std::string &)> price;
         std::function<void(bool)> bindMatchMovies;
         std::function<void()> bindNameMovies;
         std::function<void()> bindSecondMovies;

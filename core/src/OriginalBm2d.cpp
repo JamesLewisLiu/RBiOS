@@ -104,6 +104,7 @@ struct OriginalBm2d::Impl {
     std::array<LogoLayer,60> nameKeys{};
     std::array<LogoLayer,11> playerMovies{};
     std::array<LogoLayer,7> rivalMovies{};
+    std::array<LogoLayer,21> startMovies{};
     std::map<unsigned,std::unique_ptr<AfpPackage>> cardPackages;
     std::unique_ptr<AfpPackage> titleRegion, titlePackage;
     std::array<LogoLayer,5> titleLayers{};
@@ -609,6 +610,7 @@ struct OriginalBm2d::Impl {
         nameKeys = {};
         playerMovies = {};
         rivalMovies = {};
+        startMovies = {};
         cardPackages.clear();
         releaseTitle();
         releaseLogo();
@@ -800,6 +802,7 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
     card.release = [this] {
         impl_->playerMovies = {};
         impl_->rivalMovies = {};
+        impl_->startMovies = {};
         impl_->nameKeys = {};
         impl_->nameMovies = {};
         impl_->secondMovies = {};
@@ -837,6 +840,15 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         auto &layer = impl_->newMovies.at(slot);
         if (!layer.timeline) throw Error("Unbound new card movie");
         layer.userParams[0] = value;
+    };
+    card.bindStartMovies = [this,bindMovies] {
+        bindMovies(OriginalProcesses::CardEntry::startMovies,impl_->startMovies,false,7);
+        for (unsigned i : {6,7,8,9,10,20}) impl_->startMovies[i].userParams[0] = 0x80000001u;
+    };
+    card.hideStartObject = [this](unsigned slot,const std::string &name) {
+        auto &layer = impl_->startMovies.at(slot);
+        if (!layer.timeline) throw Error("Unbound start panel");
+        layer.options.hiddenObjects.insert(name);
     };
     card.bindMatchMovies = [this,bindMovies](bool rival) {
         if (rival) {

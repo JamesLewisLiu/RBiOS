@@ -292,6 +292,15 @@ std::vector<Ea3Eacoin::Rule> Ea3Eacoin::rules() const {
     std::lock_guard<std::mutex> guard(impl_->lifecycle);
     return impl_->rules;
 }
+int32_t Ea3Eacoin::price(const std::string &path) const {
+    // EA3 ordinal 78, 100085E0 -> 10008660 -> 10007390.
+    const auto &s = *impl_;
+    std::lock_guard<std::mutex> guard(impl_->lifecycle);
+    if (!s.servicesEnabled || !s.info.enabled || !s.info.ready || s.info.failed) return -15;
+    for (const auto &rule : s.rules)
+        if (rule.path == path) return rule.price;
+    throw Error("Missing EA3 price rule: " + path);
+}
 int32_t Ea3Eacoin::reloadOptions(Ea3PrimaryClient &client, const Loader &load) {
     // 100083B0 -> 10006D30: release the old document before opening the
     // mounted file. A reload does not reset slots or re-run tracker setup.
