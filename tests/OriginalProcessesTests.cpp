@@ -630,7 +630,7 @@ void emitDraw(const std::vector<BootLabel> &labels, const BootPanel &sprite) {
     emit(stream.data(), stream.size());
 }
 void deviceFrames(const Table &table, const OriginalBootText &text, bool output,
-                  unsigned finishAt = 7, bool refused = false) {
+                  unsigned finishAt = 7, bool refused = false, bool successful = false, bool permitTest = false) {
     Dispatch d;
     d.start(table, memory);
     auto fonts = output ? test::windowsFonts() : nullptr;
@@ -658,7 +658,9 @@ void deviceFrames(const Table &table, const OriginalBootText &text, bool output,
                 s.status = 2;
         } else {
             s.phase = 26;
-            s.joined = s.workerError = true;
+            s.joined = true;
+            if (successful) return s;
+            s.workerError = true;
             s.status = s.detail = 3;
         }
         return s;
@@ -670,11 +672,22 @@ void deviceFrames(const Table &table, const OriginalBootText &text, bool output,
     OriginalEntryIdentity identity;
     identity.apply(
         {'M', 'B', 'R', 'J', 'A', 'A', '2', '0', '1', '9', '1', '2', '1', '1', '0', '0'});
+    Dispatch::AppSelection selection;
+    OriginalControlTable controls{};
+    if (permitTest) controls.errors[1].test = 1;
+    services.controlTable = &controls;
+    services.app.selection = &selection;
     const unsigned firstError = refused ? 7 : finishAt + 65;
     for (tick = 1; tick <= firstError + 2; ++tick) {
         CHECK(d.update(services));
         const auto lines = d.draw(text, identity).labels;
+        CHECK(d.contains(0) && !d.contains(2));
         d.finishFrame();
+        if (successful && tick == firstError - 1) {
+            CHECK(d.contains(2) && !d.contains(0) && !selection.startupTest && !errors);
+            CHECK(d.state().routed == 3 && !d.state().callbackBound);
+            break;
+        }
         const auto &s = d.state();
         CHECK(s.sceneDraws == tick && s.sceneUpdates == tick && s.progressTicks == tick);
         CHECK(s.errorHandler == (tick >= firstError) && s.waitingForInput == (tick > firstError));
@@ -696,6 +709,15 @@ void deviceFrames(const Table &table, const OriginalBootText &text, bool output,
             emit(reinterpret_cast<const uint8_t *>(d.checks().data()), sizeof(d.checks()));
             emit(d.errors().image().data(), d.errors().image().size());
         }
+    }
+    if (!output && !successful && !refused) {
+        services.pressed = 0x4000;
+        CHECK(d.update(services));
+        CHECK(selection.startupTest == permitTest && d.state().testRequested == permitTest);
+        CHECK(d.contains(0) && !d.contains(2));
+        d.draw(text, identity);
+        d.finishFrame();
+        CHECK(d.contains(2) == permitTest && d.contains(0) != permitTest);
     }
     if (output) {
         OriginalErrorStatus alternate;
@@ -837,6 +859,9 @@ int main(int argc, char **argv) {
         for (auto joined : {7u, 8u, 14u, 75u})
             deviceFrames(fixture(), t, false, joined);
         deviceFrames(fixture(), t, false, 0, true);
+        Table bootToApp{{{0,4,Table::bootFactory},{2,4,0x10001380}}};
+        deviceFrames(bootToApp, t, false, 7, false, true);
+        deviceFrames(bootToApp, t, false, 7, false, false, true);
         failures();
         scene4(7199, false);
         for (int n : {-2,-1,0,1,4096,4097}) scene4(7200, false, n);

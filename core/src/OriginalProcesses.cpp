@@ -1013,9 +1013,11 @@ struct OriginalProcesses::Impl {
                     queue(3);
                 break;
             case 3:
-                if (!info.device.workerError)
-                    throw Error("Device-success scene transition is not bound");
-                fail();
+                // 100EB399 queues replacement only after the join and delay.
+                if (info.device.workerError)
+                    fail();
+                else
+                    router->replace(0, at(sequence), info.currentScene, 2, 0);
                 break;
             default:
                 throw Error("Unexpected boot substate");
@@ -1050,8 +1052,11 @@ struct OriginalProcesses::Impl {
                         info.errorNumber, services.regionSetting, info.errorPressed);
                 if (info.errorRoute != OriginalControlTable::Route::none) {
                     router->replace(0, at(sequence), info.currentScene, 2, 0);
-                    if (info.errorRoute == OriginalControlTable::Route::test)
+                    if (info.errorRoute == OriginalControlTable::Route::test) {
                         info.testRequested = true;
+                        if (services.app.selection)
+                            services.app.selection->startupTest = true; // 100EACEE
+                    }
                 }
                 info.waitingForInput = info.errorRoute == OriginalControlTable::Route::none;
             } else

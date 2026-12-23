@@ -205,3 +205,17 @@ A refused request or failed poll schedules 100E9290.
 status schedules pop on the next tick. The host fixture checks two batches
 from 940 through 944, skip conditions, refusal, waiting and failure.
 Services are injected. Production data binding and server behavior remain open.
+
+## Boot to application handoff
+
+At 100EB399 the joined worker error flag selects either the error handler
+or a deferred replacement of process 0 with process 2. At 100EACEE the
+permitted TEST edge sets 10A57F52 after requesting the same replacement.
+The application now owns the selection state across frames and supplies
+102AEDC8 and cabinet offset 248. SERVICE does not set the TEST latch.
+
+OriginalProcessesTests uses a synthetic joined worker and a separate
+TEST-enabled error row to check both transitions at frame completion.
+The disabled USB row still waits. No physical device pass is synthesized.
+The real hardware success path in OriginalDeviceBoot and application
+preparation, graphics and audio bindings remain incomplete.

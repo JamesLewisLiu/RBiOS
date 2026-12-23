@@ -90,6 +90,7 @@ struct OriginalGameMain::Impl {
         OriginalEntryIdentity identity;
         OriginalDeviceBoot::OpenPort cabinetPort;
         OriginalControlTable controlTable;
+        OriginalProcesses::AppSelection selection;
         OriginalCabinetInput input;
         OriginalGameData::Location location;
         OriginalTestMain::Gates testGates;
@@ -543,6 +544,11 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     bool collecting = false, waiting = false;
     OriginalProcesses::BootServices services;
     services.controlTable = &app.controlTable;
+    services.app.selection = &app.selection;
+    app.selection.mode = s.info.regionSetting;
+    const auto cabinetBlock = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::cabinet));
+    if (cabinetBlock.size < 252) throw Error("Missing cabinet startup fields");
+    std::memcpy(&app.selection.cabinet248, cabinetBlock.bytes + 248, 4);
     services.regionSetting = s.info.regionSetting;
     const auto controls = s.display->controls();
     services.startUpdate = [&] {
