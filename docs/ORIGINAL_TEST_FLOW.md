@@ -585,8 +585,8 @@ The intro installs 10144280 and starts hidden.
 
 Tests cover both language tables, free-list advancement, movie table and
 button allocation rollback. Original resource inspection resolves all
-three timelines and samples cmp_a and bt_guest. Execution of cmp_b tag
-0x88, live text placement and interactive guest entry remain open.
+three timelines. The fixture samples both intro routes and bt_guest.
+Live text placement and interactive guest entry remain open.
 
 ### New-card movie registration
 
@@ -792,6 +792,33 @@ Animated value changes and later digit updates remain open.
 10134F53 calls 10129900 with grade zero. Five grade_icon timelines
 come from package 11. 10129660 selects the first and leaves it stopped.
 The panel hides pastel_lvgauge and installs 100050E0. The scene then
-installs 100BF940 at +0x50. The next unresolved branch at 100BFBDA
-reads 10A57F58 before invoking scene services. This boundary is reached
-by the card fixture, without claiming live device boot or card access.
+installs 100BF940 at +0x50.
+
+### Card entry service transition and first updates
+
+100BFBDA checks the two process 71 owners independently. 10167E10
+requests menu 9 and 10167BB0 commits pending changes. A nonzero
+background mode is reset to zero. Package 3 is reused when already
+loaded. The other path releases, loads and initializes the background
+before enabling it. SceneOverlays models this order with provider
+callbacks. Live process 71 graphics are still unbound. The isolated
+fixture covers absent owners, package replacement and reuse.
+100BFC62 sets flow byte 18 and advances state 2 to 3 or sets byte 13.
+
+1006AAF4 invokes setup once and falls through to 1006AB10 in the
+same pass. 100BE830 advances 1000DEC0 before the panel updates.
+100BF940 first stops effect 189, then queues state 1. On the next
+pass 10144470 plays variation 1. The cabinet and session gates select
+the normal cue, continuation cue or bypass. 10143D30 commits the
+queued intro callback and starts the movie before waiting for the
+render transition at +748. The continuation path retargets the
+first text row to te_b_00 using table 1024CFA0. The bypass path
+queues 100BF590 after result 5.
+
+100BE7C0 submits the active intro through the BM2D sprite path.
+Resource tests exercise 120 ticks of each cue in each language,
+verify nonempty sprite output, check sheet ownership and verify
+release. No physical iPad comparison has been performed. The next
+unimplemented callback branches are 101442F5 (wait), 10143FC4
+(continuation) and the queued bypass handler. Remaining providers
+include cabinet timing, the live process 71 owners and bypass result.

@@ -132,6 +132,9 @@ void cold(Rig &rig) {
           sound.state().musicEntries == 1);
     CHECK(sound.play(1, 50) == 0 && pull(8) && left[0] > 0 && left[0] == -right[0]);
     CHECK(sound.play(1, 50) == 0 && sound.play(effect(2)) == 234);
+    sound.stopEffect(2);
+    CHECK(pull(8) && left[0] == -right[0]);
+    CHECK(sound.play(effect(2)) == 234);
     sound.stopSceneVoices();
     CHECK(!pull(8) && !left[0] && !right[0]);
     CHECK(sound.play(effect(2)) == 234 && pull(8) && left[0] != 0);

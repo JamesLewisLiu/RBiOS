@@ -110,7 +110,13 @@ struct OriginalBm2d::Impl {
     std::map<unsigned,std::unique_ptr<AfpPackage>> cardPackages;
     std::unique_ptr<AfpPackage> titleRegion, titlePackage;
     std::array<LogoLayer,5> titleLayers{};
-    std::map<std::string,uint32_t> titleTextures;
+    std::map<std::string,uint32_t> titleTextures, cardTextures;
+    bool cardSubmitted = false;
+    void releaseCardTextures() noexcept {
+        cardSubmitted = false;
+        for (const auto &entry : cardTextures) device->bmReleaseSheet(entry.second);
+        cardTextures.clear();
+    }
     bool titleSubmitted = false;
     OriginalProcesses::Title::StartArea startArea{};
     std::optional<OriginalProcesses::Title::Prompt> prompt;
@@ -148,12 +154,12 @@ struct OriginalBm2d::Impl {
         logoLayers = {};
         logoPackage.reset();
     }
-    uint32_t movieTexture(const std::string &key, bool title) {
-        auto &textures = title ? titleTextures : logoTextures;
-        const auto &package = title ? titlePackage : logoPackage;
+    uint32_t movieTexture(const std::string &key, bool title, bool card) {
+        auto &textures = card ? cardTextures : title ? titleTextures : logoTextures;
+        const auto &package = card ? cardPackages.at(19) : title ? titlePackage : logoPackage;
         auto found = textures.find(key);
         if (found != textures.end()) return found->second;
-        const auto handle = (title ? 0x71000000u : 0x70000000u) + uint32_t(textures.size());
+        const auto handle = (card ? 0x72000000u : title ? 0x71000000u : 0x70000000u) + uint32_t(textures.size());
         auto bitmap = key.empty() ? AfpBitmap{{},1,1,{255,255,255,255}} : package->bitmap(key);
         if (!device->bmUploadSheet(handle,bitmap.width,bitmap.height,bitmap.bgra.data()))
             throw Error("Movie texture upload failed");
@@ -191,13 +197,13 @@ struct OriginalBm2d::Impl {
             output.push_back(std::move(part));
         }
     }
-    void appendMovie(BootFrame &frame, const LogoLayer &layer, bool title) {
-        const auto &package = title ? titlePackage : logoPackage;
+    void appendMovie(BootFrame &frame, const LogoLayer &layer, bool title, bool card = false) {
+        const auto &package = card ? cardPackages.at(19) : title ? titlePackage : logoPackage;
         if (!layer.visible) return;
         if (!layer.timeline || !package) throw Error("Unbound scene movie");
         const auto &t = *layer.timeline;
         const auto index = uint32_t(uint64_t(layer.tick * double(t.fps) / 60.) % layer.frames);
-        auto parts = t.sampleExportedFrame(*package,layer.name,index);
+        auto parts = t.sampleExportedFrame(*package,layer.name,index,layer.options);
         if (title && prompt && layer.name == "title") {
             std::vector<AfpSpriteCommand> expanded;
             for (auto &part : parts) {
@@ -238,10 +244,10 @@ struct OriginalBm2d::Impl {
             const auto &m = part.matrix;
             auto vertex = [&](unsigned u, unsigned v) {
                 const float x = part.bounds[u], y = part.bounds[2+v];
-                return FontVertex{m.a*x+m.c*y+m.tx-0.5f,m.b*x+m.d*y+m.ty-0.5f,
-                                  0,1,color,float(u),float(v)};
+                const auto point = m.project(x,y);
+                return FontVertex{point[0]-0.5f,point[1]-0.5f,0,point[2],color,float(u),float(v)};
             };
-            frame.sprites.push_back({movieTexture(part.texture,title),
+            frame.sprites.push_back({movieTexture(part.texture,title,card),
                 {vertex(0,0),vertex(1,0),vertex(0,1),vertex(1,0),vertex(0,1),vertex(1,1)},part.blend==8,
                 {uint32_t(left),uint32_t(top),uint32_t(right-left),uint32_t(bottom-top)}});
             frame.clearOnly = false;
@@ -605,6 +611,7 @@ struct OriginalBm2d::Impl {
         if (layerTable)
             afp->release(layerTable);
         fonts.reset();
+        releaseCardTextures();
         cardIntro = {};
         newMovies = {};
         secondMovies = {};
@@ -813,6 +820,7 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         impl_->nameMovies = {};
         impl_->secondMovies = {};
         impl_->newMovies = {};
+        impl_->releaseCardTextures();
         impl_->cardIntro = {};
         impl_->cardPackages.clear();
     };
@@ -845,10 +853,19 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
             for (const auto &tag : t.root->tags)
                 if (tag.sprite && tag.id == symbol) layer.frames = uint32_t(tag.sprite->frames.size());
             if (!layer.frames) throw Error("Empty card export");
-            if (intro && i != 1) t.sampleExportedFrame(package,layer.name,0,layer.options);
+            if (intro) t.sampleExportedFrame(package,layer.name,0,layer.options);
         }
         destination = std::move(layers);
     };
+    card.cueIntro = [this](unsigned slot) {
+        auto &layers = impl_->cardIntro;
+        if (slot >= 2 || !layers[slot].timeline) throw Error("Unbound card intro");
+        for (auto &layer : layers) layer.visible = false;
+        auto &layer = layers[slot];
+        layer.visible = layer.playing = true;
+        layer.tick = 0;
+    };
+    card.drawIntro = [this] { impl_->cardSubmitted = true; };
     card.bindIntro = [this,bindMovies] {
         bindMovies(OriginalProcesses::CardEntry::movies,impl_->cardIntro,true);
     };
@@ -1070,6 +1087,16 @@ void OriginalBm2d::advanceTitle() {
         if (layer.playing && layer.frames) layer.tick = (layer.tick + 1) % layer.frames;
 }
 
+void OriginalBm2d::appendCardIntro(BootFrame &frame) {
+    auto &s = *impl_;
+    if (!s.cardSubmitted) return;
+    s.cardSubmitted = false;
+    for (auto &layer : s.cardIntro) {
+        if (!layer.visible) continue;
+        s.appendMovie(frame,layer,false,true);
+        if (layer.playing) ++layer.tick;
+    }
+}
 void OriginalBm2d::appendTitle(BootFrame &frame) {
     auto &s = *impl_;
     s.startArea = {};

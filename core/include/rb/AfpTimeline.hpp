@@ -9,6 +9,10 @@ namespace rb {
 // commit 1e66fcd780afb3088ce8e78c88615a143db492ee. See docs/AFP_TIMELINE.md.
 struct AfpMatrix {
     float a = 1, b = 0, c = 0, d = 1, tx = 0, ty = 0;
+    float xz = 0, yz = 0, zx = 0, zy = 0, zz = 1, tz = 0;
+    bool perspective = false;
+    float cameraX = 0, cameraY = 0, cameraZ = 0;
+    std::array<float,3> project(float x, float y) const;
 };
 using AfpClipQuad = std::array<std::array<float, 2>, 4>;
 struct AfpSampleOptions {
@@ -60,6 +64,12 @@ class AfpTimeline {
     std::string stringAt(uint16_t) const;
     void index(const AfpTag::Timeline &);
     struct ScriptEffect {
+        struct ChildPlay {
+            uint16_t depth;
+            uint32_t frame;
+            int32_t frameOffset = 0;
+        };
+        std::vector<ChildPlay> childPlays;
         bool stop = false;
         std::string go;
         int32_t reportedFrame = -1;

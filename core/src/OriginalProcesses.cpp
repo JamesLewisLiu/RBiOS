@@ -252,6 +252,47 @@ uint32_t OriginalProcesses::CardFonts::style(unsigned pool, uint32_t language) c
     return value == UINT32_MAX ? row.front() : value;
 }
 
+void OriginalProcesses::SceneOverlays::enterCard() {
+    // 100BFBDA: the two owners are independently nullable.
+    if (menu) {
+        auto &m = *menu;
+        m.requested = 9;
+        if (m.current != 9) {
+            m.ready = false;
+            m.countdown = -1;
+            m.timerEnabled = m.timerPending = false;
+            if (m.current) {
+                m.callback = 0x10167d80;
+                m.ticks = 0;
+            }
+        }
+        // 10167BB0 commits a pending menu immediately after 10167E10.
+        if (!m.ready) {
+            if (!m.apply) throw Error("Menu graphics 10167970 unavailable");
+            m.apply(9);
+            m.current = 9;
+            m.ready = true;
+            m.callback = 0x101676b0;
+            m.ticks = 0;
+        }
+    }
+    if (!background || !background->mode) return;
+    auto &bg = *background;
+    bg.mode = 0;
+    bg.enabled = true;
+    if (bg.package != 3) {
+        if (!bg.release || !bg.load || !bg.initialize)
+            throw Error("Card background graphics unavailable");
+        bg.release();
+        if (bg.package != 3) {
+            bg.load(3);
+            bg.package = 3;
+        }
+        bg.initialize(0,true,bg.level);
+    }
+    if (!bg.enable) throw Error("Card background visibility unavailable");
+    bg.enable(true);
+}
 uint32_t OriginalProcesses::Scene4::first() const {
     if (!checkA5E60) throw Error("Missing 100A5E60 decision");
     if (checkA5E60()) return 20;
@@ -2001,6 +2042,141 @@ struct OriginalProcesses::Impl {
     CardEntry *cardEntry = nullptr;
     Title *title = nullptr;
     Title::StartButton startButton;
+    void enterCardServices(const AppServices &app) {
+        if (app.overlays) app.overlays->enterCard();
+        else if (find(71)) throw Error("Process 71 card overlays unavailable");
+        auto *flow = flow4 ? flow4 : app.scene4;
+        if (!flow) throw Error("Card flow owner unavailable");
+        flow->flag18 = true;
+        if (flow->state == 2) flow->state = 3;
+        else flow->flag13 = true;
+    }
+    void openCardIntro(uint8_t *scene,const AppServices &app) {
+        auto &card = *cardEntry;
+        auto *intro = at(target(scene+0x108));
+        if (!app.logo || !app.logo->timeState || !app.license || !app.license->checkA5DF0 ||
+            !app.selection || !card.playIntroSound)
+            throw Error("Card intro gates unavailable");
+        card.playIntroSound();
+        const auto time = app.logo->timeState();
+        const auto &s = *app.selection;
+        if (time == 2 || time == 3 || (s.mode == 3 && s.cabinet248 != 1) ||
+            s.ownerState.value_or(0) || app.license->checkA5DF0() || !scene[0xeb]) {
+            scene[0xea] = 1;
+            card.bypassed = true;
+            put(intro+0x58,5);
+            intro[0x54] = 1;
+            if (!card.skippedResult) throw Error("Card bypass result 100AFC30 unavailable");
+            put(scene+0xf4,card.skippedResult());
+            return;
+        }
+        put(intro+0x24,card.cardPresent || card.continuation[4] ? 0x10143eb0 : 0x10144280);
+        intro[0x30] = 1;
+        put(intro+0x2c,0);
+        intro[13] = 1;
+    }
+    void stepCardIntro(uint8_t *intro) {
+        if (!intro[13]) return;
+        // 10143D30 -> 10008D60, pending callback and substate commit independently.
+        if (word(intro+0x24)) {
+            put(intro+0x1c,word(intro+0x18));
+            put(intro+0x18,word(intro+0x24));
+            put(intro+0x24,0);
+            put(intro+0x34,0);
+            put(intro+0x3c,0);
+        }
+        if (intro[0x30]) {
+            put(intro+0x28,word(intro+0x2c));
+            intro[0x30] = 0;
+            put(intro+0x38,0);
+            put(intro+0x40,0);
+        }
+        if (!intro[0x31]) return;
+        auto &card = *cardEntry;
+        const bool resume = word(intro+0x18) == 0x10143eb0;
+        if (word(intro+0x28)) throw Error(resume ? "Card resume 10143FC4 unavailable" :
+                                                   "Card wait 101442F5 unavailable");
+        if (!word(intro+0x38)) {
+            if (!card.cueIntro) throw Error("Card intro timeline unavailable");
+            if (resume && card.timer) card.timer(false);
+            card.cueIntro(resume ? 1 : 0);
+            if (resume) {
+                const auto token = word(intro+0x5c);
+                auto *row = at((token>>16)-1,token&65535);
+                put(row+0x45c,2);
+                std::memcpy(row+0x460,"te_b_00",8);
+                const auto &text = card.fonts->intro[2][card.language == 2];
+                std::memset(row+28,0,1024);
+                if (card.language <= 4) std::memcpy(row+28,text.data(),2*std::min<size_t>(511,text.size()));
+                put(row+20,card.fonts->style(0,card.language));
+                put(row+24,5);
+            }
+        }
+        if (!word(card.render.data+748)) {
+            put(intro+0x2c,1);
+            intro[0x30] = 1;
+        }
+        for (unsigned off : {0x34,0x38}) put(intro+off,word(intro+off)+1);
+    }
+    void stepCard(uint8_t *scene,const AppServices &app) {
+        // 100BE830 -> 1000DEC0. Scene-local counters start at +0x7c.
+        if (word(scene+0x68)) throw Error("Pending card scene callback unavailable");
+        if (scene[0x78]) {
+            put(scene+0x70,word(scene+0x74));
+            scene[0x78] = 0;
+            put(scene+0x80,0);
+            put(scene+0x88,0);
+        }
+        auto &card = *cardEntry;
+        auto *intro = at(target(scene+0x108));
+        if (scene[0x79]) {
+            switch (word(scene+0x70)) {
+            case 0:
+                if (!card.stopIntroSound) throw Error("Card intro sound owner unavailable");
+                card.stopIntroSound();
+                put(scene+0x74,1);
+                scene[0x78] = 1;
+                break;
+            case 1:
+                if (!word(scene+0x80)) {
+                    if (!card.render.data || card.render.size < 760) throw Error("Card renderer unavailable");
+                    if (fade && word(at(fadeBlock,56)) != 8) {
+                        if (!app.logo || !app.logo->fade) throw Error("Card fade unavailable");
+                        app.logo->fade(2,10);
+                    }
+                    auto *r = card.render.data;
+                    if (word(r+748)) {
+                        put(r+744,1);
+                        put(r+748,40);
+                        put(r+752,40);
+                        put(r+756,0);
+                    }
+                    openCardIntro(scene,app);
+                }
+                put(scene+0x74,2);
+                scene[0x78] = 1;
+                break;
+            case 2:
+                if (intro[0x54]) {
+                    const auto result = word(intro+0x58);
+                    const auto next = result == 5 ? 0x100bf590 : result == 2 ? 0x100bf8a0 :
+                                      result == 3 ? 0x100bf7e0 : 0x100bec40;
+                    put(scene+0x68,next);
+                    put(scene+0x6c,0);
+                    put(scene+0x74,0);
+                    scene[0x78] = 1;
+                    if (result != 1) intro[13] = 0;
+                }
+                break;
+            }
+            for (unsigned off : {0x7c,0x80}) put(scene+off,word(scene+off)+1);
+        }
+        stepCardIntro(intro);
+        // 1013D350 calls the no-op 1013D2F0 while the matching UI is idle.
+        auto *rival = at(target(scene+0x120));
+        if (rival[0x31] && word(rival+0x18) == 0x1013d2f0)
+            for (unsigned off : {0x34,0x38}) put(rival+off,word(rival+off)+1);
+    }
     void stepTitle(uint8_t *scene, uint8_t *seq, const AppServices &app) {
         auto &t = *title;
         auto *l = app.logo;
@@ -3045,6 +3221,7 @@ struct OriginalProcesses::Impl {
                 !card->configureCoin || !card->load || !card->release)
                 throw Error("Card entry services unavailable");
             seq[4] = 0;
+            card->bypassed = false;
             card->timing(5,140.0);
             card->configureCoin(uint32_t(card->milliseconds()/1000));
             sceneTasks = card->tasks;
@@ -3200,7 +3377,7 @@ struct OriginalProcesses::Impl {
                 return false;
             break;
         case 32:
-            if (word(scene+44)) {
+            if (word(scene+44) == 1) {
                 const auto *selection = services.app.selection;
                 if (!selection) throw Error("Card entry selection unavailable");
                 // 100BFA60 resets the entry context and binds font and panel owners.
@@ -3235,7 +3412,12 @@ struct OriginalProcesses::Impl {
                 put(scene+0x50,0x100bf940);
                 std::memset(scene+0x54,0,0x38);
                 scene[0x79] = 1;
-                throw Error("Card scene services 100BFBDA unavailable");
+                enterCardServices(services.app);
+            }
+            // 1006AAF4 falls through to 1006AB10 in the same pass.
+            if (word(scene+44) >= 1 && word(scene+44) <= 3) {
+                if (!word(scene+60)) seq[4] = 1;
+                stepCard(scene,services.app);
             }
             stepBaseScene(scene,seq);
             break;
@@ -3479,6 +3661,12 @@ struct OriginalProcesses::Impl {
                 break;
             case 13:
                 out.labels.push_back(drawNetworkUpdate(scene));
+                break;
+            case 32:
+                if (*at(target(scene+0x108),13)) {
+                    if (!cardEntry->drawIntro) throw Error("Card intro draw unavailable");
+                    cardEntry->drawIntro();
+                }
                 break;
             case 16:
                 title->drawObjects();

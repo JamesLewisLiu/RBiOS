@@ -61,10 +61,27 @@ All listed packages are original package 33 (`gmobject`). Bigbang's red/blue alt
 
 ## Explicit limits
 
-This is an exported-symbol renderer, not the complete AFP VM. Global movie imports/initializers, global aeplib registration, arbitrary bytecode, conditional execution, general nested script-controlled animation, nonrectangular masks/meshes, 3D/projection, texture UV variations, nonzero additive colors and other unsupported options report errors. Nested un-scripted sprite time advances from its placement tick; an explicit independent elapsed clock keeps frame children running beneath a stopped root. The targeted Switch exported symbols use the supported scripts directly and original rectangular image placements; Bigbang uses supported nested display lists. There is no replacement artwork or static image substituted for an unsupported animation.
+This is an exported-symbol renderer, not the complete AFP VM. Global movie imports/initializers, global aeplib registration, arbitrary bytecode, conditional execution, general nested script-controlled animation, nonrectangular masks/meshes, cameras outside the supported projection, texture UV variations, nonzero additive colors and other unsupported options report errors. Nested un-scripted sprite time advances from its placement tick; an explicit independent elapsed clock keeps frame children running beneath a stopped root. The targeted Switch exported symbols use the supported scripts directly and original rectangular image placements; Bigbang uses supported nested display lists. There is no replacement artwork or static image substituted for an unsupported animation.
 
 The format interpretation and one-based frame API are corroborated by the upstream implementation. No full movie execution trace of the proprietary AFP DLL or iPad rendering has yet confirmed timing against the original engine. These tests validate decoding/parity with that reference, not whole-game or true-device equivalence.
 
 ## Primary reference and license
 
 Format reference: [DragonMinded/bemaniutils, commit 1e66fcd780afb3088ce8e78c88615a143db492ee](https://github.com/DragonMinded/bemaniutils/tree/1e66fcd780afb3088ce8e78c88615a143db492ee/bemani/format/afp), especially `swf.py`, `geo.py`, `types/ap2.py`, and `render.py` (`PlacedClip.gotoAndPlay` and `Renderer.__process_tags`). The reference is Unlicense; its license is preserved at [licenses/bemaniutils-UNLICENSE.txt](licenses/bemaniutils-UNLICENSE.txt). The application does not import the Python reference at runtime.
+
+## Card intro support
+
+AP2 placements now carry z translation and nine fixed-point matrix
+coefficients. Precise 2D scale and rotation fields take precedence.
+Camera tag 0x88 supplies the projection center, z and focal length.
+Projection requires the absolute camera distance to equal the focal
+length. Nested placements preserve depth. BM2D projects vertices and
+passes reciprocal w to Metal. Vertices on or behind the camera raise
+an error.
+
+The interpreter recognizes the 0x19 constant encoding and the card
+intro sequence getInstanceAtDepth, STORE_REGISTER, gotoAndPlay and
+frameOffset assignment. A child seek resets its playback origin using
+a one-based frame. The child retains the assigned frameOffset.
+General member reads, arbitrary methods and camera clipping remain
+unsupported. Sprite submission tests do not establish pixel parity.

@@ -101,16 +101,54 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
+    if (busy) for (unsigned trial : {0u,908u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
+        const bool resume = trial == 908;
+        const unsigned fail = resume ? 0 : trial;
         Dispatch::CardEntry card{};
+        card.cardPresent = resume;
         Dispatch::BootServices bindings{};
         bindings.app.cardEntry = &card;
+        Dispatch::Scene4 cardOwner{};
+        cardOwner.state = fail == 9 ? 2 : 1;
+        bindings.app.scene4 = &cardOwner;
+        Dispatch::Logo cardLogo{};
+        Dispatch::License cardLicense{};
+        cardLogo.timeState = [] { return 0u; };
+        cardLicense.checkA5DF0 = [] { return false; };
+        bindings.app.logo = &cardLogo;
+        bindings.app.license = &cardLicense;
+        Dispatch::SceneOverlays overlays{};
+        Dispatch::SceneOverlays::Menu menu{};
+        Dispatch::SceneOverlays::Background bg{};
+        std::vector<unsigned> events;
+        menu.apply = [&](unsigned row) { events.push_back(row); };
+        bg.release = [&] { events.push_back(10); };
+        bg.load = [&](unsigned row) { events.push_back(row); };
+        bg.initialize = [&](unsigned mode,bool enabled,unsigned level) {
+            CHECK(!mode && enabled && level == 93);
+            events.push_back(11);
+        };
+        bg.enable = [&](bool enabled) { CHECK(enabled); events.push_back(12); };
+        if (!fail) {
+            overlays.menu = &menu;
+            overlays.background = &bg;
+            bindings.app.overlays = &overlays;
+        }
+        std::array<uint8_t,760> render{};
+        card.render = {render.data(),render.size()};
+        card.stopIntroSound = [&] { events.push_back(13); };
+        card.playIntroSound = [&] { events.push_back(14); };
+        card.cueIntro = [&](unsigned slot) { events.push_back(15+slot); };
+        card.timer = [&](bool value) { CHECK(!value); events.push_back(18); };
+        card.drawIntro = [&] { events.push_back(17); };
+        card.skippedResult = [] { return 42u; };
         Dispatch::CardFonts fonts{};
         fonts.styles[0] = {10,UINT32_MAX,19,UINT32_MAX,UINT32_MAX};
         fonts.styles[1] = {9,UINT32_MAX,18,UINT32_MAX,UINT32_MAX};
         fonts.initial = {u"J",u"K"};
         fonts.intro[0] = {u"A",u"B"};
         fonts.intro[1] = {u"C",u"D"};
+        fonts.intro[2] = {u"E",u"F"};
         for (const auto id : Dispatch::CardFonts::menuIds) {
             fonts.menu[id].pool = id != 7 && id != 40 && id != 43 && id != 44 && id != 52 && id != 56;
             fonts.menu[id].text = {std::u16string(1,char16_t(100+id)),std::u16string(1,char16_t(200+id))};
@@ -252,7 +290,17 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(tasks.freeCount() == freeTasks);
                 continue;
             }
-            CHECK(failure == "Card scene services 100BFBDA unavailable");
+            CHECK(failure.empty() && word(record+44) == 3);
+            CHECK(cardOwner.flag18 && cardOwner.flag13 == !fail);
+            CHECK(cardOwner.state == (fail == 9 ? 3u : 1u));
+            CHECK(word(record+0x70) == 0 && word(record+0x74) == 1 && record[0x78]);
+            CHECK(word(record+0x7c) == 1 && word(record+0x80) == 1);
+            CHECK(word(objects[7]+0x34) == 1);
+            if (!fail) {
+                CHECK(events == std::vector<unsigned>({9,10,3,11,12,13}));
+                CHECK(menu.current == 9 && menu.ready && menu.callback == 0x101676b0);
+                CHECK(bg.package == 3 && !bg.mode && bg.enabled);
+            } else CHECK(events == std::vector<unsigned>({13}));
             const auto *common = record+0x12c;
             CHECK(word(common+16) == 21 && !word(common+0x294));
             CHECK(word(common+0x88) == 23 && word(common+0x60) == 94 && word(common+0x80) == 32);
@@ -529,6 +577,44 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(word(record+0xb8) == (fail == 9 ? 44u : 0u));
             CHECK(record[0xeb] == (fail != 9) && word(record+0xfc) == word(record+0x104));
             CHECK((word(record+0x100)&0xffff) == 0x12c);
+            events.clear();
+            render[748] = 3;
+            CHECK(cardFlow.update(bindings));
+            CHECK(word(record+0x70) == 1 && word(record+0x74) == 2 && record[0x78]);
+            CHECK(word(record+0x7c) == 2 && word(record+0x80) == 1);
+            CHECK(word(render.data()+748) == 40 && word(render.data()+752) == 40);
+            cardFlow.draw({},{});
+            cardFlow.finishFrame();
+            if (fail == 9) {
+                CHECK(card.bypassed && word(record+0xf4) == 42 && record[0xea]);
+                CHECK(events == std::vector<unsigned>({14}));
+            } else {
+                if (resume) {
+                    CHECK(events == std::vector<unsigned>({14,18,16,17}));
+                    CHECK(word(objects[1]+0x18) == 0x10143eb0);
+                    CHECK(word(objects[8]+4+28) == 'E' && word(objects[8]+4+0x45c) == 2);
+                    CHECK(!std::memcmp(objects[8]+4+0x460,"te_b_00",8));
+                } else CHECK(events == std::vector<unsigned>({14,15,17}));
+                CHECK(objects[1][13] && word(objects[1]+0x38) == 1);
+            }
+            events.clear();
+            render[748] = 0;
+            CHECK(cardFlow.update(bindings));
+            CHECK(word(record+0x70) == 2 && word(record+0x7c) == 3);
+            CHECK(objectSizes == expectedSizes);
+            if (fail == 9) CHECK(word(record+0x68) == 0x100bf590);
+            else CHECK(objects[1][0x30] && word(objects[1]+0x2c) == 1);
+            cardFlow.draw({},{});
+            cardFlow.finishFrame();
+            if (!fail) {
+                CHECK(events == std::vector<unsigned>({17}));
+                events.clear();
+                overlays.enterCard();
+                CHECK(events.empty());
+                bg.mode = 1;
+                overlays.enterCard();
+                CHECK(events == std::vector<unsigned>({12}));
+            }
         }
         CHECK(order.size() == (fail == 55 ? 3u : 12u));
         CHECK(std::equal(order.begin(),order.end(),Dispatch::CardEntry::rows.begin()));

@@ -31,6 +31,26 @@ int main(int argc, char **argv) {
         put(minimal, 68, 1, 4); put(minimal, 76, 24, 4); put(minimal, 80, 24, 4);
         put(minimal, 84, 28, 4); minimal[92] = 128;
         AfpTimeline synthetic(minimal, Bytes{0, 0});
+        AfpTag spatial;
+        spatial.kind = 0x7f;
+        spatial.payload.resize(48);
+        put(spatial.payload,0,0x1c000004,4);
+        put(spatial.payload,8,2000,4);
+        for (auto offset : {12,28,44}) put(spatial.payload,offset,1024,4);
+        auto matrix = synthetic.placement(spatial).matrix;
+        expect(matrix.perspective && matrix.tz == 100 && matrix.zz == 1);
+        matrix.cameraX = 50;
+        matrix.cameraY = 40;
+        matrix.cameraZ = -100;
+        expect(matrix.project(90,80) == std::array<float,3>{70,60,0.5f});
+        matrix.tz = -100;
+        bad = false;
+        try { matrix.project(90,80); } catch (const Error &) { bad = true; }
+        expect(bad);
+        spatial.payload.pop_back();
+        bad = false;
+        try { synthetic.placement(spatial); } catch (const Error &) { bad = true; }
+        expect(bad);
         AfpTag maskTag; maskTag.kind = 0x7f; maskTag.payload.resize(28);
         put(maskTag.payload, 0, 0x80, 4); put(maskTag.payload, 4, 1, 2);
         put(maskTag.payload, 6, 1, 2); put(maskTag.payload, 8, 1, 4);

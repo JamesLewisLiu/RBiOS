@@ -168,7 +168,7 @@ class OriginalProcesses {
     struct CardFonts {
         std::array<std::array<uint32_t,5>,2> styles{};
         std::array<std::u16string,2> initial;
-        std::array<std::array<std::u16string,2>,2> intro;
+        std::array<std::array<std::u16string,2>,3> intro;
         struct MenuText {
             unsigned pool = 0;
             std::array<std::u16string,2> text;
@@ -176,6 +176,26 @@ class OriginalProcesses {
         std::array<MenuText,75> menu{};
         static constexpr std::array<unsigned,26> menuIds{7,8,9,10,12,13,15,16,17,18,19,20,21,23,33,35,40,43,44,52,56,57,58,59,60,74};
         uint32_t style(unsigned pool, uint32_t language) const;
+    };
+    // Process 71 owns both optional objects across child scene changes.
+    struct SceneOverlays {
+        struct Menu {
+            unsigned current = 0, requested = 0, callback = 0, ticks = 0;
+            int32_t countdown = -1;
+            bool ready = false, timerEnabled = false, timerPending = false;
+            std::function<void(unsigned)> apply;
+        };
+        struct Background {
+            unsigned mode = 5, package = UINT32_MAX, level = 93;
+            bool enabled = true;
+            std::function<void()> release;
+            std::function<void(unsigned)> load;
+            std::function<void(unsigned,bool,unsigned)> initialize;
+            std::function<void(bool)> enable;
+        };
+        Menu *menu = nullptr;
+        Background *background = nullptr;
+        void enterCard();
     };
     struct CardEntry {
         struct IntroMovie { const char *name; unsigned level; bool play; };
@@ -237,6 +257,13 @@ class OriginalProcesses {
         std::function<void()> bindNewMovies;
         std::function<void(unsigned,uint32_t)> setNewMovieParam;
         std::function<void()> bindIntro;
+        AvsArenaSpan render{};
+        std::function<void()> stopIntroSound, playIntroSound, drawIntro;
+        std::function<void(unsigned)> cueIntro;
+        std::function<void(bool)> timer;
+        std::function<uint32_t()> skippedResult;
+        bool cardPresent = false; // 10A74364 +0x10
+        bool bypassed = false;
         const CardFonts *fonts = nullptr;
         uint32_t language = 0;
         static constexpr std::array<unsigned,12> rows{19,20,55,56,23,24,7,8,25,26,11,68};
@@ -305,6 +332,7 @@ class OriginalProcesses {
     };
     struct AppServices {
         CardEntry *cardEntry = nullptr;
+        SceneOverlays *overlays = nullptr;
         Title *title = nullptr;
         Logo *logo = nullptr;
         License *license = nullptr;

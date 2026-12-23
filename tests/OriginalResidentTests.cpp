@@ -338,7 +338,24 @@ void run(const fs::path &root, const Temporary *tmp) {
                 }
                 for (const auto &pair : tables.cardFonts.intro)
                     CHECK(!pair[0].empty() && !pair[1].empty() && pair[0] != pair[1]);
+                const auto beforeCard = gpu.sheets.size();
+                for (unsigned slot : {0,1}) {
+                    card.cueIntro(slot);
+                    size_t introSprites = 0;
+                    for (unsigned tick = 0; tick < 120; ++tick) {
+                        card.drawIntro();
+                        BootFrame introFrame;
+                        bm.appendCardIntro(introFrame);
+                        introSprites += introFrame.sprites.size();
+                        for (const auto &sprite : introFrame.sprites) CHECK(gpu.sheets.count(sprite.sheet));
+                    }
+                    CHECK(introSprites && gpu.sheets.size() > beforeCard);
+                }
+                BootFrame consumed;
+                bm.appendCardIntro(consumed);
+                CHECK(consumed.sprites.empty());
                 card.release();
+                CHECK(gpu.sheets.size() == beforeCard);
                 OriginalProcesses::Title title{};
                 bm.bindTitleGraphics(title,tables,files,language);
                 CHECK(title.load(49) && title.load(50));

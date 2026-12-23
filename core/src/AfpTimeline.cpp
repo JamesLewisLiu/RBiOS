@@ -12,10 +12,24 @@ uint16_t at16(const Bytes &b, size_t at) {
     return Reader(b, at).u16();
 }
 AfpMatrix combine(const AfpMatrix &p, const AfpMatrix &q) {
-    return {p.a * q.a + p.c * q.b, p.b * q.a + p.d * q.b,          p.a * q.c + p.c * q.d,
-            p.b * q.c + p.d * q.d, p.a * q.tx + p.c * q.ty + p.tx, p.b * q.tx + p.d * q.ty + p.ty};
+    return {p.a*q.a+p.c*q.b+p.zx*q.xz, p.b*q.a+p.d*q.b+p.zy*q.xz,
+            p.a*q.c+p.c*q.d+p.zx*q.yz, p.b*q.c+p.d*q.d+p.zy*q.yz,
+            p.a*q.tx+p.c*q.ty+p.tx+p.zx*q.tz, p.b*q.tx+p.d*q.ty+p.ty+p.zy*q.tz,
+            p.xz*q.a+p.yz*q.b+p.zz*q.xz, p.xz*q.c+p.yz*q.d+p.zz*q.yz,
+            p.a*q.zx+p.c*q.zy+p.zx*q.zz, p.b*q.zx+p.d*q.zy+p.zy*q.zz,
+            p.xz*q.zx+p.yz*q.zy+p.zz*q.zz, p.xz*q.tx+p.yz*q.ty+p.zz*q.tz+p.tz,
+            p.perspective || q.perspective,p.cameraX,p.cameraY,p.cameraZ};
 }
 } // namespace
+std::array<float,3> AfpMatrix::project(float x,float y) const {
+    const float u = a*x+c*y+tx, v = b*x+d*y+ty;
+    if (!perspective) return {u,v,1};
+    const float z = xz*x+yz*y+tz;
+    if (!cameraZ) throw Error("AFP perspective without camera");
+    const float w = 1-z/cameraZ;
+    if (!(w > 0) || !std::isfinite(w)) throw Error("AFP vertex behind camera");
+    return {cameraX+(u-cameraX)/w,cameraY+(v-cameraY)/w,1/w};
+}
 AfpTimeline::Prepared AfpTimeline::prepare(Bytes decoded_, const Bytes &bsi) {
     Reader swaps(bsi);
     size_t at = 0;
@@ -155,7 +169,7 @@ AfpPlacement AfpTimeline::placement(const AfpTag &tag) const {
     p.object = r.u16();
     constexpr uint32_t supported = 0x1 | 0x2 | 0x4 | 0x8 | 0x20 | 0x80 | 0x100 | 0x200 | 0x400 |
                                    0x800 | 0x1000 | 0x2000 | 0x4000 | 0x20000 | 0x40000 | 0x80000 |
-                                   0x1000000 | 0x2000000;
+                                   0x1000000 | 0x2000000 | 0x1c000000;
     if (p.flags & ~supported)
         throw Error("unsupported AFP placement flags: " + std::to_string(p.flags));
     if (p.flags & 2)
@@ -238,6 +252,16 @@ AfpPlacement AfpTimeline::placement(const AfpTag &tag) const {
         p.matrix.c = float(r.i16()) / 32768;
     }
     r.skip((4 - r.position() % 4) % 4);
+    p.matrix.perspective = (p.flags & 0x4000000) != 0;
+    if (p.flags & 0x8000000) p.matrix.tz = float(r.i32())/20;
+    if (p.flags & 0x10000000) {
+        float m[9];
+        for (auto &entry : m) entry = float(r.i32())/1024;
+        if (!(p.flags & (0x100 | 0x40000))) { p.matrix.a = m[0]; p.matrix.d = m[4]; }
+        if (!(p.flags & (0x200 | 0x80000))) { p.matrix.b = m[1]; p.matrix.c = m[3]; }
+        p.matrix.xz = m[2]; p.matrix.yz = m[5];
+        p.matrix.zx = m[6]; p.matrix.zy = m[7]; p.matrix.zz = m[8];
+    }
     if (r.remaining())
         throw Error("AFP placement unconsumed bytes");
     return p;
@@ -271,7 +295,10 @@ std::vector<AfpSpriteCommand> AfpTimeline::sampleExportedFrame(const AfpPackage 
             struct Object {
                 AfpPlacement p;
                 uint32_t born;
+                uint32_t start = 0;
+                int32_t frameOffset = 0;
             };
+            auto world = parent;
             std::map<uint16_t, Object> display;
             for (uint32_t f = 0; f <= tick; ++f) {
                 auto range = tl.frames[f];
@@ -279,6 +306,21 @@ std::vector<AfpSpriteCommand> AfpTimeline::sampleExportedFrame(const AfpPackage 
                     const auto &cmd = tl.tags[i];
                     if (cmd.kind == 0x79 || cmd.kind == 0x84)
                         continue;
+                    if (cmd.kind == 0x88) {
+                        // AP2_PLACE_CAMERA. The unprojected canvas lies on z=0.
+                        Reader camera(cmd.payload);
+                        const auto flags = camera.u16();
+                        camera.u16(); // camera ID
+                        if (flags != 3) throw Error("Incomplete AFP camera");
+                        world.cameraX = float(camera.i32())/20;
+                        world.cameraY = float(camera.i32())/20;
+                        const auto z = camera.i32(), focal = camera.i32();
+                        world.cameraZ = float(z)/20;
+                        if (camera.remaining() || focal <= 0 || std::abs(int64_t(z)) != focal)
+                            throw Error("Unsupported AFP camera plane " + std::to_string(z) +
+                                        "/" + std::to_string(focal));
+                        continue;
+                    }
                     if (cmd.kind == 0x7f) {
                         auto p = placement(cmd);
                         auto found = display.find(p.depth);
@@ -304,6 +346,15 @@ std::vector<AfpSpriteCommand> AfpTimeline::sampleExportedFrame(const AfpPackage 
                                 if (!(p.flags & (0x100 | 0x200 | 0x400 | 0x40000 | 0x80000)))
                                     old.matrix = p.matrix;
                             }
+                            if (p.flags & 0x10000000) {
+                                auto &m = old.matrix;
+                                m.a = p.matrix.a; m.b = p.matrix.b;
+                                m.c = p.matrix.c; m.d = p.matrix.d;
+                                m.xz = p.matrix.xz; m.yz = p.matrix.yz;
+                                m.zx = p.matrix.zx; m.zy = p.matrix.zy; m.zz = p.matrix.zz;
+                            }
+                            if (p.flags & 0x8000000) old.matrix.tz = p.matrix.tz;
+                            if (p.matrix.perspective) old.matrix.perspective = true;
                             if (p.flags & 8) {
                                 old.multiply = p.multiply;
                                 old.addition = p.addition;
@@ -323,8 +374,14 @@ std::vector<AfpSpriteCommand> AfpTimeline::sampleExportedFrame(const AfpPackage 
                         q.u16();
                         display.erase(q.u16());
                     } else if (cmd.kind == 0x7a) {
-                        script(cmd.payload); // seeking a fixed frame validates, but does not
-                                             // advance playback
+                        for (const auto &play : script(cmd.payload).childPlays) {
+                            const auto target = display.find(play.depth);
+                            if (target == display.end()) throw Error("AFP missing script depth " + std::to_string(play.depth));
+                            auto &child = target->second;
+                            child.born = f;
+                            child.start = play.frame-1;
+                            child.frameOffset = play.frameOffset;
+                        }
                     } else
                         throw Error("unsupported AFP execution tag: " + std::to_string(cmd.kind) +
                                     " at " + std::to_string(cmd.offset));
@@ -348,22 +405,23 @@ std::vector<AfpSpriteCommand> AfpTimeline::sampleExportedFrame(const AfpPackage 
                 const auto elapsed = playback.value_or(tick);
                 if (elapsed < obj.born)
                     throw Error("AFP playback precedes object creation");
-                uint32_t age = elapsed - obj.born;
+                uint32_t age = elapsed - obj.born + obj.start;
                 const auto childPlayback = playback ? std::optional<uint32_t>(age) : std::nullopt;
                 if (target != definitions_.end() && target->second->sprite) {
                     auto count = target->second->sprite->frames.size();
                     if (count)
                         age %= count;
                 }
-                const auto childMatrix = combine(parent, matrix);
+                matrix.tz -= matrix.xz*p.originX+matrix.yz*p.originY;
+                const auto childMatrix = combine(world, matrix);
                 auto childClips = clips;
                 if (p.rectangularMask) {
                     const auto &r = *p.rectangularMask;
                     AfpClipQuad quad{{{r[0], r[3]}, {r[1], r[3]}, {r[0], r[2]}, {r[1], r[2]}}};
                     for (auto &point : quad) {
                         const float x = point[0], y = point[1];
-                        point = {childMatrix.a * x + childMatrix.c * y + childMatrix.tx,
-                                 childMatrix.b * x + childMatrix.d * y + childMatrix.ty};
+                        const auto projected = childMatrix.project(x,y);
+                        point = {projected[0],projected[1]};
                     }
                     childClips.push_back(quad);
                 }
@@ -488,11 +546,12 @@ AfpTimeline::ScriptEffect AfpTimeline::script(const Bytes &bytes) const {
             strings.push_back(r.u16());
     }
     struct Value {
-        enum Kind { Integer, This, Constant, Text, Library, Undefined } kind;
+        enum Kind { Integer, This, Constant, Text, Library, Undefined, Child } kind;
         int32_t n = 0;
         std::string text;
     };
     std::vector<Value> stack;
+    std::map<uint8_t,Value> registers;
     auto pop = [&]() {
         if (stack.empty())
             throw Error("AFP script stack underflow");
@@ -511,13 +570,17 @@ AfpTimeline::ScriptEffect AfpTimeline::script(const Bytes &bytes) const {
                 const auto type = r.u8();
                 if (type == 0)
                     stack.push_back({Value::Integer, 0, {}});
-                else if (type == 7)
+                else if (type == 4) {
+                    const auto reg = r.u8();
+                    if (!registers.count(reg)) throw Error("Uninitialized AFP register");
+                    stack.push_back(registers.at(reg));
+                } else if (type == 7)
                     stack.push_back({Value::Integer, int32_t(r.be32()), {}});
                 else if (type == 12)
                     stack.push_back({Value::This, 0, {}});
                 else if (type == 0x13)
                     stack.push_back({Value::Constant, 0x300 + r.u8(), {}});
-                else if (type == 0x12)
+                else if (type == 0x12 || type == 0x19)
                     stack.push_back({Value::Constant, 0x200 + r.u8(), {}});
                 else if (type == 0x16)
                     stack.push_back({Value::Constant, 0x400 + r.u8(), {}});
@@ -538,6 +601,14 @@ AfpTimeline::ScriptEffect AfpTimeline::script(const Bytes &bytes) const {
             stack.push_back({Value::Library, 0, {}});
         } else if (op == 0x32) {
             const auto method = pop(), object = pop(), count = pop();
+            if (object.kind == Value::Child && method.kind == Value::Constant && method.n == 0x442 &&
+                count.kind == Value::Integer && count.n == 1) {
+                const auto frame = pop();
+                if (frame.kind != Value::Integer || frame.n < 1) throw Error("Invalid AFP child frame");
+                effect.childPlays.push_back({uint16_t(object.n),uint32_t(frame.n)});
+                stack.push_back({Value::Undefined,0,{}});
+                continue;
+            }
             if (method.kind != Value::Constant || object.kind != Value::Library ||
                 count.kind != Value::Integer || count.n < 1 || count.n > 5)
                 throw Error("unsupported AFP method call");
@@ -572,6 +643,23 @@ AfpTimeline::ScriptEffect AfpTimeline::script(const Bytes &bytes) const {
             } else
                 throw Error("unsupported AFP aeplib method: " + std::to_string(method.n));
             stack.push_back({Value::Undefined, 0, {}});
+        } else if (op == 0x1e) {
+            const auto fn = pop(), count = pop(), depth = pop();
+            if (fn.kind != Value::Constant || fn.n != 0x465 || count.kind != Value::Integer ||
+                count.n != 1 || depth.kind != Value::Integer || depth.n < -16384 || depth.n > 49151)
+                throw Error("Unsupported AFP function call");
+            stack.push_back({Value::Child,depth.n+16384,{}});
+        } else if (op == 0x3f) {
+            if (stack.empty()) throw Error("Empty AFP register store");
+            const auto count = r.u8();
+            for (unsigned i = 0; i < count; ++i) registers[r.u8()] = stack.back();
+        } else if (op == 0x2f) {
+            const auto value = pop(), field = pop(), object = pop();
+            if (field.kind != Value::Text || field.text != "frameOffset" ||
+                value.kind != Value::Integer || object.kind != Value::Child ||
+                effect.childPlays.empty() || effect.childPlays.back().depth != object.n)
+                throw Error("Unsupported AFP member write");
+            effect.childPlays.back().frameOffset = value.n;
         } else if (op == 0x0d)
             pop();
         else

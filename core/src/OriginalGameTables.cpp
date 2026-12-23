@@ -47,6 +47,7 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     readTexts(0x1024cf50,tables.cardFonts.initial);
     readTexts(0x1024cf80,tables.cardFonts.intro[0]);
     readTexts(0x1024cf90,tables.cardFonts.intro[1]);
+    readTexts(0x1024cfa0,tables.cardFonts.intro[2]);
     for (const auto id : OriginalProcesses::CardFonts::menuIds) {
         auto &entry = tables.cardFonts.menu[id];
         const auto address = 0x1024cf40u + 16*id;

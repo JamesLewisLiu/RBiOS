@@ -123,6 +123,7 @@ class OriginalBm2d {
     void appendLogo(BootFrame &);
     void advanceTitle();
     void appendTitle(BootFrame &);
+    void appendCardIntro(BootFrame &);
     void appendTouchEffects(BootFrame &, const OriginalProcesses::Draw &) const;
     BootFrame composeBootFrame(const std::vector<BootLabel> &, const BootPanel &);
     BootFrame composeTestFrame(const std::vector<BootLabel> &, const std::vector<BootPanel> &,

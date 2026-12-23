@@ -705,6 +705,12 @@ void OriginalSystemSound::updateBootFrame(const std::array<uint32_t, 4> &ids, ui
         }
     }
 }
+void OriginalSystemSound::stopEffect(uint16_t index) {
+    auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(s.gate);
+    if (!s.info.reset || s.closing || !index || index >= Table::effects) return;
+    if (s.sounds[index]) s.sounds[index]->halt();
+}
 void OriginalSystemSound::stopSceneVoices() {
     auto &s = *impl_;
     std::lock_guard<std::mutex> lock(s.gate);

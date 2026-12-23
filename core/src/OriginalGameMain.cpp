@@ -581,6 +581,9 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     cardEntry.tasks = &tasks;
     cardEntry.fonts = &tables.cardFonts;
     cardEntry.language = language;
+    cardEntry.render = title.render;
+    cardEntry.stopIntroSound = [&s] { s.sound->stopEffect(189); };
+    cardEntry.playIntroSound = [&s] { s.sound->play(0x5b11); };
     cardEntry.region = s.info.region;
     cardEntry.price = [&coin](const std::string &path) { return coin.price(path); };
     const auto continuation = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::continuation));
@@ -684,6 +687,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                                                            commands.geometry);
             s.graphics.appendLogo(frame);
             s.graphics.appendTitle(frame);
+            s.graphics.appendCardIntro(frame);
             s.graphics.appendTouchEffects(frame, commands);
             std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);
             frames.labels = uint32_t(commands.labels.size());
