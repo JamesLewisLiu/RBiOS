@@ -347,6 +347,32 @@ void run(const fs::path &root, const Temporary *tmp) {
                 BootFrame idle;
                 bm.appendTitle(idle);
                 CHECK(idle.sprites.empty());
+                const auto promptFrame = [&](int credits, unsigned time, int cost) {
+                    title.prompt(OriginalProcesses::Title::Prompt::select(credits,time,cost));
+                    title.drawObjects();
+                    BootFrame out;
+                    bm.appendTitle(out);
+                    return out;
+                };
+                const auto hidden = promptFrame(0,2,1).sprites.size();
+                const auto ready = promptFrame(1,0,1);
+                const auto single = promptFrame(0,0,7);
+                const auto pair = promptFrame(0,0,27);
+                CHECK(ready.sprites.size() > hidden);
+                CHECK(single.sprites.size() == ready.sprites.size()+1);
+                CHECK(pair.sprites.size() == single.sprites.size()+1);
+                const auto changed = promptFrame(0,0,28);
+                CHECK(changed.sprites.size() == pair.sprites.size());
+                unsigned differences = 0;
+                for (size_t i = 0; i < pair.sprites.size(); ++i) {
+                    const auto &before = pair.sprites[i];
+                    const auto &after = changed.sprites[i];
+                    if (before.sheet == after.sheet) continue;
+                    ++differences;
+                    CHECK(before.vertices[0].x == 355.5f && before.vertices[0].y == 1048.5f);
+                    CHECK(gpu.sheets.at(before.sheet) != gpu.sheets.at(after.sheet));
+                }
+                CHECK(differences == 1);
                 title.release();
                 CHECK(gpu.sheets.size() == beforeTitle);
             }

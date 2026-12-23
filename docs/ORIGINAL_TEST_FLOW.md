@@ -461,3 +461,17 @@ and ka variants. Frame index 293 includes an additive layer clipped to
 duplicate load refusal and one-shot submission. This covers the main
 movie without dynamic object updates, game-service decisions, original
 loop scripts or a device pixel comparison.
+
+## Title start prompt
+
+100C53A0 selects slot 2 for positive start credits outside time states
+2 and 3. Otherwise states 1 through 3 hide the prompt. The cost path
+clamps to 1..99 and selects slot 4 for one digit or slot 3 for two.
+BM2D replaces title/start and start/start_bt_text in display-list order
+and composes their transforms, opacity and clips. The digit instances
+start_coin_as_10 and start_coin_as_01 resolve the corresponding textures.
+
+The resident fixture checks both languages at the skip label. Changing
+27 to 28 changes only the units sheet at (355.5,1048.5) in screen vertex
+coordinates. Live credit and cost inputs, button hit testing, remaining
+title bindings and exact playback on the device still require validation.

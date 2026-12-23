@@ -507,6 +507,12 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         CHECK(flow.next(12+i) == expected[i]);
 }
 void appSelection() {
+    using Prompt = Dispatch::Title::Prompt;
+    CHECK(Prompt::select(1,1,10).layer == 2);
+    CHECK(!Prompt::select(1,2,1).layer && !Prompt::select(0,3,9).layer);
+    CHECK(!Prompt::select(0,1,1).layer);
+    CHECK(Prompt::select(-1,0,0).cost == 1 && Prompt::select(0,0,9).layer == 4);
+    CHECK(Prompt::select(0,0,10).layer == 3 && Prompt::select(0,0,100).cost == 99);
     Dispatch::AppSelection first;
     first.enable28 = true;
     CHECK(first.first() == 4);

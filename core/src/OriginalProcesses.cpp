@@ -165,6 +165,15 @@ OriginalProcesses::License::Pages OriginalProcesses::License::read(
     return pages;
 }
 
+OriginalProcesses::Title::Prompt OriginalProcesses::Title::Prompt::select(
+    int32_t credits, uint32_t timeState, int32_t cost) {
+    // 100C53A0 checks the credit branch before suppressing timed prompts.
+    if (credits > 0 && timeState != 2 && timeState != 3) return {2,0};
+    if (timeState >= 1 && timeState <= 3) return {};
+    const auto value = unsigned(std::clamp(cost,1,99));
+    return {value < 10 ? 4u : 3u,value};
+}
+
 uint32_t OriginalProcesses::Scene4::first() const {
     if (!checkA5E60) throw Error("Missing 100A5E60 decision");
     if (checkA5E60()) return 20;
@@ -913,6 +922,16 @@ struct OriginalProcesses::Impl {
         }
         put(scene+124,tick+1);
         put(scene+128,word(scene+128)+1);
+        if (t.prompt) {
+            const auto credits = flow4->startCoins().value_or(0);
+            const auto time = l->timeState();
+            auto prompt = Title::Prompt::select(credits,time,1);
+            if (prompt.cost) {
+                if (!t.startCost) throw Error("Title start cost unavailable");
+                prompt = Title::Prompt::select(credits,time,t.startCost());
+            }
+            t.prompt(prompt);
+        }
         t.updateObjects();
         if (l->timeState() == 3) router->pop(16,seq,19);
     }

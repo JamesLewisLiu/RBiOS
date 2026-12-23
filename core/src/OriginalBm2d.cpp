@@ -96,10 +96,12 @@ struct OriginalBm2d::Impl {
     std::array<LogoLayer,5> titleLayers{};
     std::map<std::string,uint32_t> titleTextures;
     bool titleSubmitted = false;
+    std::optional<OriginalProcesses::Title::Prompt> prompt;
     void releaseTitle() noexcept {
         titleSubmitted = false;
         for (const auto &entry : titleTextures) device->bmReleaseSheet(entry.second);
         titleTextures.clear();
+        prompt.reset();
         titleLayers = {};
         titlePackage.reset();
         titleRegion.reset();
@@ -141,13 +143,52 @@ struct OriginalBm2d::Impl {
         catch (...) { device->bmReleaseSheet(handle); throw; }
         return handle;
     }
+    // Replace the exported placeholders in display-list order, retaining
+    // the parent's transform, opacity and mask for every child primitive.
+    void expandPrompt(std::vector<AfpSpriteCommand> &output, const AfpSpriteCommand &parent,
+                      unsigned slot) const {
+        const auto &layer = titleLayers.at(slot);
+        if (!layer.timeline || !layer.frames) throw Error("Missing title prompt timeline");
+        for (auto part : layer.timeline->sampleExportedFrame(*titlePackage,layer.name,layer.tick % layer.frames)) {
+            const auto &a = parent.matrix;
+            const auto b = part.matrix;
+            part.matrix = {a.a*b.a+a.c*b.b, a.b*b.a+a.d*b.b, a.a*b.c+a.c*b.d, a.b*b.c+a.d*b.d,
+                           a.a*b.tx+a.c*b.ty+a.tx, a.b*b.tx+a.d*b.ty+a.ty};
+            for (auto &clip : part.clips) for (auto &point : clip) {
+                const auto x = point[0], y = point[1];
+                point = {a.a*x+a.c*y+a.tx,a.b*x+a.d*y+a.ty};
+            }
+            part.clips.insert(part.clips.end(),parent.clips.begin(),parent.clips.end());
+            for (unsigned i = 0; i < 4; ++i) part.multiply[i] *= parent.multiply[i];
+            if (!part.blend) part.blend = parent.blend;
+            if (slot == 1 && part.instancePath == "start/start_bt_text") {
+                expandPrompt(output,part,prompt->layer);
+                continue;
+            }
+            const auto key = part.instancePath.substr(part.instancePath.rfind('/')+1);
+            if (key == "start_coin_as_10" || key == "start_coin_as_01") {
+                const auto digit = key == "start_coin_as_10" ? prompt->cost/10 : prompt->cost%10;
+                part.texture = "start_coin_as_0" + std::to_string(digit);
+            }
+            output.push_back(std::move(part));
+        }
+    }
     void appendMovie(BootFrame &frame, const LogoLayer &layer, bool title) {
         const auto &package = title ? titlePackage : logoPackage;
         if (!layer.visible) return;
         if (!layer.timeline || !package) throw Error("Unbound scene movie");
         const auto &t = *layer.timeline;
         const auto index = uint32_t(uint64_t(layer.tick * double(t.fps) / 60.) % layer.frames);
-        for (const auto &part : t.sampleExportedFrame(*package,layer.name,index)) {
+        auto parts = t.sampleExportedFrame(*package,layer.name,index);
+        if (title && prompt && layer.name == "title") {
+            std::vector<AfpSpriteCommand> expanded;
+            for (auto &part : parts) {
+                if (part.instancePath != "title/start") expanded.push_back(std::move(part));
+                else if (prompt->layer) expandPrompt(expanded,part,1);
+            }
+            parts = std::move(expanded);
+        }
+        for (const auto &part : parts) {
             if (part.blend != 0 && part.blend != 8)
                 throw Error("Unsupported movie blend");
             int left = 0, top = 0, right = 768, bottom = 1360;
@@ -727,6 +768,12 @@ void OriginalBm2d::releaseLayers() {
 }
 void OriginalBm2d::bindTitleGraphics(OriginalProcesses::Title &title, const OriginalGameTables &tables,
                                      AvsNativeFilesystem &files, uint32_t language) {
+    title.prompt = [this](OriginalProcesses::Title::Prompt value) {
+        if (value.layer && (value.layer < 2 || value.layer > 4 || value.cost > 99))
+            throw Error("Invalid title prompt");
+        impl_->prompt = value;
+        impl_->titleLayers[1].playing = value.layer == 2;
+    };
     title.drawObjects = [this] { impl_->titleSubmitted = true; };
     title.play = [this] {
         auto &layer = impl_->titleLayers[0];

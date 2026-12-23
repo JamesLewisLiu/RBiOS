@@ -165,6 +165,12 @@ class OriginalProcesses {
         std::function<void()> exit;
     };
     struct Title {
+        struct Prompt {
+            unsigned layer = 0, cost = 0;
+            static Prompt select(int32_t credits, uint32_t timeState, int32_t cost);
+        };
+        std::function<void(Prompt)> prompt;
+        std::function<int32_t()> startCost;
         AvsArenaSpan render{};
         std::function<void()> play, skip, touchSound, stopSound, startSession, updateObjects, drawObjects;
         std::function<bool()> atBgm, atSkip, startReady, coinActive, fadeDone;
