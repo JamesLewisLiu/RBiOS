@@ -10,6 +10,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <type_traits>
 #ifdef __APPLE__
 #include <malloc/malloc.h>
 #else
@@ -93,6 +94,7 @@ struct OriginalBm2d::Impl {
         bool visible = false, playing = false;
     };
     std::array<LogoLayer,3> cardIntro{};
+    std::array<LogoLayer,11> newMovies{};
     std::map<unsigned,std::unique_ptr<AfpPackage>> cardPackages;
     std::unique_ptr<AfpPackage> titleRegion, titlePackage;
     std::array<LogoLayer,5> titleLayers{};
@@ -592,6 +594,7 @@ struct OriginalBm2d::Impl {
             afp->release(layerTable);
         fonts.reset();
         cardIntro = {};
+        newMovies = {};
         cardPackages.clear();
         releaseTitle();
         releaseLogo();
@@ -780,15 +783,15 @@ void OriginalBm2d::releaseLayers() {
 }
 void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const OriginalGameTables &tables,
                                     AvsNativeFilesystem &files, uint32_t language) {
-    card.release = [this] { impl_->cardIntro = {}; impl_->cardPackages.clear(); };
-    card.bindIntro = [this] {
+    card.release = [this] { impl_->newMovies = {}; impl_->cardIntro = {}; impl_->cardPackages.clear(); };
+    auto bindMovies = [this](const auto &descriptors, auto &destination, bool intro) {
         auto &s = *impl_;
         if (!s.cardPackages.count(19) || !s.cardPackages.count(20))
-            throw Error("Card intro packages unavailable");
+            throw Error("Card packages unavailable");
         const auto &package = *s.cardPackages.at(19);
-        std::array<Impl::LogoLayer,3> layers{};
+        std::decay_t<decltype(destination)> layers{};
         for (size_t i = 0; i < layers.size(); ++i) {
-            const auto &desc = OriginalProcesses::CardEntry::movies[i];
+            const auto &desc = descriptors[i];
             auto &layer = layers[i];
             layer.name = desc.name;
             layer.playing = desc.play;
@@ -798,10 +801,16 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
             const auto symbol = t.exports.at(layer.name);
             for (const auto &tag : t.root->tags)
                 if (tag.sprite && tag.id == symbol) layer.frames = uint32_t(tag.sprite->frames.size());
-            if (!layer.frames) throw Error("Empty card intro export");
-            if (i != 1) t.sampleExportedFrame(package,layer.name,0);
+            if (!layer.frames) throw Error("Empty card export");
+            if (intro && i != 1) t.sampleExportedFrame(package,layer.name,0);
         }
-        s.cardIntro = std::move(layers);
+        destination = std::move(layers);
+    };
+    card.bindIntro = [this,bindMovies] {
+        bindMovies(OriginalProcesses::CardEntry::movies,impl_->cardIntro,true);
+    };
+    card.bindNewMovies = [this,bindMovies] {
+        bindMovies(OriginalProcesses::CardEntry::newMovies,impl_->newMovies,false);
     };
     card.load = [this,&tables,&files,language](unsigned row) {
         auto &s = *impl_;

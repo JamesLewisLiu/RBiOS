@@ -587,4 +587,19 @@ Tests cover both language tables, free-list advancement, movie table and
 button allocation rollback. Original resource inspection resolves all
 three timelines and samples cmp_a and bt_guest. Execution of cmp_b tag
 0x88, live text placement and interactive guest entry remain open.
-The next dispatcher stop is new-card menu setup at 10141320.
+
+### New-card movie registration
+
+100BFB36 calls 10141320 on the scene +0x10c owner with base level 21.
+The menu stores the entry context at +0x44. At 101414E2, 10066D20
+receives eleven 20-byte descriptors for package 19. Strings at
+102801FC through 10280258 identify cmp_c through cmp_g at level 26
+and bt_cancel, bt_signup, bt_takeover, bt_yes, bt_no and bt_skip at
+level 22. The native table at +0x48 uses eleven one-based handles
+with count at +0x4c. Binding publishes only after all exports resolve.
+Allocation and binding failures leave the intro intact and the menu
+table empty. This rollback is a native safeguard.
+
+The next unresolved operation at 10141509 invokes movie vtable +0x70
+on slot 5 with 0x80000001. Export resolution does not verify rendering,
+hit testing, or card service behavior.

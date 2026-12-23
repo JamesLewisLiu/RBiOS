@@ -319,6 +319,7 @@ void run(const fs::path &root, const Temporary *tmp) {
                     CHECK(files.registry().mountedCount() == 1);
                 }
                 card.bindIntro();
+                card.bindNewMovies();
                 for (const auto &pair : tables.cardFonts.intro)
                     CHECK(!pair[0].empty() && !pair[1].empty() && pair[0] != pair[1]);
                 card.release();

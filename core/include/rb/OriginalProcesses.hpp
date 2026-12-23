@@ -176,6 +176,12 @@ class OriginalProcesses {
         static constexpr std::array<IntroMovie,3> movies{{
             {"cmp_a",26,true},{"cmp_b",26,true},{"bt_guest",22,false}
         }};
+        static constexpr std::array<IntroMovie,11> newMovies{{
+            {"cmp_c",26,true},{"cmp_d",26,true},{"cmp_e",26,true},{"cmp_f",26,true},{"cmp_g",26,true},
+            {"bt_cancel",22,false},{"bt_signup",22,false},{"bt_takeover",22,false},
+            {"bt_yes",22,false},{"bt_no",22,false},{"bt_skip",22,false}
+        }};
+        std::function<void()> bindNewMovies;
         std::function<void()> bindIntro;
         const CardFonts *fonts = nullptr;
         uint32_t language = 0;

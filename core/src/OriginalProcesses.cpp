@@ -998,10 +998,31 @@ struct OriginalProcesses::Impl {
         put(p+0x18,0x10144280);
         p[13] = 0;
     }
+    void setupNewCardMovies(uint8_t *scene) {
+        // 10141320 through 101414E2, package 19 at base level 21.
+        const auto menu = target(scene+0x10c);
+        auto *p = at(menu);
+        if (!cardEntry->bindNewMovies) throw Error("Missing new card graphics");
+        if (word(p+0x48)) throw Error("Duplicate new card movies");
+        link(menu,0x44,target(find(32)+12),0x90);
+        constexpr unsigned count = CardEntry::newMovies.size();
+        const auto slots = create(4*count);
+        try {
+            cardEntry->bindNewMovies();
+        } catch (...) {
+            release(slots);
+            throw;
+        }
+        for (unsigned i = 0; i < count; ++i) put(at(slots,4*i),i+1);
+        link(menu,0x48,slots);
+        put(p+0x4c,count);
+    }
     void releaseCardObjects(uint8_t *scene) {
         // 100BE8D0 releases the player-count and rival owners last.
         for (unsigned field : {0x118,0x114,0x110,0x10c,0x108,0x104,0x11c,0x120}) {
             if (!word(scene+field)) continue;
+            if (field == 0x10c && word(at(target(scene+field),0x48)))
+                release(target(at(target(scene+field),0x48)));
             if (field == 0x108) {
                 auto *intro = at(target(scene+field));
                 if (word(intro+0x50)) release(target(intro+0x50));
@@ -2278,7 +2299,8 @@ struct OriginalProcesses::Impl {
                 }
                 setupCardFonts(scene);
                 setupCardIntro(scene);
-                throw Error("New card menu 10141320 unavailable");
+                setupNewCardMovies(scene);
+                throw Error("New card button operation 10141509 unavailable");
             }
             stepBaseScene(scene,seq);
             break;

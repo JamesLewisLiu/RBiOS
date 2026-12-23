@@ -99,7 +99,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u}) {
+    if (busy) for (unsigned fail : {0u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u}) {
         Dispatch::CardEntry card{};
         Dispatch::BootServices bindings{};
         bindings.app.cardEntry = &card;
@@ -110,6 +110,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         fonts.intro[0] = {u"A",u"B"};
         fonts.intro[1] = {u"C",u"D"};
         card.bindIntro = [] {};
+        card.bindNewMovies = [&] { if (fail == 15) throw Error("Movie failure"); };
         card.fonts = &fonts;
         card.language = fail == 9 ? 2 : 1;
         std::array<uint8_t,44> continuation{};
@@ -139,7 +140,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             auto block = memory(n);
             if (n == 0x440) record = block.get();
             if (collecting) {
-                const auto allocationFailure = fail <= 8 ? fail : fail >= 10 && fail <= 13 ? fail-1 : 0;
+                const auto allocationFailure = fail <= 8 ? fail : fail >= 10 && fail <= 14 ? fail-1 : 0;
                 if (objects.size()+1 == allocationFailure) return std::unique_ptr<uint8_t[]>{};
                 objects.push_back(block.get());
                 objectSizes.push_back(n);
@@ -165,8 +166,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             for (unsigned i = 0; i < 8; ++i) CHECK(!word(record+0x104+4*i));
         } else {
             if (fail >= 10) {
-                CHECK(failure == "Game process allocation failed");
-                if (fail <= 11) {
+                CHECK(failure == (fail == 15 ? "Movie failure" : "Game process allocation failed"));
+                if (fail >= 14) {
+                    CHECK(cardFlow.state().allocations == baseline+12);
+                    CHECK(!word(objects[2]+0x48) && !word(objects[2]+0x4c));
+                } else if (fail <= 11) {
                     CHECK(cardFlow.state().allocations == baseline+8);
                     CHECK(!word(objects[0]+8) && !word(objects[0]+28));
                 } else {
@@ -178,7 +182,10 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(tasks.freeCount() == freeTasks);
                 continue;
             }
-            CHECK(failure == "New card menu 10141320 unavailable");
+            CHECK(failure == "New card button operation 10141509 unavailable");
+            CHECK(word(objects[2]+0x44) == word(objects[1]+0x44));
+            CHECK(word(objects[2]+0x4c) == 11);
+            for (unsigned i = 0; i < 11; ++i) CHECK(word(objects.at(12)+4*i) == i+1);
             CHECK(word(objects[1]+0x4c) == 3 && word(objects[1]+0x18) == 0x10144280);
             CHECK(!objects.at(11)[5] && word(objects[11]+0x6c) == 1);
             CHECK(!objects[1][13] && word(objects.at(11)+0xc4) == 3);
@@ -200,7 +207,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                     CHECK(word(row+0x4bc) == (!j || j+1 == count ? 0 : word(pool+4)+(j+1)*0x4c0));
                 }
             }
-            CHECK(objectSizes == std::vector<size_t>({44,100,0x95c,0x94c,84,0x164,0x83c,0x260,4+15*0x4c0,4+40*0x4c0,12,0x1f0}));
+            CHECK(objectSizes == std::vector<size_t>({44,100,0x95c,0x94c,84,0x164,0x83c,0x260,4+15*0x4c0,4+40*0x4c0,12,0x1f0,44}));
             CHECK(word(objects[0]+24) == 0x1028ec60 && word(objects[1]+88) == UINT32_MAX);
             CHECK(word(objects[2]+0xc4+10*0xc4) == 0x10294354);
             CHECK(word(objects[6]+0x4c+3*0x1f0) == 0x10294414);
