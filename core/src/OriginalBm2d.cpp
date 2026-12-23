@@ -1,6 +1,8 @@
 #include "rb/OriginalBm2d.hpp"
 #include "rb/Binary.hpp"
 #include "rb/AfpTimeline.hpp"
+#include "rb/OriginalGameData.hpp"
+#include "rb/AvsNativeFilesystem.hpp"
 #include <cmath>
 #include "rb/OriginalProcesses.hpp"
 #include <algorithm>
@@ -84,6 +86,32 @@ struct OriginalBm2d::Impl {
     };
     // The frame owner is single-threaded. Cached UVs borrow the resident sheet lifetime.
     std::map<uint32_t, std::vector<RipplePart>> rippleFrames;
+    struct LogoLayer {
+        std::string name;
+        std::unique_ptr<AfpTimeline> timeline;
+        uint32_t frames = 0, tick = 0;
+        bool visible = false, playing = false;
+    };
+    std::unique_ptr<AfpPackage> logoPackage;
+    std::array<LogoLayer,11> logoLayers{};
+    std::map<std::string,uint32_t> logoTextures;
+    void releaseLogo() noexcept {
+        for (const auto &entry : logoTextures) device->bmReleaseSheet(entry.second);
+        logoTextures.clear();
+        logoLayers = {};
+        logoPackage.reset();
+    }
+    uint32_t logoTexture(const std::string &key) {
+        auto found = logoTextures.find(key);
+        if (found != logoTextures.end()) return found->second;
+        const auto handle = 0x70000000u + uint32_t(logoTextures.size());
+        auto bitmap = key.empty() ? AfpBitmap{{},1,1,{255,255,255,255}} : logoPackage->bitmap(key);
+        if (!device->bmUploadSheet(handle,bitmap.width,bitmap.height,bitmap.bgra.data()))
+            throw Error("Logo texture upload failed");
+        try { logoTextures.emplace(key,handle); }
+        catch (...) { device->bmReleaseSheet(handle); throw; }
+        return handle;
+    }
     std::unique_ptr<OriginalFonts> fonts;
     // AFP and AFPU use 32-bit offsets in their local arenas. Render backends
     // and order-table owners live on the native side of the boundary.
@@ -442,6 +470,7 @@ struct OriginalBm2d::Impl {
         if (layerTable)
             afp->release(layerTable);
         fonts.reset();
+        releaseLogo();
         rippleFrames.clear();
         residents.reset();
         blocks.reset();
@@ -624,6 +653,81 @@ void OriginalBm2d::releaseLayers() {
     s.info.afp = s.afp->stats();
     s.info.counters = s.memory->counters();
 }
+void OriginalBm2d::bindLogoGraphics(OriginalProcesses::Logo &logo, const OriginalGameTables &tables,
+                                    AvsNativeFilesystem &files) {
+    logo.load = [this,&tables,&files](unsigned row) {
+        if (row != 48 || row >= tables.residents.size()) return false;
+        const auto &file = tables.residents[row];
+        if (file.group != 9 || file.storage != 2 || file.regional) return false;
+        auto &s = *impl_;
+        s.releaseLogo();
+        const auto path = "/data/graphics_rb6/" + file.name;
+        const auto target = "/afp48" + path;
+        if (files.mount({target,path,"imagefs",""}) <= 0) return false;
+        auto &registry = files.registry();
+        try {
+            s.logoPackage = std::make_unique<AfpPackage>(registry.readImage(target));
+        } catch (...) {
+            registry.unmount(target);
+            throw;
+        }
+        if (registry.unmount(target) < 0) throw Error("Logo package unmount failed");
+        return true;
+    };
+    logo.bind = [this](unsigned slot, std::string_view name, unsigned level) {
+        auto &s = *impl_;
+        if (!s.logoPackage || level != 17) throw Error("Invalid logo binding");
+        auto &layer = s.logoLayers.at(slot);
+        layer = {};
+        layer.name = name;
+        auto &p = *s.logoPackage;
+        layer.timeline = std::make_unique<AfpTimeline>(p.movieBytes(layer.name),p.bitStreamBytes(layer.name));
+        const auto &t = *layer.timeline;
+        const auto symbol = t.exports.at(layer.name);
+        for (const auto &tag : t.root->tags)
+            if (tag.sprite && tag.id == symbol) layer.frames = uint32_t(tag.sprite->frames.size());
+        if (!layer.frames) throw Error("Empty logo export");
+    };
+    logo.cueMovie = [this](unsigned slot, bool play) {
+        auto &layer = impl_->logoLayers.at(slot);
+        layer.tick = 0;
+        layer.playing = play;
+    };
+    logo.visible = [this](unsigned slot, bool value) {
+        impl_->logoLayers.at(slot).visible = value;
+    };
+    logo.exit = [this] { impl_->releaseLogo(); };
+}
+
+void OriginalBm2d::appendLogo(BootFrame &frame) {
+    auto &s = *impl_;
+    for (auto &layer : s.logoLayers) {
+        if (!layer.visible) continue;
+        if (!layer.timeline || !s.logoPackage) throw Error("Unbound logo movie");
+        const auto &t = *layer.timeline;
+        const auto index = uint32_t(uint64_t(layer.tick * double(t.fps) / 60.) % layer.frames);
+        for (const auto &part : t.sampleExportedFrame(*s.logoPackage,layer.name,index)) {
+            if (!part.clips.empty() || (part.blend != 0 && part.blend != 8))
+                throw Error("Unsupported logo geometry");
+            auto rgba = part.multiply;
+            if (part.solidColor)
+                for (unsigned i = 0; i < 4; ++i) rgba[i] *= (*part.solidColor)[i];
+            auto byte = [](float f) { return uint32_t(std::lround(std::clamp(f,0.f,1.f)*255)); };
+            const auto color = (byte(rgba[3])<<24) | (byte(rgba[0])<<16) | (byte(rgba[1])<<8) | byte(rgba[2]);
+            const auto &m = part.matrix;
+            auto vertex = [&](unsigned u, unsigned v) {
+                const float x = part.bounds[u], y = part.bounds[2+v];
+                return FontVertex{m.a*x+m.c*y+m.tx-0.5f,m.b*x+m.d*y+m.ty-0.5f,
+                                  0,1,color,float(u),float(v)};
+            };
+            frame.sprites.push_back({s.logoTexture(part.texture),
+                {vertex(0,0),vertex(1,0),vertex(0,1),vertex(1,0),vertex(0,1),vertex(1,1)},part.blend==8});
+            frame.clearOnly = false;
+        }
+        if (layer.playing) ++layer.tick;
+    }
+}
+
 void OriginalBm2d::appendTouchEffects(BootFrame &frame, const OriginalProcesses::Draw &commands) const {
     using Effect = OriginalProcesses::TouchEffect;
     if (std::none_of(commands.effects.begin(), commands.effects.end(),

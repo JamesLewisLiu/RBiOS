@@ -368,3 +368,19 @@ The host fixture verifies both routes, early and claimed input, timeouts
 and deferred retirement. Sampling frame zero of the twelve candidate
 movies in title_logo.ifs succeeded. Production playback and pixel fidelity
 are still pending.
+
+## Logo graphics binding
+
+OriginalGameMain binds the scene 14 graphics callbacks to BM2D and
+submits visible layers before touch ripples. Row 48 resolves to group 9,
+storage 2. The owner reads title_logo.ifs through a temporary imagefs
+mount, releases the mount and retains the in-memory AFP package. The
+multi-sheet package uses individual decoded UV rectangles and a white
+texel for solid geometry. Texture handles are released on scene exit
+or renderer teardown. This differs from full native AFPU sheet allocation.
+
+The read-only OriginalResidentTests --inspect path exercises all 12 exports
+over 1000 frames, including the 200-frame konami variants, and checks
+sheet lifetime. The recording device does not establish Metal pixel parity.
+The earlier application services, logo fade, variant source, sound and
+session gates still prevent full production playback.

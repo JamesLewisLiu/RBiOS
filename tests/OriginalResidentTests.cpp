@@ -298,6 +298,28 @@ void run(const fs::path &root, const Temporary *tmp) {
             CHECK(frame.sprites[4].vertices[0].color == 0x80ffffff);
             CHECK(frame.sprites[4].vertices[0].x == 74.5f && frame.sprites[4].vertices[0].y == 174.5f);
         }
+        if (!tmp) {
+            OriginalProcesses::Logo logo{};
+            bm.bindLogoGraphics(logo,tables,files);
+            CHECK(logo.load(48) && files.registry().mountedCount() == 1);
+            const auto sheets = gpu.sheets.size();
+            for (auto name : {"warning_ja","warning_aa","warning_ka","konami","konami_50",
+                              "bemani_ja","bemani_aa","bemani_ka","e_logo","rsa_ja","rsa_aa","rsa_ka"}) {
+                logo.bind(0,name,17);
+                logo.visible(0,true);
+                logo.cueMovie(0,true);
+                for (unsigned tick = 0; tick < (std::string(name).find("konami")==0 ? 200u : 60u); ++tick) {
+                    BootFrame frame;
+                    frame.clearOnly = true;
+                    bm.appendLogo(frame);
+                    CHECK(!frame.clearOnly && !frame.sprites.empty());
+                    for (const auto &sprite : frame.sprites) CHECK(gpu.sheets.count(sprite.sheet));
+                }
+                logo.visible(0,false);
+            }
+            logo.exit();
+            CHECK(gpu.sheets.size() == sheets);
+        }
         if (!pass)
             records(bm, gpu, !tmp);
         else {

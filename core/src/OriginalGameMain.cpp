@@ -544,6 +544,11 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     bool collecting = false, waiting = false;
     OriginalProcesses::BootServices services;
     services.controlTable = &app.controlTable;
+    OriginalProcesses::Logo logo{};
+    logo.tasks = &tasks;
+    logo.region = s.info.region;
+    s.graphics.bindLogoGraphics(logo, tables, files);
+    services.app.logo = &logo;
     services.app.selection = &app.selection;
     app.selection.mode = s.info.regionSetting;
     const auto cabinetBlock = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::cabinet));
@@ -640,6 +645,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                              ? s.graphics.composeBootFrame(commands.labels, commands.dialog)
                              : s.graphics.composeTestFrame(commands.labels, commands.sprites,
                                                            commands.geometry);
+            s.graphics.appendLogo(frame);
             s.graphics.appendTouchEffects(frame, commands);
             std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);
             frames.labels = uint32_t(commands.labels.size());
