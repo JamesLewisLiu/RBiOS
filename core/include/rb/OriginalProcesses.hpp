@@ -179,6 +179,15 @@ class OriginalProcesses {
             std::array<float,4> bounds{};
             std::optional<uint32_t> press(const CabinetControls::Contacts &) const;
         };
+        struct StartButton {
+            enum class State : uint8_t { outside = 1, held = 2, moved = 3, cancelled = 4,
+                                         pressed = 5, doublePressed = 6, idle = 7 };
+            State state = State::idle;
+            std::optional<uint32_t> captured;
+            int32_t age = -1, x = 0, y = 0;
+            void update(const StartArea &, const CabinetControls::Contacts &);
+            bool ready() const { return state == State::pressed || state == State::doublePressed; }
+        };
         std::function<StartArea()> startArea;
         std::function<void(unsigned)> sound;
         std::function<void(unsigned,double)> timing;

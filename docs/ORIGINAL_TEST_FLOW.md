@@ -491,3 +491,18 @@ edge rejection, a held contact, claimed input and ID zero. The dispatcher
 fixture checks that credit alone does not start a session. The placement
 is a proxy for the original touch binding. The full button state 5/6
 event ordering, hit padding and physical input still need comparison.
+
+## START event lifetime
+
+1005F070 initializes state 7 and age -1. Each 1005EB60 reset ages the
+previous press through 30 inclusive. In default press mode 1005EE10
+reports 5 for a first press and 6 for a second within that interval.
+10060D90 accepts either. Held, moved and outside events do not start a
+session. The adapter maps a newly claimed captured point to cancel and
+drops capture when the active point disappears.
+
+Isolated original instructions and the native fixture produced states
+5,3,1,6,7,5 across press, movement, exit, second press, release and
+another press. The 30 and 31 tick boundaries produced 6 and 5. A separate
+original event run gave 5,2,4 on press, hold and cancel. Platform event
+ordering and exact touch object geometry still need device comparison.

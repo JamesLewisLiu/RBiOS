@@ -188,6 +188,55 @@ std::optional<uint32_t> OriginalProcesses::Title::StartArea::press(
     return result;
 }
 
+void OriginalProcesses::Title::StartButton::update(
+    const StartArea &area, const CabinetControls::Contacts &contacts) {
+    // 1005EB60 clears the event independently of the captured contact.
+    state = State::idle;
+    if (age >= 0 && ++age > 30) age = -1;
+    if (!(area.bounds[0] < area.bounds[1] && area.bounds[2] < area.bounds[3])) {
+        captured.reset();
+        age = -1;
+        return;
+    }
+    // 1005EE10, default press mode. A held point cannot re-enter after
+    // leaving the button without a new down edge.
+    if (captured) {
+        for (const auto &point : contacts) {
+            if (!point.active || point.id != *captured || point.pressed) continue;
+            if (point.claimed) {
+                captured.reset();
+                state = State::cancelled;
+            } else if (point.x == x && point.y == y) {
+                state = State::held;
+            } else {
+                x = point.x;
+                y = point.y;
+                CabinetControls::Contacts moved{};
+                moved[0] = point;
+                moved[0].pressed = true;
+                if (area.press(moved)) state = State::moved;
+                else {
+                    state = State::outside;
+                    captured.reset();
+                }
+            }
+            return;
+        }
+        captured.reset();
+    }
+    captured = area.press(contacts);
+    if (!captured) return;
+    for (const auto &point : contacts) {
+        if (point.active && point.id == *captured) {
+            x = point.x;
+            y = point.y;
+            break;
+        }
+    }
+    state = age < 0 ? State::pressed : State::doublePressed;
+    age = age < 0 ? 0 : -1;
+}
+
 OriginalProcesses::Title::Prompt OriginalProcesses::Title::Prompt::select(
     int32_t credits, uint32_t timeState, int32_t cost) {
     // 100C53A0 checks the credit branch before suppressing timed prompts.
@@ -835,6 +884,7 @@ struct OriginalProcesses::Impl {
     std::atomic<bool> sceneReady{false};
 
     Title *title = nullptr;
+    Title::StartButton startButton;
     void stepTitle(uint8_t *scene, uint8_t *seq, const AppServices &app) {
         auto &t = *title;
         auto *l = app.logo;
@@ -875,11 +925,10 @@ struct OriginalProcesses::Impl {
             put(r+752,40);
             put(r+756,0);
         };
+        startButton.update(t.startArea(), lastInput.contacts);
         auto start = [&] {
-            std::optional<uint32_t> hit;
-            if (flow4->startCoins().value_or(0) > 0)
-                hit = t.startArea().press(lastInput.contacts);
-            if (hit) info.lastContact = *hit;
+            if (flow4->startCoins().value_or(0) > 0 && startButton.ready())
+                info.lastContact = *startButton.captured;
             else if (!l->checkA5FF0()) return false;
             t.timing(16,750);
             queue(0x100c5a60);
@@ -1858,6 +1907,7 @@ struct OriginalProcesses::Impl {
             if (sceneTask || !services.app.title || !services.app.title->tasks ||
                 !services.app.title->load || !services.app.title->bind || !services.app.title->release)
                 throw Error("Title services unavailable");
+            startButton = {};
             title = services.app.title;
             titleLoad = title->load;
             titleLoaded = false;

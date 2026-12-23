@@ -517,6 +517,41 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     for (unsigned i = 0; i < std::size(expected); ++i)
         CHECK(flow.next(12+i) == expected[i]);
 }
+void titleButtonEvents() {
+    using Button = Dispatch::Title::StartButton;
+    using State = Button::State;
+    Dispatch::Title::StartArea area{1,0,0,1,179,1023,{0,412,0,88}};
+    CabinetControls::Contacts points{};
+    Button button;
+    auto tick = [&](int x, bool down, State expected) {
+        points[0] = {42,x != 0,down,false,x,1067,false};
+        button.update(area,points);
+        CHECK(button.state == expected);
+        CHECK(button.ready() == (expected == State::pressed || expected == State::doublePressed));
+    };
+    tick(385,true,State::pressed);
+    tick(390,false,State::moved);
+    tick(591,false,State::outside);
+    CHECK(!button.captured);
+    tick(385,true,State::doublePressed);
+    tick(0,false,State::idle);
+    tick(385,true,State::pressed);
+    tick(385,false,State::held);
+    tick(179,false,State::outside);
+    tick(385,false,State::idle);
+    for (unsigned interval : {30u,31u}) {
+        button = {};
+        tick(385,true,State::pressed);
+        for (unsigned i = 1; i < interval; ++i) tick(0,false,State::idle);
+        tick(385,true,interval == 30 ? State::doublePressed : State::pressed);
+    }
+    points[0].pressed = false;
+    points[0].claimed = true;
+    button.update(area,points);
+    CHECK(button.state == State::cancelled && !button.ready() && !button.captured);
+    button.update({},points);
+    CHECK(!button.captured && !button.ready() && button.age == -1);
+}
 void appSelection() {
     using Prompt = Dispatch::Title::Prompt;
     CHECK(Prompt::select(1,1,10).layer == 2);
@@ -1187,6 +1222,7 @@ int main(int argc, char **argv) {
         for (unsigned route : {1u,2u,3u,4u,5u,6u}) scene4(7200, false, -1, route);
         for (unsigned batch = 1; batch <= 4; ++batch) scene4(7200, false, -1, 5, batch);
         scene4(7200, true);
+        titleButtonEvents();
         appSelection();
         appAdmission();
         appAdmission(true);
