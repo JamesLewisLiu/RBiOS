@@ -173,7 +173,13 @@ class OriginalProcesses {
         std::function<int32_t()> startCost;
         AvsArenaSpan render{};
         std::function<void()> play, skip, touchSound, stopSound, startSession, updateObjects, drawObjects;
-        std::function<bool()> atBgm, atSkip, startReady, coinActive, fadeDone;
+        std::function<bool()> atBgm, atSkip, coinActive, fadeDone;
+        struct StartArea {
+            float a=1, b=0, c=0, d=1, tx=0, ty=0;
+            std::array<float,4> bounds{};
+            std::optional<uint32_t> press(const CabinetControls::Contacts &) const;
+        };
+        std::function<StartArea()> startArea;
         std::function<void(unsigned)> sound;
         std::function<void(unsigned,double)> timing;
         AvsTasks *tasks = nullptr;

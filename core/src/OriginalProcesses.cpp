@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstring>
 #include <cmath>
+#include <limits>
 #include <deque>
 #include <iterator>
 
@@ -163,6 +164,28 @@ OriginalProcesses::License::Pages OriginalProcesses::License::read(
         }
     }
     return pages;
+}
+
+std::optional<uint32_t> OriginalProcesses::Title::StartArea::press(
+    const CabinetControls::Contacts &contacts) const {
+    const double determinant = double(a)*d - double(b)*c;
+    if (!std::isfinite(determinant) || !determinant) return {};
+    std::optional<uint32_t> result;
+    double best = std::numeric_limits<double>::infinity();
+    const double cx = (bounds[0]+bounds[1])*0.5, cy = (bounds[2]+bounds[3])*0.5;
+    for (const auto &point : contacts) {
+        if (!point.active || !point.pressed || point.claimed) continue;
+        const double dx = double(point.x)-tx, dy = double(point.y)-ty;
+        const double x = (d*dx-c*dy)/determinant, y = (a*dy-b*dx)/determinant;
+        // 10061CB0 excludes all four edges and prefers the closest press.
+        if (!(bounds[0] < x && x < bounds[1] && bounds[2] < y && y < bounds[3])) continue;
+        const double distance = std::hypot(dx-a*cx-c*cy, dy-b*cx-d*cy);
+        if (distance < best) {
+            best = distance;
+            result = point.id;
+        }
+    }
+    return result;
 }
 
 OriginalProcesses::Title::Prompt OriginalProcesses::Title::Prompt::select(
@@ -817,7 +840,7 @@ struct OriginalProcesses::Impl {
         auto *l = app.logo;
         if (!flow4 || !flow4->checkA5E60 || !flow4->startCoins || !l || !l->timeState ||
             !l->checkA5FF0 || !l->fade || !t.render.data || t.render.size < 760 ||
-            !t.play || !t.skip || !t.atBgm || !t.atSkip || !t.startReady || !t.timing ||
+            !t.play || !t.skip || !t.atBgm || !t.atSkip || !t.startArea || !t.timing ||
             !t.updateObjects || !t.drawObjects || !t.fadeDone || !t.coinActive || !t.startSession)
             throw Error("Title interaction services unavailable");
         if (flow4->checkA5E60()) {
@@ -853,8 +876,11 @@ struct OriginalProcesses::Impl {
             put(r+756,0);
         };
         auto start = [&] {
-            if (!(flow4->startCoins().value_or(0) > 0 && t.startReady()) && !l->checkA5FF0())
-                return false;
+            std::optional<uint32_t> hit;
+            if (flow4->startCoins().value_or(0) > 0)
+                hit = t.startArea().press(lastInput.contacts);
+            if (hit) info.lastContact = *hit;
+            else if (!l->checkA5FF0()) return false;
             t.timing(16,750);
             queue(0x100c5a60);
             return true;

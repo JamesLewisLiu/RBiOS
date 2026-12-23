@@ -475,3 +475,19 @@ The resident fixture checks both languages at the skip label. Changing
 27 to 28 changes only the units sheet at (355.5,1048.5) in screen vertex
 coordinates. Live credit and cost inputs, button hit testing, remaining
 title bindings and exact playback on the device still require validation.
+
+## Title START hit testing
+
+100C5A10 checks /coin/start before querying button slot +80. The virtual
+target 10060D90 accepts states 5 and 6. The default press path at
+1005EE10 uses 10061E20 and 10061CB0, with strict interior comparisons.
+The native adapter uses the previous submitted title/start placement
+and bounds while the ready prompt is visible. Fresh unclaimed contacts
+compete by screen-space distance to its center. The separate 100A5FF0
+gate remains independent.
+
+Both regional fixtures check (179,1023) through (591,1111), including
+edge rejection, a held contact, claimed input and ID zero. The dispatcher
+fixture checks that credit alone does not start a session. The placement
+is a proxy for the original touch binding. The full button state 5/6
+event ordering, hit padding and physical input still need comparison.

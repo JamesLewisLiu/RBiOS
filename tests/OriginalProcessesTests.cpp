@@ -472,7 +472,9 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         title.skip = [&] { ++skipped; };
         title.atBgm = title.coinActive = title.fadeDone = [] { return false; };
         title.atSkip = [&] { return skipped != 0; };
-        title.startReady = [] { return true; };
+        title.startArea = [] {
+            return Dispatch::Title::StartArea{1,0,0,1,179,1023,{0,412,0,88}};
+        };
         title.startSession = [&] { ++sessions; };
         title.timing = [](unsigned mode,double v) { CHECK((mode == 0 && v == 70) || (mode == 16 && v == 750)); };
         title.updateObjects = [] {};
@@ -493,6 +495,15 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         CHECK(sounds == std::vector<unsigned>({87,189}));
         credit = true;
         logoTick();
+        CHECK(!sessions && !word(titleRecord+104));
+        press.contacts[0] = {42,true,true,false,179,1067,false};
+        CHECK(d.update(services,press) && !word(titleRecord+104));
+        d.draw({}, {});
+        d.finishFrame();
+        press.contacts[0].x = 385;
+        CHECK(d.update(services,press) && d.state().lastContact == 42);
+        d.draw({}, {});
+        d.finishFrame();
         CHECK(!sessions && word(titleRecord+104) == 0x100c5a60);
         for (unsigned i = 0; i < 61; ++i) logoTick();
         CHECK(d.contains(16) && sessions == 1 && sounds.back() == 190);

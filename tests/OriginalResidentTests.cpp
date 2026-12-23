@@ -355,8 +355,25 @@ void run(const fs::path &root, const Temporary *tmp) {
                     return out;
                 };
                 const auto hidden = promptFrame(0,2,1).sprites.size();
+                CabinetControls::Contacts contacts{};
+                contacts[0] = {7,true,true,false,180,1067,false};
+                CHECK(!title.startArea().press(contacts));
                 const auto ready = promptFrame(1,0,1);
+                const auto area = title.startArea();
+                CHECK(area.press(contacts) == 7);
+                contacts[1] = {0,true,true,false,385,1067,false};
+                CHECK(area.press(contacts) == 0);
+                contacts[1].claimed = true;
+                CHECK(area.press(contacts) == 7);
+                contacts[0].pressed = false;
+                CHECK(!area.press(contacts));
+                for (auto xy : {std::pair{179,1067},std::pair{591,1067},std::pair{385,1023},std::pair{385,1111}}) {
+                    contacts[0] = {7,true,true,false,xy.first,xy.second,false};
+                    CHECK(!area.press(contacts));
+                }
                 const auto single = promptFrame(0,0,7);
+                contacts[0] = {7,true,true,false,385,1067,false};
+                CHECK(!title.startArea().press(contacts));
                 const auto pair = promptFrame(0,0,27);
                 CHECK(ready.sprites.size() > hidden);
                 CHECK(single.sprites.size() == ready.sprites.size()+1);

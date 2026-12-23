@@ -96,11 +96,13 @@ struct OriginalBm2d::Impl {
     std::array<LogoLayer,5> titleLayers{};
     std::map<std::string,uint32_t> titleTextures;
     bool titleSubmitted = false;
+    OriginalProcesses::Title::StartArea startArea{};
     std::optional<OriginalProcesses::Title::Prompt> prompt;
     void releaseTitle() noexcept {
         titleSubmitted = false;
         for (const auto &entry : titleTextures) device->bmReleaseSheet(entry.second);
         titleTextures.clear();
+        startArea = {};
         prompt.reset();
         titleLayers = {};
         titlePackage.reset();
@@ -184,7 +186,13 @@ struct OriginalBm2d::Impl {
             std::vector<AfpSpriteCommand> expanded;
             for (auto &part : parts) {
                 if (part.instancePath != "title/start") expanded.push_back(std::move(part));
-                else if (prompt->layer) expandPrompt(expanded,part,1);
+                else if (prompt->layer) {
+                    if (prompt->layer == 2 && part.multiply[3] > 0) {
+                        const auto &m = part.matrix;
+                        startArea = {m.a,m.b,m.c,m.d,m.tx,m.ty,part.bounds};
+                    }
+                    expandPrompt(expanded,part,1);
+                }
             }
             parts = std::move(expanded);
         }
@@ -774,6 +782,7 @@ void OriginalBm2d::bindTitleGraphics(OriginalProcesses::Title &title, const Orig
         impl_->prompt = value;
         impl_->titleLayers[1].playing = value.layer == 2;
     };
+    title.startArea = [this] { return impl_->startArea; };
     title.drawObjects = [this] { impl_->titleSubmitted = true; };
     title.play = [this] {
         auto &layer = impl_->titleLayers[0];
@@ -890,6 +899,7 @@ void OriginalBm2d::advanceTitle() {
 
 void OriginalBm2d::appendTitle(BootFrame &frame) {
     auto &s = *impl_;
+    s.startArea = {};
     if (!s.titleSubmitted) return;
     s.titleSubmitted = false;
     for (const auto &layer : s.titleLayers) s.appendMovie(frame,layer,true);
