@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
 #ifdef __APPLE__
 #include <malloc/malloc.h>
@@ -77,6 +78,12 @@ struct OriginalBm2d::Impl {
     std::unique_ptr<AvsServiceMutex> resourcesLock;
     std::unique_ptr<AfpHeap> afp, utility;
     std::unique_ptr<OriginalResident> residents;
+    struct RipplePart {
+        AfpSpriteCommand command;
+        OriginalResident::Bitmap bitmap;
+    };
+    // The frame owner is single-threaded. Cached UVs borrow the resident sheet lifetime.
+    std::map<uint32_t, std::vector<RipplePart>> rippleFrames;
     std::unique_ptr<OriginalFonts> fonts;
     // AFP and AFPU use 32-bit offsets in their local arenas. Render backends
     // and order-table owners live on the native side of the boundary.
@@ -435,6 +442,7 @@ struct OriginalBm2d::Impl {
         if (layerTable)
             afp->release(layerTable);
         fonts.reset();
+        rippleFrames.clear();
         residents.reset();
         blocks.reset();
         resourcesLock.reset();
@@ -635,14 +643,30 @@ void OriginalBm2d::appendTouchEffects(BootFrame &frame, const OriginalProcesses:
                 [&](const auto &tag) { return tag.id == symbol && tag.sprite; });
             if (def == tags.end() || def->sprite->frames.empty() || !(timeline.fps > 0))
                 throw Error("Invalid eff_hamon timeline");
+            const auto &stage = timeline.location;
+            const float centerX = (stage[0] + stage[1]) * 0.5f;
+            const float centerY = (stage[2] + stage[3]) * 0.5f;
+            auto &cache = impl_->rippleFrames;
             for (const auto &effect : commands.effects) {
                 if (!effect.active || effect.alpha <= 0) continue;
                 const auto tick = uint64_t(double(effect.elapsed) * timeline.fps / 60.0);
                 const auto index = uint32_t(tick % def->sprite->frames.size());
-                for (const auto &part : timeline.sampleExportedFrame(package, movie.name, index)) {
-                    if (part.solidColor || !part.clips.empty() || (part.blend != 0 && part.blend != 8))
-                        throw Error("Unsupported eff_hamon layer");
-                    const auto bitmap = bank.bitmap(part.texture);
+                auto it = cache.find(index);
+                if (it == cache.end()) {
+                    auto commandsForFrame = timeline.sampleExportedFrame(package, movie.name, index);
+                    std::vector<Impl::RipplePart> parts;
+                    parts.reserve(commandsForFrame.size());
+                    for (auto &part : commandsForFrame) {
+                        if (part.solidColor || !part.clips.empty() || (part.blend != 0 && part.blend != 8))
+                            throw Error("Unsupported eff_hamon layer");
+                        auto bitmap = bank.bitmap(part.texture);
+                        parts.push_back({std::move(part), bitmap});
+                    }
+                    it = cache.emplace(index, std::move(parts)).first;
+                }
+                for (const auto &layer : it->second) {
+                    const auto &part = layer.command;
+                    const auto &bitmap = layer.bitmap;
                     const auto &m = part.matrix;
                     auto channel = [](float v) { return uint32_t(std::lround(std::clamp(v,0.f,1.f)*255)); };
                     const auto &mul = part.multiply;
@@ -650,9 +674,8 @@ void OriginalBm2d::appendTouchEffects(BootFrame &frame, const OriginalProcesses:
                                        (channel(mul[1])<<8) | channel(mul[2]);
                     const auto vertex = [&](unsigned right, unsigned bottom) {
                         const float x = part.bounds[right], y = part.bounds[2+bottom];
-                        // The exported common ripple has a centered 200 by 200 stage.
-                        return FontVertex{effect.x + (m.a*x + m.c*y + m.tx - 100.f)*effect.scale - 0.5f,
-                                          effect.y + (m.b*x + m.d*y + m.ty - 100.f)*effect.scale - 0.5f,
+                        return FontVertex{effect.x + (m.a*x + m.c*y + m.tx - centerX)*effect.scale - 0.5f,
+                                          effect.y + (m.b*x + m.d*y + m.ty - centerY)*effect.scale - 0.5f,
                                           0,1,color,bitmap.uv[right],bitmap.uv[2+bottom]};
                     };
                     frame.sprites.push_back({bitmap.sheet,

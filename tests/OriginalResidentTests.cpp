@@ -1,3 +1,4 @@
+#include <cstring>
 #include "OriginalDisplayRecorder.hpp"
 #include "ResidentFixture.hpp"
 #include "rb/AfpTimeline.hpp"
@@ -273,13 +274,29 @@ void run(const fs::path &root, const Temporary *tmp) {
             CHECK(!frame.sprites[0].additive && frame.sprites[1].additive);
             CHECK(frame.sprites[0].vertices[0].x == 333.5f);
             CHECK(frame.sprites[0].vertices[0].y == 629.5f);
+            const auto initial = frame.sprites;
             for (unsigned i = 1; i <= 120; ++i) {
                 frame.sprites.clear();
                 effect.elapsed = i;
                 bm.appendTouchEffects(frame, commands);
                 CHECK(!frame.sprites.empty());
                 for (const auto &sprite : frame.sprites) CHECK(gpu.sheets.count(sprite.sheet));
+                if (i == 1) CHECK(frame.sprites[0].vertices[0].x != initial[0].vertices[0].x);
+                if (i % 60 == 0) {
+                    CHECK(frame.sprites.size() == initial.size());
+                    for (size_t j = 0; j < initial.size(); ++j)
+                        CHECK(!std::memcmp(frame.sprites[j].vertices.data(), initial[j].vertices.data(),
+                                           sizeof(initial[j].vertices)));
+                }
             }
+            frame.sprites.clear();
+            for (unsigned i = 1; i < commands.effects.size(); ++i)
+                commands.effects[i] = {i+1, 100, 200, 0.5f, 0.5f, true, true, 60};
+            bm.appendTouchEffects(frame, commands);
+            CHECK(frame.sprites.size() == 60);
+            CHECK(frame.sprites[0].vertices[0].color == 0xffffffff);
+            CHECK(frame.sprites[4].vertices[0].color == 0x80ffffff);
+            CHECK(frame.sprites[4].vertices[0].x == 74.5f && frame.sprites[4].vertices[0].y == 174.5f);
         }
         if (!pass)
             records(bm, gpu, !tmp);

@@ -329,11 +329,14 @@ scene composition. It resolves eff_hamon from the resident cmn.ifs
 timeline, samples at movie FPS against 60 Hz updates and applies placement,
 scale and opacity to sheet-backed triangles. Blend 8 selects a separate
 Metal source-alpha additive pipeline. Empty glyph lists permit sprite-only
-frames. The original stage center is assumed to be (100,100) from the
-first-frame bounds. Exact anchoring, layer ordering relative to other
+frames. The center is calculated from the AFP location
+fields. The supplied export spans 0 to 200 on both axes and contains
+60 frames at 60 fps. BM2D caches sampled commands and sheet UVs per
+movie frame until resident teardown. Instance transforms remain independent. Exact anchoring, layer ordering relative to other
 movies and Metal pixel parity still require comparison.
 
 The read-only rboriginalresident --inspect run with the supplied directory
 checks the four first-frame parts, position, blend selection and sheet
-availability through tick 120. This does not exercise hardware input or
+availability through tick 120. It compares the vertex bytes on ticks 60
+and 120 against tick zero and exercises 15 concurrent ripple slots. This does not exercise hardware input or
 establish that the full application reaches the effect manager.
