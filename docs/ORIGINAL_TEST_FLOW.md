@@ -573,3 +573,18 @@ The dispatcher fixture checks all 55 links and both allocation failures.
 Original resident inspection verifies the source styles and distinct strings.
 This checks initialization only. The next stop is the intro binding at
 10144550. Card interaction and rendered text remain unverified.
+
+## Card entry intro bindings
+
+10144550 binds the context at scene +0x90 and three package-19 movies
+through 10066D20. Their level offsets 5, 5 and 1 are added to 21.
+The intro takes one row from each text pool. The strings at tables
+1024CF80 and 1024CF90 replace the initial text and target te_a_00
+and te_a_01 in cmp_a. The guest button links cmp_a to bt_guest.
+The intro installs 10144280 and starts hidden.
+
+Tests cover both language tables, free-list advancement, movie table and
+button allocation rollback. Original resource inspection resolves all
+three timelines and samples cmp_a and bt_guest. Execution of cmp_b tag
+0x88, live text placement and interactive guest entry remain open.
+The next dispatcher stop is new-card menu setup at 10141320.

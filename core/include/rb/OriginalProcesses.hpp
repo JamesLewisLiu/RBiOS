@@ -168,9 +168,15 @@ class OriginalProcesses {
     struct CardFonts {
         std::array<std::array<uint32_t,5>,2> styles{};
         std::array<std::u16string,2> initial;
+        std::array<std::array<std::u16string,2>,2> intro;
         uint32_t style(unsigned pool, uint32_t language) const;
     };
     struct CardEntry {
+        struct IntroMovie { const char *name; unsigned level; bool play; };
+        static constexpr std::array<IntroMovie,3> movies{{
+            {"cmp_a",26,true},{"cmp_b",26,true},{"bt_guest",22,false}
+        }};
+        std::function<void()> bindIntro;
         const CardFonts *fonts = nullptr;
         uint32_t language = 0;
         static constexpr std::array<unsigned,12> rows{19,20,55,56,23,24,7,8,25,26,11,68};

@@ -953,10 +953,60 @@ struct OriginalProcesses::Impl {
             throw;
         }
     }
+    void setupCardIntro(uint8_t *scene) {
+        const auto manager = target(scene+0x104), intro = target(scene+0x108);
+        auto *p = at(intro);
+        if (!cardEntry->bindIntro) throw Error("Missing card intro graphics");
+        if (word(p+0x48)) throw Error("Duplicate card intro");
+        const auto movies = create(12);
+        uint32_t button = emptyId;
+        try {
+            button = create(0x1f0);
+            cardButton(at(button),true);
+            cardEntry->bindIntro();
+        } catch (...) {
+            if (button != emptyId) release(button);
+            release(movies);
+            throw;
+        }
+        link(intro,0x44,target(find(32)+12),0x90);
+        link(intro,0x48,movies);
+        put(p+0x4c,3);
+        link(intro,0x50,button);
+        // One-based native slot handles, never original function pointers.
+        for (unsigned i = 0; i < 3; ++i) put(at(movies,i*4),i+1);
+        *at(button,5) = 0;
+        put(at(button,0x6c),1); // cmp_a owns the bt_guest attachment.
+        put(at(button,0xc4),3);
+        std::memcpy(at(button,0x70),"bt_guest",9);
+        for (unsigned i = 0; i < 2; ++i) {
+            auto *pool = at(manager,4+20*i);
+            const auto token = word(pool+8);
+            auto *row = at((token>>16)-1,token&65535);
+            put(pool+8,word(row+0x4bc));
+            put(row+0x4bc,0);
+            put(pool+12,word(pool+12)+1);
+            put(p+0x5c+4*i,token);
+            const auto lang = cardEntry->language;
+            const auto &text = cardEntry->fonts->intro[i][lang == 2];
+            std::memset(row+28,0,1024);
+            if (lang <= 4) std::memcpy(row+28,text.data(),2*std::min<size_t>(511,text.size()));
+            put(row+0x45c,1);
+            std::memcpy(row+0x460,i ? "te_a_01" : "te_a_00",8);
+        }
+        link(intro,0x14,intro);
+        put(p+0x18,0x10144280);
+        p[13] = 0;
+    }
     void releaseCardObjects(uint8_t *scene) {
         // 100BE8D0 releases the player-count and rival owners last.
         for (unsigned field : {0x118,0x114,0x110,0x10c,0x108,0x104,0x11c,0x120}) {
             if (!word(scene+field)) continue;
+            if (field == 0x108) {
+                auto *intro = at(target(scene+field));
+                if (word(intro+0x50)) release(target(intro+0x50));
+                if (word(intro+0x48)) release(target(intro+0x48));
+            }
             if (field == 0x104) releaseCardFonts(target(scene+field));
             release(target(scene+field));
             put(scene+field,0);
@@ -2227,7 +2277,8 @@ struct OriginalProcesses::Impl {
                     std::memcpy(scene+0xa5,source+22,17);
                 }
                 setupCardFonts(scene);
-                throw Error("Card entry intro 10144550 unavailable");
+                setupCardIntro(scene);
+                throw Error("New card menu 10141320 unavailable");
             }
             stepBaseScene(scene,seq);
             break;

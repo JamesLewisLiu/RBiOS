@@ -33,15 +33,20 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     Reader styles(pe, table(0x1024d4d0,40));
     for (auto &row : tables.cardFonts.styles)
         for (auto &value : row) value = styles.u32();
-    Reader initialText(pe, table(0x1024cf50,16));
-    for (auto &text : tables.cardFonts.initial) {
-        initialText.skip(4);
-        Reader source(pe, table(initialText.u32(), 2));
-        while (const auto ch = source.u16()) {
-            if (text.size() >= 511) throw Error("Card font text exceeds field");
-            text.push_back(char16_t(ch));
+    const auto readTexts = [&](uint32_t address, auto &texts) {
+        Reader initialText(pe, table(address,16));
+        for (auto &text : texts) {
+            initialText.skip(4);
+            Reader source(pe, table(initialText.u32(), 2));
+            while (const auto ch = source.u16()) {
+                if (text.size() >= 511) throw Error("Card font text exceeds field");
+                text.push_back(char16_t(ch));
+            }
         }
-    }
+    };
+    readTexts(0x1024cf50,tables.cardFonts.initial);
+    readTexts(0x1024cf80,tables.cardFonts.intro[0]);
+    readTexts(0x1024cf90,tables.cardFonts.intro[1]);
     // 100B2B50 walks all 103 rows for each requested resident group.
     Reader files(pe, table(0x103647f0, 103 * 16));
     for (size_t i = 0; i < 103; ++i) {

@@ -92,6 +92,7 @@ struct OriginalBm2d::Impl {
         uint32_t frames = 0, tick = 0;
         bool visible = false, playing = false;
     };
+    std::array<LogoLayer,3> cardIntro{};
     std::map<unsigned,std::unique_ptr<AfpPackage>> cardPackages;
     std::unique_ptr<AfpPackage> titleRegion, titlePackage;
     std::array<LogoLayer,5> titleLayers{};
@@ -590,6 +591,7 @@ struct OriginalBm2d::Impl {
         if (layerTable)
             afp->release(layerTable);
         fonts.reset();
+        cardIntro = {};
         cardPackages.clear();
         releaseTitle();
         releaseLogo();
@@ -778,7 +780,29 @@ void OriginalBm2d::releaseLayers() {
 }
 void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const OriginalGameTables &tables,
                                     AvsNativeFilesystem &files, uint32_t language) {
-    card.release = [this] { impl_->cardPackages.clear(); };
+    card.release = [this] { impl_->cardIntro = {}; impl_->cardPackages.clear(); };
+    card.bindIntro = [this] {
+        auto &s = *impl_;
+        if (!s.cardPackages.count(19) || !s.cardPackages.count(20))
+            throw Error("Card intro packages unavailable");
+        const auto &package = *s.cardPackages.at(19);
+        std::array<Impl::LogoLayer,3> layers{};
+        for (size_t i = 0; i < layers.size(); ++i) {
+            const auto &desc = OriginalProcesses::CardEntry::movies[i];
+            auto &layer = layers[i];
+            layer.name = desc.name;
+            layer.playing = desc.play;
+            layer.timeline = std::make_unique<AfpTimeline>(package.movieBytes(layer.name),
+                                                           package.bitStreamBytes(layer.name));
+            const auto &t = *layer.timeline;
+            const auto symbol = t.exports.at(layer.name);
+            for (const auto &tag : t.root->tags)
+                if (tag.sprite && tag.id == symbol) layer.frames = uint32_t(tag.sprite->frames.size());
+            if (!layer.frames) throw Error("Empty card intro export");
+            if (i != 1) t.sampleExportedFrame(package,layer.name,0);
+        }
+        s.cardIntro = std::move(layers);
+    };
     card.load = [this,&tables,&files,language](unsigned row) {
         auto &s = *impl_;
         const auto &order = OriginalProcesses::CardEntry::rows;

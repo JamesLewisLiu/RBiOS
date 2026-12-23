@@ -318,6 +318,9 @@ void run(const fs::path &root, const Temporary *tmp) {
                     CHECK(card.load(row));
                     CHECK(files.registry().mountedCount() == 1);
                 }
+                card.bindIntro();
+                for (const auto &pair : tables.cardFonts.intro)
+                    CHECK(!pair[0].empty() && !pair[1].empty() && pair[0] != pair[1]);
                 card.release();
                 OriginalProcesses::Title title{};
                 bm.bindTitleGraphics(title,tables,files,language);
