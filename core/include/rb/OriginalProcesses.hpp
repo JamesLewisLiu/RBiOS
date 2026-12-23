@@ -164,6 +164,7 @@ class OriginalProcesses {
         std::function<void()> exit;
     };
     struct AppServices {
+        std::array<int32_t,8> calibration{}; // Cabinet +212
         std::function<void()> prepare, configure;
         std::function<void(uint32_t)> enter;
         AppSelection *selection = nullptr;

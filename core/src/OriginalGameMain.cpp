@@ -548,6 +548,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     app.selection.mode = s.info.regionSetting;
     const auto cabinetBlock = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::cabinet));
     if (cabinetBlock.size < 252) throw Error("Missing cabinet startup fields");
+    std::memcpy(services.app.calibration.data(), cabinetBlock.bytes + 212, 32);
     std::memcpy(&app.selection.cabinet248, cabinetBlock.bytes + 248, 4);
     services.regionSetting = s.info.regionSetting;
     const auto controls = s.display->controls();

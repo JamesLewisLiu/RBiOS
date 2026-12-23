@@ -237,3 +237,18 @@ offsets 8, 12 and 16. The application fixture checks allocation order,
 initial values, exclusion of bit 3 and neutral input on the next tick.
 The earlier touch manager preparation and post-device configuration
 hooks still require production bindings.
+
+## Application touch records
+
+10062410 copies eight signed words from cabinet offset 212 to owner
+offset 180. The native frame owner supplies this block before admission.
+10062670 stores two float scale and offset pairs at 164. An isolated
+instruction run with (100,200,20,40,30,60,10,20) yielded (4,-20,4,-40).
+The platform already supplies game coordinates, so these coefficients
+are retained for raw input and are not applied twice.
+
+The 0x438 owner links a 0x3c4 contact table and 0x3a4 input record at
+212 and 216. The fixture checks the final slot of the fifteen 64-byte
+records from 10060E50, including the fields read by 100616B0 and the
+release transition. The input library constructor behind 10023AB0,
+touch effects and full raw-device processing remain open.

@@ -294,6 +294,57 @@ struct OriginalProcesses::Impl {
     // 1005BCB0 creates all five owners before calling virtual +4.
     std::array<uint32_t, 5> devices{};
     bool devicesActive = false;
+    // 10062410 binds the contact table and input adapter to the touch owner.
+    std::array<uint32_t,3> touchBlocks{};
+    bool touchActive = false;
+    void releaseTouch() {
+        if (!touchActive) return;
+        for (auto i = touchBlocks.rbegin(); i != touchBlocks.rend(); ++i) release(*i);
+        touchActive = false;
+    }
+    void sampleTouch(const CabinetControls::Contacts &contacts) {
+        auto *slots = at(touchBlocks[1], 4);
+        for (const auto &contact : contacts) {
+            // Platform positions are already in game coordinates. Keep only
+            // the fields consumed by 100616B0 and the original idle defaults.
+            slots[0] = contact.active;
+            put(slots + 4, contact.active ? contact.id : UINT32_MAX);
+            put(slots + 32, contact.active ? uint32_t(contact.pressed) : 255u);
+            put(slots + 40, 1);
+            slots[56] = contact.active && contact.claimed;
+            put(slots + 60, 0xbf800000);
+            slots += 64;
+        }
+    }
+    void startTouch(const std::array<int32_t,8> &v) {
+        if (touchActive) throw Error("Duplicate touch owner");
+        constexpr uint32_t sizes[] = {0x438,0x3c4,0x3a4};
+        size_t count = 0;
+        try {
+            for (; count < touchBlocks.size(); ++count) touchBlocks[count] = create(sizes[count]);
+        } catch (...) {
+            while (count) release(touchBlocks[--count]);
+            throw;
+        }
+        touchActive = true;
+        auto *owner = at(touchBlocks[0]);
+        std::memcpy(owner + 180, v.data(), 32);
+        // 10062670 rounds the slope to float before computing the intercept.
+        for (unsigned axis = 0; axis < 2; ++axis) {
+            const auto numerator = int32_t(uint32_t(v[axis]) - uint32_t(v[axis+2]));
+            const auto denominator = int32_t(uint32_t(v[axis+4]) - uint32_t(v[axis+6]));
+            const float scale = float(double(numerator) / double(denominator));
+            const float offset = float(double(v[axis]) - double(scale) * v[axis+4]);
+            std::memcpy(owner + 164 + axis*8, &scale, 4);
+            std::memcpy(owner + 168 + axis*8, &offset, 4);
+        }
+        put(owner + 1064, 2720);
+        put(at(touchBlocks[1]), 0x10293efc);
+        put(at(touchBlocks[2]), 0x10293ee8);
+        link(touchBlocks[0], 212, touchBlocks[1]);
+        link(touchBlocks[0], 216, touchBlocks[2]);
+        sampleTouch({});
+    }
     void startDevices() {
         constexpr uint32_t sizes[] = {40, 20, 40, 8, 72};
         constexpr uint32_t tags[] = {0x102944b8, 0x102944e4, 0x10294568, 0x1029453c, 0x10294488};
@@ -1235,7 +1286,9 @@ struct OriginalProcesses::Impl {
             if (!services.app.prepare || !services.app.configure)
                 throw Error("Application startup services unavailable");
             services.app.prepare();
-            startDevices();
+            startTouch(services.app.calibration);
+            try { startDevices(); }
+            catch (...) { releaseTouch(); throw; }
             for (uint32_t child = 70; child <= 74; ++child)
                 router->outgoing.append({2, child, 0});
             services.app.configure();
@@ -1424,6 +1477,7 @@ struct OriginalProcesses::Impl {
             throw Error("Invalid game update pass");
         info.lampRequestCount = 0;
         lastInput = frame;
+        if (touchActive) sampleTouch(frame.contacts);
         sampleDevices(frame);
         const bool ok = walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
             if (word(row) == 72) {
@@ -1550,6 +1604,7 @@ struct OriginalProcesses::Impl {
             for (uint32_t child = 74; child >= 70; --child)
                 router->outgoing.append({3, child, 0});
             releaseDevices();
+            releaseTouch();
         } else if (id == 72) {
             fade.reset();
             if (fadeBlock != emptyId) release(fadeBlock);
@@ -1656,7 +1711,7 @@ struct OriginalProcesses::Impl {
         if (closed)
             return;
         closed = true;
-        devicesActive = false;
+        devicesActive = touchActive = false;
         joinScene13();
         // Native interruption releases the dependent scene before its mailbox
         // and allocator. It does not synthesize a normal game exit callback.
