@@ -1,5 +1,6 @@
 #include "rb/OriginalProcesses.hpp"
 #include "rb/Assets.hpp"
+#include "rb/Motion.hpp"
 #include "rb/AvsTasks.hpp"
 #include <atomic>
 #include "rb/AvsMountRegistry.hpp"
@@ -304,6 +305,39 @@ struct OriginalProcesses::Impl {
         touchActive = false;
     }
     uint32_t nextTouchId = 0;
+    // 10020540 ages all ten entries, including unused ones.
+    static void ageTouches(uint8_t *owner) {
+        for (unsigned i = 0; i < 10; ++i) {
+            auto *entry = owner + 16*i;
+            const auto age = word(entry+8) + 1;
+            if (age > 30) std::memset(entry, 0, 16);
+            else put(entry+8, age);
+        }
+    }
+    static void rememberTouch(uint8_t *owner, uint32_t x, uint32_t y, uint32_t id) {
+        const auto index = (word(owner+160)+1) % 10;
+        put(owner+160, index);
+        auto *entry = owner + 16*index;
+        put(entry, x);
+        put(entry+4, y);
+        put(entry+8, 0);
+        put(entry+12, id);
+    }
+    // 10061770 examines existing holds and earlier presses in this pass.
+    static bool suppressTouch(const uint8_t *slots, uint32_t x, uint32_t y) {
+        const FieldGeometry field{};
+        for (unsigned j = 0; j < 15; ++j) {
+            const auto *s = slots + 64*j;
+            if (!s[0]) continue;
+            if (s[32] & 2) {
+                const auto heldY = int32_t(word(s+28));
+                if (word(s+36) >= 2 && std::abs(int64_t(word(s+24)) - x) < 40 &&
+                    (heldY <= field.y(1) || heldY >= field.y(0))) return true;
+            } else if ((s[32] & 1) && word(s+8) == x &&
+                       std::abs(int64_t(word(s+12)) - y) < 40) return true;
+        }
+        return false;
+    }
     void trackMultiple(CabinetControls::Contacts &contacts, uint8_t *current,
                        const std::array<size_t, 15> &sources) {
         auto *slots = at(touchBlocks[1], 4);
@@ -371,16 +405,18 @@ struct OriginalProcesses::Impl {
                 s[55] = 1;
             }
         }
+        const auto unmatched = std::count(used, used + count, 0);
         // 10061810 assigns new points to the first vacant record.
         for (unsigned i = 0; i < count; ++i) {
             if (used[i]) continue;
+            const bool suppressed = unmatched >= 3 && suppressTouch(slots, point(i,0), point(i,4));
             const auto id = nextTouchId;
             nextTouchId = id == INT32_MAX ? 0 : id+1;
             for (unsigned j = 0; j < contacts.size(); ++j) {
                 auto *s = slots + 64*j;
                 if (s[0]) continue;
                 s[0] = s[55] = 1;
-                s[56] = input[sources[i]].claimed;
+                s[56] = suppressed || input[sources[i]].claimed;
                 put(s+4, id);
                 for (unsigned k : {8u,16u,24u}) {
                     put(s+k, point(i,0));
@@ -390,6 +426,7 @@ struct OriginalProcesses::Impl {
                 put(s+48, 1);
                 break;
             }
+            rememberTouch(owner, point(i,0), point(i,4), id);
             used[i] = 1;
         }
         for (unsigned j = 0; j < contacts.size(); ++j) {
@@ -444,6 +481,7 @@ struct OriginalProcesses::Impl {
         std::memset(first, 0, 0x118);
         put(first, 1);
         std::memcpy(first + 4, current + 4, 8);
+        ageTouches(at(touchBlocks[0]));
         if (multi) {
             trackMultiple(contacts, current, sources);
             return;
@@ -520,6 +558,7 @@ struct OriginalProcesses::Impl {
         put(at(touchBlocks[3], 0xa54), 768);
         CabinetControls::Contacts empty{};
         sampleTouch(empty);
+        std::memset(owner, 0, 160); // No elapsed frame during construction.
     }
     void startDevices() {
         constexpr uint32_t sizes[] = {40, 20, 40, 8, 72};

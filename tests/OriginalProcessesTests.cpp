@@ -370,7 +370,7 @@ void appSelection() {
     CHECK(s.next(22,false) == 27 && !s.route27);
     CHECK(s.next(32,false) == 22 && s.next(33,false) == 33 && s.next(0,false) == 5);
 }
-void appAdmission(bool multi = false) {
+void appAdmission(bool multi = false, unsigned group = 0) {
     std::vector<std::string> aux;
     Dispatch d;
     std::vector<size_t> sizes;
@@ -459,7 +459,22 @@ void appAdmission(bool multi = false) {
             d.draw({}, {});
             d.finishFrame();
         };
+        if (group) {
+            for (unsigned i = 0; i < group; ++i)
+                input.contacts[i] = {i+1,true,true,false,int32_t(100+i*20),200,false};
+            input.contacts[1].x = 100;
+            input.contacts[1].y = group == 3 ? 240 : 239;
+            CHECK(d.update(services,input));
+            CHECK(!a[56] && b[56] == (group > 3));
+            CHECK(word(touch+160) == group % 10);
+            const auto *last = touch + 16*(group % 10);
+            CHECK(word(last+12) == group-1 && !word(last+8));
+            if (group > 10) CHECK(word(touch+28) == 10 && word(touch+12) == 9);
+            d.stop();
+            return;
+        }
         tick(100,300);
+        CHECK(word(touch+160) == 2 && word(touch+16) == 100 && word(touch+32) == 300);
         CHECK(word(touch+0x428) == 70 && word(a+32) == 1 && word(b+32) == 1);
         const auto firstId = word(a+4), secondId = word(b+4);
         CHECK(firstId == 0 && secondId == 1);
@@ -477,9 +492,11 @@ void appAdmission(bool multi = false) {
         bindings.transferActive = [] { return false; };
         d.bindTest(std::move(bindings));
         tick(320,119);
+        CHECK(word(touch+160) == 2 && word(touch+24) == 1);
         CHECK(word(a+4) == firstId && word(a+24) == 119 && !a[52]);
         CHECK(word(b+4) == secondId && word(b+24) == 320 && b[52]);
         tick(189,320);
+        CHECK(word(touch+160) == 3 && word(touch+48) == 189 && word(touch+60) == 2);
         CHECK(word(a+32) == 4 && word(b+44) == 1 && word(b+64+24) == 189);
         CHECK(word(a+48) == 3 && word(b+36) == 2 && word(b+64+4) == 2);
         CHECK(d.update(services, {}));
@@ -958,6 +975,7 @@ int main(int argc, char **argv) {
         appSelection();
         appAdmission();
         appAdmission(true);
+        for (unsigned n : {2u,3u,4u,15u}) appAdmission(true,n);
         fadePasses();
         clockChecks();
         std::cout << "PASS error labels, process registration, boot scene, allocation rollback and "

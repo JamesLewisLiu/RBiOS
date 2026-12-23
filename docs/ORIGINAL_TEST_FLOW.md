@@ -289,4 +289,20 @@ The native fixture and isolated x86 passes at Y=200 used X pairs (100,300),
 The 70-pixel jump released ID 0 and allocated ID 2. The next pass cleared
 slot 0 and released IDs 1 and 2. This checks the default distance limit.
 Production mode selection, per-slot distance overrides, three-point
-suppression, the history ring and visual effects remain open.
+suppression outside the default field and visual effects remain open.
+
+## Multi-contact suppression and history
+
+10061810 counts unmatched points before allocating slots. With at least
+three new points, 10061770 marks a fresh contact claimed when an earlier
+press has equal X and a Y difference below 40. A hold of at least two
+updates also qualifies within 40 pixels horizontally when its Y is outside
+the open field interval. The native check uses default field boundaries.
+
+10020540 ages the ten 16-byte records before admission. Each new contact
+advances the index at +160, wraps at ten and stores X, Y, age zero and ID.
+The original instructions retained age 30 and cleared the entry on tick 31.
+The mode-one fixture checks age advancement, replacement and wrap. Isolated
+x86 and native runs with 2, 3, 4 and 15 contacts agreed on second-contact
+claim bytes 0, 0, 1, 1 and write indices 2, 3, 4, 5. The three-contact
+case uses a 40-pixel separation and the others use 39.
