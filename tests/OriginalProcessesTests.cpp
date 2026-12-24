@@ -11,6 +11,7 @@
 #include <chrono>
 #include "rb/OriginalProcesses.hpp"
 #include "rb/OriginalBm2d.hpp"
+#include "rb/MusicSheet.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -85,7 +86,11 @@ Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
 void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0, unsigned batch = 0,
-            bool dumpCommon = false, bool dumpGuest = false, bool dumpResume = false, bool dumpTutorial = false, bool dumpCredit = false, bool dumpCaution = false, bool dumpOpening = false) {
+            std::string_view dump = {}) {
+    const bool dumpCommon = dump == "--common-panel", dumpGuest = dump == "--guest",
+               dumpResume = dump == "--resume", dumpTutorial = dump == "--tutorial",
+               dumpCredit = dump == "--credit", dumpCaution = dump == "--caution",
+               dumpOpening = dump == "--opening", dumpUnlock = dump == "--unlock";
     AvsDescriptors descriptors(96);
     AvsMutexes mutexes(descriptors,32);
     const auto id = reinterpret_cast<uintptr_t>(&mutexes);
@@ -179,7 +184,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(tasks.freeCount() == freeTasks);
         }
         if (dumpCaution) return;
-        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u}) {
+        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u}) {
+            if (dumpUnlock && routeId != 23) continue;
             if (dumpOpening && routeId != 24 && routeId != 124) continue;
             const auto sceneId = routeId%100;
             Dispatch d;
@@ -202,7 +208,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             post.render = {render.data(),render.size()};
             post.tasks = &tasks;
             std::vector<unsigned> rows;
-            post.load = [&](unsigned row) { rows.push_back(row); return routeId < 200 || rows.size()!=2; };
+            post.load = [&](unsigned row) { rows.push_back(row); return routeId < 200 || routeId >= 300 || rows.size()!=2; };
             post.character = [] { return 86u; };
             post.networkMode = [] { return true; };
             post.alternate = [] { return false; };
@@ -214,12 +220,27 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 ++thumbnails;
                 return std::string("fixture");
             };
+            post.bindUnlocks = [] {};
+            post.captionSpace = [&] {
+                if (routeId == 323) throw Error("Caption metric failure");
+                return 8.f;
+            };
             post.bindMode = [](bool normal) { CHECK(normal); };
             post.loadCharacter = [](unsigned id) { return id == 0; };
             post.displayMode = [](unsigned mode) { CHECK(mode == 6); };
             post.bind = [&](unsigned id) { bound = id; };
             post.release = [&](unsigned id) { released = id; };
-            post.prepareTutorial = [&] { ++prepared; };
+            post.prepareTutorial = [&] { ++prepared; return 41000u; };
+            post.requestTutorialMusic = [&] { CHECK(prepared == 2 && bound == 27); return routeId != 327; };
+            post.tutorialSheet = [&](uint32_t seed) {
+                if (routeId == 427) return std::shared_ptr<MusicSheet>{};
+                CHECK(seed == 41000);
+                auto sheet = std::make_shared<MusicSheet>();
+                sheet->chart.version = 20;
+                sheet->chart.bpm = 148;
+                sheet->chart.durationMs = 116757;
+                return sheet;
+            };
             post.openingSelect = [&] { ++selected; };
             post.play = [](int32_t cmd) {
                 CHECK(cmd == 0x2000+195*80 || cmd == 0x2000+217*80 || cmd == 0x2000+219*80);
@@ -233,7 +254,9 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             post.choose = [&](unsigned i) { chosen = i; };
             uint8_t *record = nullptr;
             std::vector<const uint8_t *> controls, parts;
-            bool modeChecked = false;
+            bool modeChecked = false, unlockChecked = false;
+            const uint8_t *unlock = nullptr;
+            std::vector<const uint8_t *> effects, names, captions, texts;
             const auto size = sceneId == 23 ? 0x138u : sceneId == 24 ? 0xd8u : 0x50u;
             test::ProcessRig::startFollowing(d,sceneId,[&](size_t n) {
                 auto block = memory(n);
@@ -242,6 +265,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 if (sceneId == 23 && n == 0xd8) parts.push_back(block.get());
                 // Observe live attachments before the next subscene allocation.
                 if (sceneId == 23 && n == 0x134) {
+                    unlock = block.get();
                     CHECK(controls.size() == 12 && parts.size() == 26);
                     for (unsigned i = 0; i < 4; ++i) {
                         const auto *button = controls[8+i];
@@ -257,6 +281,41 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                     CHECK(!std::memcmp(parts[10]+0x38,"characard_b_000",16));
                     CHECK(word(record+0xb4) == 18);
                     modeChecked = true;
+                }
+                if (unlock && n == 0x5c) effects.push_back(block.get());
+                if (unlock && n == 24) names.push_back(block.get());
+                if (unlock && n == 0xb4) captions.push_back(block.get());
+                if (unlock && n == 0x4bc) texts.push_back(block.get());
+                if (sceneId == 23 && n == 0x48 && unlock) {
+                    CHECK(word(unlock+0x68) == 11 && word(unlock+0x70) == 9);
+                    CHECK(word(unlock+0x60) == 34 && word(unlock+0x18) == 0x100050e0);
+                    CHECK(parts.size() == 46 && controls.size() == 13);
+                    CHECK(word(parts[26]+0xd4) == 3 && word(parts[43]+0xd4) == 3);
+                    CHECK(word(parts[36]+0xb8) == 0x80000001u);
+                    CHECK(word(controls[12]+0xc4) == 10 && word(controls[12]+0x6c) == 4);
+                    CHECK(!std::memcmp(controls[12]+0x70,"item_set_bt",12));
+                    CHECK(effects.size() == 9 && captions.size() == 2 && texts.size() == 5);
+                    if (dumpUnlock) {
+                        for (auto &movie : Dispatch::PostCaution::unlockMovies)
+                            std::cout << "movie " << movie.name << ' ' << movie.level << ' ' << movie.play << '\n';
+                        for (size_t i = 0; i < effects.size(); ++i)
+                            std::cout << "cover " << word(effects[i]+0x14) << ' ' << names.at(i) << ' '
+                                      << word(effects[i]+0x1c) << '\n';
+                        for (size_t i = 26; i < parts.size(); ++i)
+                            std::cout << "part " << word(parts[i]+0x14) << ' ' << parts[i]+0x18
+                                      << ' ' << word(parts[i]+0xb8) << ' ' << word(parts[i]+0xd4) << '\n';
+                        for (auto *caption : captions)
+                            std::cout << "caption " << word(caption+0x60) << ' ' << word(caption+0x64) << ' '
+                                      << word(caption+0x14) << ' ' << caption+0x18 << ' ' << word(caption+0x7c) << '\n';
+                        for (size_t i = 2; i < texts.size(); ++i) {
+                            const auto *q = texts[i];
+                            std::cout << "text " << word(q+0x45c) << ' ' << q+0x460 << ' '
+                                      << word(q+16) << ' ' << word(q+20) << ' ' << word(q+24) << '\n';
+                        }
+                        std::cout << "button " << word(controls[12]+0x6c) << ' ' << controls[12]+0x70
+                                  << ' ' << word(controls[12]+0xc4) << '\n';
+                    }
+                    unlockChecked = true;
                 }
                 return block;
             });
@@ -292,16 +351,22 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                     if (!d.state().active) break;
                 }
             } catch (const Error &e) { boundary = e.what(); }
-            if (routeId >= 200) {
+            if (routeId >= 300) {
+                CHECK(boundary == (routeId == 323 ? "Caption metric failure" :
+                                   routeId == 327 ? "Tutorial music bank unavailable" : "Tutorial chart unavailable"));
+                CHECK(!word(record+(sceneId == 27 ? 0x48 : 0x120)));
+            } else if (routeId >= 200) {
                 CHECK(rows.size() == 2 && boundary == "Scene package failed: "+std::to_string(rows.back()));
                 CHECK(!bound && !selected);
             } else if (sceneId == 23) {
-                CHECK(boundary == "Mode child 1012DFB0 unavailable");
-                CHECK(modeChecked && thumbnails == 2 && word(record+0x12c) == 2 && word(record+0x94) == 10);
+                CHECK(boundary == "Mode overlay 1012D560 unavailable");
+                CHECK(modeChecked && unlockChecked && thumbnails == 2 && word(record+0x12c) == 2 && word(record+0x94) == 10);
                 CHECK(bound == 23 && word(record+0x124) == 0 && word(record+0x50) == 0x100bb240);
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
             } else if (sceneId == 27) {
-                CHECK(boundary == "Tutorial gameplay owner 1015E180 unavailable");
+                CHECK(boundary == "Tutorial sound selection 10163DE0 unavailable");
+                CHECK(post.tutorialClock.bpm == 148 && post.tutorialClock.tick == -150);
+                CHECK(post.tutorialClock.end == 7005 && post.tutorialClock.timingOption == 0);
                 CHECK(prepared == 2 && bound == 27);
                 CHECK(std::equal(rows.begin(),rows.end(),post.tutorial.begin(),post.tutorial.end()));
             } else {
@@ -315,7 +380,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             d.stop();
         }
     }
-    if (dumpOpening) return;
+    if (dumpOpening || dumpUnlock) return;
     if (busy) for (unsigned trial : {0u,908u,909u,910u,911u,912u,913u,914u,915u,916u,917u,918u,919u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
         const bool resume = trial == 908 || (trial >= 911 && trial <= 913);
         if (dumpCredit && (trial < 914 || trial > 918)) continue;
@@ -2278,33 +2343,13 @@ void batch() {
 } // namespace
 int main(int argc, char **argv) {
     try {
-        if (argc == 2 && std::string(argv[1]) == "--opening") {
-            scene4(7200,true,-1,0,0,false,false,false,false,false,false,true);
-            return 0;
-        }
-        if (argc == 2 && std::string(argv[1]) == "--caution") {
-            scene4(7200,true,-1,0,0,false,false,false,false,false,true);
-            return 0;
-        }
-        if (argc == 2 && std::string(argv[1]) == "--credit") {
-            scene4(7200,true,-1,0,0,false,false,false,false,true);
-            return 0;
-        }
-        if (argc == 2 && std::string(argv[1]) == "--tutorial") {
-            scene4(7200,true,-1,0,0,false,false,false,true);
-            return 0;
-        }
-        if (argc == 2 && std::string(argv[1]) == "--resume") {
-            scene4(7200,true,-1,0,0,false,false,true);
-            return 0;
-        }
-        if (argc == 2 && std::string(argv[1]) == "--guest") {
-            scene4(7200,true,-1,0,0,false,true);
-            return 0;
-        }
-        if (argc == 2 && std::string(argv[1]) == "--common-panel") {
-            scene4(7200,true,-1,0,0,true);
-            return 0;
+        if (argc == 2) {
+            for (std::string_view option : {"--opening","--caution","--credit","--tutorial",
+                                            "--resume","--guest","--common-panel","--unlock"}) {
+                if (option != argv[1]) continue;
+                scene4(7200,true,-1,0,0,option);
+                return 0;
+            }
         }
         if (argc == 3 && std::string(argv[1]) == "--inspect") {
             labels(true);

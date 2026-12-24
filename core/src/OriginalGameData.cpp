@@ -805,7 +805,7 @@ void OriginalGameData::chooseOpeningCharacter(const Tables &tables,unsigned id) 
     }
     put(impl_->bytes(Kind::playerConfig)+8,id);
 }
-void OriginalGameData::prepareTutorialStage(const Tables &tables,const Clock &clock,
+uint32_t OriginalGameData::prepareTutorialStage(const Tables &tables,const Clock &clock,
                                              OriginalRandom &stream,uint32_t area) {
     auto &d = *impl_;
     if (d.info.initialized != count || !clock) throw Error("Tutorial stage data unavailable");
@@ -873,6 +873,7 @@ void OriginalGameData::prepareTutorialStage(const Tables &tables,const Clock &cl
         std::memset(side+0xb4,0,0x5c);
         fields(side+0xc4,{100,100,3});
     }
+    return word(row+24);
 }
 void OriginalGameData::prepareCardSummary() {
     auto &d = *impl_;

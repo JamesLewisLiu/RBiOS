@@ -14,6 +14,7 @@
 
 namespace rb {
 class AvsTasks;
+struct MusicSheet;
 struct OriginalRandom;
 class AvsMountRegistry;
 struct OriginalTestBindings;
@@ -401,8 +402,31 @@ class OriginalProcesses {
         std::function<std::string(unsigned)> smallModeInfo;
         std::function<bool()> networkMode, alternate;
         std::function<void(bool)> bindMode;
+        static constexpr std::array<CardEntry::IntroMovie,20> unlockMovies{{
+            {"open_00",21,true},{"open_01",21,true},{"reflesia_open_03",21,true},
+            {"open_02",21,true},{"open_03",21,true},{"reflesia_open_00",21,true},
+            {"reflesia_open_01",21,true},{"open_04",21,true},{"reflesia_open_02",19,true},
+            {"item_set_bt",20,true},{"item_set",18,true},
+            {"reflesia_music_cover_00",20,true},{"reflesia_music_cover_01",20,true},
+            {"reflesia_music_cover_02",20,true},{"reflesia_music_cover_03",20,true},
+            {"reflesia_music_cover_04",20,true},{"reflesia_music_cover_05",20,true},
+            {"reflesia_music_cover_06",20,true},{"reflesia_music_cover_07",20,true},
+            {"reflesia_music_cover_08",20,true}
+        }};
+        std::function<void()> bindUnlocks;
+        std::function<float()> captionSpace;
         std::function<void(unsigned)> bind, release;
-        std::function<void()> prepareTutorial, openingSelect;
+        std::function<void()> openingSelect;
+        struct TutorialClock {
+            int32_t tick = -150, end = 0, timingOption = 0;
+            float bpm = 0, previousBpm = 0, rate = 1, previousRate = 1;
+            int32_t lastTick = -1;
+        } tutorialClock;
+        int32_t tutorialTiming = 0;
+        std::function<uint32_t()> prepareTutorial;
+        std::function<bool()> requestTutorialMusic;
+        std::function<std::shared_ptr<MusicSheet>(uint32_t)> tutorialSheet;
+        static std::shared_ptr<MusicSheet> readTutorial(AvsMountRegistry &,uint32_t seed);
         std::function<void(unsigned)> highlight, choose;
         std::function<StartArea(unsigned)> openingArea;
         bool eventMode = false;

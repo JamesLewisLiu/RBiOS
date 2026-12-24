@@ -142,6 +142,7 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         s = cstring(pe,table(ptr,33),33);
     }
     tables.tutorialCharacter = tutorial.u32();
+    tables.tutorialTiming = Reader(pe,table(0x101b4198+556*435+464,4)).i32();
     Reader sizes(pe, table(0x10293870, 60));
     for (auto &n : tables.itemCounts)
         n = sizes.u32();

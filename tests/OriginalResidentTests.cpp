@@ -2,6 +2,7 @@
 #include "OriginalDisplayRecorder.hpp"
 #include "ResidentFixture.hpp"
 #include "rb/AfpTimeline.hpp"
+#include "rb/MusicSheet.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsImageFilesystem.hpp"
 #include "rb/AvsNativeFilesystem.hpp"
@@ -318,11 +319,17 @@ void run(const fs::path &root, const Temporary *tmp) {
             CHECK(post.loadCharacter(0) && !post.loadCharacter(86));
             post.bind(23);
             post.bindMode(true);
+            post.bindUnlocks();
             post.bindMode(false);
             CHECK(post.hasModeInfo(1) && post.smallModeInfo(1) == "mode_info_s_00");
             post.release(23);
             for (auto row : OriginalProcesses::PostCaution::tutorial) CHECK(post.load(row));
             post.bind(27);
+            auto tutorial = OriginalProcesses::PostCaution::readTutorial(files.registry(),41000);
+            CHECK(tutorial->chart.version == 20 && tutorial->chart.durationMs == 116757);
+            CHECK(tutorial->objects.size() == 70 && tutorial->options.seed == 41000);
+            CHECK(tutorial->counts.objects[0]+tutorial->counts.objects[1] == 70);
+            CHECK(!tutorial->initialObjects.empty());
             post.release(27);
             const auto beforeOpening = gpu.sheets.size();
             for (auto row : OriginalProcesses::PostCaution::opening) CHECK(post.load(row));

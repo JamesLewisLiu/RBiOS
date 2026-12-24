@@ -1061,9 +1061,9 @@ The fixture tests the selector and separately admits the three owners.
 
 | Scene | Factory and vtable | Native boundary |
 | --- | --- | --- |
-| 23 | 10001900, 102922A4, 312 bytes | 100BB360 selects menu 1 and display mode 6. 100BAD90 loads 29, 30, 17, 18, 15, 16, then 1012FE20 requests 9, 13, 14, 10, 62. 10079B00 checks the selected character image. 100B9B70 registers the attachment descriptors at 100B9FC9 and reaches child initialization at 1012DFB0. |
+| 23 | 10001900, 102922A4, 312 bytes | 100BB360 selects menu 1 and display mode 6. 100BAD90 loads 29, 30, 17, 18, 15, 16, then 1012FE20 requests 9, 13, 14, 10, 62. 10079B00 checks the selected character image. 100B9B70 registers the attachment descriptors at 100B9FC9 and initializes the unlock panel at 1012DFB0. |
 | 24 | 10001970, 10292424, 216 bytes | 100B42D0 loads 69 and 70. 100B4300 binds four layers, two attachment records, three choices and confirm. The return argument zero selects 23. |
-| 27 | 10001C40, 10292124, 80 bytes | 100BE400 requests rows 53 and 54, then 1015E140 visits the twelve entries at 1028DA4C. 100BE2D0 prepares both players. 1013AD50 binds the three tutorial movies. The next gameplay initializer is 1015E180. |
+| 27 | 10001C40, 10292124, 80 bytes | 100BE400 requests rows 53 and 54, then 1015E140 visits the twelve entries at 1028DA4C. 100BE2D0 prepares both players. 1013AD50 binds the three tutorial movies. 1015E180 now reaches sound selection at 10163DE0. |
 
 The mode information owner at +0x11c uses 101391B0 and 101393D0.
 Four phase values select bounded image names from 1027C3BC. The
@@ -1119,5 +1119,50 @@ of the full-size presence checks at 1027C3BC. 1012DE50 constructs the
 The host fixture checks the live button flags, layer handles, shadow,
 thumbnail labels and list count before child allocation. The resident
 fixture resolves the small texture name through the mounted package.
-The next mode callback is 1012DFB0. Live rendering and interaction
+The next mode callback is 1012D560. Live rendering and interaction
 remain unverified.
+
+
+### Mode unlock panel
+
+1012DFB0 binds two movie tables from package 13 at +0x64 and +0x6c.
+The first holds eleven instances, and the second holds nine cover
+instances. Slots use one-based native handles across the two tables.
+The callback appends nine attachments, twenty parts, two captions
+and three standalone text records to the list at +0x5c. The two mj
+parts set +0xd4 to 3 and are tracked in registration order. The
+icon at +0xc0 receives 0x80000001. The final control at +0xfc binds
+item_set_bt and its touch label. The next boundary is the level-22
+overlay at 1012D560.
+
+Run `python tools/verify_original_unlock_panel.py <rboriginalprocesses> <reflecbeat.dll>`
+to compare 55 descriptors against the isolated initializer. The
+fixture substitutes allocation, font, movie and list helpers. It checks
+the descriptor sequence and selected fields, not pixel parity. The
+resident check resolves all twenty movie exports. Native jacket tracking
+does not yet implement the global manager's live update and deduplication.
+
+### Tutorial sheet and timing
+
+1013AD50 creates the 0xe8 gameplay owner. 1015E180 dispatches
+10160D40 to install the two 0x30 callback records and the method
+table. The native music request uses the original mounted 2DX bank,
+waits for the existing worker and checks for errors before sheet loading.
+No audio is bundled with the application.
+
+1014B650 reads /data/sound/ply2/rb6_tutorial_b.ply through the AVS
+registry. Stage mode 6 permits unequal side counts. The active stage
+timestamp supplies the seed, falling back to AVS milliseconds when
+zero. The original version-20 loader and preparation paths are compared
+by setting RBIOS_GAME_ROOT to the game root and running
+`python tools/verify_sheet.py --tutorial`. The side-zero fixture
+uses seed 41000 and compares 4,650 fields before and after preparation.
+The real file contains 70 objects, 148 BPM and a duration of 116757 ms.
+The initial 10149010 clock starts at tick -150 and ends at tick 7005.
+The catalog timing option is independent of the duration. This path
+covers the command-free tutorial, not other timing command sequences.
+
+The next scene 27 boundary is 10163DE0. The dispatcher fixture
+uses isolated music and chart providers and checks both failures.
+It does not establish live music playback, audio synchronization,
+tutorial completion or physical device performance.

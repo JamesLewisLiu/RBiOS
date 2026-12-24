@@ -85,14 +85,19 @@ def original(raw,side,difficulty,seed,prepare=False):
 
 if __name__=='__main__':
     exe=ROOT/'.build/rbmusicsheet.exe'
-    paths=sorted((ROOT.parent/'data/sound/ply2').glob('*.ply'))[:3]
+    tutorial = sys.argv[1:] == ['--tutorial']
+    folder = GAME_ROOT/'data/sound/ply2'
+    paths=[folder/'rb6_tutorial_b.ply'] if tutorial else sorted(folder.glob('*.ply'))[:3]
+    if not paths:
+        raise RuntimeError('No original charts available')
+    difficulty, seed = (0,41000) if tutorial else (2,77)
     commands=[];expected=[]
     for prepare in (False,True):
         for path in paths:
             raw=path.read_bytes()
-            for side in (0,1):
-                values=original(raw,side,2,77,prepare)
-                commands.append(f'{"P" if prepare else "L"} {side} 2 77 {raw.hex()}')
+            for side in ((0,) if tutorial else (0,1)):
+                values=original(raw,side,difficulty,seed,prepare)
+                commands.append(f'{"P" if prepare else "L"} {side} {difficulty} {seed} {raw.hex()}')
                 expected.append(values)
     actual=subprocess.check_output([str(exe),'--batch'],input=('\n'.join(commands)+'\n').encode()).decode().splitlines()
     assert len(actual)==len(expected),(len(actual),len(expected))
@@ -103,7 +108,9 @@ if __name__=='__main__':
             raise AssertionError((i,len(want),len(got),differences[:25]))
     report={'dll_sha256':digest,'x87_control_word':'0x027f','cases':len(commands),
             'resources':[p.name for p in paths], 'fields_compared':sum(map(len,expected)),
-            'scope':'original loader/counts/preparation; both chart sides; default destination option',
+            'scope':'tutorial loader/counts/preparation; stage mode 6, side 0' if tutorial else
+                    'original loader/counts/preparation; both chart sides; default destination option',
             'fixtures':'bounded CRT allocation and vector construction; original constructors sampled; qsort executes original code'}
-    (ROOT/'.build/sheet-parity.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+    output = 'tutorial-sheet-parity.json' if tutorial else 'sheet-parity.json'
+    (ROOT/'.build'/output).write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
     print('PASS',len(commands),'original sheet comparisons')

@@ -6,6 +6,7 @@ explicit boolean fixture; all score/life/gauge/rate functions execute original c
 from pathlib import Path
 import hashlib
 import itertools
+import os
 import json
 import random
 import struct
@@ -20,7 +21,8 @@ from unicorn.x86_const import (UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX,
     UC_X86_REG_EDX, UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_ESP, UC_X86_REG_EIP,
     UC_X86_REG_EFLAGS)
 
-data = (ROOT.parent/'modules/reflecbeat.dll').read_bytes()
+GAME_ROOT = Path(os.environ.get('RBIOS_GAME_ROOT', ROOT.parent))
+data = (GAME_ROOT/'modules/reflecbeat.dll').read_bytes()
 digest = hashlib.sha256(data).hexdigest()
 assert digest == 'ed0ce52a403b57be4c33ee1d87f8dca6c4c4dc71d8d2ad0107216bc8866c0fa8'
 pe = pefile.PE(data=data); base = pe.OPTIONAL_HEADER.ImageBase

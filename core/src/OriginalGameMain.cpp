@@ -1,4 +1,5 @@
 #include "rb/OriginalGameMain.hpp"
+#include "rb/MusicSheet.hpp"
 #include "rb/AvsBootClock.hpp"
 #include "rb/Ea3Eacoin.hpp"
 #include "rb/Ea3Pos.hpp"
@@ -678,8 +679,24 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
         std::memcpy(&value,block.bytes+8,4);
         return value;
     };
+    following.tutorialTiming = tables.tutorialTiming;
     following.prepareTutorial = [&] {
-        app.gameData->prepareTutorialStage(tables,[&] { return avsClock.milliseconds(1); },app.stream,currentArea());
+        const auto stamp = app.gameData->prepareTutorialStage(
+            tables,[&] { return avsClock.milliseconds(1); },app.stream,currentArea());
+        return stamp ? stamp : uint32_t(avsClock.milliseconds(1));
+    };
+    following.requestTutorialMusic = [&] {
+        // 1015E180 requests the mounted original bank and waits for its worker.
+        if (s.sound->requestMusic("/data/sound/2dx2/4k02_radetzky.2dx",true)) return false;
+        while (s.sound->state().musicPending) {
+            if (cancel) cancel();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const auto sound = s.sound->state();
+        return sound.musicResult == 0 && sound.musicEntries != 0;
+    };
+    following.tutorialSheet = [&](uint32_t seed) {
+        return OriginalProcesses::PostCaution::readTutorial(files.registry(),seed);
     };
     s.graphics.bindPostCautionGraphics(following,tables,files);
     services.app.postCaution = &following;

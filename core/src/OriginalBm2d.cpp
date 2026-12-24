@@ -127,7 +127,7 @@ struct OriginalBm2d::Impl {
     };
     std::map<unsigned,std::unique_ptr<AfpPackage>> postPackages;
     std::unique_ptr<AfpPackage> characterPackage;
-    std::vector<LogoLayer> postLayers, modeLayers;
+    std::vector<LogoLayer> postLayers, modeLayers, unlockLayers;
     std::map<std::string,uint32_t> postTextures;
     std::string openingLabel;
     std::array<OriginalProcesses::StartArea,4> openingAreas{};
@@ -137,6 +137,7 @@ struct OriginalBm2d::Impl {
         postTextures.clear();
         postLayers.clear();
         modeLayers.clear();
+        unlockLayers.clear();
         openingAreas = {};
         openingHighlight = 0;
         openingLabel.clear();
@@ -1347,6 +1348,30 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             for (const auto &texture : item.second->textures())
                 if (texture.nameCP932 == name) return name;
         return {};
+    };
+    services.captionSpace = [this] {
+        const auto *space = fonts().lookup(14,u' ');
+        if (!space) throw Error("Missing mode caption font metrics");
+        return float(space->advance);
+    };
+    services.bindUnlocks = [this] {
+        const auto &package = *impl_->postPackages.at(13);
+        const auto &descriptors = OriginalProcesses::PostCaution::unlockMovies;
+        std::vector<Impl::LogoLayer> layers(descriptors.size());
+        for (size_t i = 0; i < layers.size(); ++i) {
+            auto &layer = layers[i];
+            layer.name = descriptors[i].name;
+            layer.level = descriptors[i].level;
+            layer.playing = descriptors[i].play;
+            layer.timeline = std::make_unique<AfpTimeline>(package.movieBytes(layer.name),
+                                                           package.bitStreamBytes(layer.name));
+            const auto &t = *layer.timeline;
+            const auto symbol = t.exports.at(layer.name);
+            for (const auto &tag : t.root->tags)
+                if (tag.sprite && tag.id == symbol) layer.frames = uint32_t(tag.sprite->frames.size());
+            if (!layer.frames) throw Error("Empty unlock movie: " + layer.name);
+        }
+        impl_->unlockLayers = std::move(layers);
     };
     services.bindMode = [this](bool normal) {
         // 100B9E3B binds ten independent movie instances from three packages.
