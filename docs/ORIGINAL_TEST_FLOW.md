@@ -1249,3 +1249,23 @@ at 10067130 and checks both original capacity totals. Allocation and
 per-instance virtual calls are intercepted. OriginalResidentTests --inspect
 parses all default timelines. This does not verify rendering, per-instance
 priority commands or live note animation. Next constructor is 10153C00.
+
+### Tutorial display manager
+
+10153C00 constructs the 0xB0 owner at game +58 through 101533B0.
+The shared display base includes the list at +44 with its proxy and
+sentinel. 10153E80 passes six 20-byte descriptors to 10066D20.
+An isolated trace stopped at that call with package 34 gmbase_00
+and gmparts at layers 76 and 21, then package 53 top_obj, switch_obj,
+just_reflec and skip_bt at layer 24. All use creation option 1.
+Only the first two are initially visible. BM2D parses the six exports
+from mounted packages and retains their timelines until scene release.
+
+The +A8 button uses movie six, owner zero, skip_bt and touch. Display
+children at +64, +68, +6C and +70 use 1028E89C, 1028E494, 1028E6D4
+and 1028E664 respectively. 1014F0E0 receives the selected chart side.
+OriginalProcessesTests inspects the live button, side panel and list
+links, and injects binding failure and fourth-child allocation failure.
+OriginalResidentTests --inspect exercises all six actual exports.
+The next child constructor is 1014CED0. Per-frame drawing, interactive
+skip behavior and tutorial completion have not been verified.

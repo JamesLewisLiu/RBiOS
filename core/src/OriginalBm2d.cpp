@@ -127,7 +127,7 @@ struct OriginalBm2d::Impl {
     };
     std::map<unsigned,std::unique_ptr<AfpPackage>> postPackages;
     std::unique_ptr<AfpPackage> characterPackage;
-    std::vector<LogoLayer> postLayers, modeLayers, unlockLayers;
+    std::vector<LogoLayer> postLayers, modeLayers, unlockLayers, tutorialLayers;
     std::map<std::string,uint32_t> postTextures;
     std::string openingLabel;
     std::array<OriginalProcesses::StartArea,4> openingAreas{};
@@ -138,6 +138,7 @@ struct OriginalBm2d::Impl {
         postLayers.clear();
         modeLayers.clear();
         unlockLayers.clear();
+        tutorialLayers.clear();
         openingAreas = {};
         openingHighlight = 0;
         openingLabel.clear();
@@ -1353,6 +1354,28 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         const auto *space = fonts().lookup(14,u' ');
         if (!space) throw Error("Missing mode caption font metrics");
         return float(space->advance);
+    };
+    services.bindTutorialPanel = [this] {
+        const auto &descs = OriginalProcesses::PostCaution::tutorialLayers;
+        std::vector<Impl::LogoLayer> layers(descs.size());
+        for (size_t i = 0; i < descs.size(); ++i) {
+            const auto &d = descs[i];
+            const auto pkg = impl_->postPackages.find(d.package);
+            if (pkg == impl_->postPackages.end()) throw Error("Missing tutorial panel package");
+            auto &layer = layers[i];
+            layer.name = d.name;
+            layer.level = d.level;
+            layer.playing = true;
+            layer.visible = d.visible;
+            layer.timeline = std::make_unique<AfpTimeline>(pkg->second->movieBytes(layer.name),
+                                                           pkg->second->bitStreamBytes(layer.name));
+            const auto &timeline = *layer.timeline;
+            const auto symbol = timeline.exports.at(layer.name);
+            for (const auto &tag : timeline.root->tags)
+                if (tag.sprite && tag.id == symbol) layer.frames = uint32_t(tag.sprite->frames.size());
+            if (!layer.frames) throw Error("Empty tutorial panel export: " + layer.name);
+        }
+        impl_->tutorialLayers = std::move(layers);
     };
     services.bindTutorialMovies = [this](TutorialController &stage) {
         if (!stage.movies) throw Error("Missing tutorial pools");

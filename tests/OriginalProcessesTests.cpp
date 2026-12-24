@@ -185,7 +185,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(tasks.freeCount() == freeTasks);
         }
         if (dumpCaution) return;
-        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u}) {
+        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u}) {
             if (dumpUnlock && routeId != 23) continue;
             if (dumpOpening && routeId != 24 && routeId != 124) continue;
             const auto sceneId = routeId%100;
@@ -234,6 +234,13 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             std::vector<uint32_t> primed;
             post.primeTutorialEffect = [&](uint32_t id) { primed.push_back(id); };
             post.tutorialTicks = [] { return 999u; };
+            bool panelBound = false, skipChecked = false;
+            const uint8_t *skipButton = nullptr, *sidePanel = nullptr;
+            post.bindTutorialPanel = [&] {
+                CHECK(primed.size() == 9 && !panelBound);
+                if (routeId == 527) throw Error("Tutorial panel failure");
+                panelBound = true;
+            };
             post.bindTutorialMovies = [](TutorialController &stage) {
                 CHECK(stage.movies && stage.routeState[2] == 999*77);
                 CHECK(stage.routeTable[29] == 14 && stage.routeTable[52] == -1);
@@ -307,6 +314,22 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             test::ProcessRig::startFollowing(d,sceneId,[&](size_t n) {
                 auto block = memory(n);
                 if (n == size) record = block.get();
+                if (sceneId == 27 && panelBound) {
+                    if (n == 0x1f0) skipButton = block.get();
+                    if (n == 0x9c) {
+                        CHECK(skipButton && word(skipButton+0xc4) == 6 && skipButton[0xe4]);
+                        CHECK(!std::memcmp(skipButton+0x70,"skip_bt",8));
+                        CHECK(!std::memcmp(skipButton+0xe5,"touch",6));
+                        sidePanel = block.get();
+                    }
+                    if (n == 0xac) {
+                        CHECK(sidePanel && word(sidePanel) == 0x1028e6d4);
+                        CHECK(word(sidePanel+0x90) == UINT32_MAX && word(sidePanel+0x94) == UINT32_MAX);
+                        CHECK(word(sidePanel+0x48) && word(sidePanel+0x5c));
+                        skipChecked = true;
+                        if (routeId == 627) return std::unique_ptr<uint8_t[]>{};
+                    }
+                }
                 if (sceneId == 23 && n == 0x1f0) controls.push_back(block.get());
                 if (sceneId == 23 && n == 0xd8) parts.push_back(block.get());
                 // Observe live attachments before the next subscene allocation.
@@ -399,7 +422,9 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             } catch (const Error &e) { boundary = e.what(); }
             if (routeId >= 300) {
                 CHECK(boundary == (routeId == 323 ? "Caption metric failure" :
-                                   routeId == 327 ? "Tutorial music bank unavailable" : "Tutorial chart unavailable"));
+                                   routeId == 327 ? "Tutorial music bank unavailable" :
+                                   routeId == 527 ? "Tutorial panel failure" :
+                                   routeId == 627 ? "Game process allocation failed" : "Tutorial chart unavailable"));
                 CHECK(!word(record+(sceneId == 27 ? 0x48 : 0x120)));
             } else if (routeId >= 200) {
                 CHECK(rows.size() == 2 && boundary == "Scene package failed: "+std::to_string(rows.back()));
@@ -410,7 +435,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(bound == 23 && word(record+0x124) == 0 && word(record+0x50) == 0x100bb240);
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
             } else if (sceneId == 27) {
-                CHECK(selections == 1 && boundary == "Tutorial object setup 10153C00 unavailable");
+                CHECK(skipChecked && panelBound && selections == 1 && boundary == "Tutorial display child 1014CED0 unavailable");
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));

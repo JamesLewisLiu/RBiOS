@@ -3006,6 +3006,52 @@ struct OriginalProcesses::Impl {
     PostCaution *following = nullptr;
     uint32_t followingId = 0;
     uint32_t followingOwner = emptyId, selectedCharacter = 0;
+    // 101533B0 shared by the 10153C00 manager and its display children.
+    uint32_t tutorialPanel(uint32_t parent,unsigned field,uint32_t bytes,uint32_t methods) {
+        const auto id = create(bytes);
+        link(parent,field,id);
+        auto *p = at(id);
+        put(p,methods);
+        p[12] = p[13] = p[20] = p[21] = 1;
+        put(p+0x1c,100);
+        put(p+0x20,2);
+        put(p+0x28,100);
+        put(p+0x3c,UINT32_MAX);
+        put(p+0x40,UINT32_MAX);
+        initPanelList(id,0x44);
+        return id;
+    }
+    void dropTutorialPanel(uint32_t id) {
+        dropPanelList(at(id),0x44);
+        release(id);
+    }
+    void setupTutorialPanel(uint32_t game,const TutorialController &stage) {
+        const auto panel = tutorialPanel(game,0x58,0xb0,0x1028e1cc);
+        auto *p = at(panel);
+        put(p+0xac,UINT32_MAX);
+        if (!following->bindTutorialPanel) throw Error("Missing tutorial panel service");
+        following->bindTutorialPanel();
+        const auto count = uint32_t(PostCaution::tutorialLayers.size());
+        const auto movies = create(4*count);
+        link(panel,0xa0,movies);
+        put(p+0xa4,count);
+        for (unsigned i = 0; i < count; ++i) put(at(movies,4*i),i+1);
+        const auto button = create(0x1f0);
+        link(panel,0xa8,button);
+        auto *b = at(button);
+        cardButton(b,true);
+        attachCardButton(b,0,"skip_bt",word(at(movies,20)));
+        std::memcpy(b+0xe5,"touch",6);
+        const auto top = tutorialPanel(panel,0x64,0x9c,0x1028e89c);
+        *at(top,0x81) = 1;
+        tutorialPanel(panel,0x68,0x78,0x1028e494);
+        const auto side = tutorialPanel(panel,0x6c,0x9c,0x1028e6d4);
+        put(at(side,0x88),stage.movieSettings[0]);
+        put(at(side,0x90),UINT32_MAX);
+        put(at(side,0x94),UINT32_MAX);
+        const auto next = tutorialPanel(panel,0x70,0xac,0x1028e664);
+        *at(next,0x81) = 1;
+    }
     void initPanelList(uint32_t owner,unsigned offset) {
         put(at(owner,offset),0x1028d6b4);
         const auto proxy = create(4);
@@ -3216,6 +3262,15 @@ struct OriginalProcesses::Impl {
             tutorialSheet.reset();
             if (word(at(child,0x44))) {
                 const auto game = target(at(child,0x44));
+                if (word(at(game,0x58))) {
+                    const auto panel = target(at(game,0x58));
+                    auto *manager = at(panel);
+                    for (unsigned off : {0x70,0x6c,0x68,0x64})
+                        if (word(manager+off)) dropTutorialPanel(target(manager+off));
+                    for (unsigned off : {0xa8,0xa0})
+                        if (word(manager+off)) release(target(manager+off));
+                    dropTutorialPanel(panel);
+                }
                 for (unsigned field : {4,8,0x50,0x3c,0x4c})
                     if (word(at(game,field))) release(target(at(game,field)));
                 release(game);
@@ -3395,7 +3450,8 @@ struct OriginalProcesses::Impl {
             put(at(controller,0x18),stage.controllerMode);
             if (!following->bindTutorialMovies) throw Error("Missing tutorial movie service");
             following->bindTutorialMovies(stage);
-            throw Error("Tutorial object setup 10153C00 unavailable");
+            setupTutorialPanel(game,stage);
+            throw Error("Tutorial display child 1014CED0 unavailable");
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||

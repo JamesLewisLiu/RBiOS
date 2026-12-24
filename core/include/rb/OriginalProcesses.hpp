@@ -432,6 +432,18 @@ class OriginalProcesses {
         std::function<SoundSelection()> tutorialSounds;
         std::function<uint32_t()> tutorialTicks;
         std::function<void(TutorialController &)> bindTutorialMovies;
+        struct TutorialLayer {
+            unsigned package;
+            const char *name;
+            unsigned level;
+            bool visible;
+        };
+        static constexpr std::array<TutorialLayer,6> tutorialLayers{{
+            {34,"gmbase_00",76,true},{34,"gmparts",21,true},
+            {53,"top_obj",24,false},{53,"switch_obj",24,false},
+            {53,"just_reflec",24,false},{53,"skip_bt",24,false}
+        }};
+        std::function<void()> bindTutorialPanel;
         std::function<std::shared_ptr<TutorialController>(const MusicSheet &)> tutorialController;
         std::function<void(uint32_t)> primeTutorialEffect;
         int32_t tutorialTiming = 0;
