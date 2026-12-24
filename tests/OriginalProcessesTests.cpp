@@ -101,8 +101,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (busy) for (unsigned trial : {0u,908u,909u,910u,911u,912u,913u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
-        const bool resume = trial == 908 || trial >= 911;
+    if (busy) for (unsigned trial : {0u,908u,909u,910u,911u,912u,913u,914u,915u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
+        const bool resume = trial == 908 || (trial >= 911 && trial <= 913);
         if (dumpResume && !resume) continue;
         if (dumpGuest && trial != 0 && trial != 909 && trial != 910) continue;
         const unsigned fail = trial >= 908 ? 0 : trial;
@@ -148,6 +148,32 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         int status = 3;
         card.introFinished = [&] { return ended; };
         card.introOut = [&] { events.push_back(20); };
+        card.summary = [&](bool signedIn) {
+            CHECK(!signedIn);
+            Dispatch::CardSummary s;
+            s.charts = {9,10,11,12};
+            s.cleared = {4,3,2,1};
+            s.fullCombo = {2,1,0,0};
+            s.current[0] = 1200;
+            s.previous[0] = 1175;
+            s.labels[0] = u"Fixture";
+            s.grade = 27;
+            s.skill = 12345;
+            s.gauge = 65;
+            return s;
+        };
+        card.selectGrade = [&](unsigned icon,unsigned frame) {
+            CHECK(icon == 2 && frame == 3);
+            events.push_back(24);
+        };
+        card.showSummary = [&](const Dispatch::CardSummary &s) { CHECK(s.gauge == 65); events.push_back(25); };
+        card.playerCue = [&](bool out) { events.push_back(out ? 27 : 26); };
+        card.playerArea = [](unsigned i) { return Dispatch::StartArea{1,0,0,1,174,float(795+204*i),{0,420,0,90}}; };
+        card.playersFinished = [&] { return ended; };
+        card.drawPlayers = [&](std::vector<BootLabel> &,const Dispatch::CardEntry::Counters &values) {
+            CHECK(values[0] <= 4 && values[1] <= 9);
+            events.push_back(28);
+        };
         card.prepareSummary = [&] { events.push_back(23); };
         card.beginGuest = [&] { events.push_back(21); };
         card.guestStatus = [&] { return status; };
@@ -725,7 +751,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                     CHECK(events == std::vector<unsigned>({19,17}));
                     CHECK(word(objects[11]+0x28) == 5 && menu.countdown == 1799);
                     CHECK(cardFlow.state().lastContact == 77);
-                    card.cardPresent = trial != 0;
+                    card.cardPresent = trial == 909 || trial == 910;
                     if (trial == 910) menu.countdown = 0;
                     tick(false);
                     if (trial == 910) {
@@ -758,12 +784,36 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                         CHECK(card.bypassed && word(record+0xf4) == 42);
                         tick(false);
                         CHECK(word(record+0x68) == 0x100bf590);
-                        std::string boundary;
-                        try { tick(false); } catch (const Error &e) { boundary = e.what(); }
-                        CHECK(boundary == "Card summary binding 101309E0 unavailable");
-                        CHECK(events == std::vector<unsigned>({23}));
+                        tick(false);
+                        CHECK(events == std::vector<unsigned>({23,24,25,26,15,28}));
+                        CHECK(common[13] && word(common+0x18) == 0x10135520);
+                        CHECK(word(common+0x2a4) == 9 && word(common+0x2c4) == 2);
+                        CHECK(word(objects[602]+0x304) == 1200);
+                        CHECK(word(objects[611]+0x304) == 25 && word(objects[611]+24) == 2);
+                        CHECK(word(objects[522]+0x304) == 4 && word(objects[527]+0x304) == 9);
+                        CHECK(word(objects[899]+0x60) == 27 && word(objects[899]+0x64) == 3);
+                        CHECK(objects[6][13] && word(objects[6]+0x18) == 0x1013eaa0);
                         CHECK(word(record+0x50) == 0x100bf590 && word(record+0x58) == 0x100bf940);
-                        CHECK(!word(record+0x7c) && !record[0x12c+0x29f]);
+                        CHECK(word(record+0x7c) == 1 && !record[0x12c+0x29f]);
+                        for (unsigned i = 0; i < 30; ++i) tick(false);
+                        CHECK(word(objects[6]+0x24) == 0x1013e9a0);
+                        CHECK(word(objects[522]+0x300) == 4 && word(objects[527]+0x300) == 9);
+                        CHECK(!std::memcmp(objects[523]+0x38,"result_as_f_04",15));
+                        OriginalCabinetInput::Frame touch{};
+                        touch.contacts[0] = {85,true,true,false,384,trial == 914 ? 840 : 1044,false};
+                        CHECK(cardFlow.update(bindings,touch));
+                        cardFlow.draw({},{});
+                        cardFlow.finishFrame();
+                        CHECK(menu.timerEnabled && menu.countdown == 899);
+                        if (trial == 915) menu.countdown = 0;
+                        tick(false);
+                        CHECK(word(objects[6]+0x834) == (trial == 0 ? 2u : 1u));
+                        CHECK(word(objects[6]+0x24) == 0x1013e880);
+                        CHECK(events == std::vector<unsigned>({0x2000+195*80,28}));
+                        tick(false);
+                        CHECK(events == std::vector<unsigned>({27,28}) && !menu.timerEnabled);
+                        tick(false);
+                        CHECK(word(objects[6]+0x24) == 0x1013e7c0);
                     }
                 }
             }

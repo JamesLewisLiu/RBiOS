@@ -78,6 +78,43 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     const size_t capacities[] = {17, 25, 33, 33, 33};
     for (size_t i = 0; i < tables.names.size(); ++i)
         tables.names[i] = cstring(pe, table(names[i], capacities[i]), capacities[i]);
+    auto &panel = tables.playerPanel;
+    panel.guest = cstring(pe,table(0x10247494,13),13);
+    for (unsigned i = 0; i < panel.titles.size(); ++i) {
+        const auto address = Reader(pe,table(0x101b06e4+28*i,4)).u32();
+        if (address < 0x10000000) throw Error("Invalid player title address");
+        panel.titles[i] = cstring(pe,table(address,64),64);
+    }
+    Reader levels(pe,table(0x10241bd8,99*12));
+    for (unsigned i = 0; i < 99; ++i) {
+        panel.experience[i] = levels.i32();
+        panel.stats[i] = {levels.i32(),levels.i32()};
+    }
+    Reader equipment(pe,table(0x10240f18,136*24));
+    for (unsigned i = 0; i < 136; ++i) {
+        const auto group = equipment.u32(), slot = equipment.u32();
+        equipment.skip(4);
+        const auto hit = equipment.i32(), hp = equipment.i32();
+        equipment.skip(4);
+        if (group >= 9 && group <= 12 && slot < 34) panel.equipment[group-9][slot] = {hp,hit};
+    }
+    for (unsigned i = 0; i < 10; ++i) {
+        panel.bonuses[i] = {Reader(pe,table(0x10242234+4*i,4)).i32(),
+                            Reader(pe,table(0x1024225c+4*i,4)).i32()};
+    }
+    for (unsigned i = 0; i < 86; ++i)
+        panel.properties[i] = Reader(pe,table(0x101ae920+36*i,4)).u32();
+    // 100ACC50 builds the first eleven skill colors from single-precision constants.
+    constexpr unsigned palette[][3] = {
+        {0x94,0x98,0x9c},{0x8c,0x90,0},{0x80,0x84,0x88},{0x78,0x7c,0},
+        {0x78,0x74,0},{0,0x78,0x70},{0,0x6c,0x78},{0,0x68,0x78},
+        {0,0x64,0x78},{0x60,0,0x78},{0x78,0x5c,0}
+    };
+    for (unsigned i = 0; i < 11; ++i) {
+        panel.colors[i][3] = 1;
+        for (unsigned j = 0; j < 3; ++j)
+            if (palette[i][j]) panel.colors[i][j] = Reader(pe,table(0x10297100+palette[i][j],4)).f32();
+    }
     Reader sizes(pe, table(0x10293870, 60));
     for (auto &n : tables.itemCounts)
         n = sizes.u32();

@@ -362,9 +362,22 @@ void tableBounds() {
     bytes.resize(0x3643f7 - delta);
     rejects([&] { OriginalGameTables::read(bytes); });
 }
-void cardSummary() {
+void cardSummary(bool dump = false) {
     auto tables = inputs();
     tables.itemCounts[6] = 3;
+    tables.itemCounts[0] = 945;
+    tables.catalog[44].fourth = false;
+    auto &panel = tables.playerPanel;
+    panel.guest = "Guest";
+    panel.titles[0] = "A";
+    panel.titles[1] = "B";
+    panel.experience.fill(10000);
+    panel.experience[0] = 0;
+    panel.experience[1] = 38;
+    panel.stats[0] = {100,20};
+    panel.bonuses[0] = {10,5};
+    panel.equipment[0][0] = {5,9};
+    panel.equipment[0][1] = {12,2};
     auto services = offline();
     const auto clock = [] { return 42; };
     std::vector<uint8_t *> blocks;
@@ -405,6 +418,38 @@ void cardSummary() {
     CHECK(field(data,Kind::playerInfo,0x124) == 59901);
     CHECK(field(data,Kind::playerInfo,0x12c) == 10);
     CHECK(field(data,Kind::playerConfig,8) == 2);
+    auto *head = blocks.at(data.block(data.owner(Kind::item)).links.at(9).target);
+    head[24+12] = 1;
+    records[4+42*148+56] = 4;
+    records[4+42*148+76] = 1;
+    records[4+(44+945)*148+12] = 3;
+    auto decode = [](std::string_view s) { return std::u16string(s.begin(),s.end()); };
+    const auto show = [dump](const OriginalProcesses::CardSummary &s) {
+        if (!dump) return;
+        for (const auto &group : {s.charts,s.cleared,s.fullCombo})
+            for (auto value : group) std::cout << value << ' ';
+        std::cout << s.hp << ' ' << s.hit << ' ' << s.level << ' ' << s.gauge << '\n';
+    };
+    const auto guest = data.cardSummary(tables,false,decode);
+    show(guest);
+    CHECK(guest.labels[0] == u"a" && guest.labels[1] == u"AB" && guest.labels[2] == u"Guest");
+    CHECK(guest.level == 0 && guest.gauge == 65 && guest.skill == 59901);
+    CHECK(guest.hp == 122 && guest.hit == 34);
+    CHECK(guest.charts == (std::array<uint32_t,4>{2,2,2,1}));
+    CHECK(guest.cleared[0] == 1 && !guest.cleared[1] && guest.fullCombo[0] == 1);
+    head[24+21] = 1;
+    auto member = data.cardSummary(tables,true,decode);
+    show(member);
+    CHECK(member.charts == (std::array<uint32_t,4>{3,3,3,1}));
+    CHECK(member.cleared[1] == 1 && member.hp == 115 && member.hit == 34);
+    CHECK(!member.missingCharacter);
+    items[12] = 0;
+    auto *songs = blocks.at(data.block(data.owner(Kind::item)).links.at(0).target);
+    songs[44*24+12] = 2;
+    songs[44*24+8] = 8;
+    member = data.cardSummary(tables,true,decode);
+    show(member);
+    CHECK(member.missingCharacter && member.charts[3] == 2);
 }
 void rankings() {
     auto tables = inputs();
@@ -529,6 +574,10 @@ void faults() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--summary") {
+            cardSummary(true);
+            return 0;
+        }
         if (argc == 5 && std::string(argv[1]) == "--compare") {
             compare(argv[2], uint32_t(std::stoul(argv[3])), std::stoull(argv[4]));
             return 0;

@@ -30,6 +30,17 @@ struct OriginalGameTables {
     OriginalProcesses::CardFonts cardFonts;
     OriginalControlTable controls;
     OriginalTestContent test;
+    struct PlayerPanel {
+        std::array<std::string,112> titles;
+        std::string guest;
+        struct Stats { int32_t hp = 0, hit = 0; };
+        std::array<Stats,99> stats{};
+        std::array<int32_t,99> experience{};
+        std::array<std::array<Stats,34>,4> equipment{};
+        std::array<Stats,10> bonuses{};
+        std::array<uint32_t,86> properties{};
+        std::array<std::array<float,4>,11> colors{};
+    } playerPanel;
     struct SongRule {
         uint32_t id = 0, category = 0;
         std::array<uint8_t, 4> levels{};
@@ -145,6 +156,9 @@ class OriginalGameData {
     void resetSession(const OriginalGameTables &, const Clock &, const Location &,
                       const Before & = {});
     void prepareCardSummary();
+    OriginalProcesses::CardSummary cardSummary(const OriginalGameTables &, bool signedIn,
+        const std::function<std::u16string(std::string_view)> &decode,
+        int32_t rankingIndex = -1, int32_t eventValue = -1) const;
     const Rankings &rankings() const;
     const OriginalGameTables::Shop &shop() const;
     size_t auxiliary(Auxiliary) const;

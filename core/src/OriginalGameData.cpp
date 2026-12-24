@@ -1,5 +1,6 @@
 #include "rb/OriginalGameData.hpp"
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <utility>
@@ -694,6 +695,124 @@ void OriginalGameData::prepareCardSummary() {
             break;
         }
     }
+}
+OriginalProcesses::CardSummary OriginalGameData::cardSummary(
+    const Tables &t,bool signedIn,const std::function<std::u16string(std::string_view)> &decode,
+    int32_t rankingIndex,int32_t eventValue) const {
+    auto &d = *impl_;
+    if (d.info.initialized != count || !decode) throw Error("Card summary inputs unavailable");
+    OriginalProcesses::CardSummary out;
+    const auto &panel = t.playerPanel;
+    const auto *player = d.bytes(Kind::playerInfo);
+    const auto *config = d.bytes(Kind::playerConfig);
+    const auto *records = d.bytes(Kind::musicRecord);
+    const auto *rules = d.bytes(Kind::musicInfo)+ruleBase;
+    const auto &links = d.storage.at(d.index(Kind::item)).links;
+    auto group = [&](unsigned index) {
+        const auto row = std::find_if(links.begin(),links.end(),
+                                        [=](const auto &v){ return v.field == 4+4*index; });
+        if (row == links.end()) throw Error("Missing summary item group");
+        const auto &block = d.storage.at(row->target);
+        if (row->offset || block.size/24 != t.itemCounts.at(index))
+            throw Error("Invalid summary item capacity");
+        return block.memory.get();
+    };
+    out.grade = word(player+0x18);
+    out.playerClass = int32_t(word(player+0xb4));
+    out.character = word(config+8);
+    if (out.character >= 86) out.character = 0;
+    out.property = panel.properties[out.character];
+    const auto *cards = d.bytes(Kind::charaCard);
+    for (unsigned i = 0; i < 86; ++i)
+        if (word(cards+4+16*i) == out.character) out.rank = word(cards+8+16*i);
+    const auto *characters = group(6);
+    bool owned = false;
+    for (unsigned i = 0; i < t.itemCounts[6]; ++i)
+        if (word(characters+24*i+12) == 2) owned = true;
+    out.missingCharacter = signedIn && !owned;
+    constexpr unsigned fields[] = {0x74,0x7c,0x80,0x84,0x88};
+    for (unsigned i = 0; i < 5; ++i) {
+        out.previous[i] = word(player+0xe4+4*i);
+        out.current[i] = word(player+fields[i]);
+    }
+    if (rankingIndex < -1 || rankingIndex >= 5) throw Error("Invalid ranking selection");
+    out.rankingIndex = rankingIndex;
+    out.rankingScore = word(player+0x9c+4*rankingIndex);
+    out.eventValue = eventValue;
+    // 10130C15 visits chart records in song order, with difficulty-major storage.
+    const auto *songs = group(0);
+    for (unsigned i = 0; i < songCount; ++i) {
+        const auto &song = t.catalog[i];
+        const auto overrideCategory = word(rules+144*(song.id < songCount ? song.id : 0)+24);
+        const auto category = overrideCategory == 5 ? song.category : overrideCategory;
+        if (!category) continue;
+        const auto *item = i < t.itemCounts[0] ? songs+24*i : nullptr;
+        const unsigned mask = item && word(item+12) == 2 ? word(item+8) : 0;
+        for (unsigned difficulty = 0; difficulty < 4; ++difficulty) {
+            const auto *r = records+4+recordStride*(i+songCount*difficulty);
+            const bool standard = difficulty != 3 || song.fourth;
+            if (word(r+140) != 2 && !(mask & (1u<<difficulty)) &&
+                !(category == 3 && difficulty != 3) && !(signedIn && category == 2 && standard))
+                continue;
+            ++out.charts[difficulty];
+            const auto best = std::max(int32_t(word(r+12)),int32_t(word(r+56)));
+            if (best == 3 || best == 4) ++out.cleared[difficulty];
+            if ((r[36]|r[76]) & 1) ++out.fullCombo[difficulty];
+        }
+    }
+    const auto *name = reinterpret_cast<const char *>(player+4);
+    const auto *end = std::find(name,name+17,'\0');
+    if (end == name+17) throw Error("Unterminated player name");
+    out.encoded[0] = end == name ? t.names[0] : std::string(name,end);
+    const auto left = word(config+12), right = word(config+16);
+    out.encoded[1] = panel.titles[left <= 111 ? left : 0]+panel.titles[right <= 111 ? right : 1];
+    const uint32_t account = word(d.bytes(Kind::account)+8);
+    if (!account) out.encoded[2] = panel.guest;
+    else {
+        // 100AF910 formats the existing session account for display only.
+        const auto suffix = uint32_t((uint64_t(int64_t(int32_t(account)))*0x82d285u)%10000000);
+        const auto number = suffix+((2*suffix+6)%7+1)*10000000;
+        char label[13];
+        std::snprintf(label,sizeof(label),"RB-%04u-%04u",number/10000,number%10000);
+        out.encoded[2] = label;
+    }
+    for (size_t i = 0; i < 3; ++i) out.labels[i] = decode(out.encoded[i]);
+    out.skill = word(player+0x124);
+    unsigned tier = 10;
+    while (tier && int32_t(out.skill) < int32_t(5000+5000*tier)) --tier;
+    out.color = panel.colors[tier];
+    const auto xp = int32_t(word(player+0x130));
+    for (unsigned i = 1; i <= 98; ++i)
+        if (panel.experience[i] <= xp) out.level = i;
+    if (out.level < 98) {
+        const auto base = panel.experience[out.level];
+        const auto span = int64_t(panel.experience[out.level+1])-base;
+        if (span > 0 && xp >= base) out.gauge = uint32_t(double(float(int64_t(xp)-base)/float(span))*130);
+    }
+    auto stats = panel.stats[out.level];
+    if (out.rank >= panel.bonuses.size()) throw Error("Invalid character rank");
+    stats.hp += panel.bonuses[out.rank].hp;
+    stats.hit += panel.bonuses[out.rank].hit;
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto *items = group(9+i);
+        const unsigned selected = word(player+0xbc+4*i);
+        const auto count = t.itemCounts[9+i];
+        out.wear[i] = selected < count ? selected : 0;
+        auto bonus = selected < 34 ? panel.equipment[i][selected] : Tables::PlayerPanel::Stats{};
+        // 100ABB20 and 100AB810 maximize each component independently.
+        for (unsigned j = 0; j < std::min(count,34u); ++j) {
+            const auto *item = items+24*j;
+            const auto state = word(item+12);
+            if (item[21] || (state != 1 && state != 2)) continue;
+            bonus.hp = std::max(bonus.hp,panel.equipment[i][j].hp);
+            bonus.hit = std::max(bonus.hit,panel.equipment[i][j].hit);
+        }
+        stats.hp += bonus.hp;
+        stats.hit += bonus.hit;
+    }
+    out.hp = stats.hp;
+    out.hit = stats.hit;
+    return out;
 }
 OriginalCabinet::TestAccess OriginalGameData::testCabinet() {
     auto &s = *impl_;

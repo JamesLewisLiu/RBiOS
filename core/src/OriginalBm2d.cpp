@@ -111,10 +111,17 @@ struct OriginalBm2d::Impl {
     std::unique_ptr<AfpPackage> titleRegion, titlePackage;
     std::array<LogoLayer,5> titleLayers{};
     std::map<std::string,uint32_t> titleTextures, cardTextures;
+    OriginalProcesses::CardSummary summary{};
+    OriginalProcesses::CardEntry::Counters counters{};
+    std::array<OriginalProcesses::StartArea,2> playerAreas{};
+    bool playersSubmitted = false, playersLeaving = false, playerEnd = false;
     bool cardSubmitted = false, cardLeaving = false, cardFinished = false;
     OriginalProcesses::StartArea guestArea{};
     void releaseCardTextures() noexcept {
         guestArea = {};
+        summary = {};
+        playerAreas = {};
+        playersSubmitted = playersLeaving = playerEnd = false;
         cardSubmitted = cardLeaving = cardFinished = false;
         for (const auto &entry : cardTextures) device->bmReleaseSheet(entry.second);
         cardTextures.clear();
@@ -156,16 +163,17 @@ struct OriginalBm2d::Impl {
         logoLayers = {};
         logoPackage.reset();
     }
-    uint32_t movieTexture(const std::string &key, bool title, bool card) {
+    uint32_t movieTexture(const std::string &key, bool title, unsigned card) {
         auto &textures = card ? cardTextures : title ? titleTextures : logoTextures;
-        const auto &package = card ? cardPackages.at(19) : title ? titlePackage : logoPackage;
-        auto found = textures.find(key);
+        const auto &package = card ? cardPackages.at(card) : title ? titlePackage : logoPackage;
+        const auto cacheKey = card ? std::to_string(card)+"/"+key : key;
+        auto found = textures.find(cacheKey);
         if (found != textures.end()) return found->second;
         const auto handle = (card ? 0x72000000u : title ? 0x71000000u : 0x70000000u) + uint32_t(textures.size());
         auto bitmap = key.empty() ? AfpBitmap{{},1,1,{255,255,255,255}} : package->bitmap(key);
         if (!device->bmUploadSheet(handle,bitmap.width,bitmap.height,bitmap.bgra.data()))
             throw Error("Movie texture upload failed");
-        try { textures.emplace(key,handle); }
+        try { textures.emplace(cacheKey,handle); }
         catch (...) { device->bmReleaseSheet(handle); throw; }
         return handle;
     }
@@ -199,8 +207,8 @@ struct OriginalBm2d::Impl {
             output.push_back(std::move(part));
         }
     }
-    void appendMovie(BootFrame &frame, const LogoLayer &layer, bool title, bool card = false) {
-        const auto &package = card ? cardPackages.at(19) : title ? titlePackage : logoPackage;
+    void appendMovie(BootFrame &frame, const LogoLayer &layer, bool title, unsigned card = 0) {
+        const auto &package = card ? cardPackages.at(card) : title ? titlePackage : logoPackage;
         if (!layer.visible) return;
         if (!layer.timeline || !package) throw Error("Unbound scene movie");
         const auto &t = *layer.timeline;
@@ -209,19 +217,88 @@ struct OriginalBm2d::Impl {
             index = t.resolveMovieClipFrame(layer.name,cardLeaving ? "out" : "",layer.tick);
             cardFinished = index+1 == layer.frames;
         }
+        if (card == 25) {
+            index = t.resolveMovieClipFrame(layer.name,playersLeaving ? "out" : "",layer.tick);
+            if (layer.name == "cmp_player") playerEnd = index+1 == layer.frames;
+        } else if (card == 55) {
+            index = t.resolveMovieClipFrame(layer.name,"",layer.tick);
+        }
         auto parts = t.sampleExportedFrame(*package,layer.name,index,layer.options);
-        if (card && layer.name == "cmp_a") {
+        if (card == 55) {
+            // Keep the source movie's matrices and draw order at each digit anchor.
+            constexpr const char *counts[] = {
+                "b_l","b_r","m_l","m_r","h_l","h_r","wh_l","wh_r",
+                "fcb_l","fcb_r","fcm_l","fcm_r","fch_l","fch_r","fcwh_l","fcwh_r"
+            };
+            const auto number = [](unsigned digit) { return "result_as_f_0"+std::to_string(digit); };
+            std::vector<AfpSpriteCommand> expanded;
+            for (auto &part : parts) {
+                const auto key = part.instancePath.substr(part.instancePath.rfind('/')+1);
+                const auto match = std::find(std::begin(counts),std::end(counts),key);
+                if (match != std::end(counts)) {
+                    const auto slot = size_t(match-std::begin(counts));
+                    auto value = counters[slot];
+                    for (unsigned j = 0; j < 3; ++j,value /= 10) {
+                        auto digit = part;
+                        const float offset = float((slot%2 ? 28 : 0)-14*int(j));
+                        digit.matrix.tx += digit.matrix.a*offset;
+                        digit.matrix.ty += digit.matrix.b*offset;
+                        if (j && !value) digit.multiply[3] *= 0.3f;
+                        digit.texture = number(value%10);
+                        expanded.push_back(std::move(digit));
+                    }
+                    continue;
+                }
+                const auto suffix = key.substr(key.rfind('_')+1);
+                const unsigned place = suffix.size() >= 2 && suffix.front() == '1' ? unsigned(suffix.size()-1) : 0;
+                auto digit = [&](unsigned value,unsigned position) {
+                    for (unsigned j = 0; j < position; ++j) value /= 10;
+                    if (position && !value) return false;
+                    part.texture = number(value%10);
+                    return true;
+                };
+                if (key == "name" || key == "id" || key == "torina" || key == "grade" ||
+                    key == "pastel_lvup" || key == "pastel_lvgauge") continue;
+                if (key == "class" && summary.playerClass == -1) continue;
+                if (key == "property") {
+                    if (summary.missingCharacter) continue;
+                    part.texture = "prop_0"+std::to_string(summary.property);
+                }
+                if (key.rfind("hp_",0) == 0 && !digit(summary.hp,place)) continue;
+                if (key.rfind("hit_",0) == 0 && !digit(summary.hit,place)) continue;
+                if (key.rfind("level_",0) == 0 && !digit(summary.level+1,key == "level_10")) continue;
+                if (key.rfind("rank_",0) == 0 &&
+                    (summary.missingCharacter || !digit(summary.rank+1,key == "rank_10"))) continue;
+                if (key.rfind("sp_",0) == 0) {
+                    const bool decimal = key == "sp_01";
+                    unsigned value = summary.skill;
+                    if (!decimal) {
+                        value /= 10;
+                        for (unsigned j = 0; j < place; ++j) value /= 10;
+                        if (!value && key != "sp_00") part.multiply[3] *= 0.3f;
+                    }
+                    part.texture = decimal ? "result_ass_f_0"+std::to_string(value%10) : number(value%10);
+                    for (unsigned j = 0; j < 3; ++j) part.multiply[j] *= summary.color[j];
+                }
+                expanded.push_back(std::move(part));
+            }
+            parts = std::move(expanded);
+        }
+        if (card && (layer.name == "cmp_a" || layer.name == "cmp_player")) {
             std::vector<AfpSpriteCommand> expanded;
             for (auto &parent : parts) {
-                if (parent.instancePath != "cmp_a/bt_guest") {
+                const bool two = parent.instancePath == "cmp_player/bt_2p";
+                if (parent.instancePath != "cmp_a/bt_guest" && !two && parent.instancePath != "cmp_player/bt_1p") {
                     expanded.push_back(std::move(parent));
                     continue;
                 }
                 if (parent.multiply[3] <= 0) continue;
                 const auto &m = parent.matrix;
-                if (!cardLeaving) guestArea = {m.a,m.b,m.c,m.d,m.tx,m.ty,parent.bounds};
-                const auto &guest = cardIntro[2];
-                for (auto child : guest.timeline->sampleExportedFrame(*package,guest.name,guest.tick%guest.frames)) {
+                const OriginalProcesses::StartArea area{m.a,m.b,m.c,m.d,m.tx,m.ty,parent.bounds};
+                if (card == 19 && !cardLeaving) guestArea = area;
+                if (card == 25 && !playersLeaving) playerAreas[two] = area;
+                const auto &guest = card == 19 ? cardIntro[2] : playerMovies[2+unsigned(two)];
+                for (auto child : guest.timeline->sampleExportedFrame(*package,guest.name,guest.tick%guest.frames,guest.options)) {
                     const auto b = child.matrix;
                     child.matrix = {m.a*b.a+m.c*b.b,m.b*b.a+m.d*b.b,m.a*b.c+m.c*b.d,m.b*b.c+m.d*b.d,
                                     m.a*b.tx+m.c*b.ty+m.tx,m.b*b.tx+m.d*b.ty+m.ty};
@@ -925,6 +1002,58 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         if (!layer.timeline) throw Error("Unbound new card movie");
         layer.userParams[0] = value;
     };
+    card.selectGrade = [this](unsigned icon,unsigned frame) {
+        for (auto &layer : impl_->gradeMovies) {
+            layer.visible = false;
+            layer.tick = 0;
+        }
+        auto &layer = impl_->gradeMovies.at(icon);
+        layer.tick = frame;
+        layer.playing = false;
+    };
+    card.showSummary = [this](const OriginalProcesses::CardSummary &data) {
+        impl_->summary = data;
+        auto &layers = impl_->commonMovies;
+        layers[21].tick = data.gauge;
+        layers[21].playing = false;
+        layers[0].visible = layers[0].playing = true;
+        layers[0].tick = 0;
+    };
+    card.playerCue = [this](bool leaving) {
+        auto &s = *impl_;
+        s.playerAreas = {};
+        s.playersLeaving = leaving;
+        s.playerEnd = false;
+        for (unsigned i : {0,10}) {
+            s.playerMovies[i].tick = 0;
+            s.playerMovies[i].visible = true;
+        }
+        s.playerMovies[3].options.textureOverrides["bt_te_player"] = "bt_player_2p";
+    };
+    card.playersFinished = [this] { return impl_->playerEnd; };
+    card.playerArea = [this](unsigned i) { return impl_->playerAreas.at(i); };
+    card.drawPlayers = [this](std::vector<BootLabel> &labels,const OriginalProcesses::CardEntry::Counters &values) {
+        auto &s = *impl_;
+        s.counters = values;
+        s.playersSubmitted = true;
+        const auto &layer = s.commonMovies[0];
+        const auto &timeline = *layer.timeline;
+        auto frame = timeline.resolveMovieClipFrame(layer.name,"",layer.tick);
+        const auto parts = timeline.sampleExportedFrame(*s.cardPackages.at(55),layer.name,frame,layer.options);
+        for (const auto &part : parts) {
+            unsigned i;
+            if (part.instancePath == "playdata_in/name") i = 0;
+            else if (part.instancePath == "playdata_in/torina") i = 1;
+            else if (part.instancePath == "playdata_in/id") i = 2;
+            else continue;
+            if (part.multiply[3] <= 0 || s.summary.encoded[i].empty()) continue;
+            const auto &m = part.matrix;
+            const auto color = i ? std::array<float,4>{100.f/255,53.f/255,11.f/255,1.f} : s.summary.color;
+            auto byte = [](float v) { return uint32_t(std::lround(std::clamp(v,0.f,1.f)*255)); };
+            const auto argb = (byte(part.multiply[3])<<24)|(byte(color[0])<<16)|(byte(color[1])<<8)|byte(color[2]);
+            labels.push_back({int32_t(m.tx),int32_t(m.ty),argb,s.summary.encoded[i],false,10});
+        }
+    };
     card.bindCommonGrade = [this,bindMovies] {
         constexpr std::array<OriginalProcesses::CardEntry::IntroMovie,5> icons{{
             {"grade_icon_00",27,true},{"grade_icon_01",27,true},{"grade_icon_02",27,true},
@@ -1140,12 +1269,22 @@ void OriginalBm2d::advanceTitle() {
 
 void OriginalBm2d::appendCardIntro(BootFrame &frame) {
     auto &s = *impl_;
+    if (s.playersSubmitted) {
+        s.playersSubmitted = false;
+        s.playerAreas = {};
+        s.appendMovie(frame,s.playerMovies[10],false,25);
+        s.appendMovie(frame,s.commonMovies[0],false,55);
+        s.appendMovie(frame,s.playerMovies[0],false,25);
+        ++s.commonMovies[0].tick;
+        if (!s.playerEnd)
+            for (unsigned i : {0,2,3,10}) ++s.playerMovies[i].tick;
+    }
     if (!s.cardSubmitted) return;
     s.cardSubmitted = false;
     s.guestArea = {};
     for (auto &layer : s.cardIntro) {
         if (!layer.visible) continue;
-        s.appendMovie(frame,layer,false,true);
+        s.appendMovie(frame,layer,false,19);
         if (layer.playing && !s.cardFinished) ++layer.tick;
         if (layer.name == "cmp_a") ++s.cardIntro[2].tick;
     }

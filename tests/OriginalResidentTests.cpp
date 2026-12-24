@@ -376,6 +376,32 @@ void run(const fs::path &root, const Temporary *tmp) {
                 BootFrame consumed;
                 bm.appendCardIntro(consumed);
                 CHECK(consumed.sprites.empty());
+                OriginalProcesses::CardSummary summary;
+                summary.encoded = {"Test","Panel","Guest"};
+                card.showSummary(summary);
+                card.playerCue(false);
+                for (unsigned tick = 0; tick < 40; ++tick) {
+                    std::vector<BootLabel> labels;
+                    card.drawPlayers(labels,{});
+                    BootFrame players;
+                    bm.appendCardIntro(players);
+                    if (tick == 30) {
+                        CHECK(labels.size() == 3 && !players.sprites.empty());
+                        CabinetControls::Contacts input{};
+                        input[0] = {42,true,true,false,384,840,false};
+                        CHECK(card.playerArea(0).press(input) && !card.playerArea(1).press(input));
+                        input[0].y = 1044;
+                        CHECK(!card.playerArea(0).press(input) && card.playerArea(1).press(input));
+                    }
+                }
+                card.playerCue(true);
+                for (unsigned i = 0; i < 120 && !card.playersFinished(); ++i) {
+                    BootFrame out;
+                    std::vector<BootLabel> labels;
+                    card.drawPlayers(labels,{});
+                    bm.appendCardIntro(out);
+                }
+                CHECK(card.playersFinished());
                 card.release();
                 CHECK(gpu.sheets.size() == beforeCard);
                 OriginalProcesses::Title title{};

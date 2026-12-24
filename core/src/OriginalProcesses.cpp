@@ -2294,6 +2294,240 @@ struct OriginalProcesses::Impl {
         }
         for (unsigned off : {0x34,0x38}) put(intro+off,word(intro+off)+1);
     }
+    void bindCardSummary(uint8_t *scene) {
+        auto &card = *cardEntry;
+        if (!card.summary || !card.selectGrade || !card.showSummary)
+            throw Error("Missing card summary providers");
+        auto *p = scene+0x12c;
+        p[13] = 0;
+        p[0x29f] = !scene[0xea];
+        const auto s = card.summary(p[0x29f] != 0);
+        auto part = [&](unsigned field) { return at(target(p+field)); };
+        auto label = [&](unsigned field,const std::string &name) {
+            if (name.size() >= 64) throw Error("Invalid card summary label");
+            auto *q = part(field);
+            q[12] = 1;
+            std::memset(q+0x38,0,64);
+            std::memcpy(q+0x38,name.data(),name.size());
+            q[0x89] = 0;
+        };
+        auto suffix = [](unsigned value,unsigned width = 2) {
+            auto valueText = std::to_string(value);
+            if (valueText.size() < width) valueText.insert(0,width-valueText.size(),'0');
+            return valueText;
+        };
+        for (unsigned i = 0; i < 5; ++i) {
+            put(p+0x2d4+4*i,s.previous[i]);
+            put(p+0x2e8+4*i,s.current[i]);
+        }
+        put(p+0x2fc,s.rankingScore);
+        p[0x300] = uint8_t(s.rankingIndex);
+        put(p+0x304,uint32_t(s.eventValue));
+        for (unsigned i = 0; i < 4; ++i) {
+            put(p+0x2a4+4*i,s.charts[i]);
+            put(p+0x2b4+4*i,s.cleared[i]);
+            put(p+0x2c4+4*i,s.fullCombo[i]);
+        }
+        for (unsigned i = 0; i < 3; ++i) {
+            auto *q = part(0x1a4+4*i);
+            std::memset(q+28,0,1024);
+            std::memcpy(q+28,s.labels[i].data(),2*std::min<size_t>(511,s.labels[i].size()));
+            if (!i) std::memcpy(q+0x42c,s.color.data(),16);
+        }
+        label(0xcc,"grade_00");
+        if (s.playerClass == -1) part(0xf0)[12] = 0;
+        else label(0xf0,"class_"+suffix(unsigned(s.playerClass)));
+        auto setNumber = [&](unsigned field,uint32_t value) {
+            auto *n = part(field);
+            unsigned capacity = 1;
+            for (unsigned i = 0; i < word(n+24); ++i) capacity *= 10;
+            const auto goal = std::min(capacity-1,unsigned(std::max(0,int32_t(value))));
+            const auto current = word(n+0x300);
+            const auto distance = std::max(current,goal)-std::min(current,goal);
+            put(n+0x304,goal);
+            put(n+0x308,std::max(1u,distance/10));
+            if (distance) put(n+0x30c,distance < 10 ? uint32_t(1.0f/(float(distance)/10.f)) : 1);
+            n[0x318] = 1;
+        };
+        const unsigned delta = unsigned(std::max(0,int32_t(s.current[0]-s.previous[0])));
+        setNumber(0x200,s.current[0]);
+        setNumber(0x204,delta);
+        const unsigned width = unsigned(std::to_string(delta).size());
+        auto *plus = part(0x204);
+        if (width != word(plus+24) && width <= 9) {
+            // 10072210 rebuilds the digit children after the target was clamped.
+            const auto goal = word(plus+0x304);
+            const auto step = word(plus+0x308), interval = word(plus+0x30c);
+            for (unsigned i = 0; i < word(plus+24); ++i) {
+                auto *field = plus+0x2c8+4*i;
+                release(target(field));
+                put(field,0);
+            }
+            initCommonNumber(target(p+0x204),1,width,14,27,"plus","result_as_f_%02d",false,0,5,0);
+            put(plus+0x304,goal);
+            put(plus+0x308,step);
+            put(plus+0x30c,interval);
+        }
+        put(part(0xd0)+0x94,0u-7*(width+1));
+        put(part(0xd0)+0x98,0);
+        part(0xd0)[0xb4] = 1;
+        for (unsigned i = 0; i < 4; ++i) {
+            setNumber(0x1c4+8*i,s.charts[i]);
+            setNumber(0x1e4+8*i,s.charts[i]);
+            setNumber(0x1c0+8*i,s.cleared[i]);
+            setNumber(0x1e0+8*i,s.fullCombo[i]);
+        }
+        auto *grade = part(0x290);
+        const unsigned icon = s.grade < 60 ? s.grade/12 : 0;
+        put(grade+0x60,s.grade);
+        put(grade+0x64,icon+1);
+        card.selectGrade(icon,s.grade%12);
+        auto digits = [&](unsigned start,unsigned count,unsigned value,const char *prefix,bool hide) {
+            for (unsigned i = 0; i < count; ++i,value /= 10) {
+                const unsigned off = start+4*i;
+                if (hide || (i && !value)) part(off)[12] = 0;
+                else label(off,prefix+suffix(value%10));
+            }
+        };
+        label(0xd4,"skill_ass_"+suffix(s.skill%10));
+        unsigned score = s.skill/10;
+        for (unsigned i = 0; i < 4; ++i,score /= 10) {
+            const unsigned off = 0xf4+4*i;
+            label(off,"skill_as_"+suffix(score%10));
+            put(part(off)+0x84,i && !score ? 30 : 100);
+            std::memcpy(part(off)+0xa4,s.color.data(),16);
+        }
+        put(part(0xd4)+0x84,100);
+        std::memcpy(part(0xd4)+0xa4,s.color.data(),16);
+        label(0xd8,"characard_s_"+suffix(s.missingCharacter ? 999 : s.character,3));
+        if (s.missingCharacter) part(0xdc)[12] = 0;
+        else label(0xdc,"prop_"+suffix(s.property));
+        digits(0x104,2,s.rank+1,"result_as_f_",s.missingCharacter);
+        digits(0x10c,2,s.level+1,"result_as_f_",false);
+        digits(0x114,4,s.hp,"result_as_f_",false);
+        digits(0x124,3,s.hit,"result_as_f_",false);
+        constexpr const char *wear[] = {"head_","top_","under_","arm_r_","arm_l_"};
+        for (unsigned i = 0; i < 5; ++i)
+            label(0x190+4*i,wear[i]+suffix(s.wear[std::min(i,3u)]));
+        card.showSummary(s);
+        p[13] = 1;
+        put(p+0x24,0x10135520);
+        put(p+0x2c,0);
+        p[0x30] = 1;
+    }
+    std::array<Title::StartButton,2> playerButtons{};
+    void stepPlayerSelection(uint8_t *scene,const AppServices &app) {
+        auto &card = *cardEntry;
+        auto *p = at(target(scene+0x11c));
+        auto *menu = app.overlays ? app.overlays->menu : nullptr;
+        if (!card.playerCue || !card.playersFinished || !card.playerArea)
+            throw Error("Missing player selection graphics");
+        if (word(p+0x24)) {
+            put(p+0x1c,word(p+0x18));
+            put(p+0x18,word(p+0x24));
+            put(p+0x24,0);
+            put(p+0x34,0);
+        }
+        if (p[0x30]) {
+            put(p+0x28,word(p+0x2c));
+            p[0x30] = 0;
+            put(p+0x38,0);
+        }
+        auto queue = [&](uint32_t callback) {
+            put(p+0x24,callback);
+            put(p+0x2c,0);
+            p[0x30] = 1;
+        };
+        const auto tick = word(p+0x34);
+        switch (word(p+0x18)) {
+        case 0x1013eaa0:
+            if (!tick) {
+                playerButtons = {};
+                card.playerCue(false);
+                if (menu && menu->current != 15) {
+                    if (!menu->apply) throw Error("Missing player menu graphics");
+                    menu->requested = 15;
+                    menu->apply(15);
+                    menu->current = 15;
+                    menu->countdown = (card.eventMode ? 99 : 15)*60;
+                    menu->timerEnabled = false;
+                    menu->ready = true;
+                    menu->callback = 0x101676b0;
+                    menu->ticks = 0;
+                }
+                for (unsigned i = 0; i < 4; ++i) p[0x4c+0x1f0*i+12] = 1;
+            } else if (tick >= 30) queue(0x1013e9a0);
+            break;
+        case 0x1013e9a0:
+            if (!tick) {
+                if (menu) menu->timerEnabled = !card.eventMode;
+            } else {
+                unsigned choice = 0;
+                for (unsigned i = 0; i < 2; ++i)
+                    if (playerButtons[i].ready()) { choice = i+1; break; }
+                if (menu && menu->timerEnabled && menu->countdown <= 0) choice = 1;
+                if (choice) {
+                    put(p+0x834,choice);
+                    if (card.playCommand) card.playCommand(0x2000+195*80);
+                    queue(0x1013e880);
+                }
+            }
+            break;
+        case 0x1013e880:
+            if (!tick) {
+                card.playerCue(true);
+                if (menu) menu->timerEnabled = false;
+                for (unsigned i = 0; i < 4; ++i) p[0x4c+0x1f0*i+12] = 0;
+            } else if (card.playersFinished()) {
+                if (!scene[0xea]) throw Error("Signed-in tutorial gate 1013E954 unavailable");
+                queue(0x1013e7c0);
+            }
+            break;
+        default: throw Error("Tutorial panel 1013E7C0 unavailable");
+        }
+        for (unsigned i = 0; i < 2; ++i) {
+            auto *button = p+0x4c+0x1f0*i;
+            if (!button[12]) continue;
+            playerButtons[i].update(card.playerArea(i),lastInput.contacts);
+            put(button+0x28,uint32_t(playerButtons[i].state));
+            if (playerButtons[i].ready()) info.lastContact = *playerButtons[i].captured;
+        }
+        for (unsigned offset : {0x34,0x38}) put(p+offset,word(p+offset)+1);
+        auto *common = scene+0x12c;
+        if (word(common+0x24)) {
+            put(common+0x1c,word(common+0x18));
+            put(common+0x18,word(common+0x24));
+            put(common+0x24,0);
+            common[0x30] = 0;
+        }
+        for (unsigned offset : {0x34,0x38}) put(common+offset,word(common+offset)+1);
+        // 10071F60 advances a value once per logic tick, independently of drawing.
+        for (unsigned i = 0; i < 18; ++i) {
+            auto *n = at(target(common+0x1c0+4*i));
+            const auto old = word(n+0x300), goal = word(n+0x304);
+            if (n[0x314]) {
+                const auto elapsed = word(n+0x310)+1;
+                const bool due = elapsed >= word(n+0x30c);
+                put(n+0x310,due ? 0 : elapsed);
+                if (due && old != goal) {
+                    const auto step = word(n+0x308);
+                    put(n+0x300,old < goal ? old+std::min(goal-old,step) : old-std::min(old-goal,step));
+                }
+            }
+            auto value = word(n+0x300);
+            n[0x319] = value != old;
+            if (!n[0x319] && !n[0x318]) continue;
+            n[0x318] = 0;
+            for (unsigned j = 0; j < word(n+24); ++j,value /= 10) {
+                auto *digit = at(target(n+0x2c8+4*j));
+                const bool leading = j && !value;
+                digit[12] = (!leading || n[0x24]) && n[0x2f8];
+                if (!digit[12]) continue;
+                put(digit+0x84,leading ? word(n+0x31c) : word(n+0x2f4));
+                std::memcpy(digit+0x38,n+0x45+64*(value%10),64);
+            }
+        }
+    }
     void stepCard(uint8_t *scene,const AppServices &app) {
         // 100BE830 -> 1000DEC0. Scene-local counters start at +0x7c.
         if (word(scene+0x68)) {
@@ -2319,13 +2553,18 @@ struct OriginalProcesses::Impl {
                 if (!word(scene+0x7c)) {
                     if (!card.prepareSummary) throw Error("Card player data unavailable");
                     card.prepareSummary();
-                    scene[0x12c+13] = 0;
-                    scene[0x12c+0x29f] = !scene[0xea];
+                    bindCardSummary(scene);
+                    if (!scene[0xea]) throw Error("Signed-in panel preparation 100B0260 unavailable");
+                    auto *players = at(target(scene+0x11c));
+                    put(players+0x24,0x1013eaa0);
+                    put(players+0x2c,0);
+                    players[0x30] = players[13] = 1;
+                    players[0x830] = players[0x838] = 0;
                 }
-                throw Error("Card summary binding 101309E0 unavailable");
-            }
-            if (word(scene+0x50) != 0x100bf940) throw Error("Card scene callback unavailable");
-            switch (word(scene+0x70)) {
+                stepPlayerSelection(scene,app);
+            } else if (word(scene+0x50) != 0x100bf940) {
+                throw Error("Card scene callback unavailable");
+            } else switch (word(scene+0x70)) {
             case 0:
                 if (!card.stopIntroSound) throw Error("Card intro sound owner unavailable");
                 card.stopIntroSound();
@@ -3879,6 +4118,13 @@ struct OriginalProcesses::Impl {
                 out.labels.push_back(drawNetworkUpdate(scene));
                 break;
             case 32:
+                if (*at(target(scene+0x11c),13)) {
+                    if (!cardEntry->drawPlayers) throw Error("Missing player panel draw");
+                    CardEntry::Counters counters{};
+                    for (unsigned i = 0; i < counters.size(); ++i)
+                        counters[i] = word(at(target(scene+0x12c+0x1c0+4*i),0x300));
+                    cardEntry->drawPlayers(out.labels,counters);
+                }
                 if (*at(target(scene+0x108),13)) {
                     if (!cardEntry->drawIntro) throw Error("Card intro draw unavailable");
                     cardEntry->drawIntro();

@@ -586,6 +586,11 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     uint32_t cardEventMode;
     std::memcpy(&cardEventMode,cabinetBlock.bytes+4,4);
     cardEntry.eventMode = cardEventMode == 1;
+    cardEntry.summary = [&](bool signedIn) {
+        return app.gameData->cardSummary(tables,signedIn,[&](std::string_view value) {
+            return s.graphics.fonts().decode932(value);
+        });
+    };
     cardEntry.prepareSummary = [&app] { app.gameData->prepareCardSummary(); };
     cardEntry.playCommand = [&s](int32_t command) { s.sound->play(command); };
     cardEntry.skippedResult = [cabinetBlock] {

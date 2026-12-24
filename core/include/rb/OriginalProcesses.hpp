@@ -202,6 +202,17 @@ class OriginalProcesses {
         std::array<float,4> bounds{};
         std::optional<uint32_t> press(const CabinetControls::Contacts &) const;
     };
+    struct CardSummary {
+        std::array<uint32_t,4> charts{}, cleared{}, fullCombo{}, wear{};
+        std::array<uint32_t,5> previous{}, current{};
+        std::array<std::u16string,3> labels;
+        std::array<std::string,3> encoded;
+        std::array<float,4> color{1,1,1,1};
+        uint32_t grade = 0, character = 0, property = 0, rank = 0, level = 0;
+        uint32_t hp = 0, hit = 0, gauge = 0, skill = 0, rankingScore = 0;
+        int32_t playerClass = -1, rankingIndex = -1, eventValue = -1;
+        bool missingCharacter = false;
+    };
     struct CardEntry {
         struct IntroMovie { const char *name; unsigned level; bool play; };
         static constexpr std::array<IntroMovie,3> movies{{
@@ -280,6 +291,14 @@ class OriginalProcesses {
         std::string_view sessionCard;
         uint32_t sessionType = 0;
         std::function<void()> prepareSummary;
+        std::function<CardSummary(bool)> summary;
+        std::function<void(unsigned,unsigned)> selectGrade;
+        std::function<void(const CardSummary &)> showSummary;
+        std::function<void(bool)> playerCue;
+        std::function<bool()> playersFinished;
+        std::function<StartArea(unsigned)> playerArea;
+        using Counters = std::array<uint32_t,18>;
+        std::function<void(std::vector<BootLabel> &,const Counters &)> drawPlayers;
         std::function<void()> beginGuest;
         std::function<int32_t()> guestStatus;
         std::function<uint32_t()> guestResult;

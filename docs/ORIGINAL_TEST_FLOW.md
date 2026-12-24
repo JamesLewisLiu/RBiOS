@@ -893,6 +893,40 @@ is copied to +0x130. A zero playerConfig +8 permits the first equipped
 entry from item group 6 to select the initial value. Two isolated
 reference samples yielded (10000,10000,1,19) and (59901,59901,10,19).
 
-The next summary boundary is 101309E0. Live process 71, guest request
-services, real card admission and the result-specific parent callbacks
-remain open. No network success is inferred.
+### Summary binding and player count
+
+101309E0 transfers current and previous scores to the common panel.
+10130C15 scans 945 songs and four difficulties using the category
+override, song item mask and record +140. A category 3 song admits
+its first three charts. Signed-in entry also admits category 2 charts
+subject to the fourth difficulty flag. A record or item unlock can
+admit a chart independently. The higher signed value at +12 and +56
+determines clear status. Bit zero at +36 or +76 determines full combo.
+
+100ABE30 uses the level table at 10241BD8 to compute the progress
+fraction. 100ABB20 and 100AB810 select HP and hit bonuses separately
+from eligible equipment in groups 9 through 12. The native panel reads
+titles, rank bonuses, properties and color constants directly from the
+verified module. The account label is formatted only in session memory.
+The optional event and ranking selectors still use their initial -1
+values in the production adapter.
+
+Run `python tools/verify_original_card_summary.py <rboriginalgamedata> <reflecbeat.dll>`
+to compare the original loops and native calculations for guest,
+signed-in and fourth-chart unlock scenarios. The 48 comparisons cover
+the twelve counters, HP, hit, level and gauge for each scenario.
+The script uses synthetic inputs in isolated memory.
+
+10135620 shows playdata_in. 1013EB60 queues 1013EAA0 on the player
+owner. That callback starts cmp_player and bg, selects menu 15 and
+enables controls. After 30 ticks it queues 1013E9A0. Button edges are
+consumed on the following update. Timer expiry overrides selection
+with one player. 1013E880 exits through the out labels.
+
+Resident checks exercise both language variants, label placement,
+the 1P and 2P hit areas and animation completion. The renderer submits
+the panel bases, player controls, text and counters. Dynamic character,
+grade, equipment and progress layers still need final composition and
+visual comparison. The next guest callback is 1013E7C0 (tutorial).
+Signed-in preparation at 100B0260, live process 71, guest request
+services and real card admission remain open.
