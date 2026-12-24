@@ -186,7 +186,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(tasks.freeCount() == freeTasks);
         }
         if (dumpCaution) return;
-        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u}) {
+        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u}) {
             if (dumpChildren && routeId != 27) continue;
             if (dumpUnlock && routeId != 23) continue;
             if (dumpOpening && routeId != 24 && routeId != 124) continue;
@@ -257,6 +257,25 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 if (routeId == 727) throw Error("Tutorial ready failure");
                 readyBound = true;
             };
+            unsigned phase = 0;
+            post.bindTutorialDamage = [&](unsigned color) {
+                CHECK(readyBound && color == unsigned(!dumpChildren) && phase == 0);
+                ++phase;
+            };
+            post.bindTutorialCombo = [&] {
+                CHECK(phase == 1 && children.size() == 12);
+
+                CHECK(word(children[1].first+0x74) == 42);
+                CHECK(!std::strcmp(reinterpret_cast<const char *>(children[10].first+0x38),dumpChildren ? "damage_eff_red" : "damage_eff_blue"));
+                CHECK(!std::strcmp(reinterpret_cast<const char *>(children[11].first+0x38),dumpChildren ? "damage_eff_blue" : "damage_eff_red"));
+                ++phase;
+            };
+            post.bindTutorialLines = [&](unsigned color) {
+                CHECK(color == unsigned(!dumpChildren) && phase == 2 && word(children[2].first+0x8c) == 42);
+                CHECK(word(children[2].first+0x68) == 19);
+                if (routeId == 827) throw Error("Tutorial line failure");
+                ++phase;
+            };
             post.bindTutorialPanel = [&] {
                 CHECK(primed.size() == 9 && !panelBound);
                 if (routeId == 527) throw Error("Tutorial panel failure");
@@ -271,6 +290,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             post.tutorialController = [&](const MusicSheet &sheet) {
                 CHECK(primed.size() == 9 && sheet.chart.bpm == 148);
                 auto owner = std::make_shared<TutorialController>();
+                if (!dumpChildren) owner->movieSettings[0] = 1;
+                owner->displayOption = 42;
                 controller = owner;
                 return owner;
             };
@@ -447,7 +468,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                                    routeId == 327 ? "Tutorial music bank unavailable" :
                                    routeId == 527 ? "Tutorial panel failure" :
                                    routeId == 627 ? "Game process allocation failed" :
-                                   routeId == 727 ? "Tutorial ready failure" : "Tutorial chart unavailable"));
+                                   routeId == 727 ? "Tutorial ready failure" :
+                                   routeId == 827 ? "Tutorial line failure" : "Tutorial chart unavailable"));
                 CHECK(!word(record+(sceneId == 27 ? 0x48 : 0x120)));
             } else if (routeId >= 200) {
                 CHECK(rows.size() == 2 && boundary == "Scene package failed: "+std::to_string(rows.back()));
@@ -459,7 +481,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
             } else if (sceneId == 27) {
                 CHECK(skipChecked && panelBound && readyBound && selections == 1);
-                CHECK(boundary == "Tutorial display initialization 10150750 unavailable");
+                CHECK(phase == 3 && boundary == "Tutorial display initialization 1014C440 unavailable");
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));
@@ -2442,6 +2464,15 @@ void batch() {
 int main(int argc, char **argv) {
     try {
         if (argc == 2) {
+            if (std::string_view(argv[1]) == "--tutorial-effects") {
+                auto emit = [](const auto &rows) {
+                    for (const auto &d : rows)
+                        std::cout << d.package << ' ' << d.name << ' ' << d.level << ' ' << d.visible << '\n';
+                };
+                emit(Dispatch::PostCaution::damageLayers);
+                emit(Dispatch::PostCaution::comboLayers);
+                return 0;
+            }
             for (std::string_view option : {"--opening","--caution","--credit","--tutorial",
                                             "--resume","--guest","--common-panel","--unlock","--tutorial-children"}) {
                 if (option != argv[1]) continue;

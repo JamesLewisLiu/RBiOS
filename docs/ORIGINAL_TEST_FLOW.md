@@ -1292,3 +1292,22 @@ package 34 ready export at layer 24.
 1014BC20 attaches the hidden ready movie and callback 1014BB40 to
 child zero. Its priority command and frame updates remain open. The
 next virtual initializer is 10150750 for child one.
+
+### Tutorial damage, combo and judgment lines
+
+10150750 creates two hidden package 34 damage timelines at layer 70.
+The two 0xD8 attachments use damage_eff with the selected chart color
+and its opposite from 1037434C. The native scene retains additive blend
+metadata. Stage +424 feeds damage +74 and combo +8C. 1014EC50 creates
+19 hidden package 36 movies, including two independent sets of five
+line colors. The first eight and the earlier ready movie retain priority
+0x80000001. 1014F640 binds both normal lines and backgrounds through
+drawStageJudgmentGraphics, without top chips, and sets callback 1014F480.
+
+verify_original_tutorial_children.py compares all 21 movie requests
+at 10066D20 and the preceding constructor state. OriginalProcessesTests
+checks both color orders across the normal and constructor dump routes,
+plus rollback when line binding fails. OriginalResidentTests --inspect
+checks actual movie exports and texture names. These checks do not
+establish on-screen blending, priority or animation timing. The next
+child initializer is 1014C440.

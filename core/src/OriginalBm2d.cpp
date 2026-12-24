@@ -1,3 +1,4 @@
+#include "rb/StageGraphic.hpp"
 #include "rb/OriginalBm2d.hpp"
 #include "rb/Binary.hpp"
 #include "rb/AfpTimeline.hpp"
@@ -122,13 +123,14 @@ struct OriginalBm2d::Impl {
         bool visible = false, playing = false;
         std::array<uint32_t,5> userParams{};
         AfpSampleOptions options;
-        unsigned level = 0, mcParam1006 = 0;
+        unsigned level = 0, mcParam1006 = 0, priority = 0, afpBlend = 0;
         std::optional<std::array<int,4>> layerMask;
     };
     std::map<unsigned,std::unique_ptr<AfpPackage>> postPackages;
     std::unique_ptr<AfpPackage> characterPackage;
     std::vector<LogoLayer> postLayers, modeLayers, unlockLayers, tutorialLayers;
     std::map<std::string,uint32_t> postTextures;
+    std::vector<SpriteDraw> tutorialLines;
     std::string openingLabel;
     std::array<OriginalProcesses::StartArea,4> openingAreas{};
     unsigned openingHighlight = 0;
@@ -139,6 +141,7 @@ struct OriginalBm2d::Impl {
         modeLayers.clear();
         unlockLayers.clear();
         tutorialLayers.clear();
+        tutorialLines.clear();
         openingAreas = {};
         openingHighlight = 0;
         openingLabel.clear();
@@ -1355,45 +1358,67 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         if (!space) throw Error("Missing mode caption font metrics");
         return float(space->advance);
     };
-    services.bindTutorialPanel = [this] {
-        const auto &descs = OriginalProcesses::PostCaution::tutorialLayers;
-        std::vector<Impl::LogoLayer> layers(descs.size());
+    using Post = OriginalProcesses::PostCaution;
+    auto appendTutorial = [this](size_t start,const auto &descs,unsigned priorityCount) {
+        auto &layers = impl_->tutorialLayers;
+        if (layers.size() != start) throw Error("Tutorial layers out of order");
+        const auto &bank = residents();
+        const auto &state = bank.state();
         for (size_t i = 0; i < descs.size(); ++i) {
             const auto &d = descs[i];
-            const auto pkg = impl_->postPackages.find(d.package);
-            if (pkg == impl_->postPackages.end()) throw Error("Missing tutorial panel package");
-            auto &layer = layers[i];
+            const auto it = impl_->postPackages.find(d.package);
+            const AfpPackage *pkg = nullptr;
+            if (it != impl_->postPackages.end()) pkg = it->second.get();
+            else {
+                const auto row = std::find(state.rows.begin(),state.rows.end(),d.package);
+                if (row == state.rows.end()) throw Error("Missing tutorial panel package");
+                pkg = &bank.package(state.packageIds.at(size_t(row-state.rows.begin())));
+            }
+            Impl::LogoLayer layer;
             layer.name = d.name;
             layer.level = d.level;
             layer.playing = true;
             layer.visible = d.visible;
-            layer.timeline = std::make_unique<AfpTimeline>(pkg->second->movieBytes(layer.name),
-                                                           pkg->second->bitStreamBytes(layer.name));
+            if (i < priorityCount) layer.priority = 0x80000001u;
+            layer.timeline = std::make_unique<AfpTimeline>(pkg->movieBytes(layer.name),
+                                                           pkg->bitStreamBytes(layer.name));
             const auto &timeline = *layer.timeline;
             const auto symbol = timeline.exports.at(layer.name);
             for (const auto &tag : timeline.root->tags)
                 if (tag.sprite && tag.id == symbol) layer.frames = uint32_t(tag.sprite->frames.size());
             if (!layer.frames) throw Error("Empty tutorial panel export: " + layer.name);
+            layers.push_back(std::move(layer));
         }
-        impl_->tutorialLayers = std::move(layers);
     };
-    services.bindTutorialReady = [this] {
-        auto &layers = impl_->tutorialLayers;
-        if (layers.size() != OriginalProcesses::PostCaution::tutorialLayers.size())
-            throw Error("Tutorial ready layer out of order");
-        const auto &pkg = *impl_->postPackages.at(34);
-        Impl::LogoLayer ready;
-        ready.name = "ready";
-        ready.level = 24;
-        ready.playing = true;
-        ready.visible = false;
-        ready.timeline = std::make_unique<AfpTimeline>(pkg.movieBytes(ready.name),
-                                                       pkg.bitStreamBytes(ready.name));
-        const auto symbol = ready.timeline->exports.at(ready.name);
-        for (const auto &tag : ready.timeline->root->tags)
-            if (tag.sprite && tag.id == symbol) ready.frames = uint32_t(tag.sprite->frames.size());
-        if (!ready.frames) throw Error("Empty tutorial ready export");
-        layers.push_back(std::move(ready));
+    services.bindTutorialPanel = [appendTutorial] { appendTutorial(0,Post::tutorialLayers,0); };
+    services.bindTutorialReady = [appendTutorial] {
+        constexpr std::array<Post::TutorialLayer,1> ready{{{34,"ready",24,false}}};
+        appendTutorial(6,ready,1);
+    };
+    auto requireTexture = [this](const std::string &name) {
+        for (const auto &entry : impl_->postPackages)
+            for (const auto &tex : entry.second->textures())
+                if (tex.nameCP932 == name) return;
+        throw Error("Missing tutorial texture: " + name);
+    };
+    services.bindTutorialDamage = [this,appendTutorial,requireTexture](unsigned color) {
+        appendTutorial(7,Post::damageLayers,0);
+        for (unsigned i = 0; i < 2; ++i) {
+            auto &layer = impl_->tutorialLayers[7+i];
+            const auto *variant = (color^i) ? "damage_eff_blue" : "damage_eff_red";
+            requireTexture(variant);
+            layer.afpBlend = 8;
+            layer.options.textureOverrides["damage_eff"] = variant;
+        }
+    };
+    services.bindTutorialCombo = [appendTutorial] { appendTutorial(9,Post::comboLayers,8); };
+    services.bindTutorialLines = [this,requireTexture](unsigned color) {
+        StageGraphicOptions options;
+        options.localColor = int(color);
+        options.topLaneCount = 0;
+        auto lines = drawStageJudgmentGraphics(options);
+        for (const auto &line : lines) requireTexture(line.name);
+        impl_->tutorialLines = std::move(lines);
     };
     services.bindTutorialMovies = [this](TutorialController &stage) {
         if (!stage.movies) throw Error("Missing tutorial pools");

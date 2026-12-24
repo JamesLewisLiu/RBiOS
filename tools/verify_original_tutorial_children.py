@@ -96,19 +96,49 @@ def trace(image):
         yield list(struct.unpack("<%dI" % (sizes[p] // 4), cpu.mem_read(p, sizes[p])))
 
 
+def effect_requests(image):
+    """Stop at the original movie allocator with both descriptor lists intact."""
+    for entry, count in [(0x10150750, 2), (0x1014EC50, 19)]:
+        cpu = Uc(UC_ARCH_X86, UC_MODE_32)
+        cpu.mem_map(0, 4096)
+        cpu.mem_map(0x10000000, 0x3000000)
+        cpu.mem_write(0x10000000, image)
+        cpu.mem_map(0x20000000, 0x20000)
+        cpu.reg_write(UC_X86_REG_ECX, 0x20000000)
+        cpu.reg_write(UC_X86_REG_ESP, 0x20010000)
+        cpu.emu_start(entry, 0x10066D20, count=3000)
+        sp = cpu.reg_read(UC_X86_REG_ESP)
+        rows, n = struct.unpack("<II", cpu.mem_read(sp + 8, 8))
+        if cpu.reg_read(UC_X86_REG_EIP) != 0x10066D20 or n != count:
+            raise RuntimeError("Missing tutorial effect request")
+        for i in range(n):
+            package, ptr, layer, option, visible = struct.unpack(
+                "<4IB", cpu.mem_read(rows + 20 * i, 17)
+            )
+            name = bytes(cpu.mem_read(ptr, 64)).split(bytes(1))[0].decode("ascii")
+            if option != 1:
+                raise RuntimeError("Unexpected movie creation option")
+            yield f"{package} {name} {layer} {visible}"
+
+
 if __name__ == "__main__":
     module = Path(sys.argv[1]).read_bytes()
     if hashlib.sha256(module).hexdigest() != DIGEST:
         raise ValueError("Unexpected game module")
+    image = pefile.PE(data=module, fast_load=True).get_memory_mapped_image()
+    effects = subprocess.check_output(
+        [sys.argv[2], "--tutorial-effects"], text=True
+    ).splitlines()
+    if list(effect_requests(image)) != effects:
+        raise RuntimeError("Tutorial effect descriptor mismatch")
+    print("PASS 21 damage and combo movie requests")
     actual = subprocess.check_output(
         [sys.argv[2], "--tutorial-children"], text=True
     ).splitlines()
     if len(actual) != 10:
         raise RuntimeError("Expected ten display children")
     total = 0
-    for i, expected in enumerate(
-        trace(pefile.PE(data=module, fast_load=True).get_memory_mapped_image())
-    ):
+    for i, expected in enumerate(trace(image)):
         row = list(map(int, actual[i].split()))
         if len(row) != len(expected):
             raise RuntimeError(f"Child {i} size mismatch")

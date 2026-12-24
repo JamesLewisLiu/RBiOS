@@ -25,7 +25,7 @@ struct TutorialController {
     std::array<int32_t,53> routeTable{};
     std::array<uint32_t,5> routeState{};
     std::array<int32_t,8> normalWindow{}, alternateWindow{};
-    uint32_t stageStamp = 0, controllerMode = 0;
+    uint32_t stageStamp = 0, controllerMode = 0, displayOption = 0;
     std::unique_ptr<OriginalAfpMoviePool> movies;
     std::array<std::shared_ptr<const AfpTimeline>,37> timelines{};
     void setupStage(uint32_t fallback);

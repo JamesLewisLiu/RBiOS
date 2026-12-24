@@ -3044,7 +3044,7 @@ struct OriginalProcesses::Impl {
         std::memcpy(b+0xe5,"touch",6);
         const auto top = tutorialPanel(panel,0x64,0x9c,0x1028e89c);
         *at(top,0x81) = 1;
-        tutorialPanel(panel,0x68,0x78,0x1028e494);
+        const auto damage = tutorialPanel(panel,0x68,0x78,0x1028e494);
         const auto side = tutorialPanel(panel,0x6c,0x9c,0x1028e6d4);
         put(at(side,0x88),stage.movieSettings[0]);
         put(at(side,0x90),UINT32_MAX);
@@ -3054,15 +3054,15 @@ struct OriginalProcesses::Impl {
         // 1014CED0. The backing block is zeroed by create().
         const auto labels = tutorialPanel(panel,0x74,0x33b4,0x1028e82c);
         *at(labels,0x81) = 1;
-        for (unsigned i = 0; i < 8; ++i) {
-            auto *item = at(labels,0x9c+0xd8*i);
+        auto initPart = [](uint8_t *item) {
             put(item,0x10293c64);
             item[12] = item[13] = 1;
             put(item+0x84,UINT32_MAX);
             put(item+0x9c,0xbf800000);
             put(item+0xa0,0xbf800000);
             for (unsigned j = 0; j < 4; ++j) put(item+0xa4+4*j,0x3f800000);
-        }
+        };
+        for (unsigned i = 0; i < 8; ++i) initPart(at(labels,0x9c+0xd8*i));
         auto *caption = at(labels,0x75c);
         put(caption,0x1028f514);
         caption[12] = caption[13] = 1;
@@ -3099,9 +3099,47 @@ struct OriginalProcesses::Impl {
         const auto ready = create(4);
         link(top,0x94,ready);
         put(at(top,0x98),1);
-        put(at(ready),1);
+        put(at(ready),7);
         link(top,0x64,top);
         put(at(top,0x68),0x1014bb40);
+
+        // 10150750 and 1014EC50 use separate local movie arrays.
+        auto attachMovies = [&](uint32_t owner,unsigned first,unsigned size) {
+            const auto array = create(4*size);
+            link(owner,0x64,array);
+            put(at(owner,0x68),size);
+            for (unsigned i = 0; i < size; ++i) put(at(array,4*i),first+i);
+        };
+        if (!following->bindTutorialDamage || !following->bindTutorialCombo ||
+            !following->bindTutorialLines) throw Error("Missing tutorial effect services");
+        const unsigned color = stage.movieSettings[0];
+        if (color > 1) throw Error("Invalid tutorial side");
+        put(at(damage,0x3c),2);
+        following->bindTutorialDamage(color);
+        attachMovies(damage,8,PostCaution::damageLayers.size());
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto part = create(0xd8);
+            link(damage,0x6c+i*4,part);
+            auto *item = at(part);
+            initPart(item);
+            put(item+0x14,8+i);
+            std::memcpy(item+0x18,"damage_eff",11);
+            const auto *name = (color^i) ? "damage_eff_blue" : "damage_eff_red";
+            std::memcpy(item+0x38,name,std::strlen(name)+1);
+        }
+        put(at(damage,0x74),stage.displayOption);
+        following->bindTutorialCombo();
+        attachMovies(side,10,PostCaution::comboLayers.size());
+        put(at(side,0x8c),stage.displayOption);
+
+        // 1014F640 uses four sprite references in body/background order.
+        following->bindTutorialLines(color);
+        for (unsigned i = 0; i < 2; ++i) {
+            put(at(next,0x94+i*4),1+2*i);
+            put(at(next,0x9c+i*4),2+2*i);
+        }
+        link(next,0x64,next);
+        put(at(next,0x68),0x1014f480);
     }
     void initPanelList(uint32_t owner,unsigned offset) {
         put(at(owner,offset),0x1028d6b4);
@@ -3320,6 +3358,15 @@ struct OriginalProcesses::Impl {
                         auto *ready = at(target(manager+0x64),0x94);
                         if (word(ready)) release(target(ready));
                     }
+                    if (word(manager+0x6c)) {
+                        auto *array = at(target(manager+0x6c),0x64);
+                        if (word(array)) release(target(array));
+                    }
+                    if (word(manager+0x68)) {
+                        auto *damage = at(target(manager+0x68));
+                        for (unsigned off : {0x70,0x6c,0x64})
+                            if (word(damage+off)) release(target(damage+off));
+                    }
                     for (unsigned off : {0x88,0x84,0x80,0x7c,0x78,0x74,0x70,0x6c,0x68,0x64})
                         if (word(manager+off)) dropTutorialPanel(target(manager+off));
                     for (unsigned off : {0xa8,0xa0})
@@ -3506,7 +3553,7 @@ struct OriginalProcesses::Impl {
             if (!following->bindTutorialMovies) throw Error("Missing tutorial movie service");
             following->bindTutorialMovies(stage);
             setupTutorialPanel(game,stage);
-            throw Error("Tutorial display initialization 10150750 unavailable");
+            throw Error("Tutorial display initialization 1014C440 unavailable");
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||

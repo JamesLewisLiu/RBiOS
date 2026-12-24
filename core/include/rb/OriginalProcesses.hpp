@@ -443,7 +443,24 @@ class OriginalProcesses {
             {53,"top_obj",24,false},{53,"switch_obj",24,false},
             {53,"just_reflec",24,false},{53,"skip_bt",24,false}
         }};
-        std::function<void()> bindTutorialPanel, bindTutorialReady;
+        static constexpr std::array<TutorialLayer,2> damageLayers{{
+            {34,"damage_eff_you",70,false},{34,"damage_eff_rival",70,false}
+        }};
+        static constexpr std::array<TutorialLayer,19> comboLayers{{
+            {36,"fullcombo_text_you",19,false},{36,"fullcombo_text_rival",19,false},
+            {36,"exp_fullcombo_you",25,false},{36,"exp_fullcombo_rival",25,false},
+            {36,"exc_text_you",19,false},{36,"exc_text_rival",19,false},
+            {36,"exp_exc_you",25,false},{36,"exp_exc_rival",25,false},
+            {36,"black",26,false},
+            {36,"fullcombo_line_red",19,false},{36,"fullcombo_line_blue",19,false},
+            {36,"fullcombo_line_yellow",19,false},{36,"fullcombo_line_green",19,false},
+            {36,"fullcombo_line_purple",19,false},
+            {36,"fullcombo_line_red",19,false},{36,"fullcombo_line_blue",19,false},
+            {36,"fullcombo_line_yellow",19,false},{36,"fullcombo_line_green",19,false},
+            {36,"fullcombo_line_purple",19,false}
+        }};
+        std::function<void()> bindTutorialPanel, bindTutorialReady, bindTutorialCombo;
+        std::function<void(unsigned)> bindTutorialDamage, bindTutorialLines;
         std::function<std::shared_ptr<TutorialController>(const MusicSheet &)> tutorialController;
         std::function<void(uint32_t)> primeTutorialEffect;
         int32_t tutorialTiming = 0;

@@ -856,6 +856,7 @@ std::shared_ptr<TutorialController> OriginalGameData::startTutorialController(
     std::memcpy(init.maximum.data(),row+1712,20);
     result->battle = initializeStageScore(init);
     result->stageStamp = word(row+24);
+    result->displayOption = word(row+0x424);
     result->controllerMode = row[0x1c] ? 2 : 0; // 1015EEE0, stage type zero
     result->movieSettings = {word(row+20),uint32_t(!word(row+20)),word(row+0x3f0),word(row+0x530)};
     result->rate = 0.9f;

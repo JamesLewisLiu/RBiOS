@@ -351,6 +351,9 @@ void run(const fs::path &root, const Temporary *tmp) {
                 post.bindTutorialMovies(*ctl);
                 post.bindTutorialPanel();
                 post.bindTutorialReady();
+                post.bindTutorialDamage(ctl->movieSettings[0]);
+                post.bindTutorialCombo();
+                post.bindTutorialLines(ctl->movieSettings[0]);
                 for (const auto &timeline : ctl->timelines) CHECK(timeline);
                 CHECK(ctl->cpus[0].difficulty == 18 && ctl->cpus[1].difficulty == 16);
                 CHECK(ctl->cpus[0].entries.size()+ctl->cpus[1].entries.size() == 70);
