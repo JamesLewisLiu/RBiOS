@@ -230,6 +230,30 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             post.displayMode = [](unsigned mode) { CHECK(mode == 6); };
             post.bind = [&](unsigned id) { bound = id; };
             post.release = [&](unsigned id) { released = id; };
+            unsigned selections = 0;
+            post.tutorialSounds = [&] {
+                ++selections;
+                std::array<uint8_t,0x29c0> stages{};
+                auto *row = stages.data()+4+5*0x6f4;
+                stages[0x29bc] = 5;
+                row[0] = 4;
+                row[0x435] = 1;
+                constexpr unsigned expected[] = {0x27d0,0x2820,0x2870,0x28c0,0x2910,0x2960,0x2b40,
+                    0x2a50,0x29b0,0x2aa0,0x2af0,0x2b90,0x2be0,0x2a00,0x27d0};
+                for (unsigned i = 0; i <= 14; ++i) {
+                    row[0x3e8] = uint8_t(i);
+                    const auto s = Dispatch::PostCaution::selectSounds(stages.data(),stages.size());
+                    CHECK(s.typeFour && s.alternate && s.ids[0] == expected[i]);
+                    CHECK(s.ids[1] == expected[i]+0x460 && s.ids[2] == expected[i]+0x8c0);
+                    CHECK(s.ids[3] == expected[i] && s.ids[4] == 0x3ae0);
+                    for (unsigned j = 5; j <= 8; ++j) CHECK(s.ids[j] == expected[i]+0xd20);
+                    CHECK(s.ids[9] == 0x2500 && s.ids[10] == 0x3a40 && s.ids[11] == 0x3a90);
+                }
+                stages[0x29bc] = 6;
+                const auto s = Dispatch::PostCaution::selectSounds(stages.data(),stages.size());
+                CHECK(!s.typeFour && !s.alternate && s.ids[4] == 0x3ae0);
+                return s;
+            };
             post.prepareTutorial = [&] { ++prepared; return 41000u; };
             post.requestTutorialMusic = [&] { CHECK(prepared == 2 && bound == 27); return routeId != 327; };
             post.tutorialSheet = [&](uint32_t seed) {
@@ -364,7 +388,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(bound == 23 && word(record+0x124) == 0 && word(record+0x50) == 0x100bb240);
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
             } else if (sceneId == 27) {
-                CHECK(boundary == "Tutorial sound selection 10163DE0 unavailable");
+                CHECK(selections == 1 && boundary == "Tutorial sound registration 10051CF0 unavailable");
                 CHECK(post.tutorialClock.bpm == 148 && post.tutorialClock.tick == -150);
                 CHECK(post.tutorialClock.end == 7005 && post.tutorialClock.timingOption == 0);
                 CHECK(prepared == 2 && bound == 27);

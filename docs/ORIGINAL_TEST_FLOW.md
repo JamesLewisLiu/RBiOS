@@ -1166,3 +1166,20 @@ The next scene 27 boundary is 10163DE0. The dispatcher fixture
 uses isolated music and chart providers and checks both failures.
 It does not establish live music playback, audio synchronization,
 tutorial completion or physical device performance.
+
+### Tutorial sound selection
+
+Scene 27 now executes the selection portion of 10163DE0 after the chart
+clock is initialized. The stage owner at 10A71058 selects row +4 with
+stride 0x6F4 and index +0x29BC (0..5, otherwise zero). Row +0 and +0x434
+supply bank bytes +4 and +5. Row +0x3E8 indexes the four 14-entry tables
+at 100B08B0, 100B0820, 100B0790 and 100B0700. 10163960 fills +8..+34.
+SETNE changes only AL before PUSH EAX, leaving the upper bytes of the
+original row pointer nonzero. Slot +18 therefore receives 0x3AE0 even
+when byte +5 is clear. No host pointer is truncated to model this.
+
+OriginalProcessesTests checks all options, invalid option 14, stage 5,
+fallback from stage 6, both flags and all twelve slots against the static
+instruction trace. The next boundary is the first 10051CF0 call with
+ECX zero at 10163E80 and following. Sound updates and playback remain
+unverified on hardware.

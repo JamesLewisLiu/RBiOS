@@ -261,6 +261,22 @@ uint32_t OriginalProcesses::CardEntry::guestCost(uint32_t eventMode,uint16_t fre
     return ratio < std::size(rates) ? rates[ratio]*(multiplier <= 9 ? multiplier+1 : 1) : 0;
 }
 
+OriginalProcesses::PostCaution::SoundSelection
+OriginalProcesses::PostCaution::selectSounds(const uint8_t *stages,size_t length) {
+    // 10163DE0 reads the active stage again after the music worker completes.
+    if (!stages || length < 0x29c0) throw Error("Missing stage sound data");
+    const auto index = word(stages+0x29bc);
+    const auto *row = stages+4+0x6f4*(index <= 5 ? index : 0);
+    const auto option = word(row+0x3e8);
+    // 10163960 uses four tables (100B08B0 through 100B0700) spaced by 14 banks.
+    constexpr unsigned order[] = {0,1,2,3,4,5,11,8,6,9,10,12,13,7};
+    const uint32_t first = 0x27d0 + 80*order[option <= 13 ? option : 0];
+    const uint32_t second = first+0x460, third = second+0x460, fourth = third+0x460;
+    // The pushed argument retains the upper bytes of the stage pointer after SETNE AL.
+    return {uint8_t(word(row)==4),uint8_t(word(row+0x434)!=0),
+            {first,second,third,first,0x3ae0,fourth,fourth,fourth,fourth,0x2500,0x3a40,0x3a90}};
+}
+
 std::shared_ptr<MusicSheet> OriginalProcesses::PostCaution::readTutorial(
     AvsMountRegistry &registry,uint32_t seed) {
     std::unique_ptr<AvsMountedFile> file;
@@ -3341,7 +3357,12 @@ struct OriginalProcesses::Impl {
             auto *bank = at(sound);
             put(bank,0x1028d7ac);
             for (unsigned off : {0x3c,0x48,0x50,0x58,0x60,0x64}) put(bank+off,0x2500);
-            throw Error("Tutorial sound selection 10163DE0 unavailable");
+            if (!following->tutorialSounds) throw Error("Missing tutorial sound provider");
+            const auto selection = following->tutorialSounds();
+            bank[4] = selection.typeFour;
+            bank[5] = selection.alternate;
+            for (unsigned i = 0; i < selection.ids.size(); ++i) put(bank+8+4*i,selection.ids[i]);
+            throw Error("Tutorial sound registration 10051CF0 unavailable");
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||

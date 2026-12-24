@@ -422,6 +422,12 @@ class OriginalProcesses {
             float bpm = 0, previousBpm = 0, rate = 1, previousRate = 1;
             int32_t lastTick = -1;
         } tutorialClock;
+        struct SoundSelection {
+            uint8_t typeFour, alternate;
+            std::array<uint32_t,12> ids;
+        };
+        static SoundSelection selectSounds(const uint8_t *stages,size_t length);
+        std::function<SoundSelection()> tutorialSounds;
         int32_t tutorialTiming = 0;
         std::function<uint32_t()> prepareTutorial;
         std::function<bool()> requestTutorialMusic;
