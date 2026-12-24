@@ -3014,11 +3014,22 @@ struct OriginalProcesses::Impl {
                 release(child);
                 put(p+0x11c,0);
             }
-            for (unsigned field : {0x90,0xfc,0x100,0x104})
+            if (word(p+0x120)) {
+                const auto sub = target(p+0x120);
+                if (word(at(sub,0x104))) release(target(at(sub,0x104)));
+                dropPanelList(at(sub),0x44);
+                release(sub);
+                put(p+0x120,0);
+            }
+            for (unsigned field = 0xb8; field <= 0x114; field += 4)
                 if (word(p+field)) {
                     release(target(p+field));
                     put(p+field,0);
                 }
+            if (word(p+0x90)) {
+                release(target(p+0x90));
+                put(p+0x90,0);
+            }
             dropPanelList(p,0x98);
         } else if (id == 24) {
             for (unsigned offset : {0xb8,0xbc,0xc0,0xc4,0xc8,0xcc,0xb0}) {
@@ -3030,6 +3041,11 @@ struct OriginalProcesses::Impl {
                 put(p+offset,0);
             }
             dropPanelList(p,0x90);
+        } else if (id == 27 && word(p+0x48)) {
+            const auto child = target(p+0x48);
+            if (word(at(child,0x34))) release(target(at(child,0x34)));
+            release(child);
+            put(p+0x48,0);
         }
         if (following) following->release(id);
         if (followingSelection && id == 24) followingSelection->testEnabled = true;
@@ -3101,10 +3117,22 @@ struct OriginalProcesses::Impl {
         if (followingId == 27) {
             if (!following->prepareTutorial) throw Error("Missing tutorial stage owner");
             following->prepareTutorial();
-            throw Error("Tutorial player setup 10080790 unavailable");
+            const auto child = add(0x48,0x80);
+            auto *tutorial = at(child);
+            put(tutorial,0x1028eef0);
+            tutorial[0x21] = 1;
+            put(tutorial+0x48,0x10293ecc);
+            put(tutorial+0x4c,0x3f800000);
+            put(tutorial+0x54,0x3f800000);
+            const auto movies = create(12);
+            link(child,0x34,movies);
+            put(tutorial+0x38,3);
+            for (unsigned i = 0; i < 3; ++i) put(at(movies,4*i),i+1);
+            following->bind(27);
+            throw Error("Tutorial gameplay owner 1015E180 unavailable");
         }
         if (followingId == 23) {
-            if (!following->modePhases || !following->hasModeInfo || !following->bindMode ||
+            if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||
                 !following->networkMode || !following->alternate) throw Error("Missing mode state");
             scene[0x130] = following->networkMode();
             scene[0x131] = following->alternate();
@@ -3141,9 +3169,11 @@ struct OriginalProcesses::Impl {
                 auto *icon = newControl(infoPanel,0x98+4*i,"mode_info_s_icon",i+2);
                 std::memcpy(icon+0xe5,"touch",6);
             }
-            auto part = [&](unsigned offset,unsigned movie,const char *path,const char *label) {
+            auto part = [&](unsigned offset,unsigned movie,const char *path,const char *label,
+                            bool mainPanel = false,unsigned level = 0) {
+                const auto parent = mainPanel ? owner : infoPanel;
                 const auto block = create(0xd8);
-                link(infoPanel,offset,block);
+                link(parent,offset,block);
                 auto *q = at(block);
                 put(q,0x10293c64);
                 q[12] = q[13] = 1;
@@ -3154,7 +3184,11 @@ struct OriginalProcesses::Impl {
                 put(q+0x9c,0xbf800000);
                 put(q+0xa0,0xbf800000);
                 for (unsigned j = 0; j < 4; ++j) put(q+0xa4+4*j,0x3f800000);
-                appendPanelObject(infoPanel,0x44,block);
+                if (level) {
+                    put(q+16,level);
+                    q[0xb4] = 1;
+                }
+                appendPanelObject(parent,mainPanel ? 0x98 : 0x44,block);
                 return q;
             };
             part(0x70,1,"mode_info","mode_info_b_00");
@@ -3190,7 +3224,46 @@ struct OriginalProcesses::Impl {
                 control[0xe4] = 0;
                 if (i && (!scene[0x130] || scene[0x131])) control[44] = 0;
             }
-            throw Error("Mode information attachments 100B9FC9 unavailable");
+            // 100B9FC9: four mode-info buttons, then 17 parent attachments.
+            for (unsigned i = 0; i < 4; ++i) {
+                auto *button = newControl(owner,0x108+4*i,"mode_info_s_icon",7+i);
+                put(button+0x6c,6);
+                put(button+0xc0,60*i);
+                button[0xe4] = 0;
+                button[0x2c] = i < visible;
+            }
+            const auto character = "characard_b_"+std::to_string(1000+selectedCharacter).substr(1);
+            part(0xb8,1,"mode_white","mode_white",true,25);
+            part(0xbc,1,"characard_b",character.c_str(),true,26);
+            auto *shadow = part(0xc0,1,"characard_b_sdw",character.c_str(),true,27);
+            put(shadow+0x84,50);
+            std::memset(shadow+0xa4,0,12); // 10187790 initializes opaque black.
+            for (unsigned i = 0; i < 3; ++i) {
+                part(0xc4+8*i,2+i,"bt_base_kazari_r","bt_base_kazari_r",true,23);
+                part(0xc8+8*i,2+i,"bt_base_kazari_l","bt_base_kazari_l",true,23);
+            }
+            for (unsigned i = 0; i < 4; ++i) {
+                part(0xdc+4*i,7+i,"mode_info_s","",true);
+                part(0xec+4*i,7+i,"new_mark","new_mark",true,23);
+            }
+            for (unsigned i = 0; i < visible; ++i) {
+                const auto name = following->smallModeInfo(word(panel+0xb0+4*i));
+                if (name.size() >= 64) throw Error("Mode information label too long");
+                auto *icon = at(target(scene+0xdc+4*i));
+                std::memcpy(icon+0x38,name.c_str(),name.size()+1);
+            }
+            const auto sub = add(0x120,0x134);
+            auto *child = at(sub);
+            put(child,0x1028f17c);
+            child[12] = child[13] = child[0x31] = child[0x124] = 1;
+            initPanelList(sub,0x44);
+            const auto proxy = create(4);
+            link(sub,0x104,proxy);
+            link(proxy,0,sub,0x104);
+            put(child+0x128,UINT32_MAX);
+            put(child+0x12c,UINT32_MAX);
+            appendPanelObject(owner,0x98,sub);
+            throw Error("Mode child 1012DFB0 unavailable");
         }
         // 100B4300: opening and the three initially hidden card selectors.
         const auto movies = add(0xb0,16);

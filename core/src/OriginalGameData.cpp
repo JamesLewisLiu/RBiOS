@@ -805,15 +805,74 @@ void OriginalGameData::chooseOpeningCharacter(const Tables &tables,unsigned id) 
     }
     put(impl_->bytes(Kind::playerConfig)+8,id);
 }
-void OriginalGameData::prepareTutorialStage(const Tables &tables,const Clock &clock) {
+void OriginalGameData::prepareTutorialStage(const Tables &tables,const Clock &clock,
+                                             OriginalRandom &stream,uint32_t area) {
     auto &d = *impl_;
     if (d.info.initialized != count || !clock) throw Error("Tutorial stage data unavailable");
     auto *stages = d.bytes(Kind::stageResult);
     const auto current = word(stages+0x29bc);
     auto *row = stages+4+stageStride*(current <= 5 ? current : 0);
     d.stage(row,tables,clock);
-    // 100BE2D0 through the call to 10080790.
     fields(row+4,{6,435,0,0,0});
+    const auto *account = d.bytes(Kind::account);
+    const auto *info = d.bytes(Kind::playerInfo);
+    const auto *config = d.bytes(Kind::playerConfig);
+    const auto *shop = d.bytes(Kind::cabinet)+0xfc;
+    auto bounded = [](const Byte *src,size_t cap,const std::string &fallback) {
+        if (!*src) return fallback;
+        const auto *last = std::find(src,src+cap,0);
+        if (last == src+cap) throw Error("Unterminated tutorial text");
+        return std::string(reinterpret_cast<const char *>(src),last-src);
+    };
+    const auto shopName = bounded(shop,25,tables.names[1]);
+    const auto &greeting = tables.names[d.region <= 1 ? 2 : 3];
+    // 10080790. The two 320-byte players share the original stage index.
+    auto *human = row+0x334;
+    auto *cpu = human+320;
+    const auto stageIndex = word(row+0x6f0);
+    const auto character = word(config+8);
+    fields(human,{word(account+8),word(account+12),stageIndex,0,area,character<86 ? character : 0,
+                  word(info+24),word(info+28),word(info+0xb4),21,0,word(info+0x44),
+                  word(info+0x124),word(info+0x12c)});
+    std::memcpy(human+0x38,info+0xbc,16);
+    text(human+72,17,bounded(info+4,17,tables.names[0]));
+    text(human+89,25,shopName);
+    text(human+114,33,bounded(info+32,33,greeting));
+    const auto first = word(config+12), second = word(config+16);
+    text(human+147,33,(tables.playerPanel.titles[first<=111 ? first : 0]+
+                       tables.playerPanel.titles[second<=111 ? second : 1]).substr(0,32));
+    // 100AA830 / 100AA7E0: positive ranks first, then ascending rank and type.
+    std::array<unsigned,5> order{0,1,2,3,4};
+    auto rank = [&](unsigned i) { return int32_t(word(info+0xf8+4*i)); };
+    std::sort(order.begin(),order.end(),[&](unsigned a,unsigned b) {
+        if ((rank(a)>0) != (rank(b)>0)) return rank(a)>0;
+        return rank(a) != rank(b) ? rank(a)<rank(b) : a<b;
+    });
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto type = order[i];
+        fields(human+0x110+12*i,{type+1,word(info+0xe4+4*type),uint32_t(rank(type))});
+    }
+    // 10080AE0 uses row 18. 100ABEC0 always includes item zero.
+    fields(cpu,{0,0,stageIndex,0,area,tables.tutorialCharacter,word(info+24),word(info+28),
+                UINT32_MAX,18,1,0,0,0});
+    text(cpu+72,17,tables.tutorialText[0]);
+    text(cpu+89,25,shopName);
+    text(cpu+114,33,greeting);
+    text(cpu+147,33,tables.tutorialText[d.region == 2 ? 2 : 1]);
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto *items = d.itemArray(Kind::item,9+i,tables);
+        std::array<unsigned,34> available{};
+        unsigned count = 1;
+        for (unsigned j = 1; j < std::min(34u,tables.itemCounts[9+i]); ++j) {
+            const auto state = word(items+24*j+12);
+            if (!items[24*j+21] && (state == 1 || state == 2)) available[count++] = j;
+        }
+        put(cpu+0x38+4*i,available[(stream.next()&0x7fffffffu)%count]);
+    }
+    for (auto *side : {human,cpu}) {
+        std::memset(side+0xb4,0,0x5c);
+        fields(side+0xc4,{100,100,3});
+    }
 }
 void OriginalGameData::prepareCardSummary() {
     auto &d = *impl_;

@@ -127,10 +127,21 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         tables.guestUnlocks.push_back(entry);
     }
     for (unsigned i = 0; i < tables.modeInfoNames.size(); ++i) {
+        const auto small = Reader(pe,table(0x1027c3b8+36*i,4)).u32();
+        if (small < 0x10000000) throw Error("Invalid small mode texture pointer");
+        tables.modeSmallNames[i] = cstring(pe,table(small,64),64);
         const auto ptr = Reader(pe,table(0x1027c3bc+i*36,4)).u32();
         if (ptr < 0x10000000) throw Error("Invalid mode info texture pointer");
         tables.modeInfoNames[i] = cstring(pe,table(ptr,64),64);
     }
+    Reader tutorial(pe,table(0x10284fd0+18*24,24));
+    if (tutorial.u32() != 18) throw Error("Invalid tutorial opponent descriptor");
+    for (auto &s : tables.tutorialText) {
+        const auto ptr = tutorial.u32();
+        if (ptr < 0x10000000) throw Error("Invalid tutorial label");
+        s = cstring(pe,table(ptr,33),33);
+    }
+    tables.tutorialCharacter = tutorial.u32();
     Reader sizes(pe, table(0x10293870, 60));
     for (auto &n : tables.itemCounts)
         n = sizes.u32();

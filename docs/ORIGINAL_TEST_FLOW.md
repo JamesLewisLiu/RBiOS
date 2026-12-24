@@ -1061,9 +1061,9 @@ The fixture tests the selector and separately admits the three owners.
 
 | Scene | Factory and vtable | Native boundary |
 | --- | --- | --- |
-| 23 | 10001900, 102922A4, 312 bytes | 100BB360 selects menu 1 and display mode 6. 100BAD90 loads 29, 30, 17, 18, 15, 16, then 1012FE20 requests 9, 13, 14, 10, 62. 10079B00 checks the selected character image. 100B9B70 currently reaches the attachment descriptors at 100B9FC9. |
+| 23 | 10001900, 102922A4, 312 bytes | 100BB360 selects menu 1 and display mode 6. 100BAD90 loads 29, 30, 17, 18, 15, 16, then 1012FE20 requests 9, 13, 14, 10, 62. 10079B00 checks the selected character image. 100B9B70 registers the attachment descriptors at 100B9FC9 and reaches child initialization at 1012DFB0. |
 | 24 | 10001970, 10292424, 216 bytes | 100B42D0 loads 69 and 70. 100B4300 binds four layers, two attachment records, three choices and confirm. The return argument zero selects 23. |
-| 27 | 10001C40, 10292124, 80 bytes | 100BE400 requests rows 53 and 54, then 1015E140 visits the twelve entries at 1028DA4C. 100BE2D0 resets the active stage, sets mode 6 and song 435. Player initialization at 10080790 remains open. |
+| 27 | 10001C40, 10292124, 80 bytes | 100BE400 requests rows 53 and 54, then 1015E140 visits the twelve entries at 1028DA4C. 100BE2D0 prepares both players. 1013AD50 binds the three tutorial movies. The next gameplay initializer is 1015E180. |
 
 The mode information owner at +0x11c uses 101391B0 and 101393D0.
 Four phase values select bounded image names from 1027C3BC. The
@@ -1085,3 +1085,39 @@ Run `python tools/verify_original_opening.py <rboriginalprocesses> <reflecbeat.d
 to compare the isolated callback records, selected character and
 transition counters. The fixture supplies button edges and intercepts
 movie and mailbox calls. It does not verify a live signed-in session.
+
+### Tutorial stage participants
+
+100BE2D0 resets the active stage in the six-entry stageResult owner.
+It sets mode 6 and song 435 and populates two 320-byte records at
++0x334 and +0x474. 10080790 reads account, player, equipment, cabinet
+and region data. 100AA830 sorts five ranking triples using 100AA7E0
+and copies the first four. 10080AE0 uses descriptor 18 at 10284FD0
+plus 18 times 24. Its four 100ABEC0 equipment draws share the live
+game RNG and always include item zero. The final 92-byte option blocks
+set both percentage values to 100 and the following word to 3.
+
+Run `python tools/verify_original_tutorial_players.py <rboriginalgamedata> <reflecbeat.dll>`.
+This compares 640 player bytes and the four final RNG words with a
+synthetic session. The reference executes the original constructors,
+ranking sort and equipment selection, with the prior stage reset,
+facility, temporary vector storage and string operations isolated.
+No tutorial song is played by this test.
+
+### Mode information attachments
+
+100B9FC9 binds four mode_info_s_icon buttons on the small information
+layer. The button positions advance by 60 pixels. The visible count at
+scene +0x12c controls the visibility flag at button +0x2c. 100BA16A
+through 100BA654 register 17 more parts on the scene list. These
+include the character image, its black shadow at opacity 50, six button
+decorations, four thumbnail slots and four new indicators. 100BA6A4
+uses the small-image pointers at 1027C3B8 (stride 36), independently
+of the full-size presence checks at 1027C3BC. 1012DE50 constructs the
+0x134 child at +0x120 with its list and vector proxy.
+
+The host fixture checks the live button flags, layer handles, shadow,
+thumbnail labels and list count before child allocation. The resident
+fixture resolves the small texture name through the mounted package.
+The next mode callback is 1012DFB0. Live rendering and interaction
+remain unverified.

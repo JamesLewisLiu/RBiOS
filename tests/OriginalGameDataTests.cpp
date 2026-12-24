@@ -283,6 +283,9 @@ void tableBounds() {
         set(row,uint32_t(i));set(row+4,0x101b0010);set(row+8,16);set(row+16,UINT32_MAX);
     }
     set(0x2ad07c-delta,0x101b0010);
+    set(0x284fd0+18*24-delta,18);
+    for(size_t i=1;i<=3;++i)set(0x284fd0+18*24+4*i-delta,0x101b0010);
+    for(size_t i=0;i<83;++i)set(0x27c3b8+36*i-delta,0x101b0010);
     for(size_t i=0;i<83;++i)set(0x27c3bc+36*i-delta,0x101b0010);
     for(size_t i=0;i<112;++i)set(0x1b06e4+28*i-delta,0x101b0010);
     for(size_t i=0;i<178;++i)set(0x24cf44+8*i-delta,0x101b0010);
@@ -363,7 +366,7 @@ void tableBounds() {
     bytes.resize(0x3643f7 - delta);
     rejects([&] { OriginalGameTables::read(bytes); });
 }
-void cardSummary(bool dump = false) {
+void cardSummary(bool dump = false,bool tutorial = false) {
     auto tables = inputs();
     tables.itemCounts[6] = 3;
     tables.itemCounts[0] = 945;
@@ -475,7 +478,47 @@ void cardSummary(bool dump = false) {
     data.chooseOpeningCharacter(tables,1);
     CHECK(field(data,Kind::playerConfig,8) == 1 && items[24+12] == 2 && items[24+20]);
     rejects([&]{data.chooseOpeningCharacter(tables,3);});
-    data.prepareTutorialStage(tables,[] { return 41000; });
+    tables.tutorialText = {"CPU","Title","Variant"};
+    tables.tutorialCharacter = 8;
+    if (tutorial) {
+        // Supply only the synthetic inputs consumed by 10080790 / 10080AE0.
+        for (unsigned i = 0; i < 5; ++i) {
+            player[0xe4+4*i] = uint8_t(90+i);
+            constexpr uint8_t ranks[] = {0,6,1,1,8};
+            player[0xf8+4*i] = ranks[i];
+        }
+        for (unsigned group = 9; group <= 12; ++group) {
+            auto *gear = blocks.at(data.block(data.owner(Kind::item)).links.at(group).target);
+            gear[24+12] = 1;
+            gear[24+21] = group == 10;
+        }
+        rng = OriginalRandom::seeded(156);
+        const auto dumpBytes = [](const uint8_t *bytes,size_t n) {
+            constexpr char digits[] = "0123456789abcdef";
+            for (size_t i = 0; i < n; ++i) std::cout << digits[bytes[i]>>4] << digits[bytes[i]&15];
+            std::cout << '\n';
+        };
+        auto dumpRandom = [&] { dumpBytes(reinterpret_cast<const uint8_t *>(rng.words.data()),16); };
+        for (const auto kind : {Kind::account,Kind::playerInfo,Kind::playerConfig,Kind::cabinet}) {
+            const auto block = data.block(data.owner(kind));
+            dumpBytes(block.bytes,block.size);
+        }
+        for (unsigned i = 9; i <= 12; ++i)
+            dumpBytes(data.block(data.block(data.owner(Kind::item)).links.at(i).target).bytes,48);
+        dumpRandom();
+        data.prepareTutorialStage(tables,[] { return 41000; },rng,13);
+        dumpBytes(data.block(data.owner(Kind::stageResult)).bytes+4+0x334,640);
+        dumpRandom();
+        return;
+    }
+    auto expected = rng;
+    for (unsigned i=0;i<4;++i) expected.next();
+    data.prepareTutorialStage(tables,[] { return 41000; },rng,13);
+    CHECK(rng.words == expected.words);
+    CHECK(field(data,Kind::stageResult,4+0x344)==13);
+    CHECK(field(data,Kind::stageResult,4+0x348)==1);
+    CHECK(field(data,Kind::stageResult,4+0x474+20)==8);
+    CHECK(field(data,Kind::stageResult,4+0x474+36)==18);
     CHECK(field(data,Kind::stageResult,8) == 6 && field(data,Kind::stageResult,12) == 435);
     CHECK(field(data,Kind::stageResult,28) == 41);
 }
@@ -681,6 +724,10 @@ void faults() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--tutorial-players") {
+            cardSummary(false,true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--guest-session") {
             guestSession(true);
             return 0;

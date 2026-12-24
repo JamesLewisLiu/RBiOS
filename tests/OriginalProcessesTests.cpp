@@ -208,6 +208,12 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             post.alternate = [] { return false; };
             post.modePhases = [] { return std::array<unsigned,4>{0,2,UINT32_MAX,86}; };
             post.hasModeInfo = [](unsigned phase) { return phase == 2 || phase == 82; };
+            unsigned thumbnails = 0;
+            post.smallModeInfo = [&](unsigned phase) {
+                CHECK(phase == (thumbnails ? 82u : 2u));
+                ++thumbnails;
+                return std::string("fixture");
+            };
             post.bindMode = [](bool normal) { CHECK(normal); };
             post.loadCharacter = [](unsigned id) { return id == 0; };
             post.displayMode = [](unsigned mode) { CHECK(mode == 6); };
@@ -226,10 +232,32 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             post.highlight = [&](unsigned i) { mark = i; };
             post.choose = [&](unsigned i) { chosen = i; };
             uint8_t *record = nullptr;
+            std::vector<const uint8_t *> controls, parts;
+            bool modeChecked = false;
             const auto size = sceneId == 23 ? 0x138u : sceneId == 24 ? 0xd8u : 0x50u;
             test::ProcessRig::startFollowing(d,sceneId,[&](size_t n) {
                 auto block = memory(n);
                 if (n == size) record = block.get();
+                if (sceneId == 23 && n == 0x1f0) controls.push_back(block.get());
+                if (sceneId == 23 && n == 0xd8) parts.push_back(block.get());
+                // Observe live attachments before the next subscene allocation.
+                if (sceneId == 23 && n == 0x134) {
+                    CHECK(controls.size() == 12 && parts.size() == 26);
+                    for (unsigned i = 0; i < 4; ++i) {
+                        const auto *button = controls[8+i];
+                        CHECK(word(button+0x6c) == 6 && word(button+0xc4) == 7+i);
+                        CHECK(word(button+0xc0) == 60*i && button[44] == (i < 2));
+                        const auto *icon = parts[18+2*i];
+                        CHECK(word(icon+0x14) == 7+i);
+                        CHECK(!std::strcmp(reinterpret_cast<const char *>(icon+0x38),i < 2 ? "fixture" : ""));
+                        CHECK(word(parts[19+2*i]+16) == 23);
+                    }
+                    CHECK(word(parts[11]+0x84) == 50 && !word(parts[11]+0xa4));
+                    CHECK(word(parts[11]+0xb0) == 0x3f800000);
+                    CHECK(!std::memcmp(parts[10]+0x38,"characard_b_000",16));
+                    CHECK(word(record+0xb4) == 18);
+                    modeChecked = true;
+                }
                 return block;
             });
             CHECK(record);
@@ -268,13 +296,13 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(rows.size() == 2 && boundary == "Scene package failed: "+std::to_string(rows.back()));
                 CHECK(!bound && !selected);
             } else if (sceneId == 23) {
-                CHECK(boundary == "Mode information attachments 100B9FC9 unavailable");
-                CHECK(word(record+0x12c) == 2 && word(record+0x94) == 10);
+                CHECK(boundary == "Mode child 1012DFB0 unavailable");
+                CHECK(modeChecked && thumbnails == 2 && word(record+0x12c) == 2 && word(record+0x94) == 10);
                 CHECK(bound == 23 && word(record+0x124) == 0 && word(record+0x50) == 0x100bb240);
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
             } else if (sceneId == 27) {
-                CHECK(boundary == "Tutorial player setup 10080790 unavailable");
-                CHECK(prepared == 2 && !bound);
+                CHECK(boundary == "Tutorial gameplay owner 1015E180 unavailable");
+                CHECK(prepared == 2 && bound == 27);
                 CHECK(std::equal(rows.begin(),rows.end(),post.tutorial.begin(),post.tutorial.end()));
             } else {
                 CHECK(boundary.empty() && !d.state().active && selection.testEnabled);

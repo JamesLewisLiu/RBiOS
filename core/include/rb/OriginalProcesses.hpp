@@ -398,6 +398,7 @@ class OriginalProcesses {
         std::function<unsigned()> character;
         std::function<std::array<unsigned,4>()> modePhases;
         std::function<bool(unsigned)> hasModeInfo;
+        std::function<std::string(unsigned)> smallModeInfo;
         std::function<bool()> networkMode, alternate;
         std::function<void(bool)> bindMode;
         std::function<void(unsigned)> bind, release;

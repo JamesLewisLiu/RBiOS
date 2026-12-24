@@ -45,7 +45,9 @@ struct OriginalGameTables {
         uint32_t phase, minimum, song, mask;
     };
     std::vector<GuestUnlock> guestUnlocks;
-    std::array<std::string,83> modeInfoNames;
+    std::array<std::string,83> modeInfoNames, modeSmallNames;
+    std::array<std::string,3> tutorialText;
+    uint32_t tutorialCharacter = 0;
     struct SongRule {
         uint32_t id = 0, category = 0;
         std::array<uint8_t, 4> levels{};
@@ -162,7 +164,7 @@ class OriginalGameData {
                       const Before & = {});
     void prepareCardSummary();
     void chooseOpeningCharacter(const OriginalGameTables &,unsigned);
-    void prepareTutorialStage(const OriginalGameTables &,const Clock &);
+    void prepareTutorialStage(const OriginalGameTables &,const Clock &,OriginalRandom &,uint32_t area);
     void cancelCardSession();
     void completeGuestSession(bool tutorialOrPartner);
     void recordGuestRegion(uint32_t code);

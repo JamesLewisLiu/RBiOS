@@ -319,7 +319,7 @@ void run(const fs::path &root, const Temporary *tmp) {
             post.bind(23);
             post.bindMode(true);
             post.bindMode(false);
-            CHECK(post.hasModeInfo(1));
+            CHECK(post.hasModeInfo(1) && post.smallModeInfo(1) == "mode_info_s_00");
             post.release(23);
             for (auto row : OriginalProcesses::PostCaution::tutorial) CHECK(post.load(row));
             post.bind(27);

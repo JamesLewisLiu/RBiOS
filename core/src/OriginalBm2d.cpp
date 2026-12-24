@@ -1341,6 +1341,13 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
                 if (texture.nameCP932 == name) return true;
         return false;
     };
+    services.smallModeInfo = [this,&tables](unsigned id) -> std::string {
+        const auto &name = tables.modeSmallNames.at(id);
+        for (const auto &item : impl_->postPackages)
+            for (const auto &texture : item.second->textures())
+                if (texture.nameCP932 == name) return name;
+        return {};
+    };
     services.bindMode = [this](bool normal) {
         // 100B9E3B binds ten independent movie instances from three packages.
         struct Movie { unsigned row; const char *name; unsigned level; bool play; };

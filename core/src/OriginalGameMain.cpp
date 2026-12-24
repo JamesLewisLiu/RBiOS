@@ -601,10 +601,13 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     cardEntry.beginGuestSession = [&](uint16_t start,uint16_t extra,bool premium) {
         app.gameData->beginGuestSession(tables,start,extra,premium,[&] { return avsClock.milliseconds(1); });
     };
-    cardEntry.guestRegion = [&] {
+    const auto currentArea = [&] {
         const auto country = facility.facilityString("location/country",3).value_or("");
         const auto area = country == "JP" ? facility.facilityString("location/region",7).value_or("") : "";
-        app.gameData->recordGuestRegion(OriginalGameData::guestRegion(s.info.region,country,area));
+        return OriginalGameData::guestRegion(s.info.region,country,area);
+    };
+    cardEntry.guestRegion = [&] {
+        app.gameData->recordGuestRegion(currentArea());
     };
     cardEntry.completeGuest = [&app](bool route) { app.gameData->completeGuestSession(route); };
     cardEntry.resetMatching = [&s] { s.localNetwork.resetSession(); };
@@ -676,7 +679,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
         return value;
     };
     following.prepareTutorial = [&] {
-        app.gameData->prepareTutorialStage(tables,[&] { return avsClock.milliseconds(1); });
+        app.gameData->prepareTutorialStage(tables,[&] { return avsClock.milliseconds(1); },app.stream,currentArea());
     };
     s.graphics.bindPostCautionGraphics(following,tables,files);
     services.app.postCaution = &following;
