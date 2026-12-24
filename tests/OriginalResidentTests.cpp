@@ -312,6 +312,24 @@ void run(const fs::path &root, const Temporary *tmp) {
             CHECK(extras.size() == 1 && extras.front().size() == 3);
             CHECK(extras[0][0].y == 119 && extras[0][2].y == 167);
             CHECK(pages.front().front().style == 6 && pages.front().front().centered);
+            OriginalProcesses::Caution caution{};
+            bm.bindCautionGraphics(caution,tables,files);
+            const auto beforeCaution = gpu.sheets.size();
+            CHECK(!caution.load(28));
+            CHECK(caution.load(27) && caution.load(28));
+            CHECK(files.registry().mountedCount() == 1);
+            caution.bind();
+            caution.cue(13);
+            size_t submitted = 0;
+            for (unsigned tick = 0; tick < 164; ++tick) {
+                BootFrame frame;
+                bm.appendCaution(frame);
+                submitted += frame.sprites.size();
+                for (const auto &sprite : frame.sprites) CHECK(gpu.sheets.count(sprite.sheet));
+            }
+            CHECK(submitted && gpu.sheets.size() > beforeCaution);
+            caution.release();
+            CHECK(gpu.sheets.size() == beforeCaution);
             for (unsigned language : {0u,2u}) {
                 OriginalProcesses::CardEntry card{};
                 bm.bindCardGraphics(card,tables,files,language);

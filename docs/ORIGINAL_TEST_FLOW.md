@@ -1014,11 +1014,41 @@ the starting stage allowance. 1008D5E0 then assigns session levels.
 * Mode 16 and the tutorial route are published before the fade and
   parent return with argument zero. The isolated fixture tests removal
   at frame completion and selector 32 to 22. It does not run a live
-  parent or establish display timing parity. The next scene is the
-  caution owner at 100032B0 with initializer 100BE680.
+  parent or establish display timing parity.
 
 Run `python tools/verify_original_guest_session.py <rboriginalgamedata> <reflecbeat.dll>`
 for 1,440 comparisons across four grades, including ties, with the
 original sort and synthetic chart inputs. These are level assignments,
 not full gameplay runs. The separate game-data oracle also checks
 the existing hit-chart sort and session resets.
+
+### Scene 22, caution
+
+Factory 100032B0 allocates 88 bytes with vtable 102920A4. 100BE680
+loads rows 27 and 28 in order (caution.ifs and caution_ja.ifs), creates
+the 72-byte callback record at +72, and binds one level-17 movie at
++76. Display mode 18 precedes EA3 command 11/12 variable updates for
+index 0 and, when account byte 28 is set, index 3. The test fixture
+records these calls without touching an operational bank.
+
+100BE650 invokes 1000DEC0 before the base scene update. 100BE520
+selects menu zero, starts the movie at numeric frame index 13 and
+requests a 40-tick transition. The wait ends when render +748 reaches
+zero. State 2 queues exit only when its tick is greater than 120.
+State 3 captures the outgoing screen and returns argument zero through
+10068190. 100BE470 releases the movie and restores the TEST gate.
+The native path also releases partially initialized packages on failure.
+
+10077C20 captures the screen on byte +742, publishes +741, and uses
+integer alpha 255 times remaining ticks divided by duration. The Metal
+display copies the scene to the second target before presentation and
+retains submitted sheets across process retirement. The simulator TEST
+fixture exercises the overlay path. Its pixel checks read the first
+target, so they do not prove final blended pixel parity.
+
+Run `python tools/verify_original_caution.py <rboriginalprocesses> <reflecbeat.dll>`
+to compare 164 state and alpha samples in isolated memory. The original
+device, movie, menu and mailbox calls are isolated. A separate resident
+check samples all 164 native frames against the mounted archives. The
+fixture directly admits scene 22. The full application entry chain and
+the next scene selected by 100ED610 still require integration.

@@ -5,6 +5,10 @@ namespace rb::test {
 // A lower-level dispatcher fixture, not linked to any app entry point. Start
 // with process 3 as an isolated root, just like the instruction oracle.
 struct ProcessRig {
+    static void startCaution(OriginalProcesses &d, OriginalProcesses::Allocate allocate) {
+        d.prepare({{{0,4,OriginalProcessTable::bootFactory},{22,4,0x100032b0}}},std::move(allocate),{});
+        if (!d.admit(22,{})) throw Error("Missing caution scene");
+    }
     static void startCard(OriginalProcesses &d, OriginalProcesses::Allocate allocate) {
         d.prepare({{{0,4,OriginalProcessTable::bootFactory},{32,4,0x10001f00}}},std::move(allocate),{});
         if (!d.admit(32,{})) throw Error("Missing card entry");

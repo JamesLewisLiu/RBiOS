@@ -10,6 +10,7 @@
 #include <fstream>
 #include <chrono>
 #include "rb/OriginalProcesses.hpp"
+#include "rb/OriginalBm2d.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -84,7 +85,7 @@ Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
 void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0, unsigned batch = 0,
-            bool dumpCommon = false, bool dumpGuest = false, bool dumpResume = false, bool dumpTutorial = false, bool dumpCredit = false) {
+            bool dumpCommon = false, bool dumpGuest = false, bool dumpResume = false, bool dumpTutorial = false, bool dumpCredit = false, bool dumpCaution = false) {
     AvsDescriptors descriptors(96);
     AvsMutexes mutexes(descriptors,32);
     const auto id = reinterpret_cast<uintptr_t>(&mutexes);
@@ -101,6 +102,84 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
+    if (busy && !dumpCommon && !dumpGuest && !dumpResume && !dumpTutorial && !dumpCredit) {
+        for (unsigned failure : {0u,1u,2u,3u,4u,5u}) {
+            if (dumpCaution && failure) break;
+            Dispatch d;
+            Dispatch::Caution c{};
+            Dispatch::BootServices services{};
+            Dispatch::AppSelection selection{};
+            Dispatch::SceneOverlays overlays{};
+            Dispatch::SceneOverlays::Menu menu{};
+            menu.current = 15;
+            menu.ready = menu.timerEnabled = true;
+            overlays.menu = &menu;
+            services.app.selection = &selection;
+            services.app.overlays = &overlays;
+            services.app.caution = &c;
+            std::array<uint8_t,760> render{};
+            c.render = {render.data(),render.size()};
+            c.tasks = &tasks;
+            std::vector<unsigned> order;
+            menu.apply = [&](unsigned id) { CHECK(!id); order.push_back(100); };
+            c.load = [&](unsigned id) { order.push_back(id); return failure != id-26; };
+            c.bind = [&] { order.push_back(29); };
+            c.cue = [&](unsigned index) { order.push_back(index); };
+            c.release = [&] { order.push_back(99); };
+            c.extraCounter = [&] { return failure != 5; };
+            c.incrementCounter = [&](unsigned index) { order.push_back(index); };
+            c.setDisplayMode = [&](unsigned mode) { order.push_back(mode); };
+            uint8_t *state = nullptr, *scene = nullptr;
+            bool loading = false;
+            test::ProcessRig::startCaution(d,[&](size_t size) {
+                if (loading && ((failure == 3 && size == 72) || (failure == 4 && size == 4)))
+                    return std::unique_ptr<uint8_t[]>{};
+                auto block = memory(size);
+                if (!loading && size == 88) scene = block.get();
+                if (loading && size == 72) state = block.get();
+                return block;
+            });
+            CHECK(scene && word(scene) == 0x102920a4);
+            loading = true;
+            if (failure && failure < 5) {
+                bool failed = false;
+                try { d.update(services); } catch (const Error &) { failed = true; }
+                CHECK(failed);
+                d.stop();
+                CHECK(order.back() == 99 && tasks.freeCount() == freeTasks);
+                continue;
+            }
+            render[742] = 1;
+            BootFrame capture;
+            capture.advanceTransition(c.render);
+            CHECK(capture.captureTransition && render[741] && !render[742]);
+            for (unsigned tick = 0; tick < 164; ++tick) {
+                OriginalCabinetInput::Frame input{};
+                input.contacts[0] = {17,true,true,false,384,680,false};
+                CHECK(d.update(services,input));
+                CHECK(state && word(state+8) == 0x100be520);
+                if (!tick) CHECK(tasks.wait(word(scene+68)) == 0);
+                CHECK(word(state+0x28) == (tick == 0 ? 0u : tick <= 40 ? 1u : tick <= 162 ? 2u : 3u));
+                CHECK(d.draw({},{}).labels.empty());
+                BootFrame frame;
+                frame.advanceTransition(c.render);
+                CHECK(frame.captureTransition == (tick == 163));
+                CHECK(frame.transitionAlpha == (tick < 40 ? (40-tick)*255/40 : tick == 163 ? 255u : 0u));
+                if (dumpCaution)
+                    std::cout << tick << ' ' << word(state+0x28) << ' ' << word(state+0x2c) << ' '
+                              << unsigned(state[0x30]) << ' ' << word(state+0x38) << ' '
+                              << word(render.data()+748) << ' ' << unsigned(frame.transitionAlpha) << '\n';
+                d.finishFrame();
+                CHECK(d.state().active == unsigned(tick < 163));
+            }
+            CHECK(selection.testEnabled && !menu.current && !menu.timerEnabled);
+            CHECK(order == (failure == 5 ? std::vector<unsigned>{27,28,29,18,0,100,13,99} :
+                                            std::vector<unsigned>{27,28,29,18,0,3,100,13,99}));
+            d.stop();
+            CHECK(tasks.freeCount() == freeTasks);
+        }
+        if (dumpCaution) return;
+    }
     if (busy) for (unsigned trial : {0u,908u,909u,910u,911u,912u,913u,914u,915u,916u,917u,918u,919u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
         const bool resume = trial == 908 || (trial >= 911 && trial <= 913);
         if (dumpCredit && (trial < 914 || trial > 918)) continue;
@@ -2063,6 +2142,10 @@ void batch() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--caution") {
+            scene4(7200,true,-1,0,0,false,false,false,false,false,true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--credit") {
             scene4(7200,true,-1,0,0,false,false,false,false,true);
             return 0;

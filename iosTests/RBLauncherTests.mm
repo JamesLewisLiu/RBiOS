@@ -183,7 +183,15 @@
                 gpu->clearAndPresent(setup);gpu->createTargets(setup);gpu->bindApplication();
                 const auto path=std::filesystem::path(NSTemporaryDirectory().fileSystemRepresentation)/NSUUID.UUID.UUIDString.UTF8String;
                 const auto result=rb::test::TestMainRig::temporary(path,*gpu,rb::appleGameFonts(),
-                    [&](const rb::BootFrame &frame){gpu->presentGameFrame(frame);},flow);
+                    [&](const rb::BootFrame &frame){
+                        // The inspector reads the scene target before the final screen blend.
+                        // Exercise capture and reuse without changing the TEST pixel assertions.
+                        auto submitted=frame;
+                        submitted.captureTransition=passes==0;
+                        submitted.transitionAlpha=passes==1 ? 128 : 0;
+                        gpu->retainFrameSheets(submitted);
+                        gpu->presentGameFrame(submitted);
+                    },flow);
                 XCTAssertEqual(result.frames,flow?98u:8u);
                 XCTAssertEqual(result.emptyFrames,flow?6u:0u);
                 XCTAssertEqual(result.buttons,flow?244u:24u);

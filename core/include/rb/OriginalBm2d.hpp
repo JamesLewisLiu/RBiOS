@@ -22,6 +22,9 @@ struct BootFrame {
     TestGeometry geometry;
     uint32_t clearColor = 0xff000000u;
     bool clearOnly = false;
+    bool captureTransition = false;
+    uint8_t transitionAlpha = 0;
+    void advanceTransition(AvsArenaSpan render);
 };
 // The original owner asks its existing graphics device for the viewport,
 // shaders, white texture and write-mask capability. No second UI or device.
@@ -117,6 +120,8 @@ class OriginalBm2d {
     void setDisplayCheck(uint32_t id);
     void bindCardGraphics(OriginalProcesses::CardEntry &, const OriginalGameTables &, AvsNativeFilesystem &,
                           uint32_t language);
+    void bindCautionGraphics(OriginalProcesses::Caution &, const OriginalGameTables &, AvsNativeFilesystem &);
+    void appendCaution(BootFrame &);
     void bindTitleGraphics(OriginalProcesses::Title &, const OriginalGameTables &, AvsNativeFilesystem &,
                            uint32_t language);
     void bindLogoGraphics(OriginalProcesses::Logo &, const OriginalGameTables &, AvsNativeFilesystem &);

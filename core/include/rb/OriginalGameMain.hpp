@@ -69,6 +69,8 @@ class OriginalDisplay : public Bm2dDevice {
     virtual void createTargets(const OriginalDeviceSetup &) = 0;
     virtual void bindApplication() = 0;
     virtual bool pollGameEvents() = 0;
+    // A scene can release its sheets during end-of-frame process retirement.
+    virtual void retainFrameSheets(const BootFrame &) {}
     virtual void presentGameFrame(const BootFrame &) = 0;
     virtual void close() noexcept = 0;
 };

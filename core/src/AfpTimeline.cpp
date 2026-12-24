@@ -685,8 +685,11 @@ uint32_t AfpTimeline::resolveMovieClipFrame(const std::string &symbol,const std:
                                             uint32_t elapsed) const {
     return resolveFrame(symbol,label,elapsed,0);
 }
+uint32_t AfpTimeline::playFromIndex(const std::string &symbol,uint32_t first,uint32_t elapsed) const {
+    return resolveFrame(symbol,"",elapsed,0,first);
+}
 uint32_t AfpTimeline::resolveFrame(const std::string &symbol,const std::string &label,
-                                    uint32_t elapsed,unsigned base) const {
+                                    uint32_t elapsed,unsigned base,uint32_t first) const {
     auto ex = exports.find(symbol);
     if (ex == exports.end())
         throw Error("AFP export absent");
@@ -702,7 +705,8 @@ uint32_t AfpTimeline::resolveFrame(const std::string &symbol,const std::string &
     // Numeric frame requests and direct movie-clip label lookup use different bases.
     if (!label.empty() && start->second < base)
         throw Error("AFP zero frame label unsupported");
-    uint32_t frame = label.empty() ? 0 : start->second - base;
+    uint32_t frame = label.empty() ? first : start->second - base;
+    if (frame >= tl.frames.size()) throw Error("AFP initial frame outside symbol");
     bool stopped = false;
     std::map<uint32_t, uint32_t> visited;
     for (uint32_t tick = 0;; ++tick) {

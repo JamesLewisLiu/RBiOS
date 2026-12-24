@@ -386,7 +386,17 @@ class OriginalProcesses {
         std::function<void()> advanceServices;
         std::function<uint32_t()> timeState;
     };
+    struct Caution {
+        AvsTasks *tasks = nullptr;
+        AvsArenaSpan render{};
+        std::function<bool(unsigned)> load;
+        std::function<void()> bind, release;
+        std::function<void(unsigned)> cue;
+        std::function<void(unsigned)> setDisplayMode, incrementCounter;
+        std::function<bool()> extraCounter;
+    };
     struct AppServices {
+        Caution *caution = nullptr;
         CardEntry *cardEntry = nullptr;
         SceneOverlays *overlays = nullptr;
         Title *title = nullptr;

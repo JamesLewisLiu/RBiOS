@@ -74,6 +74,34 @@ std::array<uint32_t, 6> Bm2dMemory::counters() const {
     return counts_;
 }
 
+void BootFrame::advanceTransition(AvsArenaSpan render) {
+    // 10077C20 snapshots a scene, then blends it over later frames.
+    if (!render.data || render.size < 760) throw Error("Missing screen transition owner");
+    auto *p = render.data;
+    captureTransition = p[742] != 0;
+    transitionAlpha = 0;
+    if (captureTransition) {
+        p[741] = 1;
+        p[742] = 0;
+    }
+    const auto left = int32_t(word(p+748));
+    if (left <= 0) return;
+    if (p[741]) {
+        const auto duration = word(p+752);
+        if (!duration || unsigned(left) > duration) throw Error("Invalid screen transition duration");
+        transitionAlpha = uint8_t(uint64_t(left)*255/duration);
+        const auto age = word(p+756);
+        if (age > 600) {
+            put(p+744,0);
+            put(p+748,0);
+            put(p+756,0);
+            return;
+        }
+        put(p+756,age+1);
+    }
+    put(p+748,uint32_t(left)-word(p+744));
+}
+
 struct OriginalBm2d::Impl {
     State info;
     Bm2dDevice *device = nullptr;
@@ -97,6 +125,16 @@ struct OriginalBm2d::Impl {
         unsigned level = 0, mcParam1006 = 0;
         std::optional<std::array<int,4>> layerMask;
     };
+    LogoLayer caution{};
+    std::unique_ptr<AfpPackage> cautionPackage, cautionRegion;
+    std::map<std::string,uint32_t> cautionTextures;
+    void releaseCaution() noexcept {
+        for (const auto &entry : cautionTextures) device->bmReleaseSheet(entry.second);
+        cautionTextures.clear();
+        caution = {};
+        cautionPackage.reset();
+        cautionRegion.reset();
+    }
     std::array<LogoLayer,3> cardIntro{};
     std::array<LogoLayer,11> newMovies{};
     std::array<LogoLayer,6> secondMovies{};
@@ -165,12 +203,12 @@ struct OriginalBm2d::Impl {
         logoPackage.reset();
     }
     uint32_t movieTexture(const std::string &key, bool title, unsigned card) {
-        auto &textures = card ? cardTextures : title ? titleTextures : logoTextures;
-        const auto &package = card ? cardPackages.at(card) : title ? titlePackage : logoPackage;
+        auto &textures = card == 27 ? cautionTextures : card ? cardTextures : title ? titleTextures : logoTextures;
+        const auto &package = card == 27 ? cautionPackage : card ? cardPackages.at(card) : title ? titlePackage : logoPackage;
         const auto cacheKey = card ? std::to_string(card)+"/"+key : key;
         auto found = textures.find(cacheKey);
         if (found != textures.end()) return found->second;
-        const auto handle = (card ? 0x72000000u : title ? 0x71000000u : 0x70000000u) + uint32_t(textures.size());
+        const auto handle = (card == 27 ? 0x73000000u : card ? 0x72000000u : title ? 0x71000000u : 0x70000000u) + uint32_t(textures.size());
         auto bitmap = key.empty() ? AfpBitmap{{},1,1,{255,255,255,255}} : package->bitmap(key);
         if (!device->bmUploadSheet(handle,bitmap.width,bitmap.height,bitmap.bgra.data()))
             throw Error("Movie texture upload failed");
@@ -209,7 +247,7 @@ struct OriginalBm2d::Impl {
         }
     }
     void appendMovie(BootFrame &frame, const LogoLayer &layer, bool title, unsigned card = 0) {
-        const auto &package = card ? cardPackages.at(card) : title ? titlePackage : logoPackage;
+        const auto &package = card == 27 ? cautionPackage : card ? cardPackages.at(card) : title ? titlePackage : logoPackage;
         if (!layer.visible) return;
         if (!layer.timeline || !package) throw Error("Unbound scene movie");
         const auto &t = *layer.timeline;
@@ -218,7 +256,9 @@ struct OriginalBm2d::Impl {
             index = t.resolveMovieClipFrame(layer.name,cardLeaving ? "out" : "",layer.tick);
             cardFinished = index+1 == layer.frames;
         }
-        if (card == 25) {
+        if (card == 27) {
+            index = t.playFromIndex(layer.name,13,layer.tick);
+        } else if (card == 25) {
             index = t.resolveMovieClipFrame(layer.name,playersLeaving ? "out" : "",layer.tick);
             if (layer.name == "cmp_player" || layer.name == "cmp_tuto") playerEnd = index+1 == layer.frames;
         } else if (card == 55) {
@@ -724,6 +764,7 @@ struct OriginalBm2d::Impl {
         if (layerTable)
             afp->release(layerTable);
         fonts.reset();
+        releaseCaution();
         releaseCardTextures();
         cardIntro = {};
         newMovies = {};
@@ -1158,6 +1199,53 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
     };
 }
 
+void OriginalBm2d::bindCautionGraphics(OriginalProcesses::Caution &c,const OriginalGameTables &tables,
+                                       AvsNativeFilesystem &files) {
+    c.load = [this,&tables,&files](unsigned row) {
+        if ((row != 27 && row != 28) || row >= tables.residents.size()) return false;
+        const auto &entry = tables.residents[row];
+        if (entry.regional || entry.group != 9 || entry.storage != 2) return false;
+        auto &s = *impl_;
+        if (row == 27) {
+            if (s.cautionPackage) return false;
+            s.cautionPackage = s.readTitle(files,row,entry.name);
+            return bool(s.cautionPackage);
+        }
+        if (!s.cautionPackage || s.cautionRegion) return false;
+        s.cautionRegion = s.readTitle(files,row,entry.name);
+        if (!s.cautionRegion) return false;
+        s.cautionPackage->addTextureFallback(*s.cautionRegion);
+        return true;
+    };
+    c.bind = [this] {
+        auto &s = *impl_;
+        if (!s.cautionPackage || !s.cautionRegion) throw Error("Incomplete caution packages");
+        auto &layer = s.caution;
+        layer.name = "caution";
+        layer.level = 17;
+        auto &package = *s.cautionPackage;
+        layer.timeline = std::make_unique<AfpTimeline>(package.movieBytes(layer.name),
+                                                       package.bitStreamBytes(layer.name));
+        const auto &t = *layer.timeline;
+        const auto symbol = t.exports.at(layer.name);
+        for (const auto &tag : t.root->tags)
+            if (tag.sprite && tag.id == symbol) layer.frames = uint32_t(tag.sprite->frames.size());
+        if (layer.frames <= 13) throw Error("Caution cue outside export");
+    };
+    c.cue = [this](unsigned frame) {
+        auto &layer = impl_->caution;
+        if (!layer.timeline || frame != 13) throw Error("Invalid caution movie cue");
+        layer.tick = 0;
+        layer.visible = layer.playing = true;
+    };
+    c.release = [this] { impl_->releaseCaution(); };
+}
+void OriginalBm2d::appendCaution(BootFrame &frame) {
+    auto &s = *impl_;
+    if (!s.caution.visible) return;
+    s.appendMovie(frame,s.caution,false,27);
+    ++s.caution.tick;
+}
 void OriginalBm2d::bindTitleGraphics(OriginalProcesses::Title &title, const OriginalGameTables &tables,
                                      AvsNativeFilesystem &files, uint32_t language) {
     title.prompt = [this](OriginalProcesses::Title::Prompt value) {

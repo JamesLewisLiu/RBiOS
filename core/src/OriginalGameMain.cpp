@@ -633,6 +633,23 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     cardEntry.milliseconds = [&] { return avsClock.milliseconds(1); };
     s.graphics.bindCardGraphics(cardEntry, tables, files, language);
     services.app.cardEntry = &cardEntry;
+    OriginalProcesses::Caution caution{};
+    caution.tasks = &tasks;
+    caution.render = title.render;
+    caution.setDisplayMode = [&](unsigned mode) {
+        cardEntry.displayMode = mode;
+        cardEntry.displayStarted = app.ticks();
+    };
+    caution.incrementCounter = [&books](unsigned index) {
+        using Command = Ea3BookkeepingData::Command;
+        const auto n = books.command(Command::variableSum,1u<<index).value;
+        books.command(Command::setVariable,index,n+1);
+    };
+    caution.extraCounter = [&app] {
+        return app.gameData->block(app.gameData->owner(OriginalGameData::Kind::account)).bytes[28] != 0;
+    };
+    s.graphics.bindCautionGraphics(caution,tables,files);
+    services.app.caution = &caution;
     std::memcpy(services.app.calibration.data(), cabinetBlock.bytes + 212, 32);
     std::memcpy(&app.selection.cabinet248, cabinetBlock.bytes + 248, 4);
     services.regionSetting = s.info.regionSetting;
@@ -729,11 +746,14 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             s.graphics.appendLogo(frame);
             s.graphics.appendTitle(frame);
             s.graphics.appendCardIntro(frame);
+            s.graphics.appendCaution(frame);
             s.graphics.appendTouchEffects(frame, commands);
             std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);
             frames.labels = uint32_t(commands.labels.size());
             frames.vertices = uint32_t(frame.glyphs.size());
             std::this_thread::yield();
+            frame.advanceTransition({app.textures.get(),0x2f8});
+            s.display->retainFrameSheets(frame);
             app.processes->finishFrame();
             // 10169670: signed, wrapping timeGetTime delta; allow two ms
             // for presentation and never sleep more than ten ms here.

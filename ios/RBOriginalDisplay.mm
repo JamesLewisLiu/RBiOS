@@ -7,6 +7,7 @@
 #include "rb/Binary.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <future>
 #include <iterator>
 #include <thread>
@@ -233,6 +234,8 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
     id<MTLBuffer> quads_[3]{};
     id<MTLBuffer> indices_;
     id<MTLBuffer> readback_;
+    NSMutableDictionary<NSNumber *,id<MTLTexture>> *frameSheets_;
+    bool transitionReady_=false;
     std::unique_ptr<rb::AppleBm2d> bm_;
     bool closed_=false;
     bool presented_=false;
@@ -392,6 +395,17 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
             }
         }
     }
+    void retainFrameSheets(const rb::BootFrame &frame) override {
+        @autoreleasepool {
+            if (!bm_) throw rb::Error("Missing BM2D sheet owner");
+            frameSheets_=[NSMutableDictionary dictionaryWithCapacity:frame.sprites.size()];
+            for (const auto &sprite:frame.sprites) {
+                id<MTLTexture> sheet=bm_->sheet(sprite.sheet);
+                if (!sheet) throw rb::Error("Missing submitted BM2D sheet");
+                frameSheets_[@(sprite.sheet)]=sheet;
+            }
+        }
+    }
     void presentGameFrame(const rb::BootFrame &frame) override {
         @autoreleasepool {
             const auto &vertices=frame.glyphs;
@@ -399,8 +413,13 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                 (frame.clearOnly && !frame.sprites.empty()) || vertices.size()%6)
                 throw rb::Error("Invalid or cancelled boot frame");
             auto atlas=bm_->sheet(rb::OriginalFonts::textureId);
+            auto sheets=frameSheets_;
+            frameSheets_=nil;
+            auto texture=[&](uint32_t key) -> id<MTLTexture> {
+                return sheets ? sheets[@(key)] : bm_->sheet(key);
+            };
             for(const auto &sprite:frame.sprites)
-                if (!bm_->sheet(sprite.sheet)) throw rb::Error("BM2D sprite texture is not resident");
+                if (!texture(sprite.sheet)) throw rb::Error("BM2D sprite texture is not resident");
             id<MTLBuffer> buffer=nil;
             if (!vertices.empty())
                 buffer=[device_ newBufferWithBytes:vertices.data() length:vertices.size()*sizeof(rb::FontVertex)
@@ -441,7 +460,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                         [encoder setScissorRect:rect];
                         [encoder setRenderPipelineState:(sprite.additive ? additivePipeline_ : pipeline)];
                         [encoder setVertexBytes:sprite.vertices.data() length:sizeof(sprite.vertices) atIndex:0];
-                        [encoder setFragmentTexture:bm_->sheet(sprite.sheet) atIndex:0];
+                        [encoder setFragmentTexture:texture(sprite.sheet) atIndex:0];
                         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:sprite.vertices.size()];
                     }
                     const MTLScissorRect full = {0,0,Setup::width,Setup::height};
@@ -469,10 +488,29 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                     // The original quad is stored clockwise, not in strip order.
                     [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:6 indexType:MTLIndexTypeUInt16
                                      indexBuffer:indices_ indexBufferOffset:0];
+                    if (frame.transitionAlpha && transitionReady_) {
+                        Setup::Quad overlay;
+                        std::memcpy(overlay.data(),[quads_[1] contents],sizeof(overlay));
+                        for (auto &v:overlay) v.color=(uint32_t(frame.transitionAlpha)<<24)|0xffffffu;
+                        [encoder setVertexBytes:overlay.data() length:sizeof(overlay) atIndex:0];
+                        [encoder setFragmentTexture:colors_[1] atIndex:0];
+                        [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:6 indexType:MTLIndexTypeUInt16
+                                         indexBuffer:indices_ indexBufferOffset:0];
+                    }
                 } else [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertices.size()];
                 [encoder endEncoding];
             };
             draw(colors_[0],depths_[0],atlas,buffer,glyphPipeline_,false);
+            if (frame.captureTransition) {
+                auto copy=[command blitCommandEncoder];
+                if (!copy) throw rb::Error("Cannot capture transition frame");
+                [copy copyFromTexture:colors_[0] sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
+                            sourceSize:MTLSizeMake(Setup::width,Setup::height,1)
+                             toTexture:colors_[1] destinationSlice:0 destinationLevel:0
+                     destinationOrigin:MTLOriginMake(0,0,0)];
+                [copy endEncoding];
+                transitionReady_=true;
+            }
             if (inspect_) {
                 auto copy=[command blitCommandEncoder];
                 if (!copy) throw rb::Error("Cannot inspect Metal boot target");
@@ -539,6 +577,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
         NSObject *token=token_;
         if(NSThread.isMainThread) [host closeWindow:token];
         else dispatch_async(dispatch_get_main_queue(), ^{[host closeWindow:token];});
+        frameSheets_=nil;transitionReady_=false;
         readback_=nil;indices_=nil;
         for(auto &b:quads_) b=nil;
         for(auto &t:colors_) t=nil;

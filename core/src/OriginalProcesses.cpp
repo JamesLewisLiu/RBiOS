@@ -2958,6 +2958,105 @@ struct OriginalProcesses::Impl {
         t.updateObjects();
         if (l->timeState() == 3) router->pop(16,seq,19);
     }
+    Caution *caution = nullptr;
+    AppSelection *cautionSelection = nullptr;
+    void startCaution(uint8_t *scene,uint8_t *seq,const AppServices &app) {
+        auto *c = app.caution;
+        if (sceneTask || !c || !app.selection || !c->tasks || !c->render.data || c->render.size < 760 ||
+            !c->load || !c->bind || !c->cue || !c->release || !c->setDisplayMode ||
+            !c->incrementCounter || !c->extraCounter)
+            throw Error("Caution services unavailable");
+        // 100BE680 loads the two packages synchronously before the base task.
+        seq[4] = 0;
+        caution = c;
+        cautionSelection = app.selection;
+        sceneTasks = c->tasks;
+        sceneLoadFailure = nullptr;
+        try {
+            for (unsigned row : {27,28})
+                if (!c->load(row)) throw Error("Caution package failed: "+std::to_string(row));
+            const auto owner = target(find(22)+12);
+            const auto state = create(0x48);
+            link(owner,0x48,state);
+            link(state,0,owner);
+            put(at(state,8),0x100be520);
+            *at(state,0x31) = 1;
+            const auto movies = create(4);
+            link(owner,0x4c,movies);
+            put(scene+0x50,1);
+            put(at(movies),1);
+            c->bind();
+            c->setDisplayMode(18);
+            c->incrementCounter(0);
+            if (c->extraCounter()) c->incrementCounter(3);
+        } catch (...) {
+            for (unsigned off : {0x48,0x4c}) {
+                if (word(scene+off)) release(target(scene+off));
+                put(scene+off,0);
+            }
+            put(scene+0x50,0);
+            caution = nullptr;
+            cautionSelection = nullptr;
+            c->release();
+            throw;
+        }
+    }
+    void stepCaution(uint8_t *scene,uint8_t *seq,const AppServices &app) {
+        // 100BE650 advances the member callback before 1006AA90.
+        auto *state = at(target(scene+0x48));
+        auto *r = caution->render.data;
+        if (state[0x30]) {
+            put(state+0x28,word(state+0x2c));
+            state[0x30] = 0;
+            put(state+0x38,0);
+            put(state+0x40,0);
+        }
+        auto queue = [&](unsigned next) {
+            put(state+0x2c,next);
+            state[0x30] = 1;
+        };
+        switch (word(state+0x28)) {
+        case 0:
+            if (app.overlays && app.overlays->menu) {
+                auto &m = *app.overlays->menu;
+                m.requested = 0;
+                if (m.current || !m.ready) {
+                    if (!m.apply) throw Error("Missing caution overlay");
+                    m.apply(0);
+                    m.current = 0;
+                    m.timerEnabled = m.timerPending = false;
+                    m.callback = 0x101678f0;
+                    m.ready = true;
+                    m.ticks = 0;
+                }
+            } else if (find(71)) throw Error("Process 71 caution overlay unavailable");
+            put(r+744,1);
+            put(r+748,40);
+            put(r+752,40);
+            put(r+756,0);
+            caution->cue(13);
+            queue(1);
+            break;
+        case 1:
+            if (!word(r+748)) queue(2);
+            break;
+        case 2:
+            if (int32_t(word(state+0x38)) > 120) queue(3);
+            break;
+        case 3:
+            put(r+744,0);
+            put(r+748,40);
+            put(r+752,40);
+            put(r+756,0);
+            r[741] = 0;
+            r[742] = 1;
+            if (!router->pop(22,seq,0)) throw Error("Caution return mailbox full");
+            break;
+        default: throw Error("Invalid caution substate");
+        }
+        for (unsigned off : {0x34,0x38}) put(state+off,word(state+off)+1);
+        stepBaseScene(scene,seq);
+    }
     std::function<bool(unsigned)> titleLoad;
     std::exception_ptr sceneLoadFailure;
     bool titleLoaded = false;
@@ -3511,6 +3610,8 @@ struct OriginalProcesses::Impl {
                 before(Part::bootScene);
             createBoot();
             scene = boot;
+        } else if (id == 22 && level == 4 && row->factory == 0x100032b0) {
+            scene = createScene(0x58,0x102920a4);
         } else if (id == 32 && level == 4 && row->factory == 0x10001f00) {
             scene = createScene(0x440,0x10292024);
             auto *p = at(scene);
@@ -3868,6 +3969,9 @@ struct OriginalProcesses::Impl {
         case 0:
             initializeBoot(services);
             break;
+        case 22:
+            startCaution(scene,seq,services.app);
+            break;
         case 32: {
             auto *card = services.app.cardEntry;
             if (sceneTask || !card || !card->tasks || !card->timing || !card->milliseconds ||
@@ -4029,6 +4133,9 @@ struct OriginalProcesses::Impl {
         case 0:
             if (!stepBoot(services))
                 return false;
+            break;
+        case 22:
+            stepCaution(scene,seq,services.app);
             break;
         case 32:
             if (word(scene+44) == 1) {
@@ -4338,6 +4445,7 @@ struct OriginalProcesses::Impl {
                     out.labels.insert(out.labels.end(), page.begin(), page.end());
                 }
                 break;
+            case 22: // 100BE460. AFP layer submission is independent.
             case 14: // 100C6BE0 submits no immediate geometry.
             case 4: // 1006ABE0
             case 2: // 100ED4E0
@@ -4387,6 +4495,16 @@ struct OriginalProcesses::Impl {
             callback = 0;
             info.admitted = info.callbackBound = info.waitingForInput = false;
             info.bootFlags = 0;
+        } else if (id == 22 && caution) {
+            joinBaseScene();
+            for (unsigned off : {0x48,0x4c}) {
+                const auto *field = at(owner,off);
+                if (word(field)) release(target(field));
+            }
+            cautionSelection->testEnabled = true;
+            caution->release();
+            caution = nullptr;
+            cautionSelection = nullptr;
         } else if (id == 32 && cardEntry) {
             joinBaseScene();
             releaseCardObjects(at(owner));
