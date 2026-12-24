@@ -1269,3 +1269,26 @@ links, and injects binding failure and fourth-child allocation failure.
 OriginalResidentTests --inspect exercises all six actual exports.
 The next child constructor is 1014CED0. Per-frame drawing, interactive
 skip behavior and tutorial completion have not been verified.
+
+### Tutorial display children and ready layer
+
+10154051 through 101543D1 constructs all ten children before the first
+virtual initializer. For stage type zero the final six entries at +74
+through +88 use 1014CED0, 10152490, 10150190, the inline constructor
+at 10154289, 10150DF0 and the inline constructor at 10154384.
+1014CED0 embeds eight 0xD8 records, a 0xB4 caption, seven 0x4BC font
+records and two 0x53C extended records in 0x33B4 bytes. CRT initializers
+10184290 and 10188090 supply opaque black and white respectively.
+
+verify_original_tutorial_children.py takes the pinned DLL and the host
+process test executable. It runs the original constructors with zeroed
+allocations and isolated array iteration. For tutorial side zero, 3,738
+32-bit words match, including zero-filled fields. The list proxy and
+sentinel addresses are excluded. This comparison covers initial state
+only. OriginalProcessesTests also injects failure after all ten children
+exist and checks teardown. OriginalResidentTests --inspect parses the
+package 34 ready export at layer 24.
+
+1014BC20 attaches the hidden ready movie and callback 1014BB40 to
+child zero. Its priority command and frame updates remain open. The
+next virtual initializer is 10150750 for child one.

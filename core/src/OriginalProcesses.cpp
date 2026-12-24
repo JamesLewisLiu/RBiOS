@@ -3051,6 +3051,57 @@ struct OriginalProcesses::Impl {
         put(at(side,0x94),UINT32_MAX);
         const auto next = tutorialPanel(panel,0x70,0xac,0x1028e664);
         *at(next,0x81) = 1;
+        // 1014CED0. The backing block is zeroed by create().
+        const auto labels = tutorialPanel(panel,0x74,0x33b4,0x1028e82c);
+        *at(labels,0x81) = 1;
+        for (unsigned i = 0; i < 8; ++i) {
+            auto *item = at(labels,0x9c+0xd8*i);
+            put(item,0x10293c64);
+            item[12] = item[13] = 1;
+            put(item+0x84,UINT32_MAX);
+            put(item+0x9c,0xbf800000);
+            put(item+0xa0,0xbf800000);
+            for (unsigned j = 0; j < 4; ++j) put(item+0xa4+4*j,0x3f800000);
+        }
+        auto *caption = at(labels,0x75c);
+        put(caption,0x1028f514);
+        caption[12] = caption[13] = 1;
+        for (unsigned off : {0x60,0x64,0x98}) put(caption+off,UINT32_MAX);
+        put(caption+0x68,14);
+        put(caption+0x78,0x3f800000); // opaque black from 10184290
+        auto font = [&](unsigned offset,bool extended) {
+            auto *record = at(labels,offset);
+            put(record,extended ? 0x1028f424 : 0x102939c8);
+            record[12] = record[13] = 1;
+            put(record+20,2);
+            // 10188090 has initialized 1249F248 by the time the tutorial starts.
+            for (unsigned off : {0x424,0x428,0x42c,0x430,0x434,0x438,0x4ac})
+                put(record+off,0x3f800000);
+        };
+        for (unsigned i = 0; i < 7; ++i) font(0x810+i*0x4bc,false);
+        for (unsigned i = 0; i < 2; ++i) font(0x2934+i*0x53c,true);
+
+        const auto meter = tutorialPanel(panel,0x78,0xb4,0x1028e38c);
+        *at(meter,0x81) = 1;
+        put(at(meter,0x9c),100);
+        put(at(meter,0xa0),98);
+        put(at(meter,0xac),0x3f800000);
+        const auto effects = tutorialPanel(panel,0x7c,0xb4,0x1028e5f4);
+        *at(effects,0x81) = 1;
+        const auto mode = tutorialPanel(panel,0x80,0x98,0x1028e31c);
+        put(at(mode,0x8c),1); // +6C remains zero for mode 6
+        tutorialPanel(panel,0x84,0x13c,0x1028e3fc);
+        tutorialPanel(panel,0x88,0x16c,0x1028e504);
+
+        // 101543BD dispatches +4 only after all ten constructors return.
+        if (!following->bindTutorialReady) throw Error("Missing tutorial ready service");
+        following->bindTutorialReady();
+        const auto ready = create(4);
+        link(top,0x94,ready);
+        put(at(top,0x98),1);
+        put(at(ready),1);
+        link(top,0x64,top);
+        put(at(top,0x68),0x1014bb40);
     }
     void initPanelList(uint32_t owner,unsigned offset) {
         put(at(owner,offset),0x1028d6b4);
@@ -3265,7 +3316,11 @@ struct OriginalProcesses::Impl {
                 if (word(at(game,0x58))) {
                     const auto panel = target(at(game,0x58));
                     auto *manager = at(panel);
-                    for (unsigned off : {0x70,0x6c,0x68,0x64})
+                    if (word(manager+0x64)) {
+                        auto *ready = at(target(manager+0x64),0x94);
+                        if (word(ready)) release(target(ready));
+                    }
+                    for (unsigned off : {0x88,0x84,0x80,0x7c,0x78,0x74,0x70,0x6c,0x68,0x64})
                         if (word(manager+off)) dropTutorialPanel(target(manager+off));
                     for (unsigned off : {0xa8,0xa0})
                         if (word(manager+off)) release(target(manager+off));
@@ -3451,7 +3506,7 @@ struct OriginalProcesses::Impl {
             if (!following->bindTutorialMovies) throw Error("Missing tutorial movie service");
             following->bindTutorialMovies(stage);
             setupTutorialPanel(game,stage);
-            throw Error("Tutorial display child 1014CED0 unavailable");
+            throw Error("Tutorial display initialization 10150750 unavailable");
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||

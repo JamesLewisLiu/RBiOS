@@ -443,7 +443,7 @@ class OriginalProcesses {
             {53,"top_obj",24,false},{53,"switch_obj",24,false},
             {53,"just_reflec",24,false},{53,"skip_bt",24,false}
         }};
-        std::function<void()> bindTutorialPanel;
+        std::function<void()> bindTutorialPanel, bindTutorialReady;
         std::function<std::shared_ptr<TutorialController>(const MusicSheet &)> tutorialController;
         std::function<void(uint32_t)> primeTutorialEffect;
         int32_t tutorialTiming = 0;

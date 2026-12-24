@@ -1377,6 +1377,24 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         }
         impl_->tutorialLayers = std::move(layers);
     };
+    services.bindTutorialReady = [this] {
+        auto &layers = impl_->tutorialLayers;
+        if (layers.size() != OriginalProcesses::PostCaution::tutorialLayers.size())
+            throw Error("Tutorial ready layer out of order");
+        const auto &pkg = *impl_->postPackages.at(34);
+        Impl::LogoLayer ready;
+        ready.name = "ready";
+        ready.level = 24;
+        ready.playing = true;
+        ready.visible = false;
+        ready.timeline = std::make_unique<AfpTimeline>(pkg.movieBytes(ready.name),
+                                                       pkg.bitStreamBytes(ready.name));
+        const auto symbol = ready.timeline->exports.at(ready.name);
+        for (const auto &tag : ready.timeline->root->tags)
+            if (tag.sprite && tag.id == symbol) ready.frames = uint32_t(tag.sprite->frames.size());
+        if (!ready.frames) throw Error("Empty tutorial ready export");
+        layers.push_back(std::move(ready));
+    };
     services.bindTutorialMovies = [this](TutorialController &stage) {
         if (!stage.movies) throw Error("Missing tutorial pools");
         const auto &bank = residents();

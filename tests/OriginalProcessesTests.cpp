@@ -91,7 +91,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     const bool dumpCommon = dump == "--common-panel", dumpGuest = dump == "--guest",
                dumpResume = dump == "--resume", dumpTutorial = dump == "--tutorial",
                dumpCredit = dump == "--credit", dumpCaution = dump == "--caution",
-               dumpOpening = dump == "--opening", dumpUnlock = dump == "--unlock";
+               dumpOpening = dump == "--opening", dumpUnlock = dump == "--unlock",
+               dumpChildren = dump == "--tutorial-children";
     AvsDescriptors descriptors(96);
     AvsMutexes mutexes(descriptors,32);
     const auto id = reinterpret_cast<uintptr_t>(&mutexes);
@@ -185,7 +186,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(tasks.freeCount() == freeTasks);
         }
         if (dumpCaution) return;
-        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u}) {
+        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u}) {
+            if (dumpChildren && routeId != 27) continue;
             if (dumpUnlock && routeId != 23) continue;
             if (dumpOpening && routeId != 24 && routeId != 124) continue;
             const auto sceneId = routeId%100;
@@ -236,6 +238,25 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             post.tutorialTicks = [] { return 999u; };
             bool panelBound = false, skipChecked = false;
             const uint8_t *skipButton = nullptr, *sidePanel = nullptr;
+            std::vector<std::pair<const uint8_t *,size_t>> children;
+            bool readyBound = false;
+            post.bindTutorialReady = [&] {
+                CHECK(children.size() == 10 && !readyBound);
+                const auto *labels = children[4].first;
+                CHECK(children[4].second == 0x33b4 && word(labels) == 0x1028e82c);
+                CHECK(word(labels+0x75c+0x78) == 0x3f800000);
+                CHECK(word(labels+0x2934+0x53c) == 0x1028f424);
+                CHECK(word(children[5].first+0xa0) == 98 && !children[7].first[0x6c]);
+                if (dumpChildren) {
+                    for (auto [ptr,n] : children) {
+                        for (size_t off = 0; off < n; off += 4)
+                            std::cout << (off == 0x48 || off == 0x5c ? 0u : word(ptr+off)) << ' ';
+                        std::cout << '\n';
+                    }
+                }
+                if (routeId == 727) throw Error("Tutorial ready failure");
+                readyBound = true;
+            };
             post.bindTutorialPanel = [&] {
                 CHECK(primed.size() == 9 && !panelBound);
                 if (routeId == 527) throw Error("Tutorial panel failure");
@@ -315,6 +336,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 auto block = memory(n);
                 if (n == size) record = block.get();
                 if (sceneId == 27 && panelBound) {
+                    if (skipButton && n >= 0x64) children.emplace_back(block.get(),n);
                     if (n == 0x1f0) skipButton = block.get();
                     if (n == 0x9c) {
                         CHECK(skipButton && word(skipButton+0xc4) == 6 && skipButton[0xe4]);
@@ -424,7 +446,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(boundary == (routeId == 323 ? "Caption metric failure" :
                                    routeId == 327 ? "Tutorial music bank unavailable" :
                                    routeId == 527 ? "Tutorial panel failure" :
-                                   routeId == 627 ? "Game process allocation failed" : "Tutorial chart unavailable"));
+                                   routeId == 627 ? "Game process allocation failed" :
+                                   routeId == 727 ? "Tutorial ready failure" : "Tutorial chart unavailable"));
                 CHECK(!word(record+(sceneId == 27 ? 0x48 : 0x120)));
             } else if (routeId >= 200) {
                 CHECK(rows.size() == 2 && boundary == "Scene package failed: "+std::to_string(rows.back()));
@@ -435,7 +458,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(bound == 23 && word(record+0x124) == 0 && word(record+0x50) == 0x100bb240);
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
             } else if (sceneId == 27) {
-                CHECK(skipChecked && panelBound && selections == 1 && boundary == "Tutorial display child 1014CED0 unavailable");
+                CHECK(skipChecked && panelBound && readyBound && selections == 1);
+                CHECK(boundary == "Tutorial display initialization 10150750 unavailable");
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));
@@ -454,7 +478,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             d.stop();
         }
     }
-    if (dumpOpening || dumpUnlock) return;
+    if (dumpOpening || dumpUnlock || dumpChildren) return;
     if (busy) for (unsigned trial : {0u,908u,909u,910u,911u,912u,913u,914u,915u,916u,917u,918u,919u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
         const bool resume = trial == 908 || (trial >= 911 && trial <= 913);
         if (dumpCredit && (trial < 914 || trial > 918)) continue;
@@ -2419,7 +2443,7 @@ int main(int argc, char **argv) {
     try {
         if (argc == 2) {
             for (std::string_view option : {"--opening","--caution","--credit","--tutorial",
-                                            "--resume","--guest","--common-panel","--unlock"}) {
+                                            "--resume","--guest","--common-panel","--unlock","--tutorial-children"}) {
                 if (option != argv[1]) continue;
                 scene4(7200,true,-1,0,0,option);
                 return 0;
