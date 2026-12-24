@@ -120,6 +120,7 @@ struct OriginalBm2d::Impl {
         std::string name;
         std::unique_ptr<AfpTimeline> timeline;
         uint32_t frames = 0, tick = 0;
+        int32_t originX = 0;
         bool visible = false, playing = false;
         std::array<uint32_t,5> userParams{};
         AfpSampleOptions options;
@@ -127,10 +128,12 @@ struct OriginalBm2d::Impl {
         std::optional<std::array<int,4>> layerMask;
     };
     std::map<unsigned,std::unique_ptr<AfpPackage>> postPackages;
-    std::unique_ptr<AfpPackage> characterPackage;
+    std::unique_ptr<AfpPackage> characterPackage, smallCharacterPackage;
     std::vector<LogoLayer> postLayers, modeLayers, unlockLayers, tutorialLayers;
     std::map<std::string,uint32_t> postTextures;
     std::vector<SpriteDraw> tutorialLines;
+    std::array<SpriteDraw,2> tutorialPortraits{};
+    std::array<std::array<int,4>,2> tutorialClips{};
     std::string openingLabel;
     std::array<OriginalProcesses::StartArea,4> openingAreas{};
     unsigned openingHighlight = 0;
@@ -142,6 +145,8 @@ struct OriginalBm2d::Impl {
         unlockLayers.clear();
         tutorialLayers.clear();
         tutorialLines.clear();
+        tutorialPortraits = {};
+        tutorialClips = {};
         openingAreas = {};
         openingHighlight = 0;
         openingLabel.clear();
@@ -1399,6 +1404,10 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         for (const auto &entry : impl_->postPackages)
             for (const auto &tex : entry.second->textures())
                 if (tex.nameCP932 == name) return;
+        const auto &bank = residents();
+        for (auto id : bank.state().packageIds)
+            for (const auto &tex : bank.package(id).textures())
+                if (tex.nameCP932 == name) return;
         throw Error("Missing tutorial texture: " + name);
     };
     services.bindTutorialDamage = [this,appendTutorial,requireTexture](unsigned color) {
@@ -1419,6 +1428,31 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         auto lines = drawStageJudgmentGraphics(options);
         for (const auto &line : lines) requireTexture(line.name);
         impl_->tutorialLines = std::move(lines);
+    };
+    services.tutorialCaptionSpace = [this] {
+        const auto *space = fonts().lookup(15,u' ');
+        if (!space) throw Error("Missing tutorial caption font metrics");
+        return float(space->advance);
+    };
+    services.bindTutorialFrame = [this,appendTutorial,requireTexture,&files](const TutorialController &stage) {
+        // 100B27A0 loads the small card atlas separately from the 103 resident rows.
+        if (!impl_->smallCharacterPackage)
+            impl_->smallCharacterPackage = impl_->readTitle(files,103,"characard_s_00.ifs");
+        if (!impl_->smallCharacterPackage) throw Error("Tutorial card atlas unavailable");
+        const std::array<Post::TutorialLayer,3> frame{{
+            {stage.framePackage,"gmframe",22,true},{34,"danger",77,false},{34,"danger_eff",78,false}
+        }};
+        appendTutorial(28,frame,0);
+        auto &main = impl_->tutorialLayers[28];
+        main.originX = -15;
+        main.options = stageFrameOptions(0,0,6,int(stage.movieSettings[0]));
+        for (const auto &binding : main.options.textureOverrides) requireTexture(binding.second);
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto &player = stage.framePlayers[i];
+            (void)impl_->smallCharacterPackage->texture(player.portrait);
+            impl_->tutorialPortraits[i] = {player.portrait,player.offset[0],player.offset[1],23};
+            impl_->tutorialClips[i] = {i ? 609 : 14,1245,144,94};
+        }
     };
     services.bindTutorialMovies = [this](TutorialController &stage) {
         if (!stage.movies) throw Error("Missing tutorial pools");

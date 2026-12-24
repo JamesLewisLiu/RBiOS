@@ -17,6 +17,16 @@
 
 namespace rb {
 struct TutorialController {
+    struct FramePlayer {
+        std::string portrait;
+        std::array<int32_t,2> offset{};
+        std::array<std::string,4> text; // area, name, shop and title in CP932
+    };
+    std::array<FramePlayer,2> framePlayers{};
+    unsigned framePackage = 92;
+    uint32_t frameOption = 0;
+    std::string frameTitle, songTitle;
+    static std::u16string decodeLabel(const std::string &);
     std::array<PlayerScore,2> players{};
     std::array<CPUState,2> cpus{};
     std::array<uint8_t,2> enabled{}, initialEnabled{};
@@ -65,6 +75,10 @@ struct OriginalGameTables {
     std::vector<GuestUnlock> guestUnlocks;
     std::array<std::string,83> modeInfoNames, modeSmallNames;
     std::array<std::string,3> tutorialText;
+    std::array<std::array<int32_t,2>,86> portraitCenters{};
+    std::array<std::string,55> areaLabels{};
+    std::array<std::string,2> tutorialLabels{};
+    std::string tutorialSongTitle;
     uint32_t tutorialCharacter = 0;
     int32_t tutorialTiming = 0;
     std::array<uint32_t,22> cpuLevels{};

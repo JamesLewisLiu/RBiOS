@@ -284,6 +284,7 @@ void tableBounds() {
         set(row,uint32_t(i));set(row+4,0x101b0010);set(row+8,16);set(row+16,UINT32_MAX);
     }
     set(0x2ad07c-delta,0x101b0010);
+    for(size_t i=0;i<55;++i)set(0x246fbc+16*i-delta,0x101b0010);
     set(0x284fd0+18*24-delta,18);
     for(size_t i=1;i<=3;++i)set(0x284fd0+18*24+4*i-delta,0x101b0010);
     for(size_t i=0;i<83;++i)set(0x27c3b8+36*i-delta,0x101b0010);
@@ -291,6 +292,10 @@ void tableBounds() {
     for(size_t i=0;i<112;++i)set(0x1b06e4+28*i-delta,0x101b0010);
     for(size_t i=0;i<178;++i)set(0x24cf44+8*i-delta,0x101b0010);
     auto tables = OriginalGameTables::read(bytes);
+    CHECK(tables.areaLabels[54] == "a");
+    set(0x246fbc+54*16-delta,0);
+    rejects([&] { OriginalGameTables::read(bytes); });
+    set(0x246fbc+54*16-delta,0x101b0010);
     CHECK(tables.test.menus[0].size()==18 && tables.test.menus[1].size()==16 && tables.test.help[1]=="a");
     set(0x3672d8-delta+12*16,0);
     rejects([&] { OriginalGameTables::read(bytes); });

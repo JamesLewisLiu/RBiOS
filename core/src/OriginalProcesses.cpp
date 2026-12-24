@@ -3140,6 +3140,101 @@ struct OriginalProcesses::Impl {
         }
         link(next,0x64,next);
         put(at(next,0x68),0x1014f480);
+        setupTutorialFrame(labels,stage);
+    }
+    void setupTutorialFrame(uint32_t labels,const TutorialController &stage) {
+        // 1014C440, game panel slots 29..31 follow the combo movies.
+        if (!following->bindTutorialFrame || !following->tutorialCaptionSpace)
+            throw Error("Missing tutorial frame services");
+        following->bindTutorialFrame(stage);
+        const auto movies = create(12);
+        link(labels,0x94,movies);
+        for (unsigned i = 0; i < 3; ++i) put(at(movies,i*4),29+i);
+        put(at(labels,0x98),3);
+        auto copy = [](uint8_t *dst,size_t limit,const std::string &src) {
+            if (src.size() >= limit) throw Error("Oversized tutorial binding");
+            std::memcpy(dst,src.c_str(),src.size()+1);
+        };
+        auto part = [&](unsigned slot,const std::string &name,const std::string &image) {
+            auto *item = at(labels,0x9c+slot*0xd8);
+            put(item+0x14,29);
+            copy(item+0x18,32,name);
+            copy(item+0x38,64,image);
+            return item;
+        };
+        part(0,"frame_round","frame_round_06");
+        part(1,"frame_dif","frame_dif_b");
+        auto text = [&](uint8_t *item,unsigned movie,const std::string &name,unsigned style,
+                        unsigned alignment,const std::string &source,bool white) {
+            put(item+0x45c,movie);
+            copy(item+0x460,64,name);
+            put(item+16,21);
+            put(item+20,style);
+            put(item+24,alignment);
+            const float ink[] = {100.f/255,53.f/255,11.f/255,1};
+            if (!white) std::memcpy(item+0x42c,ink,sizeof(ink));
+            const auto label = TutorialController::decodeLabel(source);
+            std::memcpy(item+0x1c,label.data(),label.size()*2);
+        };
+        for (unsigned i = 0; i < 2; ++i) {
+            const std::string suffix = i ? "_rival" : "_you";
+            const std::string color = (stage.movieSettings[0]^i) ? "_blue" : "_red";
+            const unsigned base = 2+3*i;
+            part(base,"player"+suffix,"player"+suffix+color);
+            part(base+1,"orb"+suffix,"orb"+color);
+            const auto &player = stage.framePlayers[i];
+            auto *portrait = part(base+2,"characard_s"+suffix,player.portrait);
+            put(portrait+16,23);
+            put(portrait+0x78,3);
+            put(portrait+0x7c,3);
+            put(portrait+0x94,uint32_t(player.offset[0]));
+            put(portrait+0x98,uint32_t(player.offset[1]));
+            portrait[0xb4] = portrait[0xc0] = 1;
+            put(portrait+0xc4,i ? 609 : 14);
+            put(portrait+0xc8,1245);
+            put(portrait+0xcc,144);
+            put(portrait+0xd0,94);
+        }
+        for (unsigned i = 0; i < 2; ++i) {
+            const std::string suffix = i ? "_rival" : "_you";
+            const auto &player = stage.framePlayers[i];
+            const char *names[] = {"area","name","shop"};
+            for (unsigned j = 0; j < 3; ++j) {
+                auto *field = at(labels,0xccc+(2*j+i)*0x4bc);
+                text(field,29,names[j]+suffix,8,0,player.text[j],false);
+                if (j == 2) field[0x4b1] = 1;
+            }
+            auto *title = at(labels,0x2934+i*0x53c);
+            text(title,29,"torina"+suffix,16,0,player.text[3],false);
+            title[0x4b0] = 1;
+            copy(title+0x4bc,128,player.text[3]);
+        }
+        auto *caption = at(labels,0x75c);
+        put(caption+0x14,2);
+        copy(caption+0x18,64,"mn");
+        put(caption+0x60,0);
+        put(caption+0x64,2);
+        put(caption+0x68,15);
+        put(caption+0x7c,21);
+        put(caption+0x80,5);
+        const float advance = following->tutorialCaptionSpace();
+        std::memcpy(caption+0xa4,&advance,4);
+        const auto child = create(0x4bc);
+        link(labels,0x75c+0x5c,child);
+        auto *song = at(child);
+        put(song,0x102939c8);
+        song[12] = song[13] = song[0x4b0] = 1;
+        for (unsigned off : {0x424,0x428,0x42c,0x430,0x434,0x438,0x4ac})
+            put(song+off,0x3f800000);
+        for (unsigned i = 0; i < 4; ++i) put(caption+0x6c+4*i,0x3f800000);
+        text(song,2,"mn",15,5,stage.songTitle,true);
+        auto *title = at(labels,0x810);
+        text(title,2,"mn",15,5,stage.frameTitle,true);
+        title[12] = 0;
+        *at(labels,0x33ac) = 1;
+        put(at(labels,0x33b0),stage.frameOption);
+        link(labels,0x64,labels);
+        put(at(labels,0x68),0x1014c2a0);
     }
     void initPanelList(uint32_t owner,unsigned offset) {
         put(at(owner,offset),0x1028d6b4);
@@ -3358,6 +3453,11 @@ struct OriginalProcesses::Impl {
                         auto *ready = at(target(manager+0x64),0x94);
                         if (word(ready)) release(target(ready));
                     }
+                    if (word(manager+0x74)) {
+                        auto *frame = at(target(manager+0x74));
+                        for (unsigned off : {0x75c+0x5c,0x94})
+                            if (word(frame+off)) release(target(frame+off));
+                    }
                     if (word(manager+0x6c)) {
                         auto *array = at(target(manager+0x6c),0x64);
                         if (word(array)) release(target(array));
@@ -3553,7 +3653,7 @@ struct OriginalProcesses::Impl {
             if (!following->bindTutorialMovies) throw Error("Missing tutorial movie service");
             following->bindTutorialMovies(stage);
             setupTutorialPanel(game,stage);
-            throw Error("Tutorial display initialization 1014C440 unavailable");
+            throw Error("Tutorial display initialization 10152210 unavailable");
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||

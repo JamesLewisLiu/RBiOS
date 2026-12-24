@@ -136,6 +136,17 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     }
     for (size_t i = 0; i < tables.cpuLevels.size(); ++i)
         tables.cpuLevels[i] = Reader(pe,table(0x10284fd0+24*i+20,4)).u32();
+    for (unsigned i = 0; i < tables.portraitCenters.size(); ++i) {
+        Reader center(pe,table(0x101ae930+36*i,8));
+        tables.portraitCenters[i] = {center.i32(),center.i32()};
+    }
+    for (unsigned i = 0; i < tables.areaLabels.size(); ++i) {
+        const auto address = Reader(pe,table(0x10246fbc+16*i,4)).u32();
+        if (address < 0x10000000) throw Error("Invalid area label pointer");
+        tables.areaLabels[i] = cstring(pe,table(address,64),64);
+    }
+    tables.tutorialLabels = {cstring(pe,table(0x10282768,16),16),cstring(pe,table(0x10282778,12),12)};
+    tables.tutorialSongTitle = cstring(pe,table(0x101b4198+435*556+56,128),128);
     Reader tutorial(pe,table(0x10284fd0+18*24,24));
     if (tutorial.u32() != 18) throw Error("Invalid tutorial opponent descriptor");
     for (auto &s : tables.tutorialText) {

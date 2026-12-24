@@ -186,7 +186,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(tasks.freeCount() == freeTasks);
         }
         if (dumpCaution) return;
-        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u}) {
+        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u,927u}) {
             if (dumpChildren && routeId != 27) continue;
             if (dumpUnlock && routeId != 23) continue;
             if (dumpOpening && routeId != 24 && routeId != 124) continue;
@@ -276,6 +276,32 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 if (routeId == 827) throw Error("Tutorial line failure");
                 ++phase;
             };
+            post.bindTutorialFrame = [&](const TutorialController &stage) {
+                CHECK(phase == 3 && stage.framePackage == 92);
+                ++phase;
+            };
+            post.tutorialCaptionSpace = [&] {
+                const auto *frame = children[4].first;
+                CHECK(phase == 4 && word(frame+0x98) == 3);
+                CHECK(word(frame+0x3fc+0xc4) == 14 && word(frame+0x684+0xc4) == 609);
+                CHECK(word(frame+0x684+0x98) == uint32_t(-10));
+                CHECK(word(frame+0x3fc+0x98) == 37 && word(frame+0x684+0xcc) == 144);
+                CHECK(word(frame+0x3fc+0xc8) == 1245 && word(frame+0x684+0xd0) == 94);
+                const auto name = [&](unsigned slot) {
+                    return reinterpret_cast<const char *>(frame+0x9c+slot*0xd8+0x38);
+                };
+                CHECK(!std::strcmp(name(0),"frame_round_06") && !std::strcmp(name(1),"frame_dif_b"));
+                CHECK(!std::strcmp(name(2),dumpChildren ? "player_you_red" : "player_you_blue"));
+                CHECK(!std::strcmp(name(3),dumpChildren ? "orb_red" : "orb_blue"));
+                CHECK(!std::strcmp(name(4),"characard_s_000"));
+                CHECK(!std::strcmp(name(5),dumpChildren ? "player_rival_blue" : "player_rival_red"));
+                CHECK(!std::strcmp(name(6),dumpChildren ? "orb_blue" : "orb_red"));
+                CHECK(!std::strcmp(name(7),"characard_s_008"));
+                CHECK(word(frame+0x1644+0x1c) == 0x3042);
+                if (routeId == 927) throw Error("Tutorial caption failure");
+                ++phase;
+                return 9.f;
+            };
             post.bindTutorialPanel = [&] {
                 CHECK(primed.size() == 9 && !panelBound);
                 if (routeId == 527) throw Error("Tutorial panel failure");
@@ -292,6 +318,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 auto owner = std::make_shared<TutorialController>();
                 if (!dumpChildren) owner->movieSettings[0] = 1;
                 owner->displayOption = 42;
+                owner->framePlayers[0].portrait = "characard_s_000";
+                owner->framePlayers[1].portrait = "characard_s_008";
+                owner->framePlayers[0].offset[1] = 37;
+                owner->framePlayers[1].offset[1] = -10;
+                owner->framePlayers[0].text[1] = "\x82\xa0";
                 controller = owner;
                 return owner;
             };
@@ -469,7 +500,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                                    routeId == 527 ? "Tutorial panel failure" :
                                    routeId == 627 ? "Game process allocation failed" :
                                    routeId == 727 ? "Tutorial ready failure" :
-                                   routeId == 827 ? "Tutorial line failure" : "Tutorial chart unavailable"));
+                                   routeId == 827 ? "Tutorial line failure" :
+                                   routeId == 927 ? "Tutorial caption failure" : "Tutorial chart unavailable"));
                 CHECK(!word(record+(sceneId == 27 ? 0x48 : 0x120)));
             } else if (routeId >= 200) {
                 CHECK(rows.size() == 2 && boundary == "Scene package failed: "+std::to_string(rows.back()));
@@ -481,7 +513,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
             } else if (sceneId == 27) {
                 CHECK(skipChecked && panelBound && readyBound && selections == 1);
-                CHECK(phase == 3 && boundary == "Tutorial display initialization 1014C440 unavailable");
+                CHECK(phase == 5 && boundary == "Tutorial display initialization 10152210 unavailable");
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));

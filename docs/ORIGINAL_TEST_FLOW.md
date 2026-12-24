@@ -1311,3 +1311,32 @@ plus rollback when line binding fails. OriginalResidentTests --inspect
 checks actual movie exports and texture names. These checks do not
 establish on-screen blending, priority or animation timing. The next
 child initializer is 1014C440.
+
+### Tutorial stage frame
+
+1014C440 selects package 92..97 from stage +3EC (out of range selects
+92). Scene 27 supplies mode 6 and difficulty zero. The frame begins at
+(-15,0) on layer 22. Hidden danger and danger_eff use package 34 at 77
+and 78. The small portrait atlas is loaded separately by 100B27A0.
+BM2D opens /data/graphics_rb6/characard_s_00.ifs through AVS on first
+frame binding and caches the unmodified atlas for the graphics lifetime.
+This is lazy acquisition, not a verified match for the original load time.
+
+Eight 0xD8 attachments begin at +9C. The two portraits use table
+101AE930 (stride 36), center alignment, layer 23 and 144 by 94 masks.
+Area strings use 10246FBC. Name, shop and title come from the two
+stage records. The six ordinary labels, two extended labels and the
+two title records receive UTF-16 text converted from the original CP932
+bytes. The mode-six title comes from 10282768 or 10282778. The embedded
+caption at +75C owns a separate style 15 label. The frame callback is
+1014C2A0 and +33B0 mirrors stage +434.
+
+A local isolated trace through 1014C8B0 intercepted movie creation,
+position, part binding and formatting. Both sides selected round 06,
+difficulty B, opposite player and orb colors and portrait masks at
+(14,1245) and (609,1245). Characters 0 and 8 yielded Y offsets 37 and
+-10. OriginalProcessesTests checks those fields and caption rollback.
+OriginalResidentTests --inspect checks the mounted atlas, movies and
+Japanese strings. Full Windows host tests passed. Frame rendering,
+caption animation and Apple font layout are not established by these
+tests. Next initializer is 10152210.

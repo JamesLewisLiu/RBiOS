@@ -21,6 +21,8 @@ header_identity = b''.join(p.read_bytes() for p in sorted([*(ROOT/'core/include'
 build_identity = repr(compiler+common).encode()+header_identity
 
 libraries = ['-lws2_32', '-liphlpapi', '-lgdi32'] if sys.platform == 'win32' else []
+if sys.platform == 'darwin':
+    libraries += ['-framework', 'CoreFoundation']
 build_identity += repr(libraries).encode()
 
 def current(target, inputs):

@@ -354,6 +354,14 @@ void run(const fs::path &root, const Temporary *tmp) {
                 post.bindTutorialDamage(ctl->movieSettings[0]);
                 post.bindTutorialCombo();
                 post.bindTutorialLines(ctl->movieSettings[0]);
+                CHECK(ctl->framePackage == 92 && !ctl->frameTitle.empty());
+                CHECK(ctl->framePlayers[1].portrait == "characard_s_008");
+                CHECK(ctl->framePlayers[1].offset[1] == -10 && !ctl->framePlayers[0].text[0].empty());
+                post.bindTutorialFrame(*ctl);
+                CHECK(TutorialController::decodeLabel(ctl->frameTitle) == u"\u30c1\u30e5\u30fc\u30c8\u30ea\u30a2\u30eb");
+                CHECK(!TutorialController::decodeLabel(ctl->songTitle).empty());
+                for (const auto &player : ctl->framePlayers)
+                    for (const auto &label : player.text) (void)TutorialController::decodeLabel(label);
                 for (const auto &timeline : ctl->timelines) CHECK(timeline);
                 CHECK(ctl->cpus[0].difficulty == 18 && ctl->cpus[1].difficulty == 16);
                 CHECK(ctl->cpus[0].entries.size()+ctl->cpus[1].entries.size() == 70);

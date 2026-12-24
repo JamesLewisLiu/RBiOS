@@ -6,6 +6,19 @@
 #include <cstring>
 #include <deque>
 #include <utility>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#else
+#include <iconv.h>
+#endif
 
 namespace rb {
 namespace {
@@ -859,8 +872,67 @@ std::shared_ptr<TutorialController> OriginalGameData::startTutorialController(
     result->displayOption = word(row+0x424);
     result->controllerMode = row[0x1c] ? 2 : 0; // 1015EEE0, stage type zero
     result->movieSettings = {word(row+20),uint32_t(!word(row+20)),word(row+0x3f0),word(row+0x530)};
+    // 1014C440. Keep the original byte strings with the stage until font layout.
+    const auto frame = word(row+0x3ec);
+    result->framePackage = 92+(frame < 6 ? frame : 0);
+    result->frameOption = word(row+0x434);
+    result->frameTitle = tables.tutorialLabels[impl_->region != 0];
+    result->songTitle = tables.tutorialSongTitle;
+    for (unsigned i = 0; i < 2; ++i) {
+        auto &player = result->framePlayers[i];
+        const auto *record = row+0x334+320*i;
+        const auto area = word(record+16), character = word(record+20);
+        const auto id = character < 86 || character == 998 || character == 999 ? character : 0;
+        player.portrait = "characard_s_"+std::to_string(1000+id).substr(1);
+        const auto center = character < 86 ? tables.portraitCenters[character] :
+            std::array<int32_t,2>{435,435};
+        player.offset = {80-center[0],115-center[1]};
+        auto read = [&](unsigned off,unsigned length) {
+            const auto *first = record+off;
+            const auto *last = std::find(first,first+length,0);
+            if (last == first+length) throw Error("Unterminated tutorial player label");
+            return std::string(reinterpret_cast<const char *>(first),last-first);
+        };
+        player.text = {tables.areaLabels[area < 55 ? area : 0],read(72,17),read(89,25),read(147,33)};
+    }
     result->rate = 0.9f;
     return result;
+}
+
+std::u16string TutorialController::decodeLabel(const std::string &bytes) {
+    // 100755F0 uses the Japanese Windows code page before copying into +1C.
+    if (bytes.empty()) return {};
+    if (bytes.size() >= 512) throw Error("Oversized tutorial label");
+    std::u16string out(bytes.size(),0);
+#if defined(_WIN32)
+    wchar_t buffer[512]{};
+    const int length = MultiByteToWideChar(932,0,bytes.data(),int(bytes.size()),buffer,512);
+    if (!length) throw Error("Invalid Windows tutorial label");
+    out.resize(size_t(length));
+    std::memcpy(out.data(),buffer,out.size()*2);
+#elif defined(__APPLE__)
+    const auto value = CFStringCreateWithBytes(kCFAllocatorDefault,
+        reinterpret_cast<const UInt8 *>(bytes.data()),CFIndex(bytes.size()),kCFStringEncodingDOSJapanese,false);
+    if (!value) throw Error("Invalid Japanese tutorial label");
+    const auto length = CFStringGetLength(value);
+    UniChar buffer[512]{};
+    if (length < 512) CFStringGetCharacters(value,CFRangeMake(0,length),buffer);
+    CFRelease(value);
+    if (length >= 512) throw Error("Oversized tutorial label");
+    out.resize(size_t(length));
+    std::memcpy(out.data(),buffer,out.size()*2);
+#else
+    auto decoder = iconv_open("UTF-16LE","CP932");
+    if (decoder == (iconv_t)-1) throw Error("Missing CP932 decoder");
+    auto input = bytes;
+    char *src = input.data(), *dest = reinterpret_cast<char *>(out.data());
+    size_t left = input.size(), room = out.size()*2;
+    const auto status = iconv(decoder,&src,&left,&dest,&room);
+    iconv_close(decoder);
+    if (status == size_t(-1) || left) throw Error("Invalid CP932 tutorial label");
+    out.resize(out.size()-room/2);
+#endif
+    return out;
 }
 
 void TutorialController::setupStage(uint32_t fallback) {
