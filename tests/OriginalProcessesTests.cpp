@@ -233,6 +233,12 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             post.release = [&](unsigned id) { released = id; };
             std::vector<uint32_t> primed;
             post.primeTutorialEffect = [&](uint32_t id) { primed.push_back(id); };
+            post.tutorialTicks = [] { return 999u; };
+            post.bindTutorialMovies = [](TutorialController &stage) {
+                CHECK(stage.movies && stage.routeState[2] == 999*77);
+                CHECK(stage.routeTable[29] == 14 && stage.routeTable[52] == -1);
+                CHECK(stage.normalWindow[3] == 3 && stage.alternateWindow[3] == 4);
+            };
             std::weak_ptr<TutorialController> controller;
             post.tutorialController = [&](const MusicSheet &sheet) {
                 CHECK(primed.size() == 9 && sheet.chart.bpm == 148);
@@ -404,7 +410,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(bound == 23 && word(record+0x124) == 0 && word(record+0x50) == 0x100bb240);
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
             } else if (sceneId == 27) {
-                CHECK(selections == 1 && boundary == "Tutorial stage setup 100A48C0 unavailable");
+                CHECK(selections == 1 && boundary == "Tutorial object setup 10153C00 unavailable");
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));

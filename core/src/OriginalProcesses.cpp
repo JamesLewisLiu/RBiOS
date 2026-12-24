@@ -3387,7 +3387,15 @@ struct OriginalProcesses::Impl {
                 !(tutorialController = following->tutorialController(*tutorialSheet)))
                 throw Error("Tutorial controller unavailable");
             std::memcpy(at(controller,0x24),&tutorialController->rate,4);
-            throw Error("Tutorial stage setup 100A48C0 unavailable");
+            auto &stage = *tutorialController;
+            if (!stage.stageStamp && !following->tutorialTicks) throw Error("Missing tutorial clock");
+            stage.setupStage(stage.stageStamp ? 0 : following->tutorialTicks());
+            put(at(game,0x5c),0);
+            put(at(game,0x60),1);
+            put(at(controller,0x18),stage.controllerMode);
+            if (!following->bindTutorialMovies) throw Error("Missing tutorial movie service");
+            following->bindTutorialMovies(stage);
+            throw Error("Tutorial object setup 10153C00 unavailable");
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||

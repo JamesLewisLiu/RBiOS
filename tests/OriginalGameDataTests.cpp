@@ -534,6 +534,11 @@ void cardSummary(bool dump = false,bool tutorial = false) {
     b.initialize(34,16,expected);
     const auto ctl = data.startTutorialController(tables,sheet,rng);
     CHECK(rng.words == expected.words && ctl->rate == 0.9f);
+    ctl->stageStamp = 0;
+    ctl->setupStage(0);
+    CHECK(ctl->routeState[0] == 77 && ctl->routeState[2] == 5929);
+    ctl->setupStage(1000);
+    CHECK(ctl->routeState[2] == 12 && ctl->routeState[4] == UINT32_MAX);
     CHECK(!ctl->enabled[0] && ctl->enabled[1] && ctl->initialEnabled == ctl->enabled);
     CHECK(ctl->cpus[0].difficulty == 18 && ctl->cpus[1].difficulty == 16);
     CHECK(ctl->cpus[0].entries.size() == 35 && ctl->cpus[1].entries.size() == 34);

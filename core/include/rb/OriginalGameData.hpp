@@ -2,6 +2,7 @@
 #include "rb/Binary.hpp"
 #include "rb/CPU.hpp"
 #include "rb/Score.hpp"
+#include "rb/OriginalAfpMoviePool.hpp"
 #include "rb/OriginalCabinet.hpp"
 #include "rb/OriginalCabinetInput.hpp"
 #include "rb/OriginalFonts.hpp"
@@ -20,6 +21,14 @@ struct TutorialController {
     std::array<CPUState,2> cpus{};
     std::array<uint8_t,2> enabled{}, initialEnabled{};
     BattleScore battle{};
+    std::array<uint32_t,4> movieSettings{};
+    std::array<int32_t,53> routeTable{};
+    std::array<uint32_t,5> routeState{};
+    std::array<int32_t,8> normalWindow{}, alternateWindow{};
+    uint32_t stageStamp = 0, controllerMode = 0;
+    std::unique_ptr<OriginalAfpMoviePool> movies;
+    std::array<std::shared_ptr<const AfpTimeline>,37> timelines{};
+    void setupStage(uint32_t fallback);
     float rate = 0;
 };
 

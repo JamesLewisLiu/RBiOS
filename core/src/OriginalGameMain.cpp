@@ -680,6 +680,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
         return value;
     };
     following.tutorialTiming = tables.tutorialTiming;
+    following.tutorialTicks = [&] { return uint32_t(avsClock.milliseconds(1)); };
     following.tutorialSounds = [&] {
         const auto stages = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::stageResult));
         return OriginalProcesses::PostCaution::selectSounds(stages.bytes,stages.size);

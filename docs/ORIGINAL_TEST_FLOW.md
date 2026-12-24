@@ -1227,3 +1227,25 @@ OriginalResidentTests --inspect checks the mounted chart and DLL tables,
 checks ownership release at the next boundary. The two global bindings
 at 12479294 and 12479290 and their consumer at 100A48C0 remain open.
 No tutorial frames or device timing are verified by initialization.
+
+### Tutorial stage and AFP pools
+
+100A48C0 fills 53 signed entries at 12498330. 1015E30C uses the stage
+timestamp, then a fresh AVS millisecond reading, then 77. The third
+word at 1249840C multiplies by 77 below 1000 and divides otherwise.
+1015DF40 installs player order 0,1 and 1015EEE0 selects controller mode
+0 or 2 for the tutorial. Both mode-zero timing windows are restored.
+The sound and controller owners remain scene-local.
+
+10164A10 selects the stage side and effect package via 10164B80 and
+10164BA8. The controller holds 37 parsed timelines and 844 independent
+slot states. Each timeline comes from the mounted package, with side
+colors and package 101 or 102 selected before lookup. The default
+tutorial loads 101. No alternate package is substituted if 102 is absent.
+
+verify_original_tutorial_movies.py takes the pinned DLL and the native
+pool test executable. It compares 74 ordered requests across two settings
+at 10067130 and checks both original capacity totals. Allocation and
+per-instance virtual calls are intercepted. OriginalResidentTests --inspect
+parses all default timelines. This does not verify rendering, per-instance
+priority commands or live note animation. Next constructor is 10153C00.

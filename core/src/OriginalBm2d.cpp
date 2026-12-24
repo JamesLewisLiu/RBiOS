@@ -1354,6 +1354,26 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         if (!space) throw Error("Missing mode caption font metrics");
         return float(space->advance);
     };
+    services.bindTutorialMovies = [this](TutorialController &stage) {
+        if (!stage.movies) throw Error("Missing tutorial pools");
+        const auto &bank = residents();
+        const auto &state = bank.state();
+        decltype(stage.timelines) timelines{};
+        for (unsigned i = 0; i < timelines.size(); ++i) {
+            const auto d = OriginalAfpMoviePool::resolve(i,stage.movieSettings);
+            const auto it = impl_->postPackages.find(d.package);
+            const AfpPackage *package = nullptr;
+            if (it != impl_->postPackages.end()) package = it->second.get();
+            else {
+                const auto row = std::find(state.rows.begin(),state.rows.end(),d.package);
+                if (row == state.rows.end()) throw Error("Missing tutorial effect package");
+                package = &bank.package(state.packageIds.at(size_t(row-state.rows.begin())));
+            }
+            timelines[i] = std::make_shared<AfpTimeline>(package->movieBytes(d.movieName),
+                                                         package->bitStreamBytes(d.movieName));
+        }
+        stage.timelines = std::move(timelines);
+    };
     services.bindUnlocks = [this] {
         const auto &package = *impl_->postPackages.at(13);
         const auto &descriptors = OriginalProcesses::PostCaution::unlockMovies;

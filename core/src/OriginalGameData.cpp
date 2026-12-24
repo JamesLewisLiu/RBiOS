@@ -1,5 +1,6 @@
 #include "rb/OriginalGameData.hpp"
 #include "rb/StageScoreInitialization.hpp"
+#include "rb/Judgment.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -854,8 +855,23 @@ std::shared_ptr<TutorialController> OriginalGameData::startTutorialController(
     std::memcpy(init.gauge.data(),row+1692,20);
     std::memcpy(init.maximum.data(),row+1712,20);
     result->battle = initializeStageScore(init);
+    result->stageStamp = word(row+24);
+    result->controllerMode = row[0x1c] ? 2 : 0; // 1015EEE0, stage type zero
+    result->movieSettings = {word(row+20),uint32_t(!word(row+20)),word(row+0x3f0),word(row+0x530)};
     result->rate = 0.9f;
     return result;
+}
+
+void TutorialController::setupStage(uint32_t fallback) {
+    // 100A48C0 at 12498330 followed by the five words at 12498404.
+    routeTable = {-3,-1,0,1,3,-4,-3,-2,-1,0,1,2,3,4,1,1,2,2,2,3,3,3,4,4,
+                  10,11,11,13,13,14,20,20,19,19,19,18,18,18,17,17,-1,-1,1,1,
+                  2,3,-1,19,18,17,17,-1,-1};
+    const uint32_t seed = stageStamp ? stageStamp : (fallback ? fallback : 77u);
+    routeState = {seed,seed,seed < 1000 ? seed*77 : seed/77,UINT32_MAX,UINT32_MAX};
+    normalWindow = timingWindows(0,false);
+    alternateWindow = timingWindows(0,true);
+    movies = std::make_unique<OriginalAfpMoviePool>();
 }
 
 uint32_t OriginalGameData::prepareTutorialStage(const Tables &tables,const Clock &clock,

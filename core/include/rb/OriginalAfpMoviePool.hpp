@@ -25,6 +25,8 @@ class OriginalAfpMoviePool {
   public:
     OriginalAfpMoviePool();
     static const std::array<OriginalAfpPoolDescriptor, 37> &descriptors();
+    static OriginalAfpPoolDescriptor resolve(uint32_t poolId,
+                                             const std::array<uint32_t,4> &settings);
     static const OriginalAfpPoolDescriptor &descriptor(uint32_t poolId);
     std::optional<uint32_t> acquire(uint32_t poolId); // nullopt on original pool exhaustion
     void release(uint32_t poolId, uint32_t slot);

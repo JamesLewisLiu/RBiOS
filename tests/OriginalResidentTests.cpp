@@ -346,6 +346,10 @@ void run(const fs::path &root, const Temporary *tmp) {
                 data.finish(tables,random);
                 data.prepareTutorialStage(tables,clock,random,13);
                 const auto ctl = data.startTutorialController(tables,*tutorial,random);
+                ctl->setupStage(999);
+                CHECK(ctl->routeState[0] == 41 && ctl->routeState[2] == 3157);
+                post.bindTutorialMovies(*ctl);
+                for (const auto &timeline : ctl->timelines) CHECK(timeline);
                 CHECK(ctl->cpus[0].difficulty == 18 && ctl->cpus[1].difficulty == 16);
                 CHECK(ctl->cpus[0].entries.size()+ctl->cpus[1].entries.size() == 70);
                 CHECK(ctl->battle.lifeFloor == 100 && ctl->battle.maxGauge[0] == 10000);

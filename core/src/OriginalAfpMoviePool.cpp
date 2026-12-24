@@ -42,6 +42,21 @@ const std::array<OriginalAfpPoolDescriptor, 37> table{{
     {36, 24, 33, 38, 0, "eff_justcollection_bigbang_b", "eff_justcollection_bigbang_b", true},
 }};
 } // namespace
+OriginalAfpPoolDescriptor OriginalAfpMoviePool::resolve(
+    uint32_t id,const std::array<uint32_t,4> &settings) {
+    // 10164A10 uses two jump tables indexed by pool ID minus five.
+    constexpr unsigned sides[] = {0,0,0,0,1,1,1,1,0,1,0,1,0,1,0,1,
+                                  0,1,0,0,1,1,3,3,3,3,0,0,0,0,0,0};
+    auto d = descriptor(id);
+    if (id < 5) return d;
+    const unsigned side = sides[id-5];
+    if (side < 2) {
+        if (id == 5 || id == 6 || id == 9 || id == 10)
+            d.package = settings[2+side] == 1 ? 102 : 101;
+        if (settings[side] == 1) d.movieName = d.alternativeMovieName;
+    }
+    return d;
+}
 OriginalAfpMoviePool::OriginalAfpMoviePool() {
     for (const auto &d : table) {
         auto &p = pools_[d.poolIndex];
