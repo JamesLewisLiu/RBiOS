@@ -879,6 +879,7 @@ std::shared_ptr<TutorialController> OriginalGameData::startTutorialController(
     const auto background = word(row+0x3f4);
     result->backgroundPackage = 98+(background <= 2 ? background : 0);
     result->backgroundLevel = word(row+0x3fc);
+    result->gaugeOption = word(row+0x404);
     const auto layout = word(row+0x430);
     result->centerTop = word(row+12) >= 2 || layout == 2 || layout == 3;
     result->hideOpponentTop = word(row+0x414) == 1;

@@ -92,7 +92,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                dumpResume = dump == "--resume", dumpTutorial = dump == "--tutorial",
                dumpCredit = dump == "--credit", dumpCaution = dump == "--caution",
                dumpOpening = dump == "--opening", dumpUnlock = dump == "--unlock",
-               dumpChildren = dump == "--tutorial-children";
+               dumpChildren = dump == "--tutorial-children", dumpGauges = dump == "--tutorial-gauges";
     AvsDescriptors descriptors(96);
     AvsMutexes mutexes(descriptors,32);
     const auto id = reinterpret_cast<uintptr_t>(&mutexes);
@@ -186,8 +186,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(tasks.freeCount() == freeTasks);
         }
         if (dumpCaution) return;
-        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u,927u,1027u,1127u,1227u}) {
-            if (dumpChildren && routeId != 27) continue;
+        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u,927u,1027u,1127u,1227u,1327u,1427u,1527u}) {
+            if ((dumpChildren || dumpGauges) && routeId != 27) continue;
             if (dumpUnlock && routeId != 23) continue;
             if (dumpOpening && routeId != 24 && routeId != 124) continue;
             const auto sceneId = routeId%100;
@@ -290,6 +290,59 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 if ((routeId == 1127 || routeId == 1227) && index >= 4)
                     throw Error("Tutorial chip failure");
             };
+            post.bindTutorialScore = [&](unsigned color) {
+                CHECK(chips == 4 && color == unsigned(!dumpChildren));
+                ++phase;
+            };
+            post.bindTutorialGauges = [&] {
+                CHECK(phase == 8);
+                const auto *score = children[7].first;
+                CHECK(word(score+0x88) == unsigned(!dumpChildren) && word(score+0x8c) == unsigned(dumpChildren));
+                CHECK(word(score+0x90) == 500 && word(score+0x94) == 750);
+                const auto *rival = children.back().first;
+                CHECK(!rival[12] && !std::strcmp(reinterpret_cast<const char *>(rival+0x38),
+                                                 dumpChildren ? "score_rival_blue" : "score_rival_red"));
+                ++phase;
+                return routeId == 1327 ? 0u : 101u;
+            };
+            std::vector<const uint8_t *> gaugeRecords, gaugePaths;
+            std::array<unsigned,10> jrColors{};
+            unsigned jrSlots = 0, gaugeParts = 0;
+            post.bindTutorialJR = [&](unsigned index,unsigned color) {
+                CHECK(index == jrSlots && color == (unsigned(!dumpChildren)^(index/5)));
+                CHECK(word(children[8].first+0x60) == 5+index);
+                if (!index) {
+                    const auto *clear = gaugeRecords.at(4);
+                    CHECK(word(clear+0x18) == 1 && word(clear+0x14) == 43 && word(clear+0x78) == 100);
+                }
+                if (routeId == 1427 && index == 7) throw Error("JR slot failure");
+                jrColors.at(index) = color;
+                ++jrSlots;
+            };
+            post.bindGaugePart = [&](const std::string &name,const std::string &image) {
+                CHECK(jrSlots == 10 && word(children[8].first+0x60) == 15+gaugeParts);
+                if (!gaugeParts) CHECK(name == "cl_gauge_judge_just" && image == name);
+                if (gaugeParts == 29) CHECK(image == "cl_gauge_ar_per_white");
+                if (routeId == 1527 && gaugeParts == 26) throw Error("Gauge digit failure");
+                ++gaugeParts;
+            };
+            post.bindShutter = [&] {
+                CHECK(gaugeParts == 30 && word(children[8].first+0x60) == 45);
+                if (dumpGauges) {
+                    CHECK(gaugeRecords.size() == 45 && gaugePaths.size() == 14);
+                    for (unsigned i = 0; i < gaugeRecords.size(); ++i) {
+                        const auto *q = gaugeRecords[i];
+                        auto str = [](const uint8_t *p) { return reinterpret_cast<const char *>(p); };
+                        if (i < 4) std::cout << "movie " << word(q+20) << ' ' << str(gaugePaths[i]) << ' ' << word(q+28);
+                        else if (i == 4) std::cout << "clear " << word(q+24) << ' ' << str(q+28) << ' ' << word(q+20);
+                        else if (i < 15) std::cout << "jr " << word(q+20) << ' ' << str(gaugePaths[i-1])
+                            << (jrColors.at(i-5) ? " jr_gauge_tubu_blue" : " jr_gauge_tubu_red");
+                        else std::cout << "part " << word(q+20) << ' ' << str(q+24) << ' ' << str(q+56);
+                        std::cout << '\n';
+                    }
+                }
+                ++phase;
+            };
             post.bindTutorialBackground = [&](unsigned package) {
                 CHECK(phase == 5 && package == 98);
                 CHECK(word(children[4].first+0x68) == 0x1014c2a0);
@@ -343,6 +396,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 auto owner = std::make_shared<TutorialController>();
                 if (!dumpChildren) owner->movieSettings[0] = 1;
                 owner->displayOption = 42;
+                owner->battle.maxGauge[3] = 500;
+                owner->battle.maxGauge[4] = 750;
                 owner->topAssist = true;
                 owner->centerTop = routeId == 1127 || routeId == 1227;
                 owner->hideOpponentTop = routeId == 1227;
@@ -416,6 +471,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 auto block = memory(n);
                 if (n == size) record = block.get();
                 if (sceneId == 27 && panelBound) {
+                    if (phase == 9) {
+                        if (n == 0x5c || n == 0x88 || n == 0x90 || n == 0xd8) gaugeRecords.push_back(block.get());
+                        else if (!gaugeRecords.empty() && gaugePaths.size() < 14 &&
+                                 n != 12 && n < 32) gaugePaths.push_back(block.get());
+                    }
                     if (skipButton && n >= 0x64) children.emplace_back(block.get(),n);
                     if (n == 0x1f0) skipButton = block.get();
                     if (n == 0x9c) {
@@ -531,6 +591,9 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                                    routeId == 827 ? "Tutorial line failure" :
                                    routeId == 927 ? "Tutorial caption failure" :
                                    routeId == 1027 ? "Tutorial background layer unavailable" :
+                                   routeId == 1527 ? "Gauge digit failure" :
+                                   routeId == 1427 ? "JR slot failure" :
+                                   routeId == 1327 ? "Empty tutorial clear gauge" :
                                    routeId >= 1127 ? "Tutorial chip failure" : "Tutorial chart unavailable"));
                 CHECK(!word(record+(sceneId == 27 ? 0x48 : 0x120)));
             } else if (routeId >= 200) {
@@ -543,7 +606,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
             } else if (sceneId == 27) {
                 CHECK(skipChecked && panelBound && readyBound && selections == 1);
-                CHECK(phase == 7 && chips == 4 && boundary == "Tutorial display initialization 10152E60 unavailable");
+                CHECK(phase == 10 && chips == 4 && boundary == "Tutorial display extension 1015444C unavailable");
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));
@@ -562,7 +625,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             d.stop();
         }
     }
-    if (dumpOpening || dumpUnlock || dumpChildren) return;
+    if (dumpOpening || dumpUnlock || dumpChildren || dumpGauges) return;
     if (busy) for (unsigned trial : {0u,908u,909u,910u,911u,912u,913u,914u,915u,916u,917u,918u,919u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
         const bool resume = trial == 908 || (trial >= 911 && trial <= 913);
         if (dumpCredit && (trial < 914 || trial > 918)) continue;
@@ -2536,7 +2599,7 @@ int main(int argc, char **argv) {
                 return 0;
             }
             for (std::string_view option : {"--opening","--caution","--credit","--tutorial",
-                                            "--resume","--guest","--common-panel","--unlock","--tutorial-children"}) {
+                                            "--resume","--guest","--common-panel","--unlock","--tutorial-children","--tutorial-gauges"}) {
                 if (option != argv[1]) continue;
                 scene4(7200,true,-1,0,0,option);
                 return 0;

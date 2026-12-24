@@ -368,6 +368,18 @@ void run(const fs::path &root, const Temporary *tmp) {
                 CHECK(!ctl->centerTop && !ctl->hideOpponentTop && ctl->topAssist);
                 for (unsigned i = 0; i < 4; ++i)
                     post.bindTutorialChip(i,ctl->movieSettings[0],i < 2 ? 128 : 640,i%2 ? 431 : 871);
+                post.bindTutorialScore(ctl->movieSettings[0]);
+                CHECK(post.bindTutorialGauges() > 0);
+                for (unsigned i = 0; i < 10; ++i) post.bindTutorialJR(i,ctl->movieSettings[i/5]);
+                for (const char *grade : {"just","great","good","keep","miss"}) {
+                    const auto name = std::string("cl_gauge_judge_")+grade;
+                    post.bindGaugePart(name,name);
+                    post.bindGaugePart(name+"_0001","cl_gauge_judge_as_00");
+                }
+                post.bindGaugePart("cl_gauge_ars","cl_gauge_ars_as_white_00");
+                post.bindGaugePart("cl_gauge_ar_as_001","cl_gauge_ar_as_white_00");
+                post.bindGaugePart("cl_gauge_ar_per","cl_gauge_ar_per_white");
+                post.bindShutter();
                 const auto progress = bm.createProgressLayers();
                 CHECK(progress[0] != handle && progress[1] != handle);
                 bm.setProgressEnabled(false);

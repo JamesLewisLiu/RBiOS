@@ -1365,3 +1365,25 @@ across growth, independent release and final primitive accounting.
 StageGraphicTests covers the shared sprite calculations. Alternate
 background packages, live drawing and assist animation remain unverified.
 The next child initializer is 10152E60.
+
+### Tutorial score, gauges and shutter
+
+10152E60 hides the eight base score placeholders, assigns the two
+side-colored score parts and reads the integral tutorial maxima at
+battle +48 and +4C. 10150ED0 imports stage +434 and +404. Its list
+contains four movie attachments, one clear gauge, ten JR slots, 25
+judgment labels and digits, and five achievement-rate parts. 10151311
+uses the game base as the clear gauge parent. Its child frame limit
+comes from the mounted cl_gauge export. 10150530 creates the hidden
+shutter. After all ten initializers, 101543DF creates the 512-entry
+pointer array. Partial cleanup handles each owned path and list node.
+
+verify_original_tutorial_gauges.py takes the pinned DLL and the native
+process test executable. It compares 45 ordered attachment requests
+for side one with four chips, white rate digits and initial zero score.
+The oracle intercepts allocation, list calls, formatting, movie services
+and zero-score float conversion. It does not establish nonzero rounding,
+animated gauge values or pixel parity. OriginalResidentTests --inspect
+checks mounted score and gauge exports and initial textures. Process
+tests inject empty clear-gauge, partial JR and digit failures. Next
+display allocation is 1015444C.

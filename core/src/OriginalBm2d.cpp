@@ -121,6 +121,7 @@ struct OriginalBm2d::Impl {
         std::unique_ptr<AfpTimeline> timeline;
         uint32_t frames = 0, tick = 0;
         int32_t originX = 0, originY = 0;
+        float opacity = 1.f;
         bool centered = false;
         bool visible = false, playing = false;
         std::array<uint32_t,5> userParams{};
@@ -1527,6 +1528,51 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             requireTexture(draw.name);
             impl_->tutorialLines.push_back(draw);
         }
+    };
+    services.bindTutorialScore = [this,requireTexture](unsigned color) {
+        auto &base = impl_->tutorialLayers.at(0);
+        for (unsigned i = 0; i < 2; ++i) {
+            const std::string suffix = i ? "_rival" : "_you";
+            for (const char *name : {"score_as","life_as","combo","combo_as"})
+                base.options.hiddenObjects.insert(name+suffix);
+            const auto name = "score"+suffix;
+            const auto image = name+((color^i) ? "_blue" : "_red");
+            requireTexture(image);
+            base.options.textureOverrides[name] = image;
+        }
+    };
+    services.bindTutorialGauges = [this,appendTutorial] {
+        const std::array<Post::TutorialLayer,4> movies{{
+            {34,"cl_gauge_you",74,false},{34,"cl_gauge",73,false},
+            {34,"jr_gauge_tubu",73,false},{34,"jr_gauge_rival",74,false}
+        }};
+        auto &layers = impl_->tutorialLayers;
+        const auto first = layers.size();
+        appendTutorial(first,movies,0);
+        layers.front().options.hiddenObjects.insert("cl_gauge");
+        layers[first+1].opacity = .75f;
+        return layers[first+1].frames;
+    };
+    services.bindTutorialJR = [this,appendTutorial](unsigned index,unsigned color) {
+        auto &layers = impl_->tutorialLayers;
+        if (index >= 10 || color > 1 || layers.size() < 37+index)
+            throw Error("Invalid tutorial JR slot");
+        const auto base = layers.size()-index-4;
+        const std::array<Post::TutorialLayer,1> row{{
+            {34,color ? "jr_gauge_tubu_blue" : "jr_gauge_tubu_red",73,false}
+        }};
+        appendTutorial(layers.size(),row,0);
+        layers[base+2+index/5].options.hiddenObjects.insert("jr_gauge_tubu_0"+std::to_string(index%5));
+    };
+    services.bindGaugePart = [this,requireTexture](const std::string &name,const std::string &image) {
+        auto &layers = impl_->tutorialLayers;
+        if (layers.size() < 47) throw Error("Missing tutorial gauge timelines");
+        requireTexture(image);
+        layers[layers.size()-14].options.textureOverrides[name] = image;
+    };
+    services.bindShutter = [this,appendTutorial] {
+        const std::array<Post::TutorialLayer,1> row{{{34,"shutter",27,false}}};
+        appendTutorial(impl_->tutorialLayers.size(),row,0);
     };
     services.bindTutorialMovies = [this](TutorialController &stage) {
         if (!stage.movies) throw Error("Missing tutorial pools");

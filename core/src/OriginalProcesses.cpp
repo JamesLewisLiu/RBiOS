@@ -3090,8 +3090,8 @@ struct OriginalProcesses::Impl {
         *at(effects,0x81) = 1;
         const auto mode = tutorialPanel(panel,0x80,0x98,0x1028e31c);
         put(at(mode,0x8c),1); // +6C remains zero for mode 6
-        tutorialPanel(panel,0x84,0x13c,0x1028e3fc);
-        tutorialPanel(panel,0x88,0x16c,0x1028e504);
+        const auto gauges = tutorialPanel(panel,0x84,0x13c,0x1028e3fc);
+        const auto shutter = tutorialPanel(panel,0x88,0x16c,0x1028e504);
 
         // 101543BD dispatches +4 only after all ten constructors return.
         if (!following->bindTutorialReady) throw Error("Missing tutorial ready service");
@@ -3187,6 +3187,142 @@ struct OriginalProcesses::Impl {
             for (unsigned j = 0; j < 3; ++j) put(at(chip,0x6c+4*j),5+3*active+j);
             ++active;
         }
+
+        // 10152E60. Stage type zero uses score parts even when hidden in the tutorial.
+        if (!following->bindTutorialScore || !following->bindTutorialGauges)
+            throw Error("Missing tutorial score services");
+        following->bindTutorialScore(color);
+        for (unsigned i = 0; i < 2; ++i) {
+            put(at(mode,0x88+4*i),color^i);
+            const auto partId = create(0xd8);
+            link(mode,0x64+4*i,partId);
+            auto *item = at(partId);
+            initPart(item);
+            item[12] = *at(mode,0x6c);
+            put(item+0x14,1);
+            const std::string name = i ? "score_rival" : "score_you";
+            const auto image = name+((color^i) ? "_blue" : "_red");
+            std::memcpy(item+0x18,name.c_str(),name.size()+1);
+            std::memcpy(item+0x38,image.c_str(),image.size()+1);
+            put(at(mode,0x90+4*i),uint32_t(int32_t(stage.battle.maxGauge[3+i])));
+        }
+
+        // 10150ED0 builds the nested movie bindings in list order.
+        put(at(gauges,0x134),stage.frameOption);
+        put(at(gauges,0x138),stage.gaugeOption);
+        const auto frames = following->bindTutorialGauges();
+        if (!frames) throw Error("Empty tutorial clear gauge");
+        const unsigned first = 34+active*2;
+        attachMovies(gauges,first,4);
+        const char *paths[] = {"cl_gauge_you","cl_gauge","jr_gauge_tubu","jr_gauge_rival"};
+        const unsigned parents[] = {1,first,first,1};
+        for (unsigned i = 0; i < 4; ++i) {
+            const auto effect = create(0x5c);
+            link(gauges,0x6c+i*4,effect);
+            auto *e = at(effect);
+            put(e,0x10293a5c);
+            e[12] = e[13] = 1;
+            put(e+0x14,parents[i]);
+            const auto bytes = uint32_t(std::strlen(paths[i])+1);
+            const auto path = create(bytes);
+            link(effect,0x18,path);
+            std::memcpy(at(path),paths[i],bytes);
+            put(e+0x1c,first+i);
+            put(e+0x48,UINT32_MAX);
+            for (unsigned off : {0x4c,0x50,0x54}) put(e+off,0xbf800000);
+            appendPanelObject(gauges,0x44,effect);
+        }
+        const auto clear = create(0x88);
+        link(gauges,0x11c,clear);
+        auto *record = at(clear);
+        put(record,0x10293a04);
+        record[12] = record[13] = 1;
+        put(record+0x14,first+1);
+        put(record+0x18,1); // 10151311 attaches to gmbase_00
+        std::memcpy(record+0x1c,"cl_gauge",9);
+        put(record+0x5c,0x10293ebc);
+        const auto value = !stage.frameOption ? 0 : stage.frameOption == 3 ?
+            int32_t(stage.battle.gauge[2])/10 : 1000;
+        for (unsigned off : {0x60,0x64,0x84}) put(record+off,uint32_t(value));
+        put(record+0x68,100);
+        put(record+0x6c,1);
+        record[0x74] = 1;
+        put(record+0x78,frames-1);
+        put(record+0x80,1000);
+        appendPanelObject(gauges,0x44,clear);
+
+        if (!following->bindTutorialJR || !following->bindGaugePart || !following->bindShutter)
+            throw Error("Missing tutorial gauge services");
+        // 1015137B -> 10073FD0. Each child owns its copy of the attachment path.
+        for (unsigned i = 0; i < 10; ++i) {
+            const auto id = create(0x90);
+            link(gauges,0x7c+4*i,id);
+            auto *child = at(id);
+            put(child,0x10293ab4);
+            child[12] = child[13] = child[0x20] = child[0x71] = child[0x8c] = 1;
+            put(child+0x14,first+2+i/5);
+            const auto path = "jr_gauge_tubu_0"+std::to_string(i%5);
+            const auto name = create(uint32_t(path.size()+1));
+            link(id,0x18,name);
+            std::memcpy(at(name),path.c_str(),path.size()+1);
+            following->bindTutorialJR(i,color^(i/5));
+            put(child+0x1c,first+4+i);
+            put(child+0x48,UINT32_MAX);
+            for (unsigned off : {0x4c,0x50,0x54}) put(child+off,0xbf800000);
+            put(child+0x5c,106);
+            put(child+0x64,100);
+            put(child+0x74,0x10293ebc);
+            put(child+0x80,10);
+            put(child+0x84,1);
+            appendPanelObject(gauges,0x44,id);
+        }
+        auto gaugePart = [&](unsigned offset,const std::string &path,const std::string &image) {
+            const auto id = create(0xd8);
+            link(gauges,offset,id);
+            auto *item = at(id);
+            initPart(item);
+            put(item+0x14,first);
+            std::memcpy(item+0x18,path.c_str(),path.size()+1);
+            std::memcpy(item+0x38,image.c_str(),image.size()+1);
+            if (offset < 0x108) put(item+0x84,50);
+            put(item+0x9c,0x3f800000);
+            put(item+0xa0,0x3f800000);
+            following->bindGaugePart(path,image);
+            appendPanelObject(gauges,0x44,id);
+        };
+        const char *grades[] = {"just","great","good","keep","miss"};
+        const char *places[] = {"0001","0010","0100","1000"};
+        for (unsigned i = 0; i < 5; ++i) {
+            const auto path = std::string("cl_gauge_judge_")+grades[i];
+            gaugePart(0xa4+4*i,path,path);
+            for (unsigned digit = 0; digit < 4; ++digit)
+                gaugePart(0xb8+16*i+4*digit,path+"_"+places[digit],"cl_gauge_judge_as_00");
+        }
+        const auto &player = stage.players[0];
+        if (stage.gaugeOption > 2) throw Error("Invalid tutorial gauge option");
+        const auto rate = stage.gaugeOption == 2 ? player.projectedRate() :
+                          stage.gaugeOption == 1 ? player.currentRate() : player.finalRate();
+        int digits = int(double(rate)*1000.);
+        const std::string tint = stage.gaugeOption == 2 ? "red" : stage.gaugeOption ? "green" : "white";
+        const char *fields[] = {"cl_gauge_ars","cl_gauge_ar_as_001","cl_gauge_ar_as_010","cl_gauge_ar_as_100"};
+        for (unsigned i = 0; i < 4; ++i) {
+            const auto prefix = i ? "cl_gauge_ar_as_" : "cl_gauge_ars_as_";
+            gaugePart(0x108+4*i,fields[i],prefix+tint+"_0"+std::to_string(digits%10));
+            digits /= 10;
+        }
+        gaugePart(0x118,"cl_gauge_ar_per","cl_gauge_ar_per_"+tint);
+        *at(gauges,0x15) = 1;
+
+        // 10150530 and the pointer array immediately after the ten-child loop.
+        put(at(shutter,0x3c),3);
+        following->bindShutter();
+        attachMovies(shutter,first+14,1);
+        const auto queue = create(0x10);
+        link(panel,0x8c,queue);
+        put(at(queue),0x1028e104);
+        const auto entries = create(512*4);
+        link(queue,4,entries);
+        put(at(queue,8),512);
     }
     void setupTutorialFrame(uint32_t labels,const TutorialController &stage) {
         // 1014C440, game panel slots 29..31 follow the combo movies.
@@ -3499,6 +3635,33 @@ struct OriginalProcesses::Impl {
                         auto *ready = at(target(manager+0x64),0x94);
                         if (word(ready)) release(target(ready));
                     }
+                    if (word(manager+0x8c)) {
+                        const auto queue = target(manager+0x8c);
+                        if (word(at(queue,4))) release(target(at(queue,4)));
+                        release(queue);
+                    }
+                    if (word(manager+0x88)) {
+                        auto *movies = at(target(manager+0x88),0x64);
+                        if (word(movies)) release(target(movies));
+                    }
+                    if (word(manager+0x84)) {
+                        auto *gauges = at(target(manager+0x84));
+                        if (word(gauges+0x11c)) release(target(gauges+0x11c));
+                        for (unsigned off = 0xa4; off <= 0x118; off += 4)
+                            if (word(gauges+off)) release(target(gauges+off));
+                        for (unsigned off = 0x6c; off <= 0xa0; off += 4) {
+                            if (!word(gauges+off)) continue;
+                            const auto effect = target(gauges+off);
+                            if (word(at(effect,0x18))) release(target(at(effect,0x18)));
+                            release(effect);
+                        }
+                        if (word(gauges+0x64)) release(target(gauges+0x64));
+                    }
+                    if (word(manager+0x80)) {
+                        auto *score = at(target(manager+0x80));
+                        for (unsigned off : {0x68,0x64})
+                            if (word(score+off)) release(target(score+off));
+                    }
                     if (word(manager+0x7c)) {
                         auto *chips = at(target(manager+0x7c));
                         for (unsigned i = 0; i < 6; ++i) {
@@ -3714,7 +3877,7 @@ struct OriginalProcesses::Impl {
             if (!following->bindTutorialMovies) throw Error("Missing tutorial movie service");
             following->bindTutorialMovies(stage);
             setupTutorialPanel(game,stage);
-            throw Error("Tutorial display initialization 10152E60 unavailable");
+            throw Error("Tutorial display extension 1015444C unavailable");
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||

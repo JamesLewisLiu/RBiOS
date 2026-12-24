@@ -464,6 +464,11 @@ class OriginalProcesses {
         std::function<void(const TutorialController &)> bindTutorialFrame;
         std::function<float()> tutorialCaptionSpace;
         std::function<void(unsigned)> bindTutorialBackground;
+        std::function<void(unsigned)> bindTutorialScore;
+        std::function<uint32_t()> bindTutorialGauges;
+        std::function<void(unsigned,unsigned)> bindTutorialJR;
+        std::function<void(const std::string &,const std::string &)> bindGaugePart;
+        std::function<void()> bindShutter;
         std::function<uint32_t()> createTutorialLayer;
         std::function<void(unsigned,unsigned,int,int)> bindTutorialChip;
         std::function<std::shared_ptr<TutorialController>(const MusicSheet &)> tutorialController;
