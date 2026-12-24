@@ -2640,6 +2640,37 @@ struct OriginalProcesses::Impl {
         }
         finishPanelTick(inner+0x40);
     }
+    void cancelCard(uint8_t *scene) {
+        auto &card = *cardEntry;
+        if (!card.resetMatching || !card.cancelSession || !card.render.data || card.render.size < 760)
+            throw Error("Missing card exit owners");
+        if (!scene[0xea] && int32_t(word(scene+0xf0)) > 0) {
+            if (!card.cancelMember) throw Error("Member cancellation 100B0FD0 unavailable");
+            card.cancelMember(scene+0xbc);
+        }
+        card.bypassed = false;
+        card.resetMatching();
+        if (card.releaseSessionOwner) card.releaseSessionOwner();
+        if (fadeBlock != emptyId) {
+            auto *p = at(fadeBlock);
+            put(p+0x34,10);
+            put(p+0x38,8);
+            p[0x44] = 0;
+            put(p+0x10,0x10077040);
+            put(p+0x18,0);
+            p[0x1c] = 1;
+        }
+        auto *render = card.render.data;
+        render[742] = 1;
+        render[741] = 0;
+        put(render+744,0);
+        put(render+748,40);
+        put(render+752,40);
+        put(render+756,0);
+        if (card.stopSessionAudio) card.stopSessionAudio();
+        card.cancelSession();
+        if (!router->pop(32,at(target(scene+40)),4)) throw Error("Card exit mailbox full");
+    }
     void stepCard(uint8_t *scene,const AppServices &app) {
         // 100BE830 -> 1000DEC0. Scene-local counters start at +0x7c.
         if (word(scene+0x68)) {
@@ -2689,9 +2720,40 @@ struct OriginalProcesses::Impl {
             } else if (word(scene+0x50) == 0x100bf390) {
                 stepGuestStart(scene);
             } else if (word(scene+0x50) == 0x100bf280) {
-                throw Error("Session setup 100BF1E0 unavailable");
+                if (!scene[0xea]) throw Error("Member session 100BEF70 unavailable");
+                if (!card.beginGuestSession) throw Error("Guest session data unavailable");
+                card.beginGuestSession(uint16_t(word(scene+0xf4)),uint16_t(word(scene+0xf8)),scene[0xee]!=0);
+                if (scene[0xed] || card.continuation[4]) throw Error("Existing guest parameters unavailable");
+                if (!card.guestRegion || !card.completeGuest || !app.selection ||
+                    !card.render.data || card.render.size < 760)
+                    throw Error("Guest transition services unavailable");
+                card.guestRegion();
+                card.displayMode = 16;
+                card.displayStarted = card.milliseconds();
+                const bool tutorial = scene[0x438] != 0;
+                const auto players = word(scene+0x43c);
+                if (players == 1 || players == 2) {
+                    if (tutorial) {
+                        if (!card.postCoin) throw Error("Missing tutorial event provider");
+                        card.postCoin(players == 1 ? "/coin/tutorial_online" : "/coin/tutorial_local");
+                    }
+                    card.followingScene = 23;
+                }
+                card.tutorialSelected = tutorial;
+                auto &selection = *app.selection;
+                selection.sessionFlag = false;
+                selection.route27 = tutorial || scene[0x439];
+                card.completeGuest(selection.route27);
+                auto *r = card.render.data;
+                put(r+744,0);
+                put(r+748,40);
+                put(r+752,40);
+                put(r+756,0);
+                r[741] = 0;
+                r[742] = 1;
+                if (!router->pop(32,at(target(scene+40)),0)) throw Error("Guest return mailbox full");
             } else if (word(scene+0x50) == 0x100bec40) {
-                throw Error("Card exit cleanup 100BEC40 unavailable");
+                cancelCard(scene);
             } else if (word(scene+0x50) == 0x100bf410) {
                 if (!word(scene+0x70)) {
                     if (!card.beginMatching) throw Error("Matching session 1007C480 unavailable");

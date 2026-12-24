@@ -505,7 +505,7 @@ void OriginalGameMain::finishBoot(const OriginalProcessTable &table, const Write
 }
 void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNativeFilesystem &files,
                                      AvsTasks &tasks, Ea3Packages &packages, AvsBootClock &avsClock,
-                                     Ea3Bookkeeping &books, Ea3Eacoin &coin, Ea3Pos &pos,
+                                     Ea3Bookkeeping &books, Ea3Eacoin &coin, Ea3Pos &pos, const Ea3ClientSetup &facility,
                                      OriginalLauncher &launcher,
                                      const std::function<void(unsigned)> &resetDeadline,
                                      const BeforeFrame &before, const std::function<void()> &cancel,
@@ -598,6 +598,18 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             return s.graphics.fonts().decode932(value);
         });
     };
+    cardEntry.beginGuestSession = [&](uint16_t start,uint16_t extra,bool premium) {
+        app.gameData->beginGuestSession(tables,start,extra,premium,[&] { return avsClock.milliseconds(1); });
+    };
+    cardEntry.guestRegion = [&] {
+        const auto country = facility.facilityString("location/country",3).value_or("");
+        const auto area = country == "JP" ? facility.facilityString("location/region",7).value_or("") : "";
+        app.gameData->recordGuestRegion(OriginalGameData::guestRegion(s.info.region,country,area));
+    };
+    cardEntry.completeGuest = [&app](bool route) { app.gameData->completeGuestSession(route); };
+    cardEntry.resetMatching = [&s] { s.localNetwork.resetSession(); };
+    cardEntry.stopSessionAudio = [&s] { s.sound->stopSceneVoices(); };
+    cardEntry.cancelSession = [&app] { app.gameData->cancelCardSession(); };
     cardEntry.prepareGuestStart = [&app,&tables](uint32_t result) {
         app.gameData->prepareGuestStart(tables,result);
     };

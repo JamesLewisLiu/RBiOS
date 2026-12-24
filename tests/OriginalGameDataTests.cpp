@@ -367,6 +367,7 @@ void cardSummary(bool dump = false) {
     tables.itemCounts[6] = 3;
     tables.itemCounts[0] = 945;
     tables.catalog[44].fourth = false;
+    tables.guestUnlocks.push_back({1,21,44,7});
     auto &panel = tables.playerPanel;
     panel.guest = "Guest";
     panel.titles[0] = "A";
@@ -451,6 +452,16 @@ void cardSummary(bool dump = false) {
     show(member);
     CHECK(member.missingCharacter && member.charts[3] == 2);
     CHECK(data.chartState(44,3) == 0);
+    auto *phase = blocks.at(data.owner(Kind::phase));
+    phase[20] = 20;
+    data.beginGuestSession(tables,1,0,false,clock);
+    CHECK(!data.chartState(44,0));
+    phase[20] = 21;
+    data.beginGuestSession(tables,1,0,false,clock);
+    CHECK(data.chartState(44,0) == 2 && data.chartState(44,1) == 2 && !data.chartState(44,3));
+    CHECK(field(data,Kind::playerConfig,0x48) == 44 && songs[44*24+8] == 15);
+    for (unsigned j=0;j<3;++j) records[0x90+148*(44+945*j)] = 0;
+    songs[44*24+8] = 8;
     data.prepareGuestStart(tables,45);
     CHECK(field(data,Kind::account,12) == 45);
     CHECK(data.chartState(44,3) == 2 && !data.chartState(44,0));
@@ -460,6 +471,85 @@ void cardSummary(bool dump = false) {
     CHECK(!field(data,Kind::account,12));
     CHECK(!data.chartState(44,0) && !data.chartState(44,1) && !data.chartState(44,2));
     CHECK(data.chartState(44,3) == 2);
+}
+void guestSession(bool dump) {
+    auto tables = inputs();
+    for (auto &song : tables.catalog) song = {};
+    for (unsigned i=0;i<180;++i) {
+        const auto level = uint8_t(i%15+1);
+        tables.catalog[i] = {i,3,{level,level,255,0},false};
+    }
+    std::vector<uint8_t *> blocks;
+    Data data([&](size_t n) {
+        auto block = alloc(n);
+        blocks.push_back(block.get());
+        return block;
+    });
+    auto services = offline();
+    auto rng = OriginalRandom::seeded(123);
+    const auto clock = [] { return 42; };
+    rejects([&] { data.cancelCardSession(); });
+    rejects([&] { data.beginGuestSession(tables,1,2,false,clock); });
+    data.construct(tables,0,clock);
+    data.initialize(tables,clock,[] { return std::nullopt; },{},&services);
+    data.finish(tables,rng);
+    auto *records = blocks.at(data.owner(Kind::musicRecord));
+    auto *player = blocks.at(data.owner(Kind::playerInfo));
+    auto *account = blocks.at(data.owner(Kind::account));
+    auto *music = blocks.at(data.owner(Kind::musicInfo));
+    auto set = [](uint8_t *p,uint32_t value){ std::memcpy(p,&value,4); };
+    for (unsigned i=0;i<180;i+=7) {
+        auto *r = records+4+148*i;
+        set(r+8,2);
+        set(r+12,3);
+        set(r+20,8500);
+    }
+    unsigned calls = 0;
+    for (unsigned grade : {0,23,47,59}) {
+        set(player+24,grade);
+        std::memset(account+0x16,1,6);
+        std::memset(music+4,0,180*4*60*8);
+        for (unsigned i=0;i<180;i+=3) {
+            auto *v = music+4+8*(grade+240*i);
+            set(v,6500+i%6*100);
+            set(v+4,10);
+        }
+        data.beginGuestSession(tables,0x1234,0xabcd,grade==59,[&] {
+            ++calls;
+            return 0x123456789ull;
+        });
+        CHECK(calls==1 && field(data,Kind::account,0x88)==0x23456789 && field(data,Kind::account,0x8c)==1);
+        CHECK(field(data,Kind::account,0x38)==0xabcd1234);
+        CHECK(std::all_of(account+0x16,account+0x1c,[](uint8_t v){return v==0;}));
+        CHECK(field(data,Kind::playerInfo,0xe0)==(grade==59 ? 5u : 3u));
+        for (unsigned i=0;i<180;++i) {
+            for (unsigned j=0;j<2;++j) {
+                const auto bucket = field(data,Kind::musicInfo,0x1ebe20+144*i+4*j);
+                CHECK(bucket < 37);
+                if (dump) std::cout << bucket << ' ';
+            }
+            CHECK(field(data,Kind::musicInfo,0x1ebe28+144*i)==UINT32_MAX);
+        }
+        if (dump) std::cout << '\n';
+    }
+    CHECK(Data::guestRegion(0,"","")==0 && Data::guestRegion(2,"","")==49);
+    CHECK(Data::guestRegion(0,"JP","JP-13")==13 && Data::guestRegion(1,"JP","")==53);
+    CHECK(Data::guestRegion(0,"HK","")==48 && Data::guestRegion(0,"TW","")==50);
+    CHECK(Data::guestRegion(0,"US","")==51 && Data::guestRegion(0,"GB","")==52);
+    data.recordGuestRegion(0);
+    data.recordGuestRegion(13);
+    data.recordGuestRegion(13);
+    CHECK(field(data,Kind::episode,8)==5 && field(data,Kind::episode,12)==13);
+    CHECK(field(data,Kind::episode,64)==UINT32_MAX);
+    data.completeGuestSession(true);
+    CHECK(field(data,Kind::playerInfo,0x70)==1);
+    auto *continuation = blocks.at(data.owner(Kind::continuation));
+    auto *cabinet = blocks.at(data.owner(Kind::cabinet));
+    std::memset(continuation+4,0xa5,40);
+    set(cabinet+48,73);
+    data.cancelCardSession();
+    CHECK(field(data,Kind::cabinet,16)==73);
+    for (unsigned i=4;i<44;++i) CHECK(continuation[i]==(i==39 ? 0xa5 : 0));
 }
 void rankings() {
     auto tables = inputs();
@@ -584,6 +674,10 @@ void faults() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--guest-session") {
+            guestSession(true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--summary") {
             cardSummary(true);
             return 0;
@@ -595,6 +689,7 @@ int main(int argc, char **argv) {
         for (uint32_t i = 0; i < 4; ++i)
             regionDefaults(i);
         tableBounds();
+        guestSession(false);
         cardSummary();
         rankings();
         faults();

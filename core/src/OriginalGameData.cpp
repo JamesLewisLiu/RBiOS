@@ -69,6 +69,7 @@ struct OriginalGameData::Impl {
     bool finishing = false;
     uint32_t region = 0;
     uint32_t testSeconds = 0;
+    std::array<uint32_t,256> guestVisits{};
     bool started = false, dispatching = false;
     explicit Impl(Allocate alloc) : allocate(std::move(alloc)) {
         if (!allocate)
@@ -338,6 +339,7 @@ struct OriginalGameData::Impl {
             }
             break;
         case Kind::playerParam: {
+            guestVisits.fill(0);
             // The constructed map is empty. Preserve its three sentinel
             // links and the iterator proxy; only the size is reset.
             auto &head = storage.at(storage[index(k)].links.at(1).target);
@@ -658,6 +660,112 @@ void OriginalGameData::resetSession(const Tables &t, const Clock &clock, const L
         }
     }
     d.initialItems(t, clock);
+}
+void OriginalGameData::cancelCardSession() {
+    auto &d = *impl_;
+    if (d.info.initialized != count) throw Error("Card exit requires initialized game data");
+    auto *cabinet = d.bytes(Kind::cabinet);
+    put(cabinet+16,word(cabinet+48));
+    // 10091180 forwards to 100911D0. The padding byte at +39 survives.
+    auto *continuation = d.bytes(Kind::continuation);
+    std::memset(continuation+4,0,35);
+    put(continuation+40,0);
+}
+void OriginalGameData::beginGuestSession(const Tables &t,uint16_t start,uint16_t extra,
+                                         bool premium,const Clock &clock) {
+    auto &d = *impl_;
+    if (d.info.initialized != count || !clock) throw Error("Guest session data unavailable");
+    auto *account = d.bytes(Kind::account);
+    auto *player = d.bytes(Kind::playerInfo);
+    // 10091280 has no writes. 100BEF70 takes the guest branch at 100BF0D4.
+    std::memset(account+0x16,0,6);
+    std::memcpy(account+0x38,&start,sizeof(start));
+    std::memcpy(account+0x3a,&extra,sizeof(extra));
+    if (!word(account+0x88) && !word(account+0x8c)) {
+        const auto stamp = clock();
+        std::memcpy(account+0x88,&stamp,sizeof(stamp));
+    }
+    put(player+0xe0,premium ? 5 : 3);
+    auto *music = d.bytes(Kind::musicInfo);
+    auto *records = d.bytes(Kind::musicRecord);
+    assignSessionLevels(music,records,int32_t(word(player+24)),t);
+    if (d.bytes(Kind::common)[4]) return;
+    // 100AE6B0: skip any song with a previously available chart.
+    // 100AE570 requires account +24 and has no guest writes.
+    for (const auto &entry : t.guestUnlocks) {
+        if (entry.phase >= 9 || entry.song >= songCount || entry.song >= t.itemCounts[0])
+            throw Error("Invalid guest phase rule");
+        const auto phase = word(d.bytes(Kind::phase)+4+16*entry.phase);
+        if (int32_t(phase) < int32_t(entry.minimum)) continue;
+        bool available = false;
+        for (unsigned j = 0; j < 4; ++j)
+            if (word(records+0x90+recordStride*(entry.song+songCount*j)) == 2) available = true;
+        if (available) continue;
+        const auto &song = t.catalog[entry.song];
+        const auto *rule = music+ruleBase+144*(song.id < songCount ? song.id : 0);
+        const auto category = word(rule+24);
+        if (!(category == 5 ? song.category : category)) continue;
+        for (unsigned j = 0; j < 4; ++j) {
+            if (!(entry.mask & (1u<<j)) || song.levels[j] >= 128) continue;
+            const auto overrideLevel = word(rule+28+4*j);
+            const auto level = overrideLevel == UINT32_MAX ? unsigned(song.levels[j])-1 : overrideLevel;
+            if (level <= 14) put(records+0x90+recordStride*(entry.song+songCount*j),2);
+        }
+        auto *config = d.bytes(Kind::playerConfig);
+        put(config+0x48,entry.song);
+        put(config+0x4c,0);
+        auto *item = d.itemArray(Kind::item,0,t)+24*entry.song;
+        if (word(item+12) <= 1) {
+            put(item+12,2);
+            item[20] = 1;
+        }
+        if ((word(item+8) | entry.mask) != word(item+8)) {
+            put(item+8,word(item+8) | entry.mask);
+            item[20] = 1;
+            put(item+16,uint32_t(clock()/1000)+32400);
+        }
+    }
+}
+uint32_t OriginalGameData::guestRegion(unsigned region,std::string_view country,std::string_view area) {
+    const unsigned fallback = region == 0 ? 0 : region == 2 ? 49 : 53;
+    if (country.empty()) return fallback;
+    if (country == "JP") {
+        if (area.empty()) return fallback;
+        if (area.size() < 3) throw Error("Invalid facility region");
+        unsigned value = 0;
+        for (char c : area.substr(3,2)) {
+            if (c < '0' || c > '9') break;
+            value = value*10+unsigned(c-'0');
+        }
+        return value;
+    }
+    if (country == "HK") return 48;
+    if (country == "KR") return 49;
+    if (country == "TW") return 50;
+    if (country == "US") return 51;
+    if (country == "GB" || country == "IT" || country == "ES" || country == "FR" || country == "PT") return 52;
+    return 53;
+}
+void OriginalGameData::recordGuestRegion(uint32_t code) {
+    auto &d = *impl_;
+    if (d.info.initialized != count) throw Error("Guest region requires initialized game data");
+    if (!code || code >= d.guestVisits.size() || ++d.guestVisits[code] != 1) return;
+    // 100AAA70 -> 10088B60. The type-5 episode is volatile.
+    auto *account = d.bytes(Kind::account);
+    const uint64_t time = word(account+0x88) | (uint64_t(word(account+0x8c))<<32);
+    auto *episode = d.bytes(Kind::episode);
+    for (unsigned i = 0; i < 256; ++i) {
+        auto *row = episode+4+56*i;
+        if (word(row+4) != UINT32_MAX) continue;
+        std::memset(row,0,56);
+        fields(row,{word(account+8),5,code});
+        put(row+48,uint32_t(time/1000)+1);
+        break;
+    }
+}
+void OriginalGameData::completeGuestSession(bool tutorialOrPartner) {
+    if (impl_->info.initialized != count) throw Error("Guest session not initialized");
+    impl_->bytes(Kind::playerInfo)[0x70] = tutorialOrPartner;
 }
 void OriginalGameData::prepareGuestStart(const Tables &t, uint32_t result) {
     // 100BEBB0 -> 1008C790. Only session memory is updated.

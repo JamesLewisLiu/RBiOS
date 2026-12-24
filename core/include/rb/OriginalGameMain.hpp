@@ -16,6 +16,7 @@ class AvsFilesystemBackend;
 class AvsBootClock;
 class Ea3Eacoin;
 class Ea3Pos;
+class Ea3ClientSetup;
 class OriginalLauncher;
 struct OriginalWindow {
     uint32_t width = 768, height = 1360;
@@ -187,7 +188,7 @@ class OriginalGameMain {
     void finishBoot(const OriginalProcessTable &, const WriteLog &, const OriginalProcesses::Before &,
                     const BeforeFinal &);
     void runBootFrames(const OriginalGameTables &, AvsNativeFilesystem &, AvsTasks &, Ea3Packages &,
-                       AvsBootClock &, Ea3Bookkeeping &, Ea3Eacoin &, Ea3Pos &, OriginalLauncher &,
+                       AvsBootClock &, Ea3Bookkeeping &, Ea3Eacoin &, Ea3Pos &, const Ea3ClientSetup &, OriginalLauncher &,
                        const std::function<void(unsigned)> &resetDeadline, const BeforeFrame &,
                        const std::function<void()> &cancel,
                        const std::function<bool(const State &)> &publish);

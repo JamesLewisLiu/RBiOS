@@ -101,7 +101,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (busy) for (unsigned trial : {0u,908u,909u,910u,911u,912u,913u,914u,915u,916u,917u,918u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
+    if (busy) for (unsigned trial : {0u,908u,909u,910u,911u,912u,913u,914u,915u,916u,917u,918u,919u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
         const bool resume = trial == 908 || (trial >= 911 && trial <= 913);
         if (dumpCredit && (trial < 914 || trial > 918)) continue;
         if (dumpResume && !resume) continue;
@@ -846,12 +846,12 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                         CHECK(menu.countdown == 900 && !menu.timerEnabled);
                         for (unsigned i = 0; i < 30; ++i) tutorialTick();
                         CHECK(word(objects[6]+0x24) == 0x1013e6c0);
-                        touch.contacts[0] = {86,true,true,false,384,trial && trial != 915 ? 1044 : 840,false};
+                        touch.contacts[0] = {86,true,true,false,384,trial && trial != 915 && trial != 919 ? 1044 : 840,false};
                         tutorialTick(touch);
                         CHECK(menu.timerEnabled && menu.countdown == 899);
                         if (trial == 915) menu.countdown = 0;
                         tutorialTick();
-                        CHECK(objects[6][0x838] == (trial == 0));
+                        CHECK(objects[6][0x838] == (trial == 0 || trial == 919));
                         CHECK(word(objects[6]+0x24) == 0x1013df20);
                         CHECK(events == std::vector<unsigned>({0x2000+195*80,28}));
                         tutorialTick();
@@ -868,10 +868,10 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                         CHECK(objects[6][0x830] && !word(record+0x68));
                         tick(false);
                         CHECK(word(record+0x43c) == (trial ? 1u : 2u));
-                        CHECK(record[0x438] == !trial && objects[6][13] == bool(trial));
+                        CHECK(record[0x438] == (trial == 0 || trial == 919) && objects[6][13] == bool(trial));
                         CHECK(word(record+0x68) == (trial ? 0x100bf390u : 0x100bf410u));
                         if (trial) {
-                            const bool approved = trial == 914 || trial == 916;
+                            const bool approved = trial == 914 || trial == 916 || trial == 919;
                             card.freePlay = trial == 916;
                             card.canConsume = [&](std::string_view path) -> std::optional<bool> {
                                 CHECK(path == "/coin/start");
@@ -914,6 +914,43 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                             creditTick();
                             CHECK(word(record+0x68) == (approved ? 0x100bf280u : 0x100bec40u));
                             CHECK(events == std::vector<unsigned>({28}));
+                            if (approved) {
+                                card.beginGuestSession = [&](uint16_t start,uint16_t extra,bool premium) {
+                                    CHECK(start == 42 && !extra && !premium);
+                                    events.push_back(39);
+                                };
+                                card.guestRegion = [&] { events.push_back(40); };
+                                card.completeGuest = [&](bool tutorial) {
+                                    CHECK(tutorial == (trial == 919));
+                                    events.push_back(41);
+                                };
+                                card.postCoin = [&](std::string_view path) {
+                                    CHECK(trial == 919 && path == "/coin/tutorial_online");
+                                    events.push_back(45);
+                                    return true;
+                                };
+                                card.release = [&] { events.push_back(44); };
+                                tick(false);
+                                if (trial == 919) CHECK(events == std::vector<unsigned>({39,40,45,41,28,44}));
+                                else CHECK(events == std::vector<unsigned>({39,40,41,28,44}));
+                                CHECK(!cardFlow.state().active && card.displayMode == 16);
+                                CHECK(card.displayStarted == 1234999 && card.followingScene == 23);
+                                CHECK(gates.route27 == (trial == 919) && !gates.sessionFlag);
+                                CHECK(card.tutorialSelected == (trial == 919) && gates.next(32,false) == 22);
+                                CHECK(!render[741] && render[742] && !word(render.data()+744));
+                                CHECK(word(render.data()+748) == 40 && word(render.data()+752) == 40);
+                            } else {
+                                card.resetMatching = [&] { events.push_back(40); };
+                                card.releaseSessionOwner = [&] { events.push_back(41); };
+                                card.stopSessionAudio = [&] { events.push_back(42); };
+                                card.cancelSession = [&] { events.push_back(43); };
+                                card.release = [&] { events.push_back(44); };
+                                tick(false);
+                                CHECK(events == std::vector<unsigned>({40,41,42,43,28,44}));
+                                CHECK(!cardFlow.state().active && !card.bypassed);
+                                CHECK(!render[741] && render[742] && !word(render.data()+744));
+                                CHECK(word(render.data()+748)==40 && word(render.data()+752)==40 && !word(render.data()+756));
+                            }
                         } else {
                             tick(false);
                             CHECK(events == std::vector<unsigned>({33}) && word(record+0x74) == 1);

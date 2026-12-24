@@ -41,6 +41,10 @@ struct OriginalGameTables {
         std::array<uint32_t,86> properties{};
         std::array<std::array<float,4>,11> colors{};
     } playerPanel;
+    struct GuestUnlock {
+        uint32_t phase, minimum, song, mask;
+    };
+    std::vector<GuestUnlock> guestUnlocks;
     struct SongRule {
         uint32_t id = 0, category = 0;
         std::array<uint8_t, 4> levels{};
@@ -156,6 +160,12 @@ class OriginalGameData {
     void resetSession(const OriginalGameTables &, const Clock &, const Location &,
                       const Before & = {});
     void prepareCardSummary();
+    void cancelCardSession();
+    void completeGuestSession(bool tutorialOrPartner);
+    void recordGuestRegion(uint32_t code);
+    static uint32_t guestRegion(unsigned region, std::string_view country, std::string_view area);
+    void beginGuestSession(const OriginalGameTables &, uint16_t start, uint16_t extra,
+                           bool premium, const Clock &);
     void prepareGuestStart(const OriginalGameTables &, uint32_t result);
     OriginalProcesses::CardSummary cardSummary(const OriginalGameTables &, bool signedIn,
         const std::function<std::u16string(std::string_view)> &decode,
@@ -171,6 +181,8 @@ class OriginalGameData {
     OriginalCabinet::TestAccess testCabinet();
 
   private:
+    static void assignSessionLevels(uint8_t *music,const uint8_t *records,
+                                    int32_t grade,const OriginalGameTables &);
     static uint32_t populateHitChart(AvsArenaSpan, Rankings &, const OriginalGameTables &,
                                      OriginalRandom &);
     struct Impl;

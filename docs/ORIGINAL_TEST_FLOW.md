@@ -975,11 +975,50 @@ on the embedded panel. This method runs in the same pass. It uses
   That operation remains provider-bound. The panel queues 10144BC0.
 * The owner publishes completion at +0x48 on the following tick. The
   third tick queues 100BF280 on admission or 100BEC40 on rejection.
-  The next open paths are session initialization at 100BF1E0 and
-  cancellation cleanup at 100BEC40.
+  Both routes retire scene 32 through the process mailbox.
 
 Run `python tools/verify_original_credit.py <rboriginalprocesses> <reflecbeat.dll>`
 to compare three updates for each of five cases. The reference runs
 100BF390 and 10147BB0 with isolated EA3 calls. The checks cover the
 event path, order, callback records and result flags. They exclude
 live debits, the cabinet credit mirror, bookkeeping and online payments.
+
+### Guest session and cancellation
+
+100BEC40 conditionally notifies the member service, resets the offline
+network through 1007C100, releases an optional session owner and resets
+the fade and render transition. The sound owner stops scene voices.
+Cabinet +16 receives +48 and continuation reset 100911D0 preserves
+padding byte +39. The outgoing parent argument is 4. Missing member
+cancellation remains an explicit failure.
+
+100BF280 calls 100BF1E0. The guest branch of 100BEF70 clears the six
+account flags, copies the two 16-bit costs and samples the AVS clock
+only when the 64-bit session timestamp is zero. Player +0xe0 receives
+the starting stage allowance. 1008D5E0 then assigns session levels.
+
+* 100AD7E0 selects sufficient grade samples. 100AD920 interpolates
+  fallback values. 100ADFD0 weights the best personal accuracy by
+  play count. 1008CF80 orders by level then descending estimate.
+  The shared 100302D0 sort preserves the equal-pivot run. Level
+  partitions produce 37 boundaries stored as per-chart indices in
+  musicInfo +0x1ebe20 with 144 bytes per song.
+* 100AE6B0 uses 12 guest-eligible rows from 102462E8. Phase gates,
+  existing chart state and category determine whether a row applies.
+  The account gate at 100AE570 excludes guest writes.
+* 100954F0 resolves the cabinet region from the facility response or
+  destination fallback. The native guest visit counters are transient
+  and separate from the original parameter tree. 100AAA70 records the
+  first visit as a type-5 episode in session memory. Continuation and
+  member parameter updates remain open.
+* Mode 16 and the tutorial route are published before the fade and
+  parent return with argument zero. The isolated fixture tests removal
+  at frame completion and selector 32 to 22. It does not run a live
+  parent or establish display timing parity. The next scene is the
+  caution owner at 100032B0 with initializer 100BE680.
+
+Run `python tools/verify_original_guest_session.py <rboriginalgamedata> <reflecbeat.dll>`
+for 1,440 comparisons across four grades, including ties, with the
+original sort and synthetic chart inputs. These are level assignments,
+not full gameplay runs. The separate game-data oracle also checks
+the existing hit-chart sort and session resets.

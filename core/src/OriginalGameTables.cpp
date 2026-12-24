@@ -115,6 +115,17 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         for (unsigned j = 0; j < 3; ++j)
             if (palette[i][j]) panel.colors[i][j] = Reader(pe,table(0x10297100+palette[i][j],4)).f32();
     }
+    // 100AE6B0 skips account-only records on the guest path.
+    Reader unlocks(pe,table(0x102462e8,16*24));
+    for (unsigned i = 0; i < 16; ++i) {
+        const GuestUnlock entry{unlocks.u32(),unlocks.u32(),unlocks.u32(),unlocks.u32()};
+        const auto flags = unlocks.u32();
+        const auto group = unlocks.u32();
+        if ((flags & 0xff00) || entry.phase >= 9 || entry.song >= songs) continue;
+        if (entry.minimum >= Reader(pe,table(0x10234fe4+entry.phase*12,4)).u32()) continue;
+        if (group != UINT32_MAX) throw Error("Unsupported grouped guest unlock");
+        tables.guestUnlocks.push_back(entry);
+    }
     Reader sizes(pe, table(0x10293870, 60));
     for (auto &n : tables.itemCounts)
         n = sizes.u32();

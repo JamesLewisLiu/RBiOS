@@ -297,6 +297,14 @@ class OriginalProcesses {
         enum class PlayerPanel { count, tutorial };
         std::function<void(PlayerPanel,bool)> playerCue;
         std::function<void(uint32_t)> prepareGuestStart;
+        std::function<void(uint16_t,uint16_t,bool)> beginGuestSession;
+        std::function<void()> guestRegion;
+        std::function<void(bool)> completeGuest;
+        uint32_t displayMode = 0, followingScene = 0;
+        uint64_t displayStarted = 0;
+        bool tutorialSelected = false;
+        std::function<void()> resetMatching, releaseSessionOwner, stopSessionAudio, cancelSession;
+        std::function<void(const uint8_t *)> cancelMember;
         std::function<std::optional<bool>(std::string_view)> canConsume;
         std::function<bool(std::string_view)> postCoin;
         std::function<int32_t()> slotState;
