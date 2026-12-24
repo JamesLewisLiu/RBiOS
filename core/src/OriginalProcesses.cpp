@@ -3141,6 +3141,52 @@ struct OriginalProcesses::Impl {
         link(next,0x64,next);
         put(at(next,0x68),0x1014f480);
         setupTutorialFrame(labels,stage);
+
+        // 10152210 initializes the two background timelines before the primitive.
+        if (!following->bindTutorialBackground || !following->createTutorialLayer)
+            throw Error("Missing tutorial background services");
+        put(at(meter,0xa0),stage.backgroundPackage);
+        following->bindTutorialBackground(stage.backgroundPackage);
+        const auto backgrounds = create(8);
+        link(meter,0x94,backgrounds);
+        put(at(meter,0x98),2);
+        put(at(backgrounds),32);
+        put(at(backgrounds,4),33);
+        const auto primitive = create(0x20);
+        link(meter,0xa8,primitive);
+        put(at(primitive),0x1018a0ec);
+        put(at(primitive,12),1);
+        const auto handle = following->createTutorialLayer();
+        if (!handle) throw Error("Tutorial background layer unavailable");
+        put(at(primitive,4),handle);
+        put(at(meter,0x9c),stage.backgroundLevel);
+        link(meter,0x64,meter);
+        put(at(meter,0x68),0x10151ef0);
+
+        // 10150260 interleaves local/opponent chips by lane.
+        if (!following->bindTutorialChip) throw Error("Missing tutorial top chip service");
+        link(effects,0x64,effects);
+        put(at(effects,0x68),0x1014f930);
+        const FieldGeometry field{};
+        unsigned active = 0;
+        for (unsigned i = 0; i < 6; ++i) {
+            const unsigned opponent = i & 1;
+            if ((i >= 4 && !stage.centerTop) || (opponent && (stage.hideOpponentTop || *at(effects,0xb2))))
+                continue;
+            *at(effects,0xac+i) = 1;
+            const auto chip = tutorialPanel(effects,0x94+4*i,0x9c,0x1028e574);
+            const auto x = field.x(i < 2 ? 2 : i < 4 ? 4 : 3);
+            const auto y = field.y(opponent ? 7 : 6);
+            put(at(chip,0x78),x);
+            put(at(chip,0x7c),y);
+            put(at(chip,0x80),i);
+            put(at(chip,0x84),opponent);
+            *at(chip,0x8c) = stage.topAssist && !opponent;
+            following->bindTutorialChip(i,color,x,y);
+            attachMovies(chip,34+active*2,2);
+            for (unsigned j = 0; j < 3; ++j) put(at(chip,0x6c+4*j),5+3*active+j);
+            ++active;
+        }
     }
     void setupTutorialFrame(uint32_t labels,const TutorialController &stage) {
         // 1014C440, game panel slots 29..31 follow the combo movies.
@@ -3453,6 +3499,21 @@ struct OriginalProcesses::Impl {
                         auto *ready = at(target(manager+0x64),0x94);
                         if (word(ready)) release(target(ready));
                     }
+                    if (word(manager+0x7c)) {
+                        auto *chips = at(target(manager+0x7c));
+                        for (unsigned i = 0; i < 6; ++i) {
+                            auto *slot = chips+0x94+4*i;
+                            if (!word(slot)) continue;
+                            const auto chip = target(slot);
+                            if (word(at(chip,0x64))) release(target(at(chip,0x64)));
+                            dropTutorialPanel(chip);
+                        }
+                    }
+                    if (word(manager+0x78)) {
+                        auto *background = at(target(manager+0x78));
+                        for (unsigned off : {0xa8,0x94})
+                            if (word(background+off)) release(target(background+off));
+                    }
                     if (word(manager+0x74)) {
                         auto *frame = at(target(manager+0x74));
                         for (unsigned off : {0x75c+0x5c,0x94})
@@ -3653,7 +3714,7 @@ struct OriginalProcesses::Impl {
             if (!following->bindTutorialMovies) throw Error("Missing tutorial movie service");
             following->bindTutorialMovies(stage);
             setupTutorialPanel(game,stage);
-            throw Error("Tutorial display initialization 10152210 unavailable");
+            throw Error("Tutorial display initialization 10152E60 unavailable");
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||

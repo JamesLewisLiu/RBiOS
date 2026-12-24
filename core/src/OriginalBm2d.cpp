@@ -120,7 +120,8 @@ struct OriginalBm2d::Impl {
         std::string name;
         std::unique_ptr<AfpTimeline> timeline;
         uint32_t frames = 0, tick = 0;
-        int32_t originX = 0;
+        int32_t originX = 0, originY = 0;
+        bool centered = false;
         bool visible = false, playing = false;
         std::array<uint32_t,5> userParams{};
         AfpSampleOptions options;
@@ -504,6 +505,59 @@ struct OriginalBm2d::Impl {
         Bm2dMemory::Block vertices;
     };
     std::array<UserLayer, 2> progress{};
+    UserLayer background;
+    uint32_t createUserLayer(UserLayer &layer,uint32_t i,uint32_t n,uint32_t kind,uint32_t priority) {
+        auto &s = *this;
+        layer.vertices = s.memory->allocate(n);
+        s.info.primitiveBytes += n;
+        if (!s.layerTable || i >= s.system[8]) {
+            const uint8_t capacity = i < 8 ? 8 : 16;
+            const auto table = s.afp->allocate(4*capacity);
+            auto *slots = s.afp->view(table).data;
+            std::memset(slots,0,4*capacity);
+            if (s.layerTable) {
+                std::memcpy(slots,s.afp->view(s.layerTable).data,4*s.system[8]);
+                s.afp->release(s.layerTable);
+            }
+            s.layerTable = table;
+            put(s.system.data() + 24, s.layerTable);
+            s.system[8] = capacity;
+        }
+        layer.record = s.afp->allocate(264);
+        put(s.afp->view(s.layerTable).data + 4 * i, layer.record);
+        auto *p = s.afp->view(layer.record).data;
+        std::memset(p, 0, 264);
+        layer.helper = s.afp->allocate(188);
+        std::memset(s.afp->view(layer.helper).data, 0, 188);
+        const uint16_t gen = uint16_t(word(s.system.data() + 4));
+        const auto next = uint16_t(gen + 1);
+        std::memcpy(s.system.data() + 4, &next, 2);
+        const auto handle = 0x10000000u | ((gen & 2047u) << 16) | i;
+        layer.id = kind;
+        put(p + 16, 0x28000000);
+        put(p + 20, handle);
+        put(p + 24, 0x1208);
+        put(p + 28, 1);
+        put(p + 36, priority);
+        put(p + 48, 0x3f800000);
+        put(p + 68, 1807);
+        put(p + 72, 575);
+        put(p + 100, 1487872781);
+        put(p + 164, layer.helper);
+        return handle;
+    }
+    void releaseBackground() noexcept {
+        if (background.record) {
+            put(afp->view(layerTable).data+8*4,0);
+            if (background.helper) afp->release(background.helper);
+            afp->release(background.record);
+        }
+        if (background.vertices) info.primitiveBytes -= 120;
+        background = {};
+        info.tutorialLayer = 0;
+        if (afp) info.afp = afp->stats();
+        if (memory) info.counters = memory->counters();
+    }
     uint32_t displayCheck = 0;
     struct TemporarySprite {
         uint32_t record = 0, helper = 0, bitmap = 0, handle = 0;
@@ -832,6 +886,7 @@ struct OriginalBm2d::Impl {
         if (closed)
             return;
         closed = true;
+        releaseBackground();
         for (auto t = temporary.rbegin(); t != temporary.rend(); ++t)
             for (auto offset : {t->bitmap, t->helper, t->record})
                 if (offset)
@@ -963,35 +1018,8 @@ std::array<uint32_t, 2> OriginalBm2d::createLayers(uint32_t check) {
         for (uint32_t i = 0; i < count; ++i) {
             auto &layer = s.progress[i];
             const uint32_t n = i ? (check == OriginalTestDisplay::color ? 1024 : 4096) * 40 : 1024 * 120;
-            layer.vertices = s.memory->allocate(n);
-            s.info.primitiveBytes += n;
-            if (!s.layerTable) {
-                s.layerTable = s.afp->allocate(8 * 4);
-                std::memset(s.afp->view(s.layerTable).data, 0, 32);
-                put(s.system.data() + 24, s.layerTable);
-                s.system[8] = 8;
-            }
-            layer.record = s.afp->allocate(264);
-            put(s.afp->view(s.layerTable).data + 4 * i, layer.record);
-            auto *p = s.afp->view(layer.record).data;
-            std::memset(p, 0, 264);
-            layer.helper = s.afp->allocate(188);
-            std::memset(s.afp->view(layer.helper).data, 0, 188);
-            const uint16_t gen = uint16_t(word(s.system.data() + 4));
-            const auto next = uint16_t(gen + 1);
-            std::memcpy(s.system.data() + 4, &next, 2);
-            const auto handle = 0x10000000u | ((gen & 2047u) << 16) | i;
-            layer.id = i ? 1 : 3;
-            put(p + 16, 0x28000000);
-            put(p + 20, handle);
-            put(p + 24, 0x1208);
-            put(p + 28, 1);
-            put(p + 36, check == OriginalTestDisplay::touchPanel ? 81 + i : check ? 100 - 17 : 99 + i);
-            put(p + 48, 0x3f800000);
-            put(p + 68, 1807);
-            put(p + 72, 575);
-            put(p + 100, 1487872781);
-            put(p + 164, layer.helper);
+            const auto priority = check == OriginalTestDisplay::touchPanel ? 81 + i : check ? 83 : 99 + i;
+            const auto handle = s.createUserLayer(layer,i,n,i ? 1 : 3,priority);
             s.info.progressLayers[i] = handle;
         }
     } catch (...) {
@@ -1040,7 +1068,7 @@ void OriginalBm2d::releaseLayers() {
         s.afp->release(layer.record);
         layer = {};
     }
-    s.info.primitiveBytes = 0;
+    s.info.primitiveBytes = s.background.vertices ? 120 : 0;
     s.info.progressLayers = {};
     s.info.afp = s.afp->stats();
     s.info.counters = s.memory->counters();
@@ -1454,6 +1482,52 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             impl_->tutorialClips[i] = {i ? 609 : 14,1245,144,94};
         }
     };
+    services.bindTutorialBackground = [this,appendTutorial](unsigned package) {
+        const std::array<Post::TutorialLayer,2> background{{
+            {package,"gmbg_00",79,true},{package,"gmbg_01",79,false}
+        }};
+        appendTutorial(31,background,2);
+        for (unsigned i : {31u,32u}) impl_->tutorialLayers[i].centered = true;
+    };
+    services.createTutorialLayer = [this] {
+        auto &s = *impl_;
+        if (!s.afp || !s.info.reset || s.background.record || s.tutorialLayers.size() != 33)
+            throw Error("Invalid tutorial background layer creation");
+        try {
+            // 100290F0(80,1). Slots 0..7 are reserved for progress and temporary sprites.
+            s.info.tutorialLayer = s.createUserLayer(s.background,8,120,3,80);
+            s.info.afp = s.afp->stats();
+            s.info.counters = s.memory->counters();
+            return s.info.tutorialLayer;
+        } catch (...) {
+            s.releaseBackground();
+            throw;
+        }
+    };
+    services.bindTutorialChip = [this,appendTutorial,requireTexture](unsigned index,unsigned color,int x,int y) {
+        if (index >= 6 || color > 1) throw Error("Invalid tutorial top chip");
+        const std::array<Post::TutorialLayer,2> movies{{
+            {34,"line_top_eff",68,true},{33,"top_assist",68,true}
+        }};
+        auto &layers = impl_->tutorialLayers;
+        const auto start = layers.size();
+        if (start < 33) throw Error("Tutorial top chip out of order");
+        appendTutorial(start,movies,0);
+        auto &effect = layers[start];
+        auto &assist = layers[start+1];
+        effect.centered = assist.centered = true;
+        effect.originX = assist.originX = x;
+        effect.originY = y;
+        effect.afpBlend = 8;
+        assist.originY = FieldGeometry{}.y(4);
+        assist.visible = false;
+        StageGraphicOptions options;
+        options.localColor = int(color);
+        for (const auto &draw : stageTopChip(options,index)) {
+            requireTexture(draw.name);
+            impl_->tutorialLines.push_back(draw);
+        }
+    };
     services.bindTutorialMovies = [this](TutorialController &stage) {
         if (!stage.movies) throw Error("Missing tutorial pools");
         const auto &bank = residents();
@@ -1536,7 +1610,10 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         impl_->openingLabel = "characard_select";
         impl_->postLayers.at(0).tick = 0;
     };
-    services.release = [this](unsigned) { impl_->releasePost(); };
+    services.release = [this](unsigned id) {
+        if (id == 27) impl_->releaseBackground();
+        impl_->releasePost();
+    };
 }
 void OriginalBm2d::appendOpening(BootFrame &frame) {
     auto &s = *impl_;

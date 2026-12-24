@@ -1340,3 +1340,28 @@ OriginalResidentTests --inspect checks the mounted atlas, movies and
 Japanese strings. Full Windows host tests passed. Frame rendering,
 caption animation and Apple font layout are not established by these
 tests. Next initializer is 10152210.
+
+### Tutorial background and top chips
+
+10152210 maps stage +3F4 values 0..2 to packages 98..100, falling back
+to 98. gmbg_00 and gmbg_01 use level 79, center alignment and priority
+0x80000001. Only the first starts visible. Stage +3FC supplies the level.
+100290F0(80,1) owns one 120-byte primitive. Native BM2D reserves slot 8
+for this layer and grows the table to 16 entries, preserving the eight
+progress and temporary slots. This slot choice is a native convention.
+The controller receives callback 10151EF0.
+
+10150260 selects paired chips at X 128 and 640. Layout 2 or 3 also
+enables X 384 in the tutorial. Stage +414 can suppress opponent slots.
+10150200 and 1014FEC0 initialize each enabled chip with line_top_eff,
+top_assist and three sprites. Local assist requires +418 zero. The
+1014F930 callback and interleaved chip records remain scene-owned.
+
+An isolated run to 10150395 checked all six slot flags for ten layout
+and suppression combinations. OriginalProcessesTests covers partial
+chip creation and primitive failure. OriginalResidentTests --inspect
+parses package 98 and four default chips and checks progress handles
+across growth, independent release and final primitive accounting.
+StageGraphicTests covers the shared sprite calculations. Alternate
+background packages, live drawing and assist animation remain unverified.
+The next child initializer is 10152E60.

@@ -186,7 +186,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(tasks.freeCount() == freeTasks);
         }
         if (dumpCaution) return;
-        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u,927u}) {
+        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u,927u,1027u,1127u,1227u}) {
             if (dumpChildren && routeId != 27) continue;
             if (dumpUnlock && routeId != 23) continue;
             if (dumpOpening && routeId != 24 && routeId != 124) continue;
@@ -276,6 +276,31 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 if (routeId == 827) throw Error("Tutorial line failure");
                 ++phase;
             };
+            unsigned chips = 0;
+            post.bindTutorialChip = [&](unsigned index,unsigned color,int x,int y) {
+                CHECK(phase == 7 && color == unsigned(!dumpChildren));
+                CHECK(index == (routeId == 1227 ? 2*chips : chips));
+                CHECK(x == (index < 2 ? 128 : index < 4 ? 640 : 384));
+                CHECK(y == (index%2 ? 431 : 871));
+                CHECK(word(children[5].first+0x68) == 0x10151ef0);
+                const auto *chip = children.back().first;
+                CHECK(word(chip) == 0x1028e574 && word(chip+0x80) == index);
+                CHECK(chip[0x8c] == !(index%2));
+                ++chips;
+                if ((routeId == 1127 || routeId == 1227) && index >= 4)
+                    throw Error("Tutorial chip failure");
+            };
+            post.bindTutorialBackground = [&](unsigned package) {
+                CHECK(phase == 5 && package == 98);
+                CHECK(word(children[4].first+0x68) == 0x1014c2a0);
+                ++phase;
+            };
+            post.createTutorialLayer = [&] {
+                CHECK(phase == 6 && word(children[5].first+0x98) == 2);
+                CHECK(word(children[5].first+0xa8) && word(children[5].first+0xa0) == 98);
+                ++phase;
+                return routeId == 1027 ? 0u : 0x10000008u;
+            };
             post.bindTutorialFrame = [&](const TutorialController &stage) {
                 CHECK(phase == 3 && stage.framePackage == 92);
                 ++phase;
@@ -318,6 +343,9 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 auto owner = std::make_shared<TutorialController>();
                 if (!dumpChildren) owner->movieSettings[0] = 1;
                 owner->displayOption = 42;
+                owner->topAssist = true;
+                owner->centerTop = routeId == 1127 || routeId == 1227;
+                owner->hideOpponentTop = routeId == 1227;
                 owner->framePlayers[0].portrait = "characard_s_000";
                 owner->framePlayers[1].portrait = "characard_s_008";
                 owner->framePlayers[0].offset[1] = 37;
@@ -501,7 +529,9 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                                    routeId == 627 ? "Game process allocation failed" :
                                    routeId == 727 ? "Tutorial ready failure" :
                                    routeId == 827 ? "Tutorial line failure" :
-                                   routeId == 927 ? "Tutorial caption failure" : "Tutorial chart unavailable"));
+                                   routeId == 927 ? "Tutorial caption failure" :
+                                   routeId == 1027 ? "Tutorial background layer unavailable" :
+                                   routeId >= 1127 ? "Tutorial chip failure" : "Tutorial chart unavailable"));
                 CHECK(!word(record+(sceneId == 27 ? 0x48 : 0x120)));
             } else if (routeId >= 200) {
                 CHECK(rows.size() == 2 && boundary == "Scene package failed: "+std::to_string(rows.back()));
@@ -513,7 +543,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
             } else if (sceneId == 27) {
                 CHECK(skipChecked && panelBound && readyBound && selections == 1);
-                CHECK(phase == 5 && boundary == "Tutorial display initialization 10152210 unavailable");
+                CHECK(phase == 7 && chips == 4 && boundary == "Tutorial display initialization 10152E60 unavailable");
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));

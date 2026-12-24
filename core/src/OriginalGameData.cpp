@@ -876,6 +876,13 @@ std::shared_ptr<TutorialController> OriginalGameData::startTutorialController(
     const auto frame = word(row+0x3ec);
     result->framePackage = 92+(frame < 6 ? frame : 0);
     result->frameOption = word(row+0x434);
+    const auto background = word(row+0x3f4);
+    result->backgroundPackage = 98+(background <= 2 ? background : 0);
+    result->backgroundLevel = word(row+0x3fc);
+    const auto layout = word(row+0x430);
+    result->centerTop = word(row+12) >= 2 || layout == 2 || layout == 3;
+    result->hideOpponentTop = word(row+0x414) == 1;
+    result->topAssist = word(row+0x418) == 0;
     result->frameTitle = tables.tutorialLabels[impl_->region != 0];
     result->songTitle = tables.tutorialSongTitle;
     for (unsigned i = 0; i < 2; ++i) {

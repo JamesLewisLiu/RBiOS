@@ -23,7 +23,9 @@ struct TutorialController {
         std::array<std::string,4> text; // area, name, shop and title in CP932
     };
     std::array<FramePlayer,2> framePlayers{};
-    unsigned framePackage = 92;
+    unsigned framePackage = 92, backgroundPackage = 98;
+    uint32_t backgroundLevel = 100;
+    bool centerTop = false, hideOpponentTop = false, topAssist = false;
     uint32_t frameOption = 0;
     std::string frameTitle, songTitle;
     static std::u16string decodeLabel(const std::string &);

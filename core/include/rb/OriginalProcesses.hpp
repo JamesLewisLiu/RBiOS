@@ -463,6 +463,9 @@ class OriginalProcesses {
         std::function<void(unsigned)> bindTutorialDamage, bindTutorialLines;
         std::function<void(const TutorialController &)> bindTutorialFrame;
         std::function<float()> tutorialCaptionSpace;
+        std::function<void(unsigned)> bindTutorialBackground;
+        std::function<uint32_t()> createTutorialLayer;
+        std::function<void(unsigned,unsigned,int,int)> bindTutorialChip;
         std::function<std::shared_ptr<TutorialController>(const MusicSheet &)> tutorialController;
         std::function<void(uint32_t)> primeTutorialEffect;
         int32_t tutorialTiming = 0;

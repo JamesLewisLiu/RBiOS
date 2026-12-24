@@ -358,6 +358,20 @@ void run(const fs::path &root, const Temporary *tmp) {
                 CHECK(ctl->framePlayers[1].portrait == "characard_s_008");
                 CHECK(ctl->framePlayers[1].offset[1] == -10 && !ctl->framePlayers[0].text[0].empty());
                 post.bindTutorialFrame(*ctl);
+                CHECK(ctl->backgroundPackage == 98);
+                post.bindTutorialBackground(ctl->backgroundPackage);
+                const auto originalProgress = bm.createProgressLayers();
+                const auto handle = post.createTutorialLayer();
+                CHECK(bm.state().progressLayers == originalProgress);
+                bm.setProgressEnabled(false);
+                CHECK(handle && bm.state().tutorialLayer == handle && bm.state().primitiveBytes == 120);
+                CHECK(!ctl->centerTop && !ctl->hideOpponentTop && ctl->topAssist);
+                for (unsigned i = 0; i < 4; ++i)
+                    post.bindTutorialChip(i,ctl->movieSettings[0],i < 2 ? 128 : 640,i%2 ? 431 : 871);
+                const auto progress = bm.createProgressLayers();
+                CHECK(progress[0] != handle && progress[1] != handle);
+                bm.setProgressEnabled(false);
+                CHECK(bm.state().tutorialLayer == handle && bm.state().primitiveBytes == 120);
                 CHECK(TutorialController::decodeLabel(ctl->frameTitle) == u"\u30c1\u30e5\u30fc\u30c8\u30ea\u30a2\u30eb");
                 CHECK(!TutorialController::decodeLabel(ctl->songTitle).empty());
                 for (const auto &player : ctl->framePlayers)
@@ -369,6 +383,7 @@ void run(const fs::path &root, const Temporary *tmp) {
                 CHECK(ctl->players[0].totalEvents == 93 && ctl->players[1].extraEvents == 58);
             }
             post.release(27);
+            CHECK(!bm.state().tutorialLayer && !bm.state().primitiveBytes);
             const auto beforeOpening = gpu.sheets.size();
             for (auto row : OriginalProcesses::PostCaution::opening) CHECK(post.load(row));
             post.bind(24);

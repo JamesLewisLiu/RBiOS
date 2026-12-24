@@ -20,6 +20,19 @@ AfpSampleOptions stageFrameOptions(unsigned difficulty, uint32_t elapsed, unsign
     options.textureOverrides["orb_rival"] = localColor ? "orb_red" : "orb_blue";
     return options;
 }
+std::array<SpriteDraw,3> stageTopChip(const StageGraphicOptions &o,unsigned index) {
+    if (o.localColor < 0 || o.localColor > 1 || index >= 6)
+        throw Error("Invalid stage top chip");
+    const auto side = index%2;
+    const auto color = std::string((unsigned(o.localColor)^side) ? "blue" : "red");
+    const auto x = o.field.x(index < 2 ? 2 : index < 4 ? 4 : 3);
+    const auto y = o.field.y(side ? 7 : 6);
+    return {{{"line_top_parts",x,y,67,0,1,o.topAlpha,.5f,.5f,8},
+             {"line_top_"+color+"_mark_"+(side ? "rival" : "you"),x,y,69,
+              0,1,o.topAlpha*o.topPulse*.5f,.5f,.5f,8},
+             {"line_top_"+color,x,y,70,0,1,o.topAlpha,.5f,.5f,0}}};
+}
+
 std::vector<SpriteDraw> drawStageJudgmentGraphics(const StageGraphicOptions &o) {
     if (o.localColor < 0 || o.localColor > 1 || o.topLaneCount > 3)
         throw Error("invalid original stage graphic selection");
@@ -36,12 +49,8 @@ std::vector<SpriteDraw> drawStageJudgmentGraphics(const StageGraphicOptions &o) 
         if (side && !o.opponentTopVisible)
             continue;
         for (unsigned lane = 0; lane < o.topLaneCount; ++lane) {
-            const auto x = o.field.x(lane == 0 ? 2 : lane == 1 ? 4 : 3);
-            const auto topY = o.field.y(side ? 7 : 6);
-            out.push_back({"line_top_parts", x, topY, 67, 0, 1, o.topAlpha, .5f, .5f, 8});
-            out.push_back({"line_top_" + color + "_mark_" + (side ? "rival" : "you"), x, topY, 69,
-                           0, 1, o.topAlpha * o.topPulse * .5f, .5f, .5f, 8});
-            out.push_back({"line_top_" + color, x, topY, 70, 0, 1, o.topAlpha, .5f, .5f, 0});
+            const auto chip = stageTopChip(o,2*lane+unsigned(side));
+            out.insert(out.end(),chip.begin(),chip.end());
         }
     }
     return out;
