@@ -330,6 +330,27 @@ void run(const fs::path &root, const Temporary *tmp) {
             CHECK(tutorial->objects.size() == 70 && tutorial->options.seed == 41000);
             CHECK(tutorial->counts.objects[0]+tutorial->counts.objects[1] == 70);
             CHECK(!tutorial->initialObjects.empty());
+            {
+                OriginalCabinet::Services services;
+                services.read = [](auto) { return std::nullopt; };
+                services.book = [](auto,uint32_t,uint32_t) {};
+                services.clock = [] { return 0; };
+                services.calendar = [] { return std::nullopt; };
+                services.writeOptions = [](auto) { return false; };
+                services.reloadOptions = [] { return -15; };
+                OriginalGameData data([](size_t n) { return std::make_unique<uint8_t[]>(n); });
+                const auto clock = [] { return 41000; };
+                auto random = OriginalRandom::seeded(123);
+                data.construct(tables,0,clock);
+                data.initialize(tables,clock,[] { return std::nullopt; },{},&services);
+                data.finish(tables,random);
+                data.prepareTutorialStage(tables,clock,random,13);
+                const auto ctl = data.startTutorialController(tables,*tutorial,random);
+                CHECK(ctl->cpus[0].difficulty == 18 && ctl->cpus[1].difficulty == 16);
+                CHECK(ctl->cpus[0].entries.size()+ctl->cpus[1].entries.size() == 70);
+                CHECK(ctl->battle.lifeFloor == 100 && ctl->battle.maxGauge[0] == 10000);
+                CHECK(ctl->players[0].totalEvents == 93 && ctl->players[1].extraEvents == 58);
+            }
             post.release(27);
             const auto beforeOpening = gpu.sheets.size();
             for (auto row : OriginalProcesses::PostCaution::opening) CHECK(post.load(row));

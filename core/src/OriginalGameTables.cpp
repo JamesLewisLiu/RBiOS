@@ -134,6 +134,8 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         if (ptr < 0x10000000) throw Error("Invalid mode info texture pointer");
         tables.modeInfoNames[i] = cstring(pe,table(ptr,64),64);
     }
+    for (size_t i = 0; i < tables.cpuLevels.size(); ++i)
+        tables.cpuLevels[i] = Reader(pe,table(0x10284fd0+24*i+20,4)).u32();
     Reader tutorial(pe,table(0x10284fd0+18*24,24));
     if (tutorial.u32() != 18) throw Error("Invalid tutorial opponent descriptor");
     for (auto &s : tables.tutorialText) {

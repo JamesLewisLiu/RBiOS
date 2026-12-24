@@ -1,4 +1,5 @@
 #include "rb/OriginalGameData.hpp"
+#include "rb/StageScoreInitialization.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -805,6 +806,58 @@ void OriginalGameData::chooseOpeningCharacter(const Tables &tables,unsigned id) 
     }
     put(impl_->bytes(Kind::playerConfig)+8,id);
 }
+std::shared_ptr<TutorialController> OriginalGameData::startTutorialController(
+    const Tables &tables,const MusicSheet &sheet,OriginalRandom &random) const {
+    if (impl_->info.initialized != count) throw Error("Tutorial controller data unavailable");
+    const auto *stages = impl_->bytes(Kind::stageResult);
+    const auto index = word(stages+0x29bc);
+    const auto *row = stages+4+stageStride*(index <= 5 ? index : 0);
+    if (word(row) != 0 || word(row+4) != 6 || word(row+8) != 435 ||
+        word(row+12) || word(row+16) || word(row+20) > 1)
+        throw Error("Unexpected tutorial stage configuration");
+    const auto &song = tables.catalog[435];
+    const auto id = song.id < songCount ? song.id : 0;
+    const auto *music = impl_->bytes(Kind::musicInfo);
+    const auto *rules = music+ruleBase+144*id;
+    auto result = std::make_shared<TutorialController>();
+    // 101650E0 interleaves 10164630 and 1015DE90 in player order.
+    for (unsigned i = 0; i < 2; ++i) {
+        auto &player = result->players[i];
+        const auto side = word(row+20)^i;
+        player.side = int(i);
+        player.chartSide = int(side);
+        player.initialStreak = i ? 0 : int32_t(word(row+0x674));
+        player.reset();
+        player.totalEvents = 93;
+        player.extraEvents = 58;
+        const auto jr = int32_t(word(rules+0x3c));
+        player.totalJustReflec = jr > 0 ? jr : int32_t(word(music+chartBase+208*id+16+4*side));
+        const auto descriptor = word(row+0x358+320*i);
+        const auto level = tables.cpuLevels[descriptor <= 21 ? descriptor : 3];
+        result->enabled[i] = result->initialEnabled[i] = row[0x35c+320*i];
+        const auto &c = sheet.counts;
+        const auto objects = int64_t(c.total[side])-c.extra[side]-c.longTicks[side];
+        if (objects < 0 || objects != c.objects[side]) throw Error("Invalid tutorial object counts");
+        result->cpus[i].initialize(uint32_t(objects),level,random);
+    }
+    // 101554C0 reads the stage settings after both CPU shuffles.
+    StageScoreInitialization init;
+    init.selectedChartSide = word(row+20);
+    init.total = sheet.counts.total;
+    init.longTicks = sheet.counts.longTicks;
+    init.afterJustReflec = sheet.counts.afterJustReflec;
+    init.removeLifeFloor = word(row+0x43c) != 0;
+    const auto overrideLevel = int32_t(word(rules+28));
+    const auto level = overrideLevel == -1 ? int32_t(song.levels[0])-1 : overrideLevel;
+    init.lifeLevel = song.levels[0] < 128 && uint32_t(level) <= 14 ? level : -1;
+    std::memcpy(init.scale.data(),row+1676,16);
+    std::memcpy(init.gauge.data(),row+1692,20);
+    std::memcpy(init.maximum.data(),row+1712,20);
+    result->battle = initializeStageScore(init);
+    result->rate = 0.9f;
+    return result;
+}
+
 uint32_t OriginalGameData::prepareTutorialStage(const Tables &tables,const Clock &clock,
                                              OriginalRandom &stream,uint32_t area) {
     auto &d = *impl_;

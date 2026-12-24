@@ -3002,6 +3002,7 @@ struct OriginalProcesses::Impl {
     std::array<Title::StartButton,4> openingButtons{};
     AppSelection *followingSelection = nullptr;
     std::shared_ptr<MusicSheet> tutorialSheet;
+    std::shared_ptr<TutorialController> tutorialController;
     PostCaution *following = nullptr;
     uint32_t followingId = 0;
     uint32_t followingOwner = emptyId, selectedCharacter = 0;
@@ -3211,10 +3212,11 @@ struct OriginalProcesses::Impl {
             dropPanelList(p,0x90);
         } else if (id == 27 && word(p+0x48)) {
             const auto child = target(p+0x48);
+            tutorialController.reset();
             tutorialSheet.reset();
             if (word(at(child,0x44))) {
                 const auto game = target(at(child,0x44));
-                for (unsigned field : {4,8,0x3c,0x4c})
+                for (unsigned field : {4,8,0x50,0x3c,0x4c})
                     if (word(at(game,field))) release(target(at(game,field)));
                 release(game);
             }
@@ -3380,7 +3382,12 @@ struct OriginalProcesses::Impl {
             link(game,0x50,controller);
             put(at(controller),0x1028d784);
             put(at(controller)+0x28,0xffffffffu);
-            throw Error("Tutorial controller initialization 101650E0 unavailable");
+            link(controller,4,sheet);
+            if (!following->tutorialController ||
+                !(tutorialController = following->tutorialController(*tutorialSheet)))
+                throw Error("Tutorial controller unavailable");
+            std::memcpy(at(controller,0x24),&tutorialController->rate,4);
+            throw Error("Tutorial stage setup 100A48C0 unavailable");
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||

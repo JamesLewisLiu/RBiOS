@@ -10,6 +10,7 @@
 #include <fstream>
 #include <chrono>
 #include "rb/OriginalProcesses.hpp"
+#include "rb/OriginalGameData.hpp"
 #include "rb/OriginalBm2d.hpp"
 #include "rb/MusicSheet.hpp"
 #include <algorithm>
@@ -232,6 +233,13 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             post.release = [&](unsigned id) { released = id; };
             std::vector<uint32_t> primed;
             post.primeTutorialEffect = [&](uint32_t id) { primed.push_back(id); };
+            std::weak_ptr<TutorialController> controller;
+            post.tutorialController = [&](const MusicSheet &sheet) {
+                CHECK(primed.size() == 9 && sheet.chart.bpm == 148);
+                auto owner = std::make_shared<TutorialController>();
+                controller = owner;
+                return owner;
+            };
             unsigned selections = 0;
             post.tutorialSounds = [&] {
                 ++selections;
@@ -396,7 +404,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(bound == 23 && word(record+0x124) == 0 && word(record+0x50) == 0x100bb240);
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
             } else if (sceneId == 27) {
-                CHECK(selections == 1 && boundary == "Tutorial controller initialization 101650E0 unavailable");
+                CHECK(selections == 1 && boundary == "Tutorial stage setup 100A48C0 unavailable");
+                CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));
                 CHECK(post.tutorialClock.bpm == 148 && post.tutorialClock.tick == -150);

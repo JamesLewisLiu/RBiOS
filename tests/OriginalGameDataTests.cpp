@@ -1,4 +1,5 @@
 #include "rb/OriginalGameData.hpp"
+#include "rb/MusicSheet.hpp"
 #include <algorithm>
 #include <iostream>
 #ifdef _WIN32
@@ -521,6 +522,25 @@ void cardSummary(bool dump = false,bool tutorial = false) {
     CHECK(field(data,Kind::stageResult,4+0x474+36)==18);
     CHECK(field(data,Kind::stageResult,8) == 6 && field(data,Kind::stageResult,12) == 435);
     CHECK(field(data,Kind::stageResult,28) == 41);
+    tables.cpuLevels[21] = 18;
+    tables.cpuLevels[18] = 16;
+    MusicSheet sheet;
+    sheet.counts.total = {93,93};
+    sheet.counts.longTicks = {58,57};
+    sheet.counts.extra = {0,2};
+    sheet.counts.objects = {35,34};
+    CPUState a,b;
+    a.initialize(35,18,expected);
+    b.initialize(34,16,expected);
+    const auto ctl = data.startTutorialController(tables,sheet,rng);
+    CHECK(rng.words == expected.words && ctl->rate == 0.9f);
+    CHECK(!ctl->enabled[0] && ctl->enabled[1] && ctl->initialEnabled == ctl->enabled);
+    CHECK(ctl->cpus[0].difficulty == 18 && ctl->cpus[1].difficulty == 16);
+    CHECK(ctl->cpus[0].entries.size() == 35 && ctl->cpus[1].entries.size() == 34);
+    CHECK(ctl->players[1].chartSide == 1 && ctl->players[1].extraEvents == 58);
+    CHECK(ctl->players[0].totalEvents == 93 && ctl->players[0].fullCombo);
+    CHECK(ctl->battle.baseCount[1] == 36 && ctl->battle.maxGauge[0] == 10000);
+    CHECK(ctl->battle.scale[0] == 1 && ctl->battle.lifeFloor == 100);
 }
 void guestSession(bool dump) {
     auto tables = inputs();

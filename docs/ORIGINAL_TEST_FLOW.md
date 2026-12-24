@@ -1203,3 +1203,27 @@ playback and mirror calls were intercepted. OriginalSystemSoundTests
 checks active and reloaded variant attenuation and rendered silence.
 OriginalProcessesTests checks the nine calls and levels from -1 to 110.
 Controller initialization at 101650E0 and audible gameplay remain open.
+
+### Tutorial controller
+
+1015E2ED calls 101650E0 with the sheet and catalog row 435. The native
+scene owns a typed controller alongside the sheet and drops it first
+during scene teardown. The catalog row is resolved by index. No Windows
+pointer is stored in the ARM64 model. Only the prepared mode 6 route
+with stage type zero and both difficulties zero is supported here.
+
+For each side 10164160 and 10164630 reset player state, select the chart
+side and resolve Just Reflec counts from the positive rule override or
+the chart record. Mode 6 overrides +54 and +58 with 93 and 58. Descriptor
++358 (stride 320) indexes 10284FD0, with fallback 3. Byte +35C supplies
+both CPU flags. 1015DE90 and 1015DE30 use sheet +58 minus +68 and +78,
+consuming the application random stream in player order. 101554C0 uses
+the stage scales, gauge limits, life floor and catalog/profile life level.
+The controller rate at +24 starts at 0.9.
+
+OriginalGameDataTests covers asymmetric counts and the resulting stream.
+OriginalResidentTests --inspect checks the mounted chart and DLL tables,
+70 CPU entries in total and levels 18 and 16. OriginalProcessesTests
+checks ownership release at the next boundary. The two global bindings
+at 12479294 and 12479290 and their consumer at 100A48C0 remain open.
+No tutorial frames or device timing are verified by initialization.

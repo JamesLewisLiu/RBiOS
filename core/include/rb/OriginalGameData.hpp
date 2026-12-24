@@ -1,6 +1,7 @@
 #pragma once
 #include "rb/Binary.hpp"
 #include "rb/CPU.hpp"
+#include "rb/Score.hpp"
 #include "rb/OriginalCabinet.hpp"
 #include "rb/OriginalCabinetInput.hpp"
 #include "rb/OriginalFonts.hpp"
@@ -14,6 +15,14 @@
 #include <optional>
 
 namespace rb {
+struct TutorialController {
+    std::array<PlayerScore,2> players{};
+    std::array<CPUState,2> cpus{};
+    std::array<uint8_t,2> enabled{}, initialEnabled{};
+    BattleScore battle{};
+    float rate = 0;
+};
+
 // Only immutable inputs from the hash-checked module, never an executable image.
 struct OriginalGameTables {
     static constexpr size_t songs = 945;
@@ -49,6 +58,7 @@ struct OriginalGameTables {
     std::array<std::string,3> tutorialText;
     uint32_t tutorialCharacter = 0;
     int32_t tutorialTiming = 0;
+    std::array<uint32_t,22> cpuLevels{};
     struct SongRule {
         uint32_t id = 0, category = 0;
         std::array<uint8_t, 4> levels{};
@@ -165,6 +175,8 @@ class OriginalGameData {
                       const Before & = {});
     void prepareCardSummary();
     void chooseOpeningCharacter(const OriginalGameTables &,unsigned);
+    std::shared_ptr<TutorialController> startTutorialController(
+        const OriginalGameTables &,const MusicSheet &,OriginalRandom &) const;
     uint32_t prepareTutorialStage(const OriginalGameTables &,const Clock &,OriginalRandom &,uint32_t area);
     void cancelCardSession();
     void completeGuestSession(bool tutorialOrPartner);

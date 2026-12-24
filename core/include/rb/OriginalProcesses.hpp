@@ -15,6 +15,7 @@
 namespace rb {
 class AvsTasks;
 struct MusicSheet;
+struct TutorialController;
 struct OriginalRandom;
 class AvsMountRegistry;
 struct OriginalTestBindings;
@@ -429,6 +430,7 @@ class OriginalProcesses {
         };
         static SoundSelection selectSounds(const uint8_t *stages,size_t length);
         std::function<SoundSelection()> tutorialSounds;
+        std::function<std::shared_ptr<TutorialController>(const MusicSheet &)> tutorialController;
         std::function<void(uint32_t)> primeTutorialEffect;
         int32_t tutorialTiming = 0;
         std::function<uint32_t()> prepareTutorial;
