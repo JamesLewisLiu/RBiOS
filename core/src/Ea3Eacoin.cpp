@@ -292,6 +292,22 @@ std::vector<Ea3Eacoin::Rule> Ea3Eacoin::rules() const {
     std::lock_guard<std::mutex> guard(impl_->lifecycle);
     return impl_->rules;
 }
+int32_t Ea3Eacoin::playerSlotState(const std::string &path) const {
+    // EA3 ordinal 69 reads a player index from the loaded option tree.
+    auto &s = *impl_;
+    uint32_t index;
+    {
+        std::lock_guard<std::mutex> guard(s.lifecycle);
+        if (!s.servicesEnabled || !s.info.enabled || !s.info.ready || s.info.failed) return -15;
+        const auto option = referAvsProperty(s.options,path);
+        if (option.error != AvsPathError::none || option.attribute || !option.node ||
+            option.node->type != 3 || option.node->value.size() != 1)
+            throw Error("Missing EA3 player slot option");
+        index = option.node->value.front();
+        if (!index || index >= s.info.slotCount) throw Error("Invalid EA3 player slot");
+    }
+    return int32_t(slot(index).state);
+}
 int32_t Ea3Eacoin::price(const std::string &path) const {
     // EA3 ordinal 78, 100085E0 -> 10008660 -> 10007390.
     const auto &s = *impl_;

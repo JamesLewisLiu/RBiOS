@@ -2540,6 +2540,106 @@ struct OriginalProcesses::Impl {
             }
         }
     }
+    // 10008D60 commits pending panel methods before running the next update.
+    static void enterPanelTick(uint8_t *state) {
+        if (word(state+0x10)) {
+            put(state+8,word(state+4));
+            put(state+4,word(state+0x10));
+            put(state+0x10,0);
+            put(state+0x20,0);
+            put(state+0x28,0);
+        }
+        if (state[0x1c]) {
+            put(state+0x14,word(state+0x18));
+            state[0x1c] = 0;
+            put(state+0x24,0);
+            put(state+0x2c,0);
+        }
+    }
+    static void queuePanelTick(uint8_t *state,uint32_t callback) {
+        put(state+0x10,callback);
+        put(state+0x18,0);
+        state[0x1c] = 1;
+    }
+    static void finishPanelTick(uint8_t *state) {
+        for (unsigned off : {0x20,0x24}) put(state+off,word(state+off)+1);
+    }
+    void stepGuestStart(uint8_t *scene) {
+        auto &card = *cardEntry;
+        auto *start = at(target(scene+0x118));
+        auto *inner = start+0x50;
+        if (!word(scene+0x7c)) {
+            if (!card.prepareGuestStart) throw Error("Guest start data 100BEBB0 unavailable");
+            card.prepareGuestStart(word(scene+0xf0));
+            queuePanelTick(start+0x14,0x10147c50);
+            start[13] = 1;
+        }
+        if (start[0x48]) {
+            put(scene+0x68,word(start+0x4c) ? 0x100bec40 : 0x100bf280);
+            put(scene+0x6c,0);
+            put(scene+0x74,0);
+            scene[0x78] = 1;
+        }
+        if (!start[13]) return;
+        enterPanelTick(start+0x14);
+        switch (word(start+0x18)) {
+        case 0x10147c50:
+            if (!word(start+0x34)) {
+                if (!scene[0xea]) throw Error("Member start selection 10147C85 unavailable");
+                // 10145C40 immediately enters the cabinet credit check for guests.
+                queuePanelTick(inner+0x40,0x10145360);
+                inner[13] = 1;
+            }
+            if (inner[0x38]) {
+                start[0x48] = 1;
+                const bool rejected = word(inner+0x3c) != 0;
+                put(start+0x4c,rejected);
+                if (rejected) card.bypassed = false;
+                queuePanelTick(start+0x14,0x10147b20);
+            }
+            break;
+        case 0x10147b20: break;
+        default: throw Error("Unknown start owner callback");
+        }
+        finishPanelTick(start+0x14);
+        if (!inner[13]) return;
+        enterPanelTick(inner+0x40);
+        switch (word(inner+0x44)) {
+        case 0x10145360:
+            if (!word(inner+0x60)) {
+                if (word(inner+0x10c)) throw Error("Non-guest credit mode unavailable");
+                if (!card.canConsume) throw Error("EA3 credit query unavailable");
+                const auto admitted = card.canConsume("/coin/start");
+                if (!admitted.value_or(false)) {
+                    if (word(inner+0x3c) == 1) break;
+                    put(inner+0x3c,1);
+                    if (!card.slotState) throw Error("EA3 slot state unavailable");
+                    if (card.slotState() == 2) {
+                        if (!card.cancelSlot) throw Error("EA3 slot cancellation unavailable");
+                        card.cancelSlot();
+                    }
+                    inner[0x38] = 1;
+                    queuePanelTick(inner+0x40,0x10144bc0);
+                    break;
+                }
+                if (!card.postCoin || !card.skippedResult)
+                    throw Error("Guest credit event unavailable");
+                const auto path = card.eventMode || card.freePlay ? "/coin/sfree" : "/coin/start";
+                if (!card.postCoin(path)) throw Error("Guest credit event rejected");
+                if (word(inner+0x3c)) {
+                    put(inner+0x3c,0);
+                    inner[0x38] = 1;
+                }
+                queuePanelTick(inner+0x40,0x10144bd0);
+                put(scene+0xf4,card.skippedResult());
+            }
+            break;
+        case 0x10144bd0: inner[0x38] = 1; break;
+        case 0x10144bc0: break;
+        default: throw Error("Unknown guest credit callback");
+        }
+        finishPanelTick(inner+0x40);
+    }
     void stepCard(uint8_t *scene,const AppServices &app) {
         // 100BE830 -> 1000DEC0. Scene-local counters start at +0x7c.
         if (word(scene+0x68)) {
@@ -2587,15 +2687,11 @@ struct OriginalProcesses::Impl {
                 }
                 if (players[13]) stepPlayerSelection(scene,app);
             } else if (word(scene+0x50) == 0x100bf390) {
-                if (!word(scene+0x7c)) {
-                    if (!card.prepareGuestStart) throw Error("Guest start data 100BEBB0 unavailable");
-                    card.prepareGuestStart(word(scene+0xf0));
-                    auto *start = at(target(scene+0x118));
-                    put(start+0x24,0x10147c50);
-                    start[0x30] = start[13] = 1;
-                    put(start+0x2c,0);
-                }
-                throw Error("Start panel callback 10147C50 unavailable");
+                stepGuestStart(scene);
+            } else if (word(scene+0x50) == 0x100bf280) {
+                throw Error("Session setup 100BF1E0 unavailable");
+            } else if (word(scene+0x50) == 0x100bec40) {
+                throw Error("Card exit cleanup 100BEC40 unavailable");
             } else if (word(scene+0x50) == 0x100bf410) {
                 if (!word(scene+0x70)) {
                     if (!card.beginMatching) throw Error("Matching session 1007C480 unavailable");

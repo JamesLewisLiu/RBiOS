@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 #include <iterator>
+#include <mutex>
 #include <utility>
 
 namespace rb {
@@ -80,6 +81,77 @@ Ea3Pos::Slot Ea3Pos::slot(size_t id) const {
         throw std::out_of_range("EA3 POS slot");
     const auto *p = slots_.get() + 24 * id;
     return {p[22], p[20], p[21]};
+}
+namespace {
+uint32_t slotWord(const uint8_t *p) {
+    uint32_t value;
+    std::memcpy(&value,p,4);
+    return value;
+}
+void setSlotWord(uint8_t *p,uint32_t value) {
+    std::memcpy(p,&value,4);
+}
+}
+uint32_t Ea3Pos::creditsLocked(unsigned player) const {
+    uint32_t total = 0;
+    for (unsigned i = 1; i < capacity_; ++i) {
+        const auto *p = slots_.get()+24*i;
+        if (p[22] == player && p[20]) total += slotWord(p+8);
+    }
+    return total;
+}
+uint32_t Ea3Pos::credits(unsigned player) {
+    std::lock_guard<AvsServiceMutex> guard(mutex_);
+    return creditsLocked(player);
+}
+std::optional<bool> Ea3Pos::canConsume(std::string_view path) {
+    // Ordinal 32 selector 3 -> 100230E7 -> 100235A0.
+    std::lock_guard<AvsServiceMutex> guard(mutex_);
+    for (const auto &rule : rules_)
+        if (rule.path == path && rule.kind == Rule::Kind::consume)
+            return freeplay_ || creditsLocked(rule.player) >= rule.credits;
+    return std::nullopt;
+}
+bool Ea3Pos::postLocal(std::string_view path) {
+    std::lock_guard<AvsServiceMutex> guard(mutex_);
+    const auto it = std::find_if(rules_.begin(),rules_.end(),[&](const auto &r){return r.path == path;});
+    if (it == rules_.end()) return false;
+    if (it->kind != Rule::Kind::consume) {
+        // 10024E60 combines coin and service pulses, spending service pulses first.
+        for (unsigned j = 0; j < it->slotCount; ++j) {
+            auto *p = slots_.get()+24*it->slots[j];
+            uint32_t coins = slotWord(p), service = slotWord(p+4);
+            if (it->kind == Rule::Kind::coin) ++coins;
+            else ++service;
+            if (coins+service >= p[20]) {
+                const auto used = std::min(service,uint32_t(p[20]));
+                service -= used;
+                coins -= p[20]-used;
+                setSlotWord(p+8,slotWord(p+8)+p[21]);
+                setSlotWord(p+12,slotWord(p+12)+420u*(p[20]-used));
+                setSlotWord(p+16,slotWord(p+16)+420u*used);
+            }
+            setSlotWord(p,coins);
+            setSlotWord(p+4,service);
+        }
+        return true;
+    }
+    // 10024F30 checks the aggregate before changing any of the player's slots.
+    if (freeplay_) return true;
+    unsigned remaining = it->credits;
+    if (creditsLocked(it->player) < remaining) return false;
+    for (unsigned i = 1; remaining && i < capacity_; ++i) {
+        auto *p = slots_.get()+24*i;
+        if (p[22] != it->player) continue;
+        const auto count = std::min(remaining,slotWord(p+8));
+        const auto units = count*(420u*p[20]/p[21]);
+        const auto service = std::min(units,slotWord(p+16));
+        setSlotWord(p+8,slotWord(p+8)-count);
+        setSlotWord(p+12,slotWord(p+12)-(units-service));
+        setSlotWord(p+16,slotWord(p+16)-service);
+        remaining -= count;
+    }
+    return remaining == 0;
 }
 Ea3Pos::Binding Ea3Pos::resolveSlot(const Property &entry) const {
     std::array<uint8_t, 134> image{};

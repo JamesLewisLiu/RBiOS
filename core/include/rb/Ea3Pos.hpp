@@ -37,6 +37,10 @@ class Ea3Pos {
         return nameFailures_;
     }
     Slot slot(size_t id) const;
+    // Volatile cabinet slots only. No bookkeeping or payment transport.
+    std::optional<bool> canConsume(std::string_view path);
+    bool postLocal(std::string_view path);
+    uint32_t credits(unsigned player);
     const AvsPropertyStat &configStat() const {
         return stat_;
     }
@@ -45,6 +49,7 @@ class Ea3Pos {
     }
 
   private:
+    uint32_t creditsLocked(unsigned player) const;
     void visit(const Property &, const std::string &path);
     struct Binding {
         uint8_t id;

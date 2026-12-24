@@ -948,8 +948,7 @@ to scene +0x438 and the player count to +0x43c.
 * 100BF390 invokes 100BEBB0 for one player. Account +12 receives the
   existing guest result. 1008C790 applies item state 2 difficulty masks
   to eligible records in session memory. It checks the category and
-  adjusted chart level via 1008DED0. The next unresolved callback is
-  10147C50 on the start panel.
+  adjusted chart level via 1008DED0. The start owner queues 10147C50.
 * 100BF410 passes the tutorial flag to matching admission at 1007C480.
   A successful dispatch queues state 1 for 1013DC30. Production matching
   is unbound. No peer, card identity or payment is generated.
@@ -959,3 +958,28 @@ to compare 107 callback ticks against the verified module. The three
 cases cover yes, no and timeout overriding a yes press. Movie, menu and
 sound calls are isolated. The resident tests separately sample the
 original tutorial layers through entry and exit in both language variants.
+
+### Single-player guest start
+
+100BF390 polls the start owner before 10147BB0 advances its two callback
+records. On tick zero 10147C50 dispatches 10145C40, which queues 10145360
+on the embedded panel. This method runs in the same pass. It uses
+100AF260 to query /coin/start with EA3 ordinal 32 selector 3.
+
+* Admission leads to 100AFF00 and a local /coin/start or /coin/sfree
+  event. The prepared cabinet cost is stored at scene +0xf4 and the
+  inner panel queues 10144BD0. A local event dispatch failure is
+  reported explicitly rather than advancing on an unrecorded debit.
+* Denial or a failed query enters 10144D00. Ordinal 69 checks
+  /opt/eacoin/slot1/player. State 2 requires ordinal 71 cancellation.
+  That operation remains provider-bound. The panel queues 10144BC0.
+* The owner publishes completion at +0x48 on the following tick. The
+  third tick queues 100BF280 on admission or 100BEC40 on rejection.
+  The next open paths are session initialization at 100BF1E0 and
+  cancellation cleanup at 100BEC40.
+
+Run `python tools/verify_original_credit.py <rboriginalprocesses> <reflecbeat.dll>`
+to compare three updates for each of five cases. The reference runs
+100BF390 and 10147BB0 with isolated EA3 calls. The checks cover the
+event path, order, callback records and result flags. They exclude
+live debits, the cabinet credit mirror, bookkeeping and online payments.

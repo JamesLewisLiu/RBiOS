@@ -482,7 +482,7 @@ struct AvsNativeRuntime::Impl {
                             report.trace.push_back("Configured XRPC tables: " + std::to_string(report.ea3Modules) +
                                 " modules, " + std::to_string(report.ea3Methods) + " methods; no service invocation");
                             enter(Stage::ea3Pos);
-                            const auto &pos = ea3->preparePos(descriptors,mutexes,root,
+                            auto &pos = ea3->preparePos(descriptors,mutexes,root,
                                 [&launcher](AvsArenaSpan span){ return launcher->readCoinOptions(span); },
                                 [&](Ea3Pos::Part part) {
                                     switch (part) {
@@ -1032,7 +1032,7 @@ struct AvsNativeRuntime::Impl {
                                     report.trace.push_back("CApp initialized; main loop entered and first performance counter sampled");
                                     report.bootLog=logger->flush();
                                     enter(Stage::gamePump);
-                                    game->runBootFrames(tables,*backend,tasks,packages,clock,books,coin,*launcher,
+                                    game->runBootFrames(tables,*backend,tasks,packages,clock,books,coin,pos,*launcher,
                                         [&](unsigned n){ea3->clearGameDeadline(n);},[&](OriginalGameMain::FramePart part){
                                             static constexpr Stage stages[]={Stage::gameFrameErrors,Stage::gameFrameNetwork,
                                                 Stage::gameFrameGraphics,Stage::gameFrameProcesses,Stage::gameSceneEnter,

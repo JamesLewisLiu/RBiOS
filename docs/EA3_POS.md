@@ -2,6 +2,22 @@
 
 The [primary client](EA3_PRIMARY.md) now enters EA3 `10025330` with the working `ea3` property, configured slot count and option buffer size. It reads the selected cabinet's existing settings without applying a transaction. The next call from `1002548F` enters [bookkeeping](EA3_BOOKKEEPING.md) at `100199C0`. The POS configuration checks below stop at that call, not at EA3 completion.
 
+## Volatile cabinet credit state
+
+The guest start path now uses the live EA3 POS instance. The selector
+3 query at 100230E7 resolves a consume rule and sums matching players'
+credits at slot +8 (100235A0). Free play permits a configured rule.
+An unknown path returns no value, distinct from insufficient credits.
+
+10024E60 combines coin and service pulses in the two counters at +0
+and +4. Service pulses contribute first. The conversion ratio at
++20 and +21 sets the number of credits. The counters at +12 and +16
+track contributions in units of 420. 10024F30 checks the player's
+aggregate and consumes credits in slot order. The local implementation
+keeps these updates under the AVS service mutex. Tests use synthetic
+coin and service events. The physical input path, accounting writes
+and external event delivery remain outside this implementation.
+
 ## Source and implementation
 
 | Module and address | Recovered behavior |

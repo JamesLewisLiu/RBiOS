@@ -1,6 +1,7 @@
 #include "rb/OriginalGameMain.hpp"
 #include "rb/AvsBootClock.hpp"
 #include "rb/Ea3Eacoin.hpp"
+#include "rb/Ea3Pos.hpp"
 #include "rb/AvsMount.hpp"
 #include "rb/AvsNativeFilesystem.hpp"
 #include "rb/Binary.hpp"
@@ -504,7 +505,7 @@ void OriginalGameMain::finishBoot(const OriginalProcessTable &table, const Write
 }
 void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNativeFilesystem &files,
                                      AvsTasks &tasks, Ea3Packages &packages, AvsBootClock &avsClock,
-                                     Ea3Bookkeeping &books, Ea3Eacoin &coin,
+                                     Ea3Bookkeeping &books, Ea3Eacoin &coin, Ea3Pos &pos,
                                      OriginalLauncher &launcher,
                                      const std::function<void(unsigned)> &resetDeadline,
                                      const BeforeFrame &before, const std::function<void()> &cancel,
@@ -586,6 +587,12 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     uint32_t cardEventMode;
     std::memcpy(&cardEventMode,cabinetBlock.bytes+4,4);
     cardEntry.eventMode = cardEventMode == 1;
+    uint16_t freePlay;
+    std::memcpy(&freePlay,cabinetBlock.bytes+60,2);
+    cardEntry.freePlay = freePlay == 1;
+    cardEntry.canConsume = [&pos](std::string_view path) { return pos.canConsume(path); };
+    cardEntry.postCoin = [&pos](std::string_view path) { return pos.postLocal(path); };
+    cardEntry.slotState = [&coin] { return coin.playerSlotState("/opt/eacoin/slot1/player"); };
     cardEntry.summary = [&](bool signedIn) {
         return app.gameData->cardSummary(tables,signedIn,[&](std::string_view value) {
             return s.graphics.fonts().decode932(value);

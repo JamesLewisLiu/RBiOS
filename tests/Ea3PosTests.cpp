@@ -106,6 +106,17 @@ void checks(Fixture &r) {
                        CHECK(area.size == 10240);
                        return opt;
                    });
+        CHECK(pos.canConsume("/coin/start") == false);
+        CHECK(!pos.canConsume("/coin/input").has_value());
+        CHECK(!pos.canConsume("/coin/absent").has_value());
+        CHECK(!pos.postLocal("/coin/start") && !pos.postLocal("/coin/absent"));
+        CHECK(pos.postLocal("/coin/input") && !pos.credits(1));
+        CHECK(pos.postLocal("/coin/service") && pos.credits(1) == 1);
+        CHECK(!pos.postLocal("/coin/start") && pos.credits(1) == 1);
+        CHECK(pos.postLocal("/coin/input") && pos.postLocal("/coin/input"));
+        CHECK(pos.credits(1) == 2 && pos.canConsume("/coin/start") == true);
+        CHECK(pos.postLocal("/coin/start") && !pos.credits(1));
+        CHECK(!pos.postLocal("/coin/start"));
         CHECK(pos.slotCapacity() == 2 && !pos.freeplaySetting() && pos.rules().size() == 3);
         CHECK(pos.slot(1).player == 1 && pos.slot(1).fromCoins == 2 && pos.slot(1).toCredits == 1);
         CHECK(pos.rules()[0].credits == 2 && pos.rules()[0].player == 1 &&
@@ -132,6 +143,16 @@ void checks(Fixture &r) {
         Ea3Pos pos(r.descriptors, r.mutexes, r.heap, client, root, 1, 10240,
                    [&](AvsArenaSpan) { return opt; });
         CHECK(pos.unregisteredNames() == 3 && !client.eventNameCount());
+    }
+    r.clean();
+    {
+        auto client = r.start(true);
+        auto free = opt;
+        free.root.children[0].value[0] = 1;
+        Ea3Pos pos(r.descriptors,r.mutexes,r.heap,client,root,1,10240,
+                   [&](AvsArenaSpan){ return free; });
+        CHECK(pos.canConsume("/coin/start") == true && pos.postLocal("/coin/start"));
+        CHECK(!pos.credits(1));
     }
     r.clean();
     for (unsigned failure = 0; failure < 11; ++failure) {

@@ -59,6 +59,7 @@ class Ea3Eacoin final : public OriginalTestReadinessSource {
     const std::array<uint8_t, 80> &configuration() const;
     std::vector<Rule> rules() const;
     int32_t price(const std::string &path) const;
+    int32_t playerSlotState(const std::string &path) const;
     int32_t reloadOptions(Ea3PrimaryClient &, const Loader &);
     int32_t resetPending();
     void beginTestWait() override;

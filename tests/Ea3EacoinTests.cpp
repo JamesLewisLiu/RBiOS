@@ -139,6 +139,7 @@ std::string run(Fixture &r, const Property &cfg, const std::optional<PropertyDoc
     if (state.enabled) {
         CHECK(state.mutex && state.event && state.task && state.waiting && !state.ready);
         CHECK(ec.price("/eacoin/start") == -15);
+        CHECK(ec.playerSlotState("/opt/player") == -15);
         CHECK(state.serviceChecks > 0 && r.descriptors.lookup(state.task));
         CHECK(client.registry->moduleCount() == 8);
         const auto &mod = client.registry->module(7);
@@ -161,6 +162,7 @@ std::string run(Fixture &r, const Property &cfg, const std::optional<PropertyDoc
             if (!ec.state().ready)
                 CHECK(ec.waitForServiceCheck(initial + 2, 3000));
             CHECK(ec.state().ready && !ec.state().waiting);
+            CHECK(ec.playerSlotState("/opt/player") == 0);
             for (const auto &rule : ec.rules()) CHECK(ec.price(rule.path) == rule.price);
         }
     } else

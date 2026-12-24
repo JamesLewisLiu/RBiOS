@@ -1085,6 +1085,11 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
     };
     card.bindStartMovies = [this,bindMovies] {
         bindMovies(OriginalProcesses::CardEntry::startMovies,impl_->startMovies,false,7);
+        // 10144C30 hides these placeholders independently of panel visibility.
+        auto &layers = impl_->startMovies;
+        layers[2].options.hiddenObjects.insert("te_s_04");
+        layers[2].options.hiddenObjects.insert("te_s_01");
+        layers[5].options.hiddenObjects.insert("te_sta_01");
         for (unsigned i : {6,7,8,9,10,20}) impl_->startMovies[i].userParams[0] = 0x80000001u;
     };
     card.hideStartObject = [this](unsigned slot,const std::string &name) {
