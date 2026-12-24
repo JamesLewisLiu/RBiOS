@@ -759,6 +759,20 @@ int32_t OriginalSystemSound::requestMusic(const std::string &path, bool asynchro
     }
     return 0;
 }
+int32_t OriginalSystemSound::primeEffect(uint32_t id) {
+    auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(s.gate);
+    const uint32_t key = id - 0x2000u;
+    if (!s.info.reset || s.closing || key >= Table::effects * Table::variations)
+        return 1;
+    const auto index = uint16_t(key / Table::variations);
+    const auto variant = uint16_t(key % Table::variations);
+    // 10051CF0(0) writes the variation before 100539B0 can reload it.
+    put(s.control(key), int16_t(0));
+    if (variant == get<uint16_t>(s.at(selectionBase + 2 * index)))
+        s.volume(index, 0);
+    return s.playEffect(index, variant);
+}
 int32_t OriginalSystemSound::setEffectVolume(uint16_t index, int16_t value) {
     auto &s = *impl_;
     std::lock_guard<std::mutex> lock(s.gate);

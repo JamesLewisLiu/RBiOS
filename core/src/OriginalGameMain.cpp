@@ -689,6 +689,10 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             tables,[&] { return avsClock.milliseconds(1); },app.stream,currentArea());
         return stamp ? stamp : uint32_t(avsClock.milliseconds(1));
     };
+    following.primeTutorialEffect = [&](uint32_t id) {
+        // 10163DE0 continues even when an individual voice cannot play.
+        s.sound->primeEffect(id);
+    };
     following.requestTutorialMusic = [&] {
         // 1015E180 requests the mounted original bank and waits for its worker.
         if (s.sound->requestMusic("/data/sound/2dx2/4k02_radetzky.2dx",true)) return false;

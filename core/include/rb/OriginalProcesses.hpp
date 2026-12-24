@@ -425,9 +425,11 @@ class OriginalProcesses {
         struct SoundSelection {
             uint8_t typeFour, alternate;
             std::array<uint32_t,12> ids;
+            uint32_t level;
         };
         static SoundSelection selectSounds(const uint8_t *stages,size_t length);
         std::function<SoundSelection()> tutorialSounds;
+        std::function<void(uint32_t)> primeTutorialEffect;
         int32_t tutorialTiming = 0;
         std::function<uint32_t()> prepareTutorial;
         std::function<bool()> requestTutorialMusic;

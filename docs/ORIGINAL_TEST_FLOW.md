@@ -1183,3 +1183,23 @@ fallback from stage 6, both flags and all twelve slots against the static
 instruction trace. The next boundary is the first 10051CF0 call with
 ECX zero at 10163E80 and following. Sound updates and playback remain
 unverified on hardware.
+
+### Tutorial effect priming
+
+10163DE0 scans two groups of five IDs with a shared previous value
+(initially 0x2500). Each group ends with an unconditional call for its
+separate ID at +30 or +34. The nine resulting calls use 10051CF0 with
+CX zero. The native sound service locks the variation write (+2080C,
+six bytes per key), current selection check (+20638), active voice
+update (10051BE0) and existing 100539B0 playback path together.
+The caller continues after a failed voice. 100B0A90 maps signed stage
++3F8 to the clamped decile level at bank +38. 1015E2A1 then creates
+the 0x2C controller at game +50 with +28 set to -1.
+
+An isolated local x86 run of 10163DE0 exercised options 0..14 with
+percentages -1, 0, 9, 10, 59, 99, 100 and 110. All 120 traces matched
+the expected zero writes, playback arguments and levels. Device volume,
+playback and mirror calls were intercepted. OriginalSystemSoundTests
+checks active and reloaded variant attenuation and rendered silence.
+OriginalProcessesTests checks the nine calls and levels from -1 to 110.
+Controller initialization at 101650E0 and audible gameplay remain open.

@@ -273,8 +273,10 @@ OriginalProcesses::PostCaution::selectSounds(const uint8_t *stages,size_t length
     const uint32_t first = 0x27d0 + 80*order[option <= 13 ? option : 0];
     const uint32_t second = first+0x460, third = second+0x460, fourth = third+0x460;
     // The pushed argument retains the upper bytes of the stage pointer after SETNE AL.
+    constexpr uint32_t levels[] = {0,60,65,70,75,80,87,96,106,117,127};
+    const auto percent = std::clamp(int32_t(word(row+0x3f8)),0,100);
     return {uint8_t(word(row)==4),uint8_t(word(row+0x434)!=0),
-            {first,second,third,first,0x3ae0,fourth,fourth,fourth,fourth,0x2500,0x3a40,0x3a90}};
+            {first,second,third,first,0x3ae0,fourth,fourth,fourth,fourth,0x2500,0x3a40,0x3a90},levels[percent/10]};
 }
 
 std::shared_ptr<MusicSheet> OriginalProcesses::PostCaution::readTutorial(
@@ -3362,7 +3364,23 @@ struct OriginalProcesses::Impl {
             bank[4] = selection.typeFour;
             bank[5] = selection.alternate;
             for (unsigned i = 0; i < selection.ids.size(); ++i) put(bank+8+4*i,selection.ids[i]);
-            throw Error("Tutorial sound registration 10051CF0 unavailable");
+            if (!following->primeTutorialEffect) throw Error("Missing tutorial effect provider");
+            uint32_t previous = 0x2500;
+            for (unsigned group = 0; group < 2; ++group) {
+                for (unsigned j = 0; j < 5; ++j) {
+                    const auto id = selection.ids[group*5+j];
+                    if (id == previous) continue;
+                    following->primeTutorialEffect(id);
+                    previous = id;
+                }
+                following->primeTutorialEffect(selection.ids[10+group]);
+            }
+            put(bank+0x38,selection.level);
+            const auto controller = create(0x2c);
+            link(game,0x50,controller);
+            put(at(controller),0x1028d784);
+            put(at(controller)+0x28,0xffffffffu);
+            throw Error("Tutorial controller initialization 101650E0 unavailable");
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||

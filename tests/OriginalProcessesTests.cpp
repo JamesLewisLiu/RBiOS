@@ -230,6 +230,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             post.displayMode = [](unsigned mode) { CHECK(mode == 6); };
             post.bind = [&](unsigned id) { bound = id; };
             post.release = [&](unsigned id) { released = id; };
+            std::vector<uint32_t> primed;
+            post.primeTutorialEffect = [&](uint32_t id) { primed.push_back(id); };
             unsigned selections = 0;
             post.tutorialSounds = [&] {
                 ++selections;
@@ -248,6 +250,12 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                     CHECK(s.ids[3] == expected[i] && s.ids[4] == 0x3ae0);
                     for (unsigned j = 5; j <= 8; ++j) CHECK(s.ids[j] == expected[i]+0xd20);
                     CHECK(s.ids[9] == 0x2500 && s.ids[10] == 0x3a40 && s.ids[11] == 0x3a90);
+                }
+                constexpr unsigned levels[] = {0,60,65,70,75,80,87,96,106,117,127};
+                for (int percent = -1; percent <= 110; ++percent) {
+                    std::memcpy(row+0x3f8,&percent,4);
+                    const auto level = Dispatch::PostCaution::selectSounds(stages.data(),stages.size()).level;
+                    CHECK(level == levels[percent > 100 ? 10 : percent/10]);
                 }
                 stages[0x29bc] = 6;
                 const auto s = Dispatch::PostCaution::selectSounds(stages.data(),stages.size());
@@ -388,7 +396,9 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(bound == 23 && word(record+0x124) == 0 && word(record+0x50) == 0x100bb240);
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
             } else if (sceneId == 27) {
-                CHECK(selections == 1 && boundary == "Tutorial sound registration 10051CF0 unavailable");
+                CHECK(selections == 1 && boundary == "Tutorial controller initialization 101650E0 unavailable");
+                CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
+                                                      0x3a40,0x34f0,0x2500,0x3a90}));
                 CHECK(post.tutorialClock.bpm == 148 && post.tutorialClock.tick == -150);
                 CHECK(post.tutorialClock.end == 7005 && post.tutorialClock.timingOption == 0);
                 CHECK(prepared == 2 && bound == 27);
