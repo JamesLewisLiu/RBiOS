@@ -294,7 +294,10 @@ class OriginalProcesses {
         std::function<CardSummary(bool)> summary;
         std::function<void(unsigned,unsigned)> selectGrade;
         std::function<void(const CardSummary &)> showSummary;
-        std::function<void(bool)> playerCue;
+        enum class PlayerPanel { count, tutorial };
+        std::function<void(PlayerPanel,bool)> playerCue;
+        std::function<void(uint32_t)> prepareGuestStart;
+        std::function<void(bool)> beginMatching;
         std::function<bool()> playersFinished;
         std::function<StartArea(unsigned)> playerArea;
         using Counters = std::array<uint32_t,18>;

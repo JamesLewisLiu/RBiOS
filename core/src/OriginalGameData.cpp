@@ -659,6 +659,33 @@ void OriginalGameData::resetSession(const Tables &t, const Clock &clock, const L
     }
     d.initialItems(t, clock);
 }
+void OriginalGameData::prepareGuestStart(const Tables &t, uint32_t result) {
+    // 100BEBB0 -> 1008C790. Only session memory is updated.
+    auto &d = *impl_;
+    if (d.info.initialized != count) throw Error("Guest start requires initialized game data");
+    const auto &links = d.storage.at(d.index(Kind::item)).links;
+    const auto songs = std::find_if(links.begin(),links.end(),[](const auto &r){ return r.field == 4; });
+    if (songs == links.end()) throw Error("Missing song item table");
+    const auto &items = d.storage.at(songs->target);
+    if (songs->offset || items.size != songCount*24) throw Error("Invalid song item capacity");
+    put(d.bytes(Kind::account)+12,result);
+    const auto *rules = d.bytes(Kind::musicInfo)+ruleBase;
+    auto *records = d.bytes(Kind::musicRecord);
+    for (unsigned i = 0; i < songCount; ++i) {
+        const auto *item = items.memory.get()+24*i;
+        if (word(item+12) != 2) continue;
+        const auto &song = t.catalog[i];
+        const auto *rule = rules+144*(song.id < songCount ? song.id : 0);
+        const unsigned category = word(rule+24);
+        if (!(category == 5 ? song.category : category)) continue;
+        for (unsigned j = 0; j < 4; ++j) {
+            if (!(word(item+8) & (1u<<j)) || song.levels[j] >= 128) continue;
+            const unsigned level = word(rule+28+4*j);
+            const auto adjusted = level == UINT32_MAX ? unsigned(song.levels[j])-1 : level;
+            if (adjusted <= 14) put(records+0x90+recordStride*(i+songCount*j),2);
+        }
+    }
+}
 void OriginalGameData::prepareCardSummary() {
     auto &d = *impl_;
     if (d.info.initialized != count) throw Error("Card summary requires initialized game data");

@@ -114,6 +114,7 @@ struct OriginalBm2d::Impl {
     OriginalProcesses::CardSummary summary{};
     OriginalProcesses::CardEntry::Counters counters{};
     std::array<OriginalProcesses::StartArea,2> playerAreas{};
+    bool tutorial = false;
     bool playersSubmitted = false, playersLeaving = false, playerEnd = false;
     bool cardSubmitted = false, cardLeaving = false, cardFinished = false;
     OriginalProcesses::StartArea guestArea{};
@@ -219,7 +220,7 @@ struct OriginalBm2d::Impl {
         }
         if (card == 25) {
             index = t.resolveMovieClipFrame(layer.name,playersLeaving ? "out" : "",layer.tick);
-            if (layer.name == "cmp_player") playerEnd = index+1 == layer.frames;
+            if (layer.name == "cmp_player" || layer.name == "cmp_tuto") playerEnd = index+1 == layer.frames;
         } else if (card == 55) {
             index = t.resolveMovieClipFrame(layer.name,"",layer.tick);
         }
@@ -284,11 +285,13 @@ struct OriginalBm2d::Impl {
             }
             parts = std::move(expanded);
         }
-        if (card && (layer.name == "cmp_a" || layer.name == "cmp_player")) {
+        if (card && (layer.name == "cmp_a" || layer.name == "cmp_player" || layer.name == "cmp_tuto")) {
             std::vector<AfpSpriteCommand> expanded;
             for (auto &parent : parts) {
-                const bool two = parent.instancePath == "cmp_player/bt_2p";
-                if (parent.instancePath != "cmp_a/bt_guest" && !two && parent.instancePath != "cmp_player/bt_1p") {
+                const bool lower = parent.instancePath == "cmp_player/bt_2p" ||
+                                   parent.instancePath == "cmp_tuto/bt_notuto";
+                if (parent.instancePath != "cmp_a/bt_guest" && !lower &&
+                    parent.instancePath != "cmp_player/bt_1p" && parent.instancePath != "cmp_tuto/bt_tuto") {
                     expanded.push_back(std::move(parent));
                     continue;
                 }
@@ -296,8 +299,8 @@ struct OriginalBm2d::Impl {
                 const auto &m = parent.matrix;
                 const OriginalProcesses::StartArea area{m.a,m.b,m.c,m.d,m.tx,m.ty,parent.bounds};
                 if (card == 19 && !cardLeaving) guestArea = area;
-                if (card == 25 && !playersLeaving) playerAreas[two] = area;
-                const auto &guest = card == 19 ? cardIntro[2] : playerMovies[2+unsigned(two)];
+                if (card == 25 && !playersLeaving) playerAreas[lower] = area;
+                const auto &guest = card == 19 ? cardIntro[2] : playerMovies[(tutorial ? 4 : 2)+unsigned(lower)];
                 for (auto child : guest.timeline->sampleExportedFrame(*package,guest.name,guest.tick%guest.frames,guest.options)) {
                     const auto b = child.matrix;
                     child.matrix = {m.a*b.a+m.c*b.b,m.b*b.a+m.d*b.b,m.a*b.c+m.c*b.d,m.b*b.c+m.d*b.d,
@@ -1019,12 +1022,18 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         layers[0].visible = layers[0].playing = true;
         layers[0].tick = 0;
     };
-    card.playerCue = [this](bool leaving) {
+    card.playerCue = [this](OriginalProcesses::CardEntry::PlayerPanel panel,bool leaving) {
         auto &s = *impl_;
+        s.tutorial = panel == OriginalProcesses::CardEntry::PlayerPanel::tutorial;
         s.playerAreas = {};
         s.playersLeaving = leaving;
         s.playerEnd = false;
-        for (unsigned i : {0,10}) {
+        s.playerMovies[s.tutorial ? 0 : 1].visible = false;
+        if (!leaving) {
+            const unsigned first = s.tutorial ? 4 : 2;
+            s.playerMovies[first].tick = s.playerMovies[first+1].tick = 0;
+        }
+        for (unsigned i : {unsigned(s.tutorial),10u}) {
             s.playerMovies[i].tick = 0;
             s.playerMovies[i].visible = true;
         }
@@ -1274,10 +1283,12 @@ void OriginalBm2d::appendCardIntro(BootFrame &frame) {
         s.playerAreas = {};
         s.appendMovie(frame,s.playerMovies[10],false,25);
         s.appendMovie(frame,s.commonMovies[0],false,55);
-        s.appendMovie(frame,s.playerMovies[0],false,25);
+        s.appendMovie(frame,s.playerMovies[unsigned(s.tutorial)],false,25);
         ++s.commonMovies[0].tick;
-        if (!s.playerEnd)
-            for (unsigned i : {0,2,3,10}) ++s.playerMovies[i].tick;
+        if (!s.playerEnd) {
+            const unsigned first = s.tutorial ? 4 : 2;
+            for (unsigned i : {unsigned(s.tutorial),first,first+1,10u}) ++s.playerMovies[i].tick;
+        }
     }
     if (!s.cardSubmitted) return;
     s.cardSubmitted = false;

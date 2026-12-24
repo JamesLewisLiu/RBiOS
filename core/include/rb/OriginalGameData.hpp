@@ -156,6 +156,7 @@ class OriginalGameData {
     void resetSession(const OriginalGameTables &, const Clock &, const Location &,
                       const Before & = {});
     void prepareCardSummary();
+    void prepareGuestStart(const OriginalGameTables &, uint32_t result);
     OriginalProcesses::CardSummary cardSummary(const OriginalGameTables &, bool signedIn,
         const std::function<std::u16string(std::string_view)> &decode,
         int32_t rankingIndex = -1, int32_t eventValue = -1) const;

@@ -84,7 +84,7 @@ Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
 void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0, unsigned batch = 0,
-            bool dumpCommon = false, bool dumpGuest = false, bool dumpResume = false) {
+            bool dumpCommon = false, bool dumpGuest = false, bool dumpResume = false, bool dumpTutorial = false) {
     AvsDescriptors descriptors(96);
     AvsMutexes mutexes(descriptors,32);
     const auto id = reinterpret_cast<uintptr_t>(&mutexes);
@@ -104,6 +104,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     if (busy) for (unsigned trial : {0u,908u,909u,910u,911u,912u,913u,914u,915u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
         const bool resume = trial == 908 || (trial >= 911 && trial <= 913);
         if (dumpResume && !resume) continue;
+        if (dumpTutorial && trial != 0 && trial != 914 && trial != 915) continue;
         if (dumpGuest && trial != 0 && trial != 909 && trial != 910) continue;
         const unsigned fail = trial >= 908 ? 0 : trial;
         Dispatch::CardEntry card{};
@@ -167,7 +168,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             events.push_back(24);
         };
         card.showSummary = [&](const Dispatch::CardSummary &s) { CHECK(s.gauge == 65); events.push_back(25); };
-        card.playerCue = [&](bool out) { events.push_back(out ? 27 : 26); };
+        card.playerCue = [&](Dispatch::CardEntry::PlayerPanel panel,bool out) {
+            events.push_back((panel == Dispatch::CardEntry::PlayerPanel::tutorial ? 30 : 26)+unsigned(out));
+        };
+        card.prepareGuestStart = [&](uint32_t result) { CHECK(result == 45); events.push_back(32); };
+        card.beginMatching = [&](bool tutorial) { CHECK(tutorial); events.push_back(33); };
         card.playerArea = [](unsigned i) { return Dispatch::StartArea{1,0,0,1,174,float(795+204*i),{0,420,0,90}}; };
         card.playersFinished = [&] { return ended; };
         card.drawPlayers = [&](std::vector<BootLabel> &,const Dispatch::CardEntry::Counters &values) {
@@ -814,6 +819,66 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                         CHECK(events == std::vector<unsigned>({27,28}) && !menu.timerEnabled);
                         tick(false);
                         CHECK(word(objects[6]+0x24) == 0x1013e7c0);
+                        ended = false;
+                        auto tutorialTick = [&](const OriginalCabinetInput::Frame &input = {}) {
+                            const auto *players = objects.at(6);
+                            const auto yes = word(players+0x4c+2*0x1f0+0x28);
+                            const auto no = word(players+0x4c+3*0x1f0+0x28);
+                            const auto remaining = menu.countdown;
+                            events.clear();
+                            CHECK(cardFlow.update(bindings,input));
+                            if (dumpTutorial) {
+                                std::cout << trial << ' ' << yes << ' ' << no << ' ' << remaining
+                                          << ' ' << ended << " | " << word(players+0x18)
+                                          << ' ' << word(players+0x24) << ' ' << word(players+0x34)
+                                          << ' ' << unsigned(players[0x30]) << ' ' << unsigned(players[0x830])
+                                          << ' ' << unsigned(players[0x838]) << ' ' << menu.timerEnabled
+                                          << ' ' << unsigned(players[0x4c+12]);
+                                for (auto e : events) std::cout << ' ' << e;
+                                std::cout << '\n';
+                            }
+                            cardFlow.draw({},{});
+                            cardFlow.finishFrame();
+                        };
+                        tutorialTick();
+                        CHECK(events == std::vector<unsigned>({30,15,28}));
+                        CHECK(menu.countdown == 900 && !menu.timerEnabled);
+                        for (unsigned i = 0; i < 30; ++i) tutorialTick();
+                        CHECK(word(objects[6]+0x24) == 0x1013e6c0);
+                        touch.contacts[0] = {86,true,true,false,384,trial == 914 ? 1044 : 840,false};
+                        tutorialTick(touch);
+                        CHECK(menu.timerEnabled && menu.countdown == 899);
+                        if (trial == 915) menu.countdown = 0;
+                        tutorialTick();
+                        CHECK(objects[6][0x838] == (trial == 0));
+                        CHECK(word(objects[6]+0x24) == 0x1013df20);
+                        CHECK(events == std::vector<unsigned>({0x2000+195*80,28}));
+                        tutorialTick();
+                        CHECK(!menu.timerEnabled);
+                        if (!trial) {
+                            CHECK(events == std::vector<unsigned>({31,28}));
+                            tutorialTick();
+                            CHECK(!word(objects[6]+0x24));
+                            ended = true;
+                            tutorialTick();
+                        } else CHECK(events == std::vector<unsigned>({28}));
+                        CHECK(word(objects[6]+0x24) == 0x1013dd70 && !objects[6][0x830]);
+                        tutorialTick();
+                        CHECK(objects[6][0x830] && !word(record+0x68));
+                        tick(false);
+                        CHECK(word(record+0x43c) == (trial ? 1u : 2u));
+                        CHECK(record[0x438] == !trial && objects[6][13] == bool(trial));
+                        CHECK(word(record+0x68) == (trial ? 0x100bf390u : 0x100bf410u));
+                        if (trial) {
+                            std::string boundary;
+                            try { tick(false); } catch (const Error &e) { boundary = e.what(); }
+                            CHECK(boundary == "Start panel callback 10147C50 unavailable");
+                            CHECK(events == std::vector<unsigned>({32}));
+                            CHECK(objects[5][13] && word(objects[5]+0x24) == 0x10147c50);
+                        } else {
+                            tick(false);
+                            CHECK(events == std::vector<unsigned>({33}) && word(record+0x74) == 1);
+                        }
                     }
                 }
             }
@@ -823,7 +888,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
         cardFlow.stop();
         CHECK(tasks.freeCount() == freeTasks);
     }
-    if (dumpGuest || dumpResume) return;
+    if (dumpGuest || dumpResume || dumpTutorial) return;
     Dispatch d;
     Dispatch::Scene4 flow;
     uint8_t *titleRecord = nullptr;
@@ -1922,6 +1987,10 @@ void batch() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--tutorial") {
+            scene4(7200,true,-1,0,0,false,false,false,true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--resume") {
             scene4(7200,true,-1,0,0,false,false,true);
             return 0;

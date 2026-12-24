@@ -591,6 +591,9 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             return s.graphics.fonts().decode932(value);
         });
     };
+    cardEntry.prepareGuestStart = [&app,&tables](uint32_t result) {
+        app.gameData->prepareGuestStart(tables,result);
+    };
     cardEntry.prepareSummary = [&app] { app.gameData->prepareCardSummary(); };
     cardEntry.playCommand = [&s](int32_t command) { s.sound->play(command); };
     cardEntry.skippedResult = [cabinetBlock] {

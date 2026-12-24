@@ -450,6 +450,16 @@ void cardSummary(bool dump = false) {
     member = data.cardSummary(tables,true,decode);
     show(member);
     CHECK(member.missingCharacter && member.charts[3] == 2);
+    CHECK(data.chartState(44,3) == 0);
+    data.prepareGuestStart(tables,45);
+    CHECK(field(data,Kind::account,12) == 45);
+    CHECK(data.chartState(44,3) == 2 && !data.chartState(44,0));
+    songs[44*24+8] = 7;
+    tables.catalog[44].levels = {0,0xff,16,2};
+    data.prepareGuestStart(tables,0);
+    CHECK(!field(data,Kind::account,12));
+    CHECK(!data.chartState(44,0) && !data.chartState(44,1) && !data.chartState(44,2));
+    CHECK(data.chartState(44,3) == 2);
 }
 void rankings() {
     auto tables = inputs();

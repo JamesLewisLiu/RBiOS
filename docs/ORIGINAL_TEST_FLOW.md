@@ -927,6 +927,35 @@ Resident checks exercise both language variants, label placement,
 the 1P and 2P hit areas and animation completion. The renderer submits
 the panel bases, player controls, text and counters. Dynamic character,
 grade, equipment and progress layers still need final composition and
-visual comparison. The next guest callback is 1013E7C0 (tutorial).
+visual comparison.
 Signed-in preparation at 100B0260, live process 71, guest request
 services and real card admission remain open.
+
+### Tutorial and guest routing
+
+1013E7C0 starts cmp_tuto and bg, reapplies menu 15, and enables the
+four controls. The two active placements bt_tuto and bt_notuto bind
+bt_yes and bt_no. Their transforms supply the hit areas. After 30
+ticks the panel queues 1013E6C0. The first update enables the timer
+unless event mode is active. Timeout takes precedence over a simultaneous
+press and selects skip. Both choices play effect 195 and queue 1013DF20.
+
+1013DF20 disables input and the timer. One-player guests queue 1013DD70
+immediately. The two-player path waits for the out animation. The parent
+reads completion on the next pass at 100BF6BA and copies the selection
+to scene +0x438 and the player count to +0x43c.
+
+* 100BF390 invokes 100BEBB0 for one player. Account +12 receives the
+  existing guest result. 1008C790 applies item state 2 difficulty masks
+  to eligible records in session memory. It checks the category and
+  adjusted chart level via 1008DED0. The next unresolved callback is
+  10147C50 on the start panel.
+* 100BF410 passes the tutorial flag to matching admission at 1007C480.
+  A successful dispatch queues state 1 for 1013DC30. Production matching
+  is unbound. No peer, card identity or payment is generated.
+
+Run `python tools/verify_original_tutorial.py <rboriginalprocesses> <reflecbeat.dll>`
+to compare 107 callback ticks against the verified module. The three
+cases cover yes, no and timeout overriding a yes press. Movie, menu and
+sound calls are isolated. The resident tests separately sample the
+original tutorial layers through entry and exit in both language variants.

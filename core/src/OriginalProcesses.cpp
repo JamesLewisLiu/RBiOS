@@ -2439,12 +2439,17 @@ struct OriginalProcesses::Impl {
             p[0x30] = 1;
         };
         const auto tick = word(p+0x34);
-        switch (word(p+0x18)) {
+        const auto callback = word(p+0x18);
+        const bool tutorial = callback == 0x1013e7c0 || callback == 0x1013e6c0 || callback == 0x1013df20;
+        const auto panel = tutorial ? CardEntry::PlayerPanel::tutorial : CardEntry::PlayerPanel::count;
+        switch (callback) {
+        case 0x1013e7c0:
         case 0x1013eaa0:
             if (!tick) {
                 playerButtons = {};
-                card.playerCue(false);
-                if (menu && menu->current != 15) {
+                card.playerCue(panel,false);
+                // 10167E10 reapplies nonzero menu IDs, even if the ID is unchanged.
+                if (menu) {
                     if (!menu->apply) throw Error("Missing player menu graphics");
                     menu->requested = 15;
                     menu->apply(15);
@@ -2456,8 +2461,9 @@ struct OriginalProcesses::Impl {
                     menu->ticks = 0;
                 }
                 for (unsigned i = 0; i < 4; ++i) p[0x4c+0x1f0*i+12] = 1;
-            } else if (tick >= 30) queue(0x1013e9a0);
+            } else if (tick >= 30) queue(tutorial ? 0x1013e6c0 : 0x1013e9a0);
             break;
+        case 0x1013e6c0:
         case 0x1013e9a0:
             if (!tick) {
                 if (menu) menu->timerEnabled = !card.eventMode;
@@ -2465,28 +2471,34 @@ struct OriginalProcesses::Impl {
                 unsigned choice = 0;
                 for (unsigned i = 0; i < 2; ++i)
                     if (playerButtons[i].ready()) { choice = i+1; break; }
-                if (menu && menu->timerEnabled && menu->countdown <= 0) choice = 1;
+                if (menu && menu->timerEnabled && menu->countdown <= 0) choice = tutorial ? 2 : 1;
                 if (choice) {
-                    put(p+0x834,choice);
+                    if (tutorial) p[0x838] = choice == 1;
+                    else put(p+0x834,choice);
                     if (card.playCommand) card.playCommand(0x2000+195*80);
-                    queue(0x1013e880);
+                    queue(tutorial ? 0x1013df20 : 0x1013e880);
                 }
             }
             break;
+        case 0x1013df20:
         case 0x1013e880:
             if (!tick) {
-                card.playerCue(true);
+                if (tutorial && scene[0xea] && word(p+0x834) == 1) queue(0x1013dd70);
+                else card.playerCue(panel,true);
                 if (menu) menu->timerEnabled = false;
                 for (unsigned i = 0; i < 4; ++i) p[0x4c+0x1f0*i+12] = 0;
             } else if (card.playersFinished()) {
-                if (!scene[0xea]) throw Error("Signed-in tutorial gate 1013E954 unavailable");
-                queue(0x1013e7c0);
+                if (!tutorial && !scene[0xea]) throw Error("Signed-in tutorial gate 1013E954 unavailable");
+                queue(tutorial ? 0x1013dd70 : 0x1013e7c0);
             }
             break;
-        default: throw Error("Tutorial panel 1013E7C0 unavailable");
+        case 0x1013dd70:
+            p[0x830] = 1;
+            break;
+        default: throw Error("Unknown player panel callback");
         }
         for (unsigned i = 0; i < 2; ++i) {
-            auto *button = p+0x4c+0x1f0*i;
+            auto *button = p+0x4c+0x1f0*(i+(tutorial ? 2 : 0));
             if (!button[12]) continue;
             playerButtons[i].update(card.playerArea(i),lastInput.contacts);
             put(button+0x28,uint32_t(playerButtons[i].state));
@@ -2561,7 +2573,36 @@ struct OriginalProcesses::Impl {
                     players[0x30] = players[13] = 1;
                     players[0x830] = players[0x838] = 0;
                 }
-                stepPlayerSelection(scene,app);
+                auto *players = at(target(scene+0x11c));
+                if (players[0x830]) {
+                    // 100BF6BA reads the previous child update before dispatching this tick.
+                    const auto count = word(players+0x834);
+                    put(scene+0x43c,count);
+                    scene[0x438] = players[0x838];
+                    put(scene+0x68,count == 2 ? 0x100bf410 : 0x100bf390);
+                    put(scene+0x6c,0);
+                    put(scene+0x74,0);
+                    scene[0x78] = 1;
+                    if (!scene[0xea] || count == 2) players[13] = 0;
+                }
+                if (players[13]) stepPlayerSelection(scene,app);
+            } else if (word(scene+0x50) == 0x100bf390) {
+                if (!word(scene+0x7c)) {
+                    if (!card.prepareGuestStart) throw Error("Guest start data 100BEBB0 unavailable");
+                    card.prepareGuestStart(word(scene+0xf0));
+                    auto *start = at(target(scene+0x118));
+                    put(start+0x24,0x10147c50);
+                    start[0x30] = start[13] = 1;
+                    put(start+0x2c,0);
+                }
+                throw Error("Start panel callback 10147C50 unavailable");
+            } else if (word(scene+0x50) == 0x100bf410) {
+                if (!word(scene+0x70)) {
+                    if (!card.beginMatching) throw Error("Matching session 1007C480 unavailable");
+                    card.beginMatching(scene[0x438] != 0);
+                    put(scene+0x74,1);
+                    scene[0x78] = 1;
+                } else throw Error("Matching panel 1013DC30 unavailable");
             } else if (word(scene+0x50) != 0x100bf940) {
                 throw Error("Card scene callback unavailable");
             } else switch (word(scene+0x70)) {
