@@ -5,6 +5,11 @@ namespace rb::test {
 // A lower-level dispatcher fixture, not linked to any app entry point. Start
 // with process 3 as an isolated root, just like the instruction oracle.
 struct ProcessRig {
+    static void startFollowing(OriginalProcesses &d,unsigned id,OriginalProcesses::Allocate allocate) {
+        d.prepare({{{0,4,OriginalProcessTable::bootFactory},{23,4,0x10001900},
+                    {24,4,0x10001970},{27,4,0x10001c40}}},std::move(allocate),{});
+        if (!d.admit(id,{})) throw Error("Missing post-caution scene");
+    }
     static void startCaution(OriginalProcesses &d, OriginalProcesses::Allocate allocate) {
         d.prepare({{{0,4,OriginalProcessTable::bootFactory},{22,4,0x100032b0}}},std::move(allocate),{});
         if (!d.admit(22,{})) throw Error("Missing caution scene");

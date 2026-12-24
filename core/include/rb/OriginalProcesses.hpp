@@ -196,6 +196,7 @@ class OriginalProcesses {
         Menu *menu = nullptr;
         Background *background = nullptr;
         void enterCard();
+        void selectBackground();
     };
     struct StartArea {
         float a=1, b=0, c=0, d=1, tx=0, ty=0;
@@ -386,6 +387,27 @@ class OriginalProcesses {
         std::function<void()> advanceServices;
         std::function<uint32_t()> timeState;
     };
+    struct PostCaution {
+        AvsTasks *tasks = nullptr;
+        AvsArenaSpan render{};
+        static constexpr std::array<unsigned,11> mode{29,30,17,18,15,16,9,13,14,10,62};
+        static constexpr std::array<unsigned,2> opening{69,70};
+        static constexpr std::array<unsigned,14> tutorial{53,54,34,33,10,38,39,11,36,53,54,92,98,101};
+        std::function<bool(unsigned)> load;
+        std::function<bool(unsigned)> loadCharacter;
+        std::function<unsigned()> character;
+        std::function<std::array<unsigned,4>()> modePhases;
+        std::function<bool(unsigned)> hasModeInfo;
+        std::function<bool()> networkMode, alternate;
+        std::function<void(bool)> bindMode;
+        std::function<void(unsigned)> bind, release;
+        std::function<void()> prepareTutorial, openingSelect;
+        std::function<void(unsigned)> highlight, choose;
+        std::function<StartArea(unsigned)> openingArea;
+        bool eventMode = false;
+        std::function<void(int32_t)> play;
+        std::function<void(unsigned)> displayMode;
+    };
     struct Caution {
         AvsTasks *tasks = nullptr;
         AvsArenaSpan render{};
@@ -397,6 +419,7 @@ class OriginalProcesses {
     };
     struct AppServices {
         Caution *caution = nullptr;
+        PostCaution *postCaution = nullptr;
         CardEntry *cardEntry = nullptr;
         SceneOverlays *overlays = nullptr;
         Title *title = nullptr;

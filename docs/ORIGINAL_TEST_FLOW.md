@@ -1050,5 +1050,38 @@ Run `python tools/verify_original_caution.py <rboriginalprocesses> <reflecbeat.d
 to compare 164 state and alpha samples in isolated memory. The original
 device, movie, menu and mailbox calls are isolated. A separate resident
 check samples all 164 native frames against the mounted archives. The
-fixture directly admits scene 22. The full application entry chain and
-the next scene selected by 100ED610 still require integration.
+fixture directly admits scene 22. Full application entry remains unverified.
+
+### Scene 22 return and subsequent owners
+
+100ED610 prioritizes playerInfo +0x70 and stops scene voices via
+1006B1E0 before selecting 27. Otherwise account byte +24 and signed
+count +32 select 24 when active and at most one, or 23 by default.
+The fixture tests the selector and separately admits the three owners.
+
+| Scene | Factory and vtable | Native boundary |
+| --- | --- | --- |
+| 23 | 10001900, 102922A4, 312 bytes | 100BB360 selects menu 1 and display mode 6. 100BAD90 loads 29, 30, 17, 18, 15, 16, then 1012FE20 requests 9, 13, 14, 10, 62. 10079B00 checks the selected character image. 100B9B70 currently reaches the attachment descriptors at 100B9FC9. |
+| 24 | 10001970, 10292424, 216 bytes | 100B42D0 loads 69 and 70. 100B4300 binds four layers, two attachment records, three choices and confirm. The return argument zero selects 23. |
+| 27 | 10001C40, 10292124, 80 bytes | 100BE400 requests rows 53 and 54, then 1015E140 visits the twelve entries at 1028DA4C. 100BE2D0 resets the active stage, sets mode 6 and song 435. Player initialization at 10080790 remains open. |
+
+The mode information owner at +0x11c uses 101391B0 and 101393D0.
+Four phase values select bounded image names from 1027C3BC. The
+available entries are spaced 178 units apart. Native bindings cover
+the six information movies and ten main movies, including the alternate
+bt_shop export. Full mode graphics and interaction remain open.
+
+100B4270 waits for the 40-tick screen transition. 100B41C0 accepts
+an unclaimed press or a counter above 300 and plays characard_select.
+100B4010 consumes prior button edges. Confirm and timer expiry take
+priority over changes to the highlight. Selection updates group 6 and
+playerConfig +8 in memory through the observed 10085E90 branch.
+The opening renderer places the child animation and confirmation
+button at their named parents. Each hit rectangle is derived from the
+current transform. The resident test samples 500 frames, including all
+four hit targets, and checks archive unmount and texture release.
+
+Run `python tools/verify_original_opening.py <rboriginalprocesses> <reflecbeat.dll>`
+to compare the isolated callback records, selected character and
+transition counters. The fixture supplies button edges and intercepts
+movie and mailbox calls. It does not verify a live signed-in session.

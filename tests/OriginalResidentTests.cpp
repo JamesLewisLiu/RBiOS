@@ -312,6 +312,43 @@ void run(const fs::path &root, const Temporary *tmp) {
             CHECK(extras.size() == 1 && extras.front().size() == 3);
             CHECK(extras[0][0].y == 119 && extras[0][2].y == 167);
             CHECK(pages.front().front().style == 6 && pages.front().front().centered);
+            OriginalProcesses::PostCaution post{};
+            bm.bindPostCautionGraphics(post,tables,files);
+            for (auto row : OriginalProcesses::PostCaution::mode) CHECK(post.load(row));
+            CHECK(post.loadCharacter(0) && !post.loadCharacter(86));
+            post.bind(23);
+            post.bindMode(true);
+            post.bindMode(false);
+            CHECK(post.hasModeInfo(1));
+            post.release(23);
+            for (auto row : OriginalProcesses::PostCaution::tutorial) CHECK(post.load(row));
+            post.bind(27);
+            post.release(27);
+            const auto beforeOpening = gpu.sheets.size();
+            for (auto row : OriginalProcesses::PostCaution::opening) CHECK(post.load(row));
+            post.bind(24);
+            size_t openingSprites = 0;
+            for (unsigned tick = 0; tick < 500; ++tick) {
+                if (tick == 344) post.openingSelect();
+                if (tick == 475) post.highlight(1);
+                BootFrame opening;
+                bm.appendOpening(opening);
+                openingSprites += opening.sprites.size();
+                if (tick == 344) CHECK(!post.openingArea(3).bounds[1]);
+                if (tick == 480) {
+                    CabinetControls::Contacts contacts{};
+                    for (unsigned i = 0; i < 4; ++i) {
+                        const int x[] = {384,164,604,384};
+                        contacts[0] = {1,true,true,false,x[i],i == 3 ? 1119 : 810,false};
+                        for (unsigned j = 0; j < 4; ++j)
+                            CHECK(post.openingArea(j).press(contacts).has_value() == (i == j));
+                    }
+                }
+                for (const auto &sprite : opening.sprites) CHECK(gpu.sheets.count(sprite.sheet));
+            }
+            CHECK(openingSprites && gpu.sheets.size() > beforeOpening);
+            post.release(24);
+            CHECK(gpu.sheets.size() == beforeOpening && files.registry().mountedCount() == 1);
             OriginalProcesses::Caution caution{};
             bm.bindCautionGraphics(caution,tables,files);
             const auto beforeCaution = gpu.sheets.size();

@@ -794,6 +794,27 @@ void OriginalGameData::prepareGuestStart(const Tables &t, uint32_t result) {
         }
     }
 }
+void OriginalGameData::chooseOpeningCharacter(const Tables &tables,unsigned id) {
+    if (impl_->info.initialized != count || tables.itemCounts[6] < 3 || id >= 3)
+        throw Error("Invalid opening character");
+    // 100B4010 calls 10085E90 with an empty item mask.
+    auto *item = impl_->itemArray(Kind::item,6,tables)+24*id;
+    if (word(item+12) <= 1) {
+        put(item+12,2);
+        item[20] = 1;
+    }
+    put(impl_->bytes(Kind::playerConfig)+8,id);
+}
+void OriginalGameData::prepareTutorialStage(const Tables &tables,const Clock &clock) {
+    auto &d = *impl_;
+    if (d.info.initialized != count || !clock) throw Error("Tutorial stage data unavailable");
+    auto *stages = d.bytes(Kind::stageResult);
+    const auto current = word(stages+0x29bc);
+    auto *row = stages+4+stageStride*(current <= 5 ? current : 0);
+    d.stage(row,tables,clock);
+    // 100BE2D0 through the call to 10080790.
+    fields(row+4,{6,435,0,0,0});
+}
 void OriginalGameData::prepareCardSummary() {
     auto &d = *impl_;
     if (d.info.initialized != count) throw Error("Card summary requires initialized game data");

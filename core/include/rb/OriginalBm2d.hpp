@@ -122,6 +122,8 @@ class OriginalBm2d {
                           uint32_t language);
     void bindCautionGraphics(OriginalProcesses::Caution &, const OriginalGameTables &, AvsNativeFilesystem &);
     void appendCaution(BootFrame &);
+    void bindPostCautionGraphics(OriginalProcesses::PostCaution &,const OriginalGameTables &,AvsNativeFilesystem &);
+    void appendOpening(BootFrame &);
     void bindTitleGraphics(OriginalProcesses::Title &, const OriginalGameTables &, AvsNativeFilesystem &,
                            uint32_t language);
     void bindLogoGraphics(OriginalProcesses::Logo &, const OriginalGameTables &, AvsNativeFilesystem &);

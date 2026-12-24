@@ -126,6 +126,11 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         if (group != UINT32_MAX) throw Error("Unsupported grouped guest unlock");
         tables.guestUnlocks.push_back(entry);
     }
+    for (unsigned i = 0; i < tables.modeInfoNames.size(); ++i) {
+        const auto ptr = Reader(pe,table(0x1027c3bc+i*36,4)).u32();
+        if (ptr < 0x10000000) throw Error("Invalid mode info texture pointer");
+        tables.modeInfoNames[i] = cstring(pe,table(ptr,64),64);
+    }
     Reader sizes(pe, table(0x10293870, 60));
     for (auto &n : tables.itemCounts)
         n = sizes.u32();

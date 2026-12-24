@@ -85,7 +85,7 @@ Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
 void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0, unsigned batch = 0,
-            bool dumpCommon = false, bool dumpGuest = false, bool dumpResume = false, bool dumpTutorial = false, bool dumpCredit = false, bool dumpCaution = false) {
+            bool dumpCommon = false, bool dumpGuest = false, bool dumpResume = false, bool dumpTutorial = false, bool dumpCredit = false, bool dumpCaution = false, bool dumpOpening = false) {
     AvsDescriptors descriptors(96);
     AvsMutexes mutexes(descriptors,32);
     const auto id = reinterpret_cast<uintptr_t>(&mutexes);
@@ -179,7 +179,115 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(tasks.freeCount() == freeTasks);
         }
         if (dumpCaution) return;
+        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u}) {
+            if (dumpOpening && routeId != 24 && routeId != 124) continue;
+            const auto sceneId = routeId%100;
+            Dispatch d;
+            Dispatch::PostCaution post{};
+            Dispatch::BootServices services{};
+            Dispatch::AppSelection selection{};
+            services.app.selection = &selection;
+            services.app.postCaution = &post;
+            selection.route27 = sceneId == 27;
+            selection.sessionFlag = sceneId == 24;
+            unsigned prepared = 0, bound = 0, released = 0, selected = 0, chosen = 99, mark = 0;
+            Dispatch::SceneOverlays::Menu menu{};
+            Dispatch::SceneOverlays overlays{};
+            overlays.menu = &menu;
+            menu.apply = [&](unsigned row) { CHECK(row == (sceneId == 24 ? 24u : 1u)); };
+            services.app.overlays = &overlays;
+            selection.before27 = [&] { ++prepared; };
+            CHECK(selection.next(22,false) == sceneId);
+            std::array<uint8_t,760> render{};
+            post.render = {render.data(),render.size()};
+            post.tasks = &tasks;
+            std::vector<unsigned> rows;
+            post.load = [&](unsigned row) { rows.push_back(row); return routeId < 200 || rows.size()!=2; };
+            post.character = [] { return 86u; };
+            post.networkMode = [] { return true; };
+            post.alternate = [] { return false; };
+            post.modePhases = [] { return std::array<unsigned,4>{0,2,UINT32_MAX,86}; };
+            post.hasModeInfo = [](unsigned phase) { return phase == 2 || phase == 82; };
+            post.bindMode = [](bool normal) { CHECK(normal); };
+            post.loadCharacter = [](unsigned id) { return id == 0; };
+            post.displayMode = [](unsigned mode) { CHECK(mode == 6); };
+            post.bind = [&](unsigned id) { bound = id; };
+            post.release = [&](unsigned id) { released = id; };
+            post.prepareTutorial = [&] { ++prepared; };
+            post.openingSelect = [&] { ++selected; };
+            post.play = [](int32_t cmd) {
+                CHECK(cmd == 0x2000+195*80 || cmd == 0x2000+217*80 || cmd == 0x2000+219*80);
+            };
+            post.openingArea = [](unsigned i) {
+                const float x[] = {276,56,496,264};
+                return Dispatch::StartArea{1,0,0,1,x[i],i == 3 ? 1074.f : 545.f,
+                                          {0,i == 3 ? 240.f : 216.f,0,i == 3 ? 90.f : 530.f}};
+            };
+            post.highlight = [&](unsigned i) { mark = i; };
+            post.choose = [&](unsigned i) { chosen = i; };
+            uint8_t *record = nullptr;
+            const auto size = sceneId == 23 ? 0x138u : sceneId == 24 ? 0xd8u : 0x50u;
+            test::ProcessRig::startFollowing(d,sceneId,[&](size_t n) {
+                auto block = memory(n);
+                if (n == size) record = block.get();
+                return block;
+            });
+            CHECK(record);
+            std::string boundary;
+            unsigned openingTick = 0;
+            try {
+                for (unsigned tick = 0; tick < 355; ++tick) {
+                    OriginalCabinetInput::Frame input{};
+                    if (sceneId == 24 && openingTick == 42)
+                        input.contacts[0] = {55,true,true,routeId == 124,340,620,false};
+                    if (sceneId == 24 && word(record+0x50) == 0x100b4010) {
+                        const auto age = word(record+0x80);
+                        if (routeId == 124) menu.countdown = 0;
+                        else if (age == 1) input.contacts[0] = {56,true,true,false,100,700,false};
+                        else if (age == 3) input.contacts[0] = {57,true,true,false,380,1120,false};
+                    }
+                    CHECK(d.update(services,input));
+                    if (!tick) CHECK(tasks.wait(word(record+68)) == 0);
+                    if (word(record+44) == 3) ++openingTick;
+                    d.draw({},{});
+                    BootFrame frame;
+                    frame.advanceTransition(post.render);
+                    if (dumpOpening && openingTick) {
+                        std::cout << routeId << ' ' << openingTick-1 << " | "
+                                  << word(record+0x50) << ' ' << word(record+0x68) << ' '
+                                  << word(record+0x70) << ' ' << word(record+0x74) << ' '
+                                  << unsigned(record[0x78]) << ' ' << word(record+0x7c) << ' '
+                                  << word(record+0x80) << ' ' << word(record+0xd4) << ' '
+                                  << word(render.data()+748) << ' ' << chosen << '\n';
+                    }
+                    d.finishFrame();
+                    if (!d.state().active) break;
+                }
+            } catch (const Error &e) { boundary = e.what(); }
+            if (routeId >= 200) {
+                CHECK(rows.size() == 2 && boundary == "Scene package failed: "+std::to_string(rows.back()));
+                CHECK(!bound && !selected);
+            } else if (sceneId == 23) {
+                CHECK(boundary == "Mode information attachments 100B9FC9 unavailable");
+                CHECK(word(record+0x12c) == 2 && word(record+0x94) == 10);
+                CHECK(bound == 23 && word(record+0x124) == 0 && word(record+0x50) == 0x100bb240);
+                CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
+            } else if (sceneId == 27) {
+                CHECK(boundary == "Tutorial player setup 10080790 unavailable");
+                CHECK(prepared == 2 && !bound);
+                CHECK(std::equal(rows.begin(),rows.end(),post.tutorial.begin(),post.tutorial.end()));
+            } else {
+                CHECK(boundary.empty() && !d.state().active && selection.testEnabled);
+                CHECK(bound == 24 && selected == 1 && chosen == (routeId == 124 ? 0u : 1u));
+                CHECK(mark == chosen && selection.next(24,false) == 23);
+                CHECK(openingTick == (routeId == 124 ? 347u : 50u));
+                CHECK(std::equal(rows.begin(),rows.end(),post.opening.begin(),post.opening.end()));
+            }
+            CHECK(released == sceneId && tasks.freeCount() == freeTasks);
+            d.stop();
+        }
     }
+    if (dumpOpening) return;
     if (busy) for (unsigned trial : {0u,908u,909u,910u,911u,912u,913u,914u,915u,916u,917u,918u,919u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
         const bool resume = trial == 908 || (trial >= 911 && trial <= 913);
         if (dumpCredit && (trial < 914 || trial > 918)) continue;
@@ -2142,6 +2250,10 @@ void batch() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--opening") {
+            scene4(7200,true,-1,0,0,false,false,false,false,false,false,true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--caution") {
             scene4(7200,true,-1,0,0,false,false,false,false,false,true);
             return 0;

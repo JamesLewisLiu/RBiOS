@@ -125,6 +125,24 @@ struct OriginalBm2d::Impl {
         unsigned level = 0, mcParam1006 = 0;
         std::optional<std::array<int,4>> layerMask;
     };
+    std::map<unsigned,std::unique_ptr<AfpPackage>> postPackages;
+    std::unique_ptr<AfpPackage> characterPackage;
+    std::vector<LogoLayer> postLayers, modeLayers;
+    std::map<std::string,uint32_t> postTextures;
+    std::string openingLabel;
+    std::array<OriginalProcesses::StartArea,4> openingAreas{};
+    unsigned openingHighlight = 0;
+    void releasePost() noexcept {
+        for (const auto &entry : postTextures) device->bmReleaseSheet(entry.second);
+        postTextures.clear();
+        postLayers.clear();
+        modeLayers.clear();
+        openingAreas = {};
+        openingHighlight = 0;
+        openingLabel.clear();
+        characterPackage.reset();
+        postPackages.clear();
+    }
     LogoLayer caution{};
     std::unique_ptr<AfpPackage> cautionPackage, cautionRegion;
     std::map<std::string,uint32_t> cautionTextures;
@@ -178,8 +196,9 @@ struct OriginalBm2d::Impl {
         titlePackage.reset();
         titleRegion.reset();
     }
-    std::unique_ptr<AfpPackage> readTitle(AvsNativeFilesystem &files, unsigned row, const std::string &name) {
-        const auto path = "/data/graphics_rb6/" + name;
+    std::unique_ptr<AfpPackage> readTitle(AvsNativeFilesystem &files, unsigned row, const std::string &name,
+                                          const char *directory = "/data/graphics_rb6/") {
+        const auto path = directory + name;
         const auto target = "/afp" + std::to_string(row) + path;
         if (files.mount({target,path,"imagefs",""}) <= 0) return {};
         auto &registry = files.registry();
@@ -203,12 +222,12 @@ struct OriginalBm2d::Impl {
         logoPackage.reset();
     }
     uint32_t movieTexture(const std::string &key, bool title, unsigned card) {
-        auto &textures = card == 27 ? cautionTextures : card ? cardTextures : title ? titleTextures : logoTextures;
-        const auto &package = card == 27 ? cautionPackage : card ? cardPackages.at(card) : title ? titlePackage : logoPackage;
+        auto &textures = card == 69 ? postTextures : card == 27 ? cautionTextures : card ? cardTextures : title ? titleTextures : logoTextures;
+        const auto &package = card == 69 ? postPackages.at(69) : card == 27 ? cautionPackage : card ? cardPackages.at(card) : title ? titlePackage : logoPackage;
         const auto cacheKey = card ? std::to_string(card)+"/"+key : key;
         auto found = textures.find(cacheKey);
         if (found != textures.end()) return found->second;
-        const auto handle = (card == 27 ? 0x73000000u : card ? 0x72000000u : title ? 0x71000000u : 0x70000000u) + uint32_t(textures.size());
+        const auto handle = (card == 69 ? 0x74000000u : card == 27 ? 0x73000000u : card ? 0x72000000u : title ? 0x71000000u : 0x70000000u) + uint32_t(textures.size());
         auto bitmap = key.empty() ? AfpBitmap{{},1,1,{255,255,255,255}} : package->bitmap(key);
         if (!device->bmUploadSheet(handle,bitmap.width,bitmap.height,bitmap.bgra.data()))
             throw Error("Movie texture upload failed");
@@ -247,7 +266,7 @@ struct OriginalBm2d::Impl {
         }
     }
     void appendMovie(BootFrame &frame, const LogoLayer &layer, bool title, unsigned card = 0) {
-        const auto &package = card == 27 ? cautionPackage : card ? cardPackages.at(card) : title ? titlePackage : logoPackage;
+        const auto &package = card == 69 ? postPackages.at(69) : card == 27 ? cautionPackage : card ? cardPackages.at(card) : title ? titlePackage : logoPackage;
         if (!layer.visible) return;
         if (!layer.timeline || !package) throw Error("Unbound scene movie");
         const auto &t = *layer.timeline;
@@ -256,7 +275,9 @@ struct OriginalBm2d::Impl {
             index = t.resolveMovieClipFrame(layer.name,cardLeaving ? "out" : "",layer.tick);
             cardFinished = index+1 == layer.frames;
         }
-        if (card == 27) {
+        if (card == 69) {
+            index = t.resolveMovieClipFrame(layer.name,openingLabel,layer.tick);
+        } else if (card == 27) {
             index = t.playFromIndex(layer.name,13,layer.tick);
         } else if (card == 25) {
             index = t.resolveMovieClipFrame(layer.name,playersLeaving ? "out" : "",layer.tick);
@@ -265,6 +286,57 @@ struct OriginalBm2d::Impl {
             index = t.resolveMovieClipFrame(layer.name,"",layer.tick);
         }
         auto parts = t.sampleExportedFrame(*package,layer.name,index,layer.options);
+        if (card == 69) {
+            openingAreas = {};
+            std::vector<AfpSpriteCommand> expanded;
+            auto attach = [&](const AfpSpriteCommand &parent, AfpSpriteCommand child) {
+                const auto &a = parent.matrix;
+                const auto b = child.matrix;
+                child.matrix = {a.a*b.a+a.c*b.b,a.b*b.a+a.d*b.b,a.a*b.c+a.c*b.d,a.b*b.c+a.d*b.d,
+                                a.a*b.tx+a.c*b.ty+a.tx,a.b*b.tx+a.d*b.ty+a.ty};
+                for (auto &clip : child.clips) for (auto &point : clip) {
+                    const auto x = point[0], y = point[1];
+                    point = {a.a*x+a.c*y+a.tx,a.b*x+a.d*y+a.ty};
+                }
+                child.clips.insert(child.clips.end(),parent.clips.begin(),parent.clips.end());
+                for (unsigned i = 0; i < 4; ++i) child.multiply[i] *= parent.multiply[i];
+                if (!child.blend) child.blend = parent.blend;
+                return child;
+            };
+            auto sample = [&](unsigned slot) {
+                const auto &child = postLayers.at(slot);
+                const auto frameIndex = child.timeline->resolveMovieClipFrame(child.name,"",child.tick);
+                return child.timeline->sampleExportedFrame(*package,child.name,frameIndex);
+            };
+            for (auto &parent : parts) {
+                const bool confirm = parent.instancePath == "opening/deside_bt";
+                if (!confirm && parent.instancePath != "opening/characard_select") {
+                    expanded.push_back(std::move(parent));
+                    continue;
+                }
+                if (parent.multiply[3] <= 0) continue;
+                if (confirm) {
+                    const auto &m = parent.matrix;
+                    openingAreas[3] = {m.a,m.b,m.c,m.d,m.tx,m.ty,parent.bounds};
+                    for (auto &child : sample(3)) expanded.push_back(attach(parent,std::move(child)));
+                    continue;
+                }
+                for (auto &child : sample(1)) {
+                    auto part = attach(parent,std::move(child));
+                    constexpr std::string_view prefix = "characard_select/characard_select_0";
+                    const auto &name = part.instancePath;
+                    if (name.size() == prefix.size()+1 && name.compare(0,prefix.size(),prefix)==0 &&
+                        name.back() >= '0' && name.back() <= '2') {
+                        const auto id = unsigned(name.back()-'0');
+                        const auto &m = part.matrix;
+                        if (part.multiply[3] > 0) openingAreas[id] = {m.a,m.b,m.c,m.d,m.tx,m.ty,part.bounds};
+                        if (id == openingHighlight)
+                            for (auto &mark : sample(2)) expanded.push_back(attach(part,std::move(mark)));
+                    } else expanded.push_back(std::move(part));
+                }
+            }
+            parts = std::move(expanded);
+        }
         if (card == 55) {
             // Keep the source movie's matrices and draw order at each digit anchor.
             constexpr const char *counts[] = {
@@ -764,6 +836,7 @@ struct OriginalBm2d::Impl {
         if (layerTable)
             afp->release(layerTable);
         fonts.reset();
+        releasePost();
         releaseCaution();
         releaseCardTextures();
         cardIntro = {};
@@ -1197,6 +1270,128 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         s.cardPackages.emplace(row,std::move(package));
         return true;
     };
+}
+
+void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &services,
+                                           const OriginalGameTables &tables,AvsNativeFilesystem &files) {
+    services.load = [this,&tables,&files](unsigned row) {
+        if (row >= tables.residents.size()) return false;
+        auto &s = *impl_;
+        const auto &entry = tables.residents[row];
+        if (entry.storage != 2 || entry.regional) return false;
+        if (!entry.group) {
+            const auto &loaded = residents().state().rows;
+            return std::find(loaded.begin(),loaded.end(),row) != loaded.end();
+        }
+        if (entry.group != 9) return false;
+        if (s.postPackages.count(row)) return true;
+        auto package = s.readTitle(files,row,entry.name);
+        if (!package) return false;
+        if (row == 14 || row == 18 || row == 30 || row == 39 || row == 54 || row == 70) {
+            if (!s.postPackages.count(row-1)) return false;
+            s.postPackages.at(row-1)->addTextureFallback(*package);
+        }
+        s.postPackages.emplace(row,std::move(package));
+        return true;
+    };
+    services.loadCharacter = [this,&files](unsigned id) {
+        if (id >= 86) return false;
+        const auto name = "characard_b_"+std::to_string(1000+id).substr(1);
+        auto package = impl_->readTitle(files,7,name+".ifs","/data/graphics_characard/");
+        if (!package) return false;
+        (void)package->texture(name); // 10079B00 uses afpu_get_image_info.
+        impl_->characterPackage = std::move(package);
+        return true;
+    };
+    services.bind = [this](unsigned id) {
+        using Desc = OriginalProcesses::CardEntry::IntroMovie;
+        const std::vector<Desc> desc = id == 23 ? std::vector<Desc>{
+            {"mode_info",20,true},{"mode_info_s_icon",19,false},{"mode_info_s_icon",19,false},
+            {"mode_info_s_icon",19,false},{"mode_info_s_icon",19,false},{"bt_close",19,false}
+        } : id == 24 ? std::vector<Desc>{
+            {"opening",21,true},{"characard_select",21,true},{"characard_select_00",18,false},{"deside_bt",19,false}
+        } : std::vector<Desc>{{"tutorial",29,true},{"tutorial_info",18,false},{"tutorial_end_bt",19,false}};
+        if (id != 23 && id != 24 && id != 27) throw Error("Invalid scene package binding");
+        const auto &package = *impl_->postPackages.at(id == 23 ? 17 : id == 24 ? 69 : 53);
+        std::vector<Impl::LogoLayer> layers(desc.size());
+        for (unsigned i = 0; i < desc.size(); ++i) {
+            auto &layer = layers[i];
+            layer.name = desc[i].name;
+            layer.level = desc[i].level;
+            layer.playing = desc[i].play;
+            layer.visible = id == 24 && i == 0;
+            layer.timeline = std::make_unique<AfpTimeline>(package.movieBytes(layer.name),
+                                                           package.bitStreamBytes(layer.name));
+            auto &t = *layer.timeline;
+            const auto symbol = t.exports.at(layer.name);
+            for (const auto &tag : t.root->tags)
+                if (tag.sprite && tag.id == symbol) layer.frames = uint32_t(tag.sprite->frames.size());
+            if (!layer.frames) throw Error("Empty post-caution export: " + layer.name);
+        }
+        if (id == 24) {
+            for (unsigned i = 0; i < 3; ++i)
+                layers[1].options.hiddenObjects.insert("characard_select_0"+std::to_string(i));
+        }
+        impl_->postLayers = std::move(layers);
+    };
+    services.hasModeInfo = [this,&tables](unsigned id) {
+        const auto &name = tables.modeInfoNames.at(id);
+        for (const auto &item : impl_->postPackages)
+            for (const auto &texture : item.second->textures())
+                if (texture.nameCP932 == name) return true;
+        return false;
+    };
+    services.bindMode = [this](bool normal) {
+        // 100B9E3B binds ten independent movie instances from three packages.
+        struct Movie { unsigned row; const char *name; unsigned level; bool play; };
+        const Movie movies[] = {
+            {29,"mode",28,true},{29,normal ? "bt_normal" : "bt_shop",24,false},
+            {29,"bt_new",24,false},{29,"bt_class",24,false},{0,"wait",18,true},
+            {17,"mode_info_s",28,true},{17,"mode_info_s_icon",24,true},{17,"mode_info_s_icon",24,true},
+            {17,"mode_info_s_icon",24,true},{17,"mode_info_s_icon",24,true}
+        };
+        const auto &bank = residents();
+        const auto &state = bank.state();
+        const auto first = std::find(state.rows.begin(),state.rows.end(),0u);
+        if (first == state.rows.end()) throw Error("Missing mode common package");
+        std::vector<Impl::LogoLayer> layers(std::size(movies));
+        for (unsigned i = 0; i < layers.size(); ++i) {
+            const auto &desc = movies[i];
+            const auto &package = desc.row ? *impl_->postPackages.at(desc.row) :
+                bank.package(state.packageIds.at(size_t(first-state.rows.begin())));
+            auto &layer = layers[i];
+            layer.name = desc.name;
+            layer.level = desc.level;
+            layer.playing = desc.play;
+            layer.visible = i == 0 || i == 5;
+            if (i >= 1 && i <= 3) layer.userParams[0] = 0x80000001u;
+            layer.timeline = std::make_unique<AfpTimeline>(package.movieBytes(layer.name),
+                                                           package.bitStreamBytes(layer.name));
+            auto &t = *layer.timeline;
+            const auto symbol = t.exports.at(layer.name);
+            for (const auto &tag : t.root->tags)
+                if (tag.sprite && tag.id == symbol) layer.frames = uint32_t(tag.sprite->frames.size());
+            if (!layer.frames) throw Error("Empty mode export: " + layer.name);
+        }
+        impl_->modeLayers = std::move(layers);
+    };
+    services.openingArea = [this](unsigned i) { return impl_->openingAreas.at(i); };
+    services.highlight = [this](unsigned i) {
+        if (i >= 3) throw Error("Invalid character highlight");
+        impl_->openingHighlight = i;
+    };
+    services.openingSelect = [this] {
+        impl_->openingLabel = "characard_select";
+        impl_->postLayers.at(0).tick = 0;
+    };
+    services.release = [this](unsigned) { impl_->releasePost(); };
+}
+void OriginalBm2d::appendOpening(BootFrame &frame) {
+    auto &s = *impl_;
+    if (s.postLayers.empty() || !s.postLayers.front().visible) return;
+    auto &layer = s.postLayers.front();
+    s.appendMovie(frame,layer,false,69);
+    for (auto &entry : s.postLayers) ++entry.tick;
 }
 
 void OriginalBm2d::bindCautionGraphics(OriginalProcesses::Caution &c,const OriginalGameTables &tables,

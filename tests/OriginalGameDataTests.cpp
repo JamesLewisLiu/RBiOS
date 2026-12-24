@@ -283,6 +283,7 @@ void tableBounds() {
         set(row,uint32_t(i));set(row+4,0x101b0010);set(row+8,16);set(row+16,UINT32_MAX);
     }
     set(0x2ad07c-delta,0x101b0010);
+    for(size_t i=0;i<83;++i)set(0x27c3bc+36*i-delta,0x101b0010);
     for(size_t i=0;i<112;++i)set(0x1b06e4+28*i-delta,0x101b0010);
     for(size_t i=0;i<178;++i)set(0x24cf44+8*i-delta,0x101b0010);
     auto tables = OriginalGameTables::read(bytes);
@@ -471,6 +472,12 @@ void cardSummary(bool dump = false) {
     CHECK(!field(data,Kind::account,12));
     CHECK(!data.chartState(44,0) && !data.chartState(44,1) && !data.chartState(44,2));
     CHECK(data.chartState(44,3) == 2);
+    data.chooseOpeningCharacter(tables,1);
+    CHECK(field(data,Kind::playerConfig,8) == 1 && items[24+12] == 2 && items[24+20]);
+    rejects([&]{data.chooseOpeningCharacter(tables,3);});
+    data.prepareTutorialStage(tables,[] { return 41000; });
+    CHECK(field(data,Kind::stageResult,8) == 6 && field(data,Kind::stageResult,12) == 435);
+    CHECK(field(data,Kind::stageResult,28) == 41);
 }
 void guestSession(bool dump) {
     auto tables = inputs();

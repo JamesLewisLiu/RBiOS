@@ -284,6 +284,9 @@ void OriginalProcesses::SceneOverlays::enterCard() {
             m.ticks = 0;
         }
     }
+    selectBackground();
+}
+void OriginalProcesses::SceneOverlays::selectBackground() {
     if (!background || !background->mode) return;
     auto &bg = *background;
     bg.mode = 0;
@@ -2958,6 +2961,402 @@ struct OriginalProcesses::Impl {
         t.updateObjects();
         if (l->timeState() == 3) router->pop(16,seq,19);
     }
+    std::array<Title::StartButton,4> openingButtons{};
+    AppSelection *followingSelection = nullptr;
+    PostCaution *following = nullptr;
+    uint32_t followingId = 0;
+    uint32_t followingOwner = emptyId, selectedCharacter = 0;
+    void initPanelList(uint32_t owner,unsigned offset) {
+        put(at(owner,offset),0x1028d6b4);
+        const auto proxy = create(4);
+        link(owner,offset+4,proxy);
+        link(proxy,0,owner,offset+4);
+        const auto head = create(12);
+        link(owner,offset+24,head);
+        link(head,0,head);
+        link(head,4,head);
+    }
+    void appendPanelObject(uint32_t owner,unsigned offset,uint32_t object) {
+        auto *list = at(owner,offset);
+        const auto head = target(list+24);
+        const auto tail = target(at(head,4));
+        const auto node = create(12);
+        link(node,0,head);
+        link(node,4,tail);
+        link(node,8,object);
+        link(tail,0,node);
+        link(head,4,node);
+        put(list+28,word(list+28)+1);
+    }
+    void dropPanelList(uint8_t *p,unsigned offset) {
+        if (word(p+offset+24)) {
+            const auto head = target(p+offset+24);
+            auto node = target(at(head));
+            while (node != head) {
+                auto next = target(at(node));
+                release(node);
+                node = next;
+            }
+            release(head);
+        }
+        if (word(p+offset+4)) release(target(p+offset+4));
+        std::memset(p+offset,0,32);
+    }
+    void releaseFollowing(unsigned id,uint8_t *p) {
+        if (id == 23) {
+            if (word(p+0x11c)) {
+                const auto child = target(p+0x11c);
+                auto *panel = at(child);
+                for (unsigned field = 0x70; field <= 0xa4; field += 4)
+                    if (word(panel+field)) release(target(panel+field));
+                if (word(panel+0x64)) release(target(panel+0x64));
+                dropPanelList(panel,0x44);
+                release(child);
+                put(p+0x11c,0);
+            }
+            for (unsigned field : {0x90,0xfc,0x100,0x104})
+                if (word(p+field)) {
+                    release(target(p+field));
+                    put(p+field,0);
+                }
+            dropPanelList(p,0x98);
+        } else if (id == 24) {
+            for (unsigned offset : {0xb8,0xbc,0xc0,0xc4,0xc8,0xcc,0xb0}) {
+                if (!word(p+offset)) continue;
+                const auto block = target(p+offset);
+                if ((offset == 0xb8 || offset == 0xbc) && word(at(block,0x18)))
+                    release(target(at(block,0x18)));
+                release(block);
+                put(p+offset,0);
+            }
+            dropPanelList(p,0x90);
+        }
+        if (following) following->release(id);
+        if (followingSelection && id == 24) followingSelection->testEnabled = true;
+        followingSelection = nullptr;
+        following = nullptr;
+        followingId = 0;
+        followingOwner = emptyId;
+    }
+    void startFollowing(unsigned id,uint8_t *scene,uint8_t *seq,const AppServices &app) {
+        auto *s = app.postCaution;
+        if (sceneTask || following || !s || !s->tasks || !s->load || !s->bind || !s->release ||
+            !s->render.data || s->render.size < 760)
+            throw Error("Missing post-caution services");
+        following = s;
+        followingSelection = app.selection;
+        openingButtons = {};
+        followingId = id;
+        followingOwner = target(find(id)+12);
+        sceneTasks = s->tasks;
+        sceneLoadFailure = nullptr;
+        seq[4] = 0;
+        if (id == 23) {
+            if (!s->character || !s->loadCharacter || !s->displayMode)
+                throw Error("Mode selection inputs unavailable");
+            if (app.overlays) {
+                auto *m = app.overlays->menu;
+                if (m) {
+                    m->requested = 1;
+                    m->ready = false;
+                    m->timerPending = m->timerEnabled = false;
+                    m->countdown = 40*60;
+                    m->ticks = 0;
+                    m->callback = m->current ? 0x10167d80 : 0x101676b0;
+                    if (!m->current) {
+                        if (!m->apply) throw Error("Missing mode menu graphics");
+                        m->apply(1);
+                        m->current = 1;
+                        m->ready = true;
+                    }
+                }
+                app.overlays->selectBackground();
+            } else if (find(71)) throw Error("Process 71 mode overlay unavailable");
+            s->displayMode(6);
+            link(followingOwner,0x48,followingOwner);
+            put(scene+0x50,0x100bb240);
+        }
+    }
+    void loadFollowing() {
+        auto load = [&](const auto &rows) {
+            for (unsigned row : rows)
+                if (!following->load(row)) throw Error("Scene package failed: "+std::to_string(row));
+        };
+        if (followingId == 23) {
+            const unsigned selected = following->character();
+            const unsigned id = selected < 86 ? selected : 0;
+            selectedCharacter = id;
+            load(PostCaution::mode);
+            if (!following->loadCharacter(id)) throw Error("Mode character archive unavailable");
+        } else if (followingId == 24) load(PostCaution::opening);
+        else load(PostCaution::tutorial);
+    }
+    void bindFollowing(uint8_t *scene,const AppServices &app) {
+        const auto owner = followingOwner;
+        auto add = [&](unsigned offset,unsigned size) {
+            const auto block = create(size);
+            link(owner,offset,block);
+            return block;
+        };
+        if (followingId == 27) {
+            if (!following->prepareTutorial) throw Error("Missing tutorial stage owner");
+            following->prepareTutorial();
+            throw Error("Tutorial player setup 10080790 unavailable");
+        }
+        if (followingId == 23) {
+            if (!following->modePhases || !following->hasModeInfo || !following->bindMode ||
+                !following->networkMode || !following->alternate) throw Error("Missing mode state");
+            scene[0x130] = following->networkMode();
+            scene[0x131] = following->alternate();
+            put(scene+0x124,selectedCharacter);
+            const auto infoPanel = add(0x11c,0xd0);
+            auto *panel = at(infoPanel);
+            put(panel,0x1028f034);
+            panel[12] = panel[13] = panel[0x31] = 1;
+            initPanelList(infoPanel,0x44);
+            for (unsigned field : {0xac,0xc4,0xc8}) put(panel+field,UINT32_MAX);
+            appendPanelObject(owner,0x98,infoPanel);
+            put(panel+16,18);
+            const auto table = create(24);
+            link(infoPanel,0x64,table);
+            put(panel+0x68,6);
+            for (unsigned i = 0; i < 6; ++i) put(at(table,4*i),i+1);
+            following->bind(23);
+            put(panel+0x6c,1);
+            const auto close = create(0x1f0);
+            link(infoPanel,0x94,close);
+            auto *button = at(close);
+            cardButton(button,true);
+            attachCardButton(button,1,"bt_close",6);
+            std::memcpy(button+0xe5,"touch",6);
+            auto newControl = [&](uint32_t parent,unsigned offset,const char *name,unsigned movie) {
+                const auto block = create(0x1f0);
+                link(parent,offset,block);
+                auto *button = at(block);
+                cardButton(button,true);
+                attachCardButton(button,1,name,movie);
+                return button;
+            };
+            for (unsigned i = 0; i < 4; ++i) {
+                auto *icon = newControl(infoPanel,0x98+4*i,"mode_info_s_icon",i+2);
+                std::memcpy(icon+0xe5,"touch",6);
+            }
+            auto part = [&](unsigned offset,unsigned movie,const char *path,const char *label) {
+                const auto block = create(0xd8);
+                link(infoPanel,offset,block);
+                auto *q = at(block);
+                put(q,0x10293c64);
+                q[12] = q[13] = 1;
+                put(q+0x14,movie);
+                std::memcpy(q+0x18,path,std::strlen(path)+1);
+                std::memcpy(q+0x38,label,std::strlen(label)+1);
+                put(q+0x84,UINT32_MAX);
+                put(q+0x9c,0xbf800000);
+                put(q+0xa0,0xbf800000);
+                for (unsigned j = 0; j < 4; ++j) put(q+0xa4+4*j,0x3f800000);
+                appendPanelObject(infoPanel,0x44,block);
+                return q;
+            };
+            part(0x70,1,"mode_info","mode_info_b_00");
+            for (unsigned i = 0; i < 4; ++i) {
+                part(0x74+4*i,2+i,"mode_info_s","");
+                auto *mark = part(0x84+4*i,2+i,"new_mark","new_mark");
+                mark[0xb4] = 1;
+                put(mark+16,18);
+            }
+            unsigned visible = 0;
+            for (unsigned phase : following->modePhases()) {
+                const auto value = std::clamp(int32_t(phase),0,82);
+                if (value && following->hasModeInfo(unsigned(value)))
+                    put(panel+0xb0+4*visible++,unsigned(value));
+            }
+            put(panel+0xc0,visible);
+            if (visible) put(panel+0xc4,0);
+            for (unsigned i = 0; i < 4; ++i) {
+                auto *icon = at(target(panel+0x98+4*i));
+                if (i >= visible) icon[12] = icon[44] = 0;
+                put(icon+0xbc,uint32_t((2*int(i)+1-int(visible))*89));
+            }
+            link(infoPanel,0x14,infoPanel);
+            put(panel+0x18,0x100050e0);
+            put(scene+0x12c,visible);
+            const auto mainTable = add(0x90,40);
+            for (unsigned i = 0; i < 10; ++i) put(at(mainTable,4*i),i+1);
+            put(scene+0x94,10);
+            following->bindMode(scene[0x130] != 0);
+            const char *paths[] = {"bt_normal","bt_new","bt_class"};
+            for (unsigned i = 0; i < 3; ++i) {
+                auto *control = newControl(owner,0xfc+4*i,paths[i],i+2);
+                control[0xe4] = 0;
+                if (i && (!scene[0x130] || scene[0x131])) control[44] = 0;
+            }
+            throw Error("Mode information attachments 100B9FC9 unavailable");
+        }
+        // 100B4300: opening and the three initially hidden card selectors.
+        const auto movies = add(0xb0,16);
+        put(scene+0xb4,4);
+        for (unsigned i = 0; i < 4; ++i) put(at(movies,4*i),i+1);
+        following->bind(24);
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto effect = add(0xb8+4*i,0x5c);
+            auto *p = at(effect);
+            put(p,0x10293a5c);
+            p[12] = p[13] = 1;
+            put(p+0x14,i+1);
+            put(p+0x1c,i+2);
+            put(p+0x48,UINT32_MAX);
+            for (unsigned field : {0x4c,0x50,0x54}) put(p+field,0xbf800000);
+            const auto *name = i ? "characard_select_00" : "characard_select";
+            const auto n = unsigned(std::strlen(name)+1);
+            const auto path = create(n);
+            link(effect,0x18,path);
+            std::memcpy(at(path),name,n);
+            appendPanelObject(owner,0x90,effect);
+        }
+        auto *confirm = at(add(0xc0,0x1f0));
+        cardButton(confirm,true);
+        attachCardButton(confirm,1,"deside_bt",4);
+        confirm[12] = 0;
+        std::memcpy(confirm+0xe5,"touch",6);
+        for (unsigned i = 0; i < 3; ++i) {
+            auto *b = at(add(0xc4+4*i,0xc4));
+            cardButton(b,false);
+            b[4] = b[0x68] = 1;
+            b[12] = 0;
+            put(b+0x6c,2);
+            put(b+0xb8,1);
+            const auto name = "characard_select_0"+std::to_string(i);
+            std::memcpy(b+0x70,name.c_str(),name.size()+1);
+        }
+        if (app.overlays) {
+            if (auto *m = app.overlays->menu) {
+                if (!m->apply) throw Error("Opening menu unavailable");
+                m->requested = 24;
+                m->apply(24);
+                m->current = 24;
+                m->countdown = (following->eventMode ? 99 : 30)*60;
+                m->ready = true;
+                m->timerEnabled = false;
+            }
+            app.overlays->selectBackground();
+        }
+        link(owner,0x48,owner);
+        put(scene+0x50,0x100b4270);
+    }
+    void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
+        const auto phase = word(scene+44);
+        if (phase == 1) bindFollowing(scene,app);
+        if (followingId == 24 && phase >= 1 && phase <= 3) {
+            if (!word(scene+60)) seq[4] = 1;
+            if (word(scene+0x68)) {
+                put(scene+0x58,word(scene+0x50));
+                put(scene+0x50,word(scene+0x68));
+                put(scene+0x68,0);
+                put(scene+0x7c,0);
+                put(scene+0x84,0);
+            }
+            if (scene[0x78]) {
+                put(scene+0x70,word(scene+0x74));
+                scene[0x78] = 0;
+                put(scene+0x80,0);
+                put(scene+0x88,0);
+            }
+            auto queue = [&](uint32_t callback) {
+                put(scene+0x68,callback);
+                put(scene+0x74,0);
+                scene[0x78] = 1;
+            };
+            switch (word(scene+0x50)) {
+            case 0x100b4270: {
+                auto *r = following->render.data;
+                if (!word(scene+0x7c)) {
+                    put(r+744,1);
+                    put(r+748,40);
+                    put(r+752,40);
+                    put(r+756,0);
+                }
+                if (!word(r+748)) queue(0x100b41c0);
+                break;
+            }
+            case 0x100b41c0:
+                if (word(scene+0x70) == 1) queue(0x100b4010);
+                else {
+                    bool pressed = false;
+                    for (const auto &point : lastInput.contacts)
+                        if (point.active && point.pressed && !point.claimed) {
+                            info.lastContact = point.id;
+                            pressed = true;
+                            break;
+                        }
+                    if (pressed || word(scene+0x80) > 300) {
+                        if (!following->openingSelect) throw Error("Missing opening movie");
+                        if (following->play) following->play(0x2000+195*80);
+                        following->openingSelect();
+                        put(scene+0x74,1);
+                        scene[0x78] = 1;
+                    }
+                }
+                break;
+            case 0x100b4010: {
+                if (!following->openingArea || !following->choose || !following->highlight)
+                    throw Error("Missing opening controls");
+                auto *m = app.overlays ? app.overlays->menu : nullptr;
+                const auto index = word(scene+0xd4);
+                if (word(scene+0x70) == 1) {
+                    following->choose(index < 3 ? index : 0);
+                    auto *r = following->render.data;
+                    put(r+744,0);
+                    put(r+748,40);
+                    put(r+752,40);
+                    put(r+756,0);
+                    r[741] = 0;
+                    r[742] = 1;
+                    if (!router->pop(24,seq,0)) throw Error("Opening return mailbox full");
+                    break;
+                }
+                if (!word(scene+0x80)) {
+                    if (m) m->timerEnabled = !following->eventMode;
+                    for (unsigned i = 0; i < 4; ++i) *at(target(scene+0xc0+4*i),12) = 1;
+                }
+                if ((m && m->timerEnabled && m->countdown <= 0) || openingButtons[3].ready()) {
+                    if (following->play) following->play(0x2000+219*80);
+                    put(scene+0x74,1);
+                    scene[0x78] = 1;
+                } else {
+                    for (unsigned i = 0; i < 3; ++i) {
+                        if (word(scene+0xd4) == i || !openingButtons[i].ready()) continue;
+                        if (following->play) following->play(0x2000+217*80);
+                        const auto effect = target(scene+0xbc);
+                        const auto path = create(20);
+                        const auto name = "characard_select_0"+std::to_string(i);
+                        std::memcpy(at(path),name.c_str(),20);
+                        release(target(at(effect,0x18)));
+                        link(effect,0x18,path);
+                        put(scene+0xd4,i);
+                        following->highlight(i);
+                    }
+                }
+                for (unsigned i = 0; i < 4; ++i) {
+                    auto &button = openingButtons[i];
+                    button.update(following->openingArea(i),lastInput.contacts);
+                    auto *record = at(target(scene+(i == 3 ? 0xc0 : 0xc4+4*i)));
+                    put(record+40,uint32_t(button.state));
+                    if (button.ready()) info.lastContact = *button.captured;
+                }
+                if (m && m->timerEnabled && m->countdown > 0) {
+                    --m->countdown;
+                    if (m->countdown <= 600 && m->countdown >= 60 && !(m->countdown%60) && following->play)
+                        following->play(0x5d90);
+                }
+                break;
+            }
+            default: throw Error("Unknown opening callback");
+            }
+            put(scene+0x7c,word(scene+0x7c)+1);
+            put(scene+0x80,word(scene+0x80)+1);
+        }
+        stepBaseScene(scene,seq);
+    }
     Caution *caution = nullptr;
     AppSelection *cautionSelection = nullptr;
     void startCaution(uint8_t *scene,uint8_t *seq,const AppServices &app) {
@@ -3064,7 +3463,10 @@ struct OriginalProcesses::Impl {
         // 1006A8E0 invokes vtable +116 (1006A760, a bare return).
         auto &self = *reinterpret_cast<Impl *>(arg);
         // 100C5E60 runs only for CTitleScene. Publish after both reads.
-        if (self.cardEntry) {
+        if (self.following) {
+            try { self.loadFollowing(); }
+            catch (...) { self.sceneLoadFailure = std::current_exception(); }
+        } else if (self.cardEntry) {
             try {
                 for (const auto row : CardEntry::rows)
                     if (!self.cardEntry->load(row)) throw Error("Card entry package failed: " + std::to_string(row));
@@ -3610,6 +4012,17 @@ struct OriginalProcesses::Impl {
                 before(Part::bootScene);
             createBoot();
             scene = boot;
+        } else if (level == 4 && ((id == 23 && row->factory == 0x10001900) ||
+                   (id == 24 && row->factory == 0x10001970))) {
+            scene = createScene(id == 23 ? 0x138 : 0xd8,id == 23 ? 0x102922a4 : 0x10292424);
+            *at(scene,0x79) = 1;
+            initPanelList(scene,id == 23 ? 0x98 : 0x90);
+            if (id == 23) {
+                put(at(scene,0x128),UINT32_MAX);
+                *at(scene,0x130) = 1;
+            }
+        } else if (id == 27 && level == 4 && row->factory == 0x10001c40) {
+            scene = createScene(0x50,0x10292124);
         } else if (id == 22 && level == 4 && row->factory == 0x100032b0) {
             scene = createScene(0x58,0x102920a4);
         } else if (id == 32 && level == 4 && row->factory == 0x10001f00) {
@@ -3969,6 +4382,9 @@ struct OriginalProcesses::Impl {
         case 0:
             initializeBoot(services);
             break;
+        case 23: case 24: case 27:
+            startFollowing(id,scene,seq,services.app);
+            break;
         case 22:
             startCaution(scene,seq,services.app);
             break;
@@ -4133,6 +4549,14 @@ struct OriginalProcesses::Impl {
         case 0:
             if (!stepBoot(services))
                 return false;
+            break;
+        case 23: case 24: case 27:
+            try { stepFollowing(scene,seq,services.app); }
+            catch (...) {
+                joinBaseScene();
+                releaseFollowing(id,scene);
+                throw;
+            }
             break;
         case 22:
             stepCaution(scene,seq,services.app);
@@ -4445,6 +4869,7 @@ struct OriginalProcesses::Impl {
                     out.labels.insert(out.labels.end(), page.begin(), page.end());
                 }
                 break;
+            case 24: // Opening is submitted by the AFP layer.
             case 22: // 100BE460. AFP layer submission is independent.
             case 14: // 100C6BE0 submits no immediate geometry.
             case 4: // 1006ABE0
@@ -4495,6 +4920,9 @@ struct OriginalProcesses::Impl {
             callback = 0;
             info.admitted = info.callbackBound = info.waitingForInput = false;
             info.bootFlags = 0;
+        } else if ((id == 23 || id == 24 || id == 27) && following) {
+            joinBaseScene();
+            releaseFollowing(id,at(owner));
         } else if (id == 22 && caution) {
             joinBaseScene();
             for (unsigned off : {0x48,0x4c}) {

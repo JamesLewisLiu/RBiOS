@@ -465,6 +465,9 @@ void OriginalGameNetwork::resetSession() {
 void OriginalGameNetwork::stop() noexcept {
     impl_->stop();
 }
+bool OriginalGameNetwork::modeFlag() const {
+    return !impl_->main || impl_->data(impl_->main)[0x3241] != 0;
+}
 Network::State OriginalGameNetwork::state() const {
     return impl_->info;
 }

@@ -650,6 +650,36 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     };
     s.graphics.bindCautionGraphics(caution,tables,files);
     services.app.caution = &caution;
+    app.selection.before27 = [&s] { s.sound->stopSceneVoices(); };
+    OriginalProcesses::PostCaution following{};
+    following.tasks = &tasks;
+    following.eventMode = cardEntry.eventMode;
+    following.choose = [&](unsigned id) { app.gameData->chooseOpeningCharacter(tables,id); };
+    following.render = title.render;
+    following.displayMode = caution.setDisplayMode;
+    following.play = cardEntry.playCommand;
+    following.networkMode = [&s] { return s.localNetwork.modeFlag(); };
+    following.alternate = [&app] {
+        return app.gameData->block(app.gameData->owner(OriginalGameData::Kind::common)).bytes[4] != 0;
+    };
+    following.modePhases = [&app] {
+        auto *p = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::phase)).bytes;
+        std::array<unsigned,4> values{};
+        for (unsigned i = 0; i < 4; ++i) std::memcpy(&values[i],p+0x54+16*i,4);
+        return values;
+    };
+    following.character = [&app] {
+        auto &data = *app.gameData;
+        const auto block = data.block(data.owner(OriginalGameData::Kind::playerConfig));
+        uint32_t value;
+        std::memcpy(&value,block.bytes+8,4);
+        return value;
+    };
+    following.prepareTutorial = [&] {
+        app.gameData->prepareTutorialStage(tables,[&] { return avsClock.milliseconds(1); });
+    };
+    s.graphics.bindPostCautionGraphics(following,tables,files);
+    services.app.postCaution = &following;
     std::memcpy(services.app.calibration.data(), cabinetBlock.bytes + 212, 32);
     std::memcpy(&app.selection.cabinet248, cabinetBlock.bytes + 248, 4);
     services.regionSetting = s.info.regionSetting;
@@ -747,6 +777,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             s.graphics.appendTitle(frame);
             s.graphics.appendCardIntro(frame);
             s.graphics.appendCaution(frame);
+            s.graphics.appendOpening(frame);
             s.graphics.appendTouchEffects(frame, commands);
             std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);
             frames.labels = uint32_t(commands.labels.size());
