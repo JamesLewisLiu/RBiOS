@@ -1414,3 +1414,19 @@ Process tests inspect all lane records and manager defaults and inject
 spark, lane and note-owner failures. Resident inspection checks the
 mounted texture and sprite capacity. Rendering and animation remain
 unverified. Next call is 10005DC0 for the 256-slot note pool.
+
+### Tutorial note pool
+
+10005DC0 constructs 256 slots. Each 1015ADA0 / 1015B7B0 pair allocates
+a motion record (100A4080), a display controller (101563C0) and five
+inactive panels in field order +2C, +30, +34, +24, +28. The controller
+reads stage +408 and the note reads +414. Each note binds 1015B3F0.
+The ready flag at pool +464 follows the last slot. Cleanup accepts
+partial construction, including a failed display part allocation.
+
+verify_original_tutorial_notes.py takes the pinned module and process
+test executable. One isolated zero-stage constructor trace supplies the
+expected initial record for each native slot. The comparison covers
+87,808 non-pointer words across 256 slots, excluding list addresses.
+It checks linked owners for presence only. Active note updates and
+rendering remain open. The next pool starts at 10005FA0.

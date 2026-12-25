@@ -885,7 +885,9 @@ std::shared_ptr<TutorialController> OriginalGameData::startTutorialController(
     result->objectScale = scale <= 4 ? scales[scale] : 1.f;
     const auto layout = word(row+0x430);
     result->centerTop = word(row+12) >= 2 || layout == 2 || layout == 3;
-    result->hideOpponentTop = word(row+0x414) == 1;
+    result->noteOption = word(row+0x408);
+    result->noteDisplay = word(row+0x414);
+    result->hideOpponentTop = result->noteDisplay == 1;
     result->topAssist = word(row+0x418) == 0;
     result->frameTitle = tables.tutorialLabels[impl_->region != 0];
     result->songTitle = tables.tutorialSongTitle;

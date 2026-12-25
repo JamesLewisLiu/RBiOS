@@ -92,7 +92,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                dumpResume = dump == "--resume", dumpTutorial = dump == "--tutorial",
                dumpCredit = dump == "--credit", dumpCaution = dump == "--caution",
                dumpOpening = dump == "--opening", dumpUnlock = dump == "--unlock",
-               dumpChildren = dump == "--tutorial-children" || dump == "--tutorial-destinations", dumpGauges = dump == "--tutorial-gauges";
+               dumpChildren = dump == "--tutorial-children" || dump == "--tutorial-destinations", dumpGauges = dump == "--tutorial-gauges", dumpNotes = dump == "--tutorial-notes";
     AvsDescriptors descriptors(96);
     AvsMutexes mutexes(descriptors,32);
     const auto id = reinterpret_cast<uintptr_t>(&mutexes);
@@ -186,8 +186,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(tasks.freeCount() == freeTasks);
         }
         if (dumpCaution) return;
-        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u,927u,1027u,1127u,1227u,1327u,1427u,1527u,1627u,1727u,1827u,1927u,2027u}) {
-            if ((dumpChildren || dumpGauges) && routeId != 27) continue;
+        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u,927u,1027u,1127u,1227u,1327u,1427u,1527u,1627u,1727u,1827u,1927u,2027u,2127u,2227u}) {
+            if ((dumpChildren || dumpGauges || dumpNotes) && routeId != 27) continue;
             if (dumpUnlock && routeId != 23) continue;
             if (dumpOpening && routeId != 24 && routeId != 124) continue;
             const auto sceneId = routeId%100;
@@ -475,7 +475,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             const uint8_t *unlock = nullptr;
             std::vector<const uint8_t *> effects, names, captions, texts;
             std::vector<const uint8_t *> slots;
-            const uint8_t *destinations = nullptr;
+            const uint8_t *destinations = nullptr, *pool = nullptr;
+            std::vector<const uint8_t *> notes, motions, displays, noteParts;
             const auto size = sceneId == 23 ? 0x138u : sceneId == 24 ? 0xd8u : 0x50u;
             test::ProcessRig::startFollowing(d,sceneId,[&](size_t n) {
                 auto block = memory(n);
@@ -498,6 +499,36 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                             CHECK(word(entry+28) == 3 && word(entry+32) == 3);
                         }
                         if (routeId == 2027) return std::unique_ptr<uint8_t[]>{};
+                        pool = block.get();
+                    }
+                    if (pool) {
+                        if (n == 0x1b4) notes.push_back(block.get());
+                        if (n == 0x164) motions.push_back(block.get());
+                        if (n == 0x3c) displays.push_back(block.get());
+                        if (n == 0x78) {
+                            if (routeId == 2127 && noteParts.size() == 637) return std::unique_ptr<uint8_t[]>{};
+                            noteParts.push_back(block.get());
+                        }
+                        if (n == 0x26c) {
+                            CHECK(pool[0x464] && notes.size() == 256 && motions.size() == 256);
+                            CHECK(displays.size() == 256 && noteParts.size() == 1280);
+                            for (unsigned i = 0; i < 256; ++i) {
+                                if (dumpNotes) {
+                                    auto emit = [](const uint8_t *p,unsigned size) {
+                                        for (unsigned j = 0; j < size; j += 4) std::cout << word(p+j) << ' ';
+                                        std::cout << '\n';
+                                    };
+                                    emit(notes[i],0x1b4);
+                                    emit(motions[i],0x164);
+                                    emit(displays[i],0x3c);
+                                    for (unsigned j = 0; j < 5; ++j) emit(noteParts[i*5+j],0x78);
+                                }
+                                CHECK(word(notes[i]+0x74) == 0x1015b3f0 && !notes[i][20]);
+                                CHECK(word(motions[i]+0x144) == 0xc61c3f9a);
+                                CHECK(word(displays[i]+0x34) && word(displays[i]+0x28));
+                            }
+                            if (routeId == 2227) return std::unique_ptr<uint8_t[]>{};
+                        }
                     }
                     if (phase == 10 && n == 0x88) {
                         laneRecords.push_back(block.get());
@@ -506,7 +537,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                         ++lanes;
                     }
                     if (phase == 10 && n == 0x17c) destinations = block.get();
-                    if (phase == 10 && n == 0x78) {
+                    if (!pool && phase == 10 && n == 0x78) {
                         if ((routeId == 1627 && slots.size() == 49) ||
                             (routeId == 1727 && slots.size() == 139)) return std::unique_ptr<uint8_t[]>{};
                         slots.push_back(block.get());
@@ -664,7 +695,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             } else if (sceneId == 27) {
                 CHECK(skipChecked && panelBound && readyBound && selections == 1);
                 CHECK(sparks == 192 && lanes == 12 && slots.size() == 162);
-                CHECK(phase == 10 && chips == 4 && boundary == "Tutorial note pool 10005DC0 unavailable");
+                CHECK(phase == 10 && chips == 4 && boundary == "Tutorial secondary pool 10005FA0 unavailable");
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));
@@ -683,7 +714,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             d.stop();
         }
     }
-    if (dumpOpening || dumpUnlock || dumpChildren || dumpGauges) return;
+    if (dumpOpening || dumpUnlock || dumpChildren || dumpGauges || dumpNotes) return;
     if (busy) for (unsigned trial : {0u,908u,909u,910u,911u,912u,913u,914u,915u,916u,917u,918u,919u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
         const bool resume = trial == 908 || (trial >= 911 && trial <= 913);
         if (dumpCredit && (trial < 914 || trial > 918)) continue;
@@ -2657,7 +2688,7 @@ int main(int argc, char **argv) {
                 return 0;
             }
             for (std::string_view option : {"--opening","--caution","--credit","--tutorial",
-                                            "--resume","--guest","--common-panel","--unlock","--tutorial-destinations","--tutorial-children","--tutorial-gauges"}) {
+                                            "--resume","--guest","--common-panel","--unlock","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
                 if (option != argv[1]) continue;
                 scene4(7200,true,-1,0,0,option);
                 return 0;

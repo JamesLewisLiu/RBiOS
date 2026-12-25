@@ -3025,6 +3025,67 @@ struct OriginalProcesses::Impl {
         dropPanelList(at(id),0x44);
         release(id);
     }
+    void setupTutorialNotes(uint32_t pool,const TutorialController &stage) {
+        // 10005DC0 interleaves 1015ADA0 and 1015B7B0 for each slot.
+        for (unsigned i = 0; i < 256; ++i) {
+            const auto note = tutorialPanel(pool,0x64+4*i,0x1b4,0x1028de34);
+            auto *p = at(note);
+            p[0x14] = 0;
+            p[0x8d] = 1;
+            p[0x1a1] = 0xff;
+            for (unsigned off : {0x6c,0x10c,0x118}) put(p+off,0x3f800000);
+            for (unsigned off : {0xd8,0xe0,0x16c,0x174}) put(p+off,UINT32_MAX);
+            put(p+0x114,100);
+            put(p+0x12c,9999);
+            put(p+0x138,6);
+            put(p+0xec,stage.noteDisplay);
+
+            // 100A4080 and 100A3FE0. Inactive positions use the original float sentinel.
+            const auto motion = create(0x164);
+            link(note,0xd4,motion);
+            auto *m = at(motion);
+            put(m+0x24,3);
+            put(m+0x28,3);
+            put(m+0x34,6);
+            for (unsigned off : {0x2c,0x30,0x38,0x3c,0x40,0x4c,0x50,0x54,0x58})
+                put(m+off,UINT32_MAX);
+            for (unsigned j = 0; j < 7; ++j) put(m+0x9c+4*j,8);
+            for (unsigned off : {0x144,0x148,0x14c,0x15c}) put(m+off,0xc61c3f9a);
+            for (unsigned off : {0x150,0x154,0x158,0x160}) put(m+off,4);
+
+            const auto display = create(0x3c);
+            link(note,0x108,display);
+            put(at(display),0x1028e1ac);
+            put(at(display,0x1c),UINT32_MAX);
+            put(at(display,0x20),1);
+            for (unsigned off : {0x2c,0x30,0x34,0x24,0x28}) {
+                const auto part = tutorialPanel(display,off,0x78,0x1028dc0c);
+                *at(part,0x14) = 0;
+                put(at(part,0x6c),0x3f800000);
+                put(at(part,0x70),UINT32_MAX);
+            }
+            put(at(display,0x38),stage.noteOption);
+            link(note,0x70,note);
+            put(p+0x74,0x1015b3f0);
+        }
+        *at(pool,0x464) = 1;
+    }
+    void dropTutorialNotes(uint32_t pool) {
+        for (unsigned i = 0; i < 256; ++i) {
+            auto *slot = at(pool,0x64+4*i);
+            if (!word(slot)) continue;
+            const auto note = target(slot);
+            if (word(at(note,0x108))) {
+                const auto display = target(at(note,0x108));
+                for (unsigned off : {0x28,0x24,0x34,0x30,0x2c})
+                    if (word(at(display,off))) dropTutorialPanel(target(at(display,off)));
+                release(display);
+            }
+            if (word(at(note,0xd4))) release(target(at(note,0xd4)));
+            dropTutorialPanel(note);
+        }
+        dropTutorialPanel(pool);
+    }
     void setupTutorialPanel(uint32_t game,const TutorialController &stage) {
         const auto panel = tutorialPanel(game,0x58,0xb0,0x1028e1cc);
         auto *p = at(panel);
@@ -3700,7 +3761,8 @@ struct OriginalProcesses::Impl {
                 const auto game = target(at(child,0x44));
                 if (word(at(game,0xc8))) {
                     const auto objects = target(at(game,0xc8));
-                    if (word(at(objects,4))) dropTutorialPanel(target(at(objects,4)));
+                    if (word(at(objects,8))) dropTutorialPanel(target(at(objects,8)));
+                    if (word(at(objects,4))) dropTutorialNotes(target(at(objects,4)));
                     release(objects);
                 }
                 if (word(at(game,0x58))) {
@@ -3997,7 +4059,10 @@ struct OriginalProcesses::Impl {
             std::memcpy(at(objects,0x18),&stage.objectScale,4);
             const auto notes = tutorialPanel(objects,4,0x46c,0x1028df44);
             put(at(notes,0x468),256);
-            throw Error("Tutorial note pool 10005DC0 unavailable");
+            setupTutorialNotes(notes,stage);
+            const auto secondary = tutorialPanel(objects,8,0x26c,0x1028dfb4);
+            put(at(secondary,0x268),128);
+            throw Error("Tutorial secondary pool 10005FA0 unavailable");
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||
