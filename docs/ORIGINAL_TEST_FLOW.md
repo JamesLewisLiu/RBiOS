@@ -1548,3 +1548,22 @@ coordinates, and checks one submission per update. This does not test
 device pixels or prove the complete scene: dynamic labels, portraits,
 standalone sprite submission and later-frame gauge placements remain
 incomplete. No device or live network verification was performed.
+
+### Tutorial ready phase and play transition
+
+1015EB20 schedules the two callbacks and notifies the display children.
+1015EF50 selects multi-touch with distance 70, clears the preceding
+sample and disables the menu ripple path. 1014BDB0 restarts ready,
+requests effect 131 at frame index 10, then hides the movie at its last
+frame. 1015EAAE requests phase two on the following update boundary.
+10163B00 restores the selected level for each group of five variants
+and its extra variant. Repeated entries are intentional. 1015FC60
+resets the sound request fields before 1015FAA0.
+
+The process fixture advances through 74 pre-roll and 131 ready updates,
+checks one cue and twelve ordered volume writes. Mounted inspection
+checks all 131 ready indices and 205 nonempty frame submissions.
+Sound tests cover selected and unselected variants with no retrigger.
+The isolated dispatcher does not install the physical touch owner.
+Device contact continuity, per-frame pixel parity and audible music
+start remain unverified. Next boundary is 1015FAA0.

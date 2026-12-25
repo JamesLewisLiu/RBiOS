@@ -101,6 +101,7 @@ class OriginalSystemSound {
     void stopFirstStream();
     int32_t requestMusic(const std::string &virtualPath, bool asynchronous);
     int32_t primeEffect(uint32_t id);
+    int32_t setVariationVolume(uint32_t id,int16_t level);
     int32_t setEffectVolume(uint16_t index, int16_t value);
     void updateBootFrame(const std::array<uint32_t, 4> &ids, uint8_t volume);
     static int32_t musicPan(float shift, float setting, float header);

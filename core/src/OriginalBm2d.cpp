@@ -1675,6 +1675,14 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             layer.alignment = {3,2};
         }
     };
+    services.advanceReady = [this](unsigned age) {
+        auto &ready = impl_->tutorialLayers.at(6);
+        ready.tick = ready.timeline->playFromIndex(ready.name,0,age);
+        ready.options.playbackTicks = age;
+        ready.visible = ready.tick+1 < ready.frames;
+        ready.playing = ready.visible;
+        return Post::ReadyFrame{ready.tick,ready.frames};
+    };
     services.tutorialMovieEnded = [this] {
         const auto &movie = impl_->postLayers.at(0);
         return movie.tick >= movie.frames-1;

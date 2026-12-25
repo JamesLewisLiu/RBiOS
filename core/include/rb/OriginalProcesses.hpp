@@ -476,6 +476,8 @@ class OriginalProcesses {
         std::function<void(unsigned,unsigned)> updateTutorialDisplay;
         std::function<bool(bool)> tutorialCompletion;
         std::function<bool()> tutorialMovieEnded, tutorialPromptsDone;
+        struct ReadyFrame { uint32_t index, count; };
+        std::function<ReadyFrame(unsigned)> advanceReady;
         std::function<bool(unsigned,unsigned)> tutorialEffectEnded;
         struct GaugeFrame {
             std::array<int32_t,10> jr{};
@@ -492,6 +494,7 @@ class OriginalProcesses {
         std::function<void(unsigned,unsigned,int,int)> bindTutorialChip;
         std::function<std::shared_ptr<TutorialController>(const MusicSheet &)> tutorialController;
         std::function<void(uint32_t)> primeTutorialEffect;
+        std::function<void(uint32_t,int16_t)> setTutorialLevel;
         int32_t tutorialTiming = 0;
         std::function<uint32_t()> prepareTutorial;
         std::function<bool()> requestTutorialMusic;

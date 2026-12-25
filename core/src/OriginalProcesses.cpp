@@ -549,7 +549,7 @@ struct OriginalProcesses::Impl {
     bool devicesActive = false;
     // 10062410 binds the contact table and input adapter to the touch owner.
     std::array<uint32_t,5> touchBlocks{};
-    bool touchActive = false;
+    bool touchActive = false, tutorialMultiTouch = false;
     FieldGeometry touchField{};
     std::array<TouchEffect,15> effects{};
     void advanceEffects(bool enabled) {
@@ -4062,6 +4062,7 @@ struct OriginalProcesses::Impl {
         followingSelection = nullptr;
         following = nullptr;
         followingId = 0;
+        tutorialMultiTouch = false;
         followingOwner = emptyId;
     }
     void startFollowing(unsigned id,uint8_t *scene,uint8_t *seq,const AppServices &app) {
@@ -4687,6 +4688,27 @@ struct OriginalProcesses::Impl {
             } else ++state.labelTick;
         }
     }
+    void startTutorialTouch() {
+        // 1015EF50 selects multi-touch before 10061C50 clears the current sample.
+        tutorialMultiTouch = true;
+        effects = {};
+        lastInput.contacts = {};
+        if (!touchActive) return;
+        auto *owner = at(touchBlocks[0]);
+        put(owner+0x424,1);
+        put(owner+0x428,70);
+        std::memset(owner+0xdc,0,4+25*8);
+        std::memset(owner+0x1a8,0,75);
+        auto *slots = at(touchBlocks[1],4);
+        for (unsigned i = 0; i < 15; ++i) {
+            auto *slot = slots+64*i;
+            std::memset(slot,0,64);
+            put(slot+4,UINT32_MAX);
+            put(slot+32,255);
+            put(slot+40,1);
+            put(slot+60,0xbf800000);
+        }
+    }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
         if (phase == 1) bindFollowing(scene,app);
@@ -4699,7 +4721,7 @@ struct OriginalProcesses::Impl {
             auto *callback = at(target(game+4));
             if (following->tutorialClock.tick == following->tutorialClock.timingOption)
                 throw Error("Tutorial timeline start 1013ACE0 unavailable");
-            if (word(game+0x10) == 1) throw Error("Tutorial game phase one 1015EB20 unavailable");
+
             // 1013AC80 has zero opacity and a disabled end button on the pre-roll tick.
             if (word(tutorial+0x4c) || at(target(tutorial+0x3c))[12])
                 throw Error("Unexpected tutorial pre-roll button state");
@@ -4707,7 +4729,44 @@ struct OriginalProcesses::Impl {
             put(tutorial+0x28,word(tutorial+0x28)+1);
             put(game+0x5c,game[0xe4] != 0);
             auto *panel = at(target(game+0x58));
-
+            auto *ready = at(target(panel+0x64));
+            const auto requested = word(game+0x10);
+            if (requested == 1 || requested == 2) {
+                // 1015EB20 queues both member callbacks before 101536F0.
+                put(game+12,requested);
+                put(game+16,UINT32_MAX);
+                for (unsigned i = 0; i < 2; ++i) {
+                    auto *state = at(target(game+4+4*i));
+                    put(state+0x10,word(game+0x14+4*requested+20*i));
+                    put(state+0x18,0);
+                    state[0x1c] = 1;
+                }
+                if (requested == 1) {
+                    put(ready+0x74,0x1014bdb0);
+                    put(ready+0x7c,0);
+                    ready[0x80] = 1;
+                } else {
+                    ready[0x14] = 0;
+                    auto *damage = at(target(panel+0x68));
+                    damage[0x14] = 1;
+                    for (unsigned offset : {0x70,0x78,0x7c}) {
+                        auto *part = at(target(panel+offset));
+                        put(part+0x74,offset == 0x70 ? 0x1014f400 :
+                            offset == 0x78 ? 0x10152190 : 0x1014f920);
+                        put(part+0x7c,0);
+                        part[0x80] = 1;
+                    }
+                    // 10163B00 revisits duplicate variants without retriggering samples.
+                    if (!following->setTutorialLevel) throw Error("Missing tutorial volume control");
+                    const auto *bank = at(target(game+0x4c));
+                    const auto level = int16_t(std::clamp(int32_t(word(bank+0x38)),0,127));
+                    for (unsigned side = 0; side < 2; ++side) {
+                        for (unsigned i = 0; i < 5; ++i)
+                            following->setTutorialLevel(word(bank+8+20*side+4*i),level);
+                        following->setTutorialLevel(word(bank+0x30+4*side),level);
+                    }
+                }
+            }
             if (word(callback+0x10)) {
                 put(callback+8,word(callback+4));
                 put(callback+4,word(callback+0x10));
@@ -4752,13 +4811,34 @@ struct OriginalProcesses::Impl {
                     break;
                 default: throw Error("Unknown tutorial pre-roll state");
                 }
+            } else if (word(callback+4) == 0x1015fc60) {
+                auto *bank = at(target(game+0x4c));
+                for (unsigned off : {0x3c,0x48,0x50,0x58,0x60}) put(bank+off,0x2500);
+                for (unsigned off : {0x44,0x4c,0x54,0x5c}) put(bank+off,word(bank+off)+1);
+                throw Error("Tutorial playback update 1015FAA0 unavailable");
+            } else if (word(callback+4) == 0x1015ef50) {
+                startTutorialTouch();
+                put(callback+0x10,0x1015e6c0);
+                next(0);
             } else if (word(callback+4) != 0x1015e6c0) throw Error("Unknown tutorial callback");
             updateTutorialDisplay(panel,elapsed);
+            if (word(game+12) == 1) {
+                if (!following->advanceReady || !following->play)
+                    throw Error("Missing tutorial ready playback");
+                const auto frame = following->advanceReady(word(ready+0x84)-1);
+                if (!frame.count || frame.index >= frame.count) throw Error("Invalid ready movie frame");
+                if (frame.index == 10) following->play(0x2000+131*80);
+                if (frame.index+1 == frame.count) {
+                    ready[0x14] = 0;
+                    ready[0x16] = 1;
+                }
+            }
             updateTutorialScore(panel,*tutorialController);
             stepTutorialEffects(panel);
             put(callback+0x20,word(callback+0x20)+1);
             put(callback+0x24,word(callback+0x24)+1);
-            if (word(callback+4) == 0x1015e6c0) put(game+0x10,1);
+            if (!word(game+12) && word(callback+4) == 0x1015e6c0) put(game+0x10,1);
+            if (word(game+12) == 1 && ready[0x16]) put(game+0x10,2);
             if (!tutorial[0x7a] && (following->tutorialMovieEnded() || tutorial[0x7d])) {
                 tutorial[0x79] = following->tutorialCompletion(true);
                 tutorial[0x7a] = 1;
@@ -6304,8 +6384,8 @@ struct OriginalProcesses::Impl {
         lastInput = frame;
         if (touchActive) {
             touchField = services.app.field;
-            sampleTouch(lastInput.contacts, services.app.multiTouch);
-            advanceEffects(services.app.effectsEnabled);
+            sampleTouch(lastInput.contacts, services.app.multiTouch || tutorialMultiTouch);
+            advanceEffects(services.app.effectsEnabled && !tutorialMultiTouch);
         }
         sampleDevices(frame);
         const bool ok = walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
@@ -6597,7 +6677,7 @@ struct OriginalProcesses::Impl {
         if (closed)
             return;
         closed = true;
-        devicesActive = touchActive = false;
+        devicesActive = touchActive = tutorialMultiTouch = false;
         joinBaseScene();
         // Native interruption releases the dependent scene before its mailbox
         // and allocator. It does not synthesize a normal game exit callback.

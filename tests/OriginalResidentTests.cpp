@@ -396,8 +396,12 @@ void run(const fs::path &root, const Temporary *tmp) {
                 post.positionComboLines(lines);
                 const auto beforeTutorial = gpu.sheets.size();
                 std::array<bool,4> ended{};
-                for (unsigned tick = 0; tick < 74; ++tick) {
+                for (unsigned tick = 0; tick < 205; ++tick) {
                     post.updateTutorialDisplay(std::min(100u,2*tick+1),tick);
+                    if (tick >= 74) {
+                        const auto ready = post.advanceReady(tick-74);
+                        CHECK(ready.count == 131 && ready.index == tick-74);
+                    }
                     unsigned i = 0;
                     for (unsigned movie : {5,9,6,10}) {
                         if (!ended[i]) ended[i] = post.tutorialEffectEnded(movie,tick);

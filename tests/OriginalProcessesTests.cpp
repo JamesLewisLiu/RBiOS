@@ -560,7 +560,23 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 return sheet;
             };
             post.openingSelect = [&] { ++selected; };
-            post.play = [](int32_t cmd) {
+            std::vector<uint32_t> restored;
+            post.setTutorialLevel = [&](uint32_t id,int16_t level) {
+                CHECK(level == 0 && displayTicks == 205);
+                restored.push_back(id);
+            };
+            unsigned readyTicks = 0, readySounds = 0;
+            post.advanceReady = [&](unsigned age) {
+                CHECK(age == readyTicks && displayTicks == 75+age);
+                ++readyTicks;
+                return Dispatch::PostCaution::ReadyFrame{age,131};
+            };
+            post.play = [&](int32_t cmd) {
+                if (cmd == 0x2000+131*80) {
+                    CHECK(readyTicks == 11);
+                    ++readySounds;
+                    return;
+                }
                 CHECK(cmd == 0x2000+195*80 || cmd == 0x2000+217*80 || cmd == 0x2000+219*80);
             };
             post.openingArea = [](unsigned i) {
@@ -809,8 +825,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(skipChecked && panelBound && readyBound && selections == 1);
                 CHECK(sparks == 192 && lanes == 12 && slots.size() == 162);
                 CHECK(longSprites == 134 && secondaryCount == 128 && reserveCount == 200);
-                CHECK(passes == 2 && phase == 18 && chips == 4 && boundary == "Tutorial game phase one 1015EB20 unavailable");
-                CHECK(effectTicks == 16 && polls == 74 && displayTicks == polls);
+                CHECK(passes == 2 && phase == 18 && chips == 4 && boundary == "Tutorial playback update 1015FAA0 unavailable");
+                CHECK(effectTicks == 16 && polls == 205 && displayTicks == polls);
+                CHECK(readyTicks == 131 && readySounds == 1);
+                CHECK(restored == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,0x3a40,
+                      0x34f0,0x34f0,0x34f0,0x34f0,0x2500,0x3a90}));
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));

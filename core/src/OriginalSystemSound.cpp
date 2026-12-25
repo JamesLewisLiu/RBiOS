@@ -780,6 +780,18 @@ int32_t OriginalSystemSound::primeEffect(uint32_t id) {
         s.volume(index, 0);
     return s.playEffect(index, variant);
 }
+int32_t OriginalSystemSound::setVariationVolume(uint32_t id,int16_t level) {
+    auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(s.gate);
+    const uint32_t key = id-0x2000u;
+    if (!s.info.reset || s.closing || key >= Table::effects*Table::variations) return 1;
+    level = std::clamp<int16_t>(level,0,127);
+    put(s.control(key),level);
+    const auto index = uint16_t(key/Table::variations);
+    if (key%Table::variations == get<uint16_t>(s.at(selectionBase+2*index)))
+        s.volume(index,level);
+    return 0;
+}
 int32_t OriginalSystemSound::setEffectVolume(uint16_t index, int16_t value) {
     auto &s = *impl_;
     std::lock_guard<std::mutex> lock(s.gate);

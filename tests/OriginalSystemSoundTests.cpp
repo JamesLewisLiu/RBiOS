@@ -122,6 +122,9 @@ void cold(Rig &rig) {
     CHECK(sound.primeEffect(effect(3)) == 234 && sound.effect(3).attenuation == -10000);
     CHECK(sound.primeEffect(effect(189,1)) == 234 && sound.effect(189).variant == 1);
     CHECK(sound.effect(189).attenuation == -10000 && pull(9) && !left[0] && !right[0]);
+    CHECK(sound.setVariationVolume(effect(189,0),127) == 0 && sound.effect(189).attenuation == -10000);
+    CHECK(sound.setVariationVolume(effect(189,1),150) == 0 && sound.effect(189).attenuation > -10000);
+    CHECK(!pull(8) && sound.setVariationVolume(0x1fff,0) == 1);
     CHECK(sound.requestMusic("/data/sound/sys_sd_rb6/next.2dx", false) == 0);
     CHECK(sound.state().musicEntries == 2 && sound.state().musicResult == 0);
     CHECK(sound.play(1, 50) == 0);
