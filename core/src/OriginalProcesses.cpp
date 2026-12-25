@@ -4518,6 +4518,57 @@ struct OriginalProcesses::Impl {
         link(owner,0x48,owner);
         put(scene+0x50,0x100b4270);
     }
+    void firstTutorialDisplay(uint8_t *panel) {
+        // 10160D14 -> 10153D20. The ready, line and top callbacks were
+        // queued during activation. The other callbacks are already installed.
+        auto child = [&](unsigned off) { return at(target(panel+off)); };
+        auto advance = [](uint8_t *p) {
+            if (word(p+0x74)) {
+                put(p+0x6c,word(p+0x68));
+                put(p+0x68,word(p+0x74));
+                put(p+0x74,0);
+                put(p+0x84,0);
+                put(p+0x8c,0);
+            }
+            if (p[0x80]) {
+                put(p+0x78,word(p+0x7c));
+                p[0x80] = 0;
+                put(p+0x88,0);
+                put(p+0x90,0);
+            }
+            put(p+0x84,word(p+0x84)+1);
+            put(p+0x88,word(p+0x88)+1);
+        };
+        auto fadeIn = [&](uint8_t *p) {
+            // 101532B0(3,0,100,2) followed by 10153350.
+            put(p+0x20,3);
+            put(p+0x24,2);
+            put(p+0x28,100);
+            put(p+0x1c,2);
+            advance(p);
+        };
+        advance(child(0x64));
+        // Damage is idle, combo is disabled.
+        auto *lines = child(0x70);
+        fadeIn(lines);
+        put(lines+0xa4,2);
+        put(lines+0xa8,2);
+        auto *frame = child(0x74);
+        put(frame+0x75c+0x9c,1);
+        if (word(frame+0x33b0)) throw Error("Tutorial danger threshold unavailable");
+        advance(frame);
+        auto *background = child(0x78);
+        unsigned opacity = 0;
+        if (background[0x14]) {
+            // 10151EF0 samples the first step before 10152120 advances again.
+            opacity = std::min(word(background+0x28),1u);
+            put(background+0x1c,std::min(word(background+0x28),2u));
+            advance(background);
+        }
+        fadeIn(child(0x7c));
+        if (!following->firstTutorialDisplay) throw Error("Missing tutorial display update");
+        following->firstTutorialDisplay(opacity);
+    }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
         if (phase == 1) bindFollowing(scene,app);
@@ -4574,9 +4625,8 @@ struct OriginalProcesses::Impl {
             }
             if (!following->startTutorialReady) throw Error("Missing tutorial ready service");
             following->startTutorialReady();
-            put(callback+0x20,1);
-            put(callback+0x24,1);
-            throw Error("Tutorial completion check 1013AE70 unavailable");
+            firstTutorialDisplay(panel);
+            throw Error("Tutorial score update 10152600 unavailable");
         }
         if (followingId == 24 && phase >= 1 && phase <= 3) {
             if (!word(scene+60)) seq[4] = 1;

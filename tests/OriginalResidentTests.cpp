@@ -384,6 +384,7 @@ void run(const fs::path &root, const Temporary *tmp) {
                 post.hideTutorialLongSprites();
                 post.resetTutorialMovies(6,1);
                 post.startTutorialReady();
+                post.firstTutorialDisplay(1);
                 post.resetTutorialMovies(7,2);
                 const auto lines = OriginalProcesses::PostCaution::comboLines(*tutorial);
                 CHECK(lines[0].x >= 0 && lines[5].x >= 0);

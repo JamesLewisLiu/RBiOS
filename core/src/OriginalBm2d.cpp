@@ -1607,6 +1607,26 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             layer.alignment = {3,2};
         }
     };
+    services.firstTutorialDisplay = [this](unsigned backgroundOpacity) {
+        auto &layers = impl_->tutorialLayers;
+        // 1014BB40 runs after the ready label request in the same callback.
+        auto &ready = layers.at(6);
+        ready.visible = true;
+        ready.tick = 0;
+        ready.options.playbackTicks = 0;
+        layers.at(29).visible = layers.at(30).visible = false;
+        if (backgroundOpacity) {
+            for (unsigned i : {31u,32u}) {
+                auto &layer = layers.at(i);
+                layer.originX = 384;
+                layer.originY = 680;
+                layer.opacity = float(backgroundOpacity)/100.f;
+            }
+            layers[31].tick = 0;
+            layers[31].options.playbackTicks = 0;
+            layers[31].playing = layers[31].visible = true;
+        }
+    };
     services.startTutorialReady = [this] {
         auto &ready = impl_->tutorialLayers.at(6);
         ready.tick = ready.timeline->resolveExportedLabelFrame(ready.name,"start",0);

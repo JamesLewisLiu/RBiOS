@@ -406,6 +406,14 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             std::weak_ptr<TutorialController> controller;
             std::vector<const uint8_t *> slots;
             const uint8_t *effectQueue = nullptr;
+            post.firstTutorialDisplay = [&](unsigned opacity) {
+                CHECK(phase == 16 && opacity == 1);
+                CHECK(word(children[0].first+0x84) == 1 && !children[0].first[0x80]);
+                CHECK(word(children[3].first+0xa4) == 2 && word(children[3].first+0xa8) == 2);
+                CHECK(word(children[4].first+0x75c+0x9c) == 1);
+                CHECK(word(children[5].first+0x1c) == 2 && word(children[6].first+0x1c) == 2);
+                ++phase;
+            };
             post.startTutorialReady = [&] {
                 auto stage = controller.lock();
                 CHECK(stage && phase == 15 && stage->movies);
@@ -758,7 +766,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(skipChecked && panelBound && readyBound && selections == 1);
                 CHECK(sparks == 192 && lanes == 12 && slots.size() == 162);
                 CHECK(longSprites == 134 && secondaryCount == 128 && reserveCount == 200);
-                CHECK(passes == 2 && phase == 16 && chips == 4 && boundary == "Tutorial completion check 1013AE70 unavailable");
+                CHECK(passes == 2 && phase == 17 && chips == 4 && boundary == "Tutorial score update 10152600 unavailable");
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));

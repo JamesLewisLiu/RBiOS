@@ -1491,3 +1491,19 @@ Process tests check the four slot bindings, queue occupancy and movie
 state. Resident inspection resolves the mounted ready label. This
 covers only the first pre-roll dispatch. Completion polling at 1013AE70,
 subsequent clock and input updates and screen output remain open.
+
+### First display update inside pre-roll
+
+Correction to the previous boundary: 10160D14 calls 10153D20 before
+10160800 returns. 1013AE70 is later in the caller. The pending methods
+for ready, normal lines and top chips commit through 10008D60. The
+ready movie seeks frame zero after the start label. The line and top
+ramps advance to 2. The caption counter increments through 10129020.
+10151EF0 samples the first background step at (384,680) before
+10152120 advances the ramp again. The ordinary mode-six frame has
+no danger threshold. Other threshold modes remain unsupported.
+
+Process tests verify the callback order, ramps and caption state.
+Mounted inspection exercises the timeline changes. No completed
+frame or pixel parity is claimed. The active score child next invokes
+10152600. The subsequent gauge, queue and completion calls remain open.
