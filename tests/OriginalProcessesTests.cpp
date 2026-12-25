@@ -404,6 +404,23 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(stage.normalWindow[3] == 3 && stage.alternateWindow[3] == 4);
             };
             std::weak_ptr<TutorialController> controller;
+            std::vector<const uint8_t *> slots;
+            const uint8_t *effectQueue = nullptr;
+            post.startTutorialReady = [&] {
+                auto stage = controller.lock();
+                CHECK(stage && phase == 15 && stage->movies);
+                CHECK(effectQueue && !word(effectQueue+16));
+                unsigned ordinal = 0;
+                for (unsigned movie : {5,9,6,10}) {
+                    const auto *slot = slots.at(2*ordinal+ordinal%2);
+                    CHECK(slot[20] && word(slot+0x68) == 1360 && word(slot+0x70) == movie);
+                    CHECK(word(effectQueue+4*ordinal) != 0);
+                    ++ordinal;
+                    const auto &state = stage->movies->state(movie,0);
+                    CHECK(state.layerPlaying && state.visible);
+                }
+                ++phase;
+            };
             auto activationRandom = OriginalRandom::seeded(901);
             post.tutorialRandom = &activationRandom;
             post.stopTutorialStream = [&] {
@@ -509,7 +526,6 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             bool modeChecked = false, unlockChecked = false;
             const uint8_t *unlock = nullptr;
             std::vector<const uint8_t *> effects, names, captions, texts;
-            std::vector<const uint8_t *> slots;
             const uint8_t *destinations = nullptr, *pool = nullptr;
             std::vector<const uint8_t *> notes, motions, displays, noteParts;
             const uint8_t *secondary = nullptr;
@@ -580,6 +596,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                         if (routeId == 1927 && lanes == 9) return std::unique_ptr<uint8_t[]>{};
                         ++lanes;
                     }
+                    if (phase == 10 && n == 512*4) effectQueue = block.get();
                     if (phase == 10 && n == 0x17c) destinations = block.get();
                     if (!pool && phase == 10 && n == 0x78) {
                         if ((routeId == 1627 && slots.size() == 49) ||
@@ -741,7 +758,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(skipChecked && panelBound && readyBound && selections == 1);
                 CHECK(sparks == 192 && lanes == 12 && slots.size() == 162);
                 CHECK(longSprites == 134 && secondaryCount == 128 && reserveCount == 200);
-                CHECK(passes == 2 && phase == 15 && chips == 4 && boundary == "Tutorial frame update 100BE130 unavailable");
+                CHECK(passes == 2 && phase == 16 && chips == 4 && boundary == "Tutorial completion check 1013AE70 unavailable");
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));

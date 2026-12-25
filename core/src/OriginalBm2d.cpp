@@ -1607,6 +1607,12 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             layer.alignment = {3,2};
         }
     };
+    services.startTutorialReady = [this] {
+        auto &ready = impl_->tutorialLayers.at(6);
+        ready.tick = ready.timeline->resolveExportedLabelFrame(ready.name,"start",0);
+        ready.options.playbackTicks = 0;
+        ready.visible = ready.playing = true;
+    };
     services.hideTutorialLongSprites = [this] {
         for (auto &sprite : impl_->tutorialLongSprites) sprite.draw.alpha = 0;
     };

@@ -383,6 +383,7 @@ void run(const fs::path &root, const Temporary *tmp) {
                 post.activateTutorialLayers(4,true);
                 post.hideTutorialLongSprites();
                 post.resetTutorialMovies(6,1);
+                post.startTutorialReady();
                 post.resetTutorialMovies(7,2);
                 const auto lines = OriginalProcesses::PostCaution::comboLines(*tutorial);
                 CHECK(lines[0].x >= 0 && lines[5].x >= 0);

@@ -1478,3 +1478,16 @@ Process tests check callback order, both title flags, phase transitions
 and cleanup at the phase-three update boundary. Resident inspection
 exercises the mounted display graph. The first 100BE130 update and
 on-screen output remain unverified.
+
+### First tutorial pre-roll callback
+
+100BE130 enters 1013AEF0. Before the timing trigger, the end button
+is disabled and opacity is zero. 1015E120 and 10160510 dispatch the
+pending 10160800 callback through 10008D60. The initial mode-six
+branch acquires movies 5, 9, 6 and 10 at (0,1360) on paired slots
+0, 3, 4 and 7, then 101535F0 seeks the ready export to start.
+
+Process tests check the four slot bindings, queue occupancy and movie
+state. Resident inspection resolves the mounted ready label. This
+covers only the first pre-roll dispatch. Completion polling at 1013AE70,
+subsequent clock and input updates and screen output remain open.

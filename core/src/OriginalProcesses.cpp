@@ -4521,8 +4521,63 @@ struct OriginalProcesses::Impl {
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
         if (phase == 1) bindFollowing(scene,app);
-        if (followingId == 27 && phase == 3)
-            throw Error("Tutorial frame update 100BE130 unavailable");
+        if (followingId == 27 && phase == 3) {
+            auto *tutorial = at(target(scene+0x48));
+            auto *game = at(target(tutorial+0x44));
+            auto *callback = at(target(game+4));
+            if (following->tutorialClock.tick == following->tutorialClock.timingOption)
+                throw Error("Tutorial timeline start 1013ACE0 unavailable");
+            // 1013AC80 has zero opacity and a disabled end button on the pre-roll tick.
+            if (word(tutorial+0x4c) || at(target(tutorial+0x3c))[12])
+                throw Error("Unexpected tutorial pre-roll button state");
+            put(tutorial+0x24,word(tutorial+0x24)+1);
+            put(tutorial+0x28,word(tutorial+0x28)+1);
+            put(game+0x5c,game[0xe4] != 0);
+            if (word(callback+0x10) != 0x10160800 || !callback[0x1c])
+                throw Error("Missing tutorial pre-roll callback");
+            put(callback+8,word(callback+4));
+            put(callback+4,word(callback+0x10));
+            put(callback+0x10,0);
+            put(callback+0x14,word(callback+0x18));
+            callback[0x1c] = 0;
+            // 10160825 visits alternating columns of the first ten paired effects.
+            auto *panel = at(target(game+0x58));
+            auto *pool = at(target(panel+0x90));
+            auto *queue = at(target(panel+0x8c));
+            auto *entries = at(target(queue+4));
+            unsigned column = 0;
+            for (unsigned movie : {5,9,6,10}) {
+                const unsigned cursor = word(pool+0x1f4);
+                put(pool+0x1f4,(cursor+1)%10);
+                const auto id = target(pool+0x64+8*cursor+4*column);
+                column ^= 1;
+                auto *effect = at(id);
+                put(effect+0x64,0);
+                put(effect+0x68,1360);
+                auto slot = tutorialController->movies->acquire(movie);
+                if (!slot) continue;
+                auto &state = tutorialController->movies->state(movie,*slot);
+                state = {};
+                state.visible = state.layerPlaying = true;
+                put(effect+0x70,movie);
+                put(effect+0x74,*slot+1);
+                unsigned index = 0;
+                while (index < word(queue+8) && word(entries+index*4)) ++index;
+                if (index == word(queue+8)) {
+                    tutorialController->movies->release(movie,*slot);
+                    put(effect+0x74,0);
+                    continue;
+                }
+                link(target(queue+4),4*index,id);
+                put(queue+12,word(queue+12)+1);
+                effect[0x14] = 1;
+            }
+            if (!following->startTutorialReady) throw Error("Missing tutorial ready service");
+            following->startTutorialReady();
+            put(callback+0x20,1);
+            put(callback+0x24,1);
+            throw Error("Tutorial completion check 1013AE70 unavailable");
+        }
         if (followingId == 24 && phase >= 1 && phase <= 3) {
             if (!word(scene+60)) seq[4] = 1;
             if (word(scene+0x68)) {
