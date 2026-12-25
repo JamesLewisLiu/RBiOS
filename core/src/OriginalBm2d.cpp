@@ -133,7 +133,7 @@ struct OriginalBm2d::Impl {
     std::unique_ptr<AfpPackage> characterPackage, smallCharacterPackage;
     std::vector<LogoLayer> postLayers, modeLayers, unlockLayers, tutorialLayers;
     std::map<std::string,uint32_t> postTextures;
-    std::vector<SpriteDraw> tutorialLines;
+    std::vector<SpriteDraw> tutorialLines, tutorialSparks;
     std::array<SpriteDraw,2> tutorialPortraits{};
     std::array<std::array<int,4>,2> tutorialClips{};
     std::string openingLabel;
@@ -147,6 +147,7 @@ struct OriginalBm2d::Impl {
         unlockLayers.clear();
         tutorialLayers.clear();
         tutorialLines.clear();
+        tutorialSparks.clear();
         tutorialPortraits = {};
         tutorialClips = {};
         openingAreas = {};
@@ -1569,6 +1570,13 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         if (layers.size() < 47) throw Error("Missing tutorial gauge timelines");
         requireTexture(image);
         layers[layers.size()-14].options.textureOverrides[name] = image;
+    };
+    services.createTutorialSpark = [this,requireTexture] {
+        auto &sprites = impl_->tutorialSparks;
+        if (sprites.empty()) requireTexture("eff_just_red_00");
+        if (sprites.size() >= 192) throw Error("Tutorial spark capacity exceeded");
+        sprites.push_back({"eff_just_red_00",0,0,0,0,1,0});
+        return uint32_t(sprites.size());
     };
     services.bindShutter = [this,appendTutorial] {
         const std::array<Post::TutorialLayer,1> row{{{34,"shutter",27,false}}};

@@ -3348,6 +3348,51 @@ struct OriginalProcesses::Impl {
         }
         const auto group = tutorialPanel(panel,0x9c,0x84,0x1028e23c);
         put(at(group,0x80),6);
+        // 100069C0 -> 1015CF30 -> 10005AC0. The caller ignores AL and
+        // the group publishes +7C only after all six children are ready.
+        if (!following->createTutorialSpark) throw Error("Missing tutorial spark service");
+        for (unsigned i = 0; i < 6; ++i) {
+            const auto child = tutorialPanel(group,0x64+4*i,0x12c,0x1028dca4);
+            *at(child,0x14) = 0;
+            put(at(child,0x6c),0x3f800000);
+            put(at(child,0x78),0x1028dc7c);
+            for (unsigned field : {0x70,0x74}) {
+                const auto sub = tutorialPanel(child,field,0x78,0x1028dc0c);
+                *at(sub,0x14) = 0;
+                put(at(sub,0x6c),0x3f800000);
+                put(at(sub,0x70),UINT32_MAX);
+            }
+            for (unsigned j = 0; j < 32; ++j) {
+                const auto particle = create(0x3c);
+                link(child,0x94+4*j,particle);
+                auto *p = at(particle);
+                put(p,0x1028dd18);
+                const auto sprite = following->createTutorialSpark();
+                if (!sprite) throw Error("Tutorial spark creation failed");
+                put(p+0x28,sprite);
+                put(p+0x1c,100);
+                put(p+0x24,3);
+                put(p+0x2c,7);
+            }
+            *at(child,0x114) = 1;
+        }
+        *at(group,0x7c) = 1;
+
+        // 101483C0 allocates side-major and stores lane-major.
+        const auto lanes = tutorialPanel(panel,0x98,0x98,0x1028ea6c);
+        for (unsigned side = 0; side < 2; ++side) {
+            for (unsigned lane = 0; lane < 6; ++lane) {
+                const auto id = tutorialPanel(lanes,0x64+8*lane+4*side,0x88,0x1028e9f4);
+                *at(id,0x14) = 0;
+                put(at(id,0x64),field.laneX(lane));
+                put(at(id,0x68),field.laneY(lane,side));
+                put(at(id,0x6c),0x3f800000);
+                put(at(id,0x70),UINT32_MAX);
+                put(at(id,0x7c),side);
+                put(at(id,0x80),6);
+                put(at(id,0x84),lane);
+            }
+        }
     }
     void setupTutorialFrame(uint32_t labels,const TutorialController &stage) {
         // 1014C440, game panel slots 29..31 follow the combo movies.
@@ -3653,6 +3698,11 @@ struct OriginalProcesses::Impl {
             tutorialSheet.reset();
             if (word(at(child,0x44))) {
                 const auto game = target(at(child,0x44));
+                if (word(at(game,0xc8))) {
+                    const auto objects = target(at(game,0xc8));
+                    if (word(at(objects,4))) dropTutorialPanel(target(at(objects,4)));
+                    release(objects);
+                }
                 if (word(at(game,0x58))) {
                     const auto panel = target(at(game,0x58));
                     auto *manager = at(panel);
@@ -3660,7 +3710,30 @@ struct OriginalProcesses::Impl {
                         auto *ready = at(target(manager+0x64),0x94);
                         if (word(ready)) release(target(ready));
                     }
-                    if (word(manager+0x9c)) dropTutorialPanel(target(manager+0x9c));
+                    if (word(manager+0x98)) {
+                        const auto lanes = target(manager+0x98);
+                        for (unsigned i = 0; i < 12; ++i) {
+                            auto *entry = at(lanes,0x64+4*i);
+                            if (word(entry)) dropTutorialPanel(target(entry));
+                        }
+                        dropTutorialPanel(lanes);
+                    }
+                    if (word(manager+0x9c)) {
+                        const auto group = target(manager+0x9c);
+                        for (unsigned i = 0; i < 6; ++i) {
+                            auto *entry = at(group,0x64+4*i);
+                            if (!word(entry)) continue;
+                            const auto child = target(entry);
+                            for (unsigned j = 0; j < 32; ++j) {
+                                auto *item = at(child,0x94+4*j);
+                                if (word(item)) release(target(item));
+                            }
+                            for (unsigned field : {0x70,0x74})
+                                if (word(at(child,field))) dropTutorialPanel(target(at(child,field)));
+                            dropTutorialPanel(child);
+                        }
+                        dropTutorialPanel(group);
+                    }
                     for (unsigned off : {0x94,0x90}) {
                         if (!word(manager+off)) continue;
                         const auto pool = target(manager+off);
@@ -3912,7 +3985,19 @@ struct OriginalProcesses::Impl {
             if (!following->bindTutorialMovies) throw Error("Missing tutorial movie service");
             following->bindTutorialMovies(stage);
             setupTutorialPanel(game,stage);
-            throw Error("Tutorial display group 100069C0 unavailable");
+            // 10157DF0 resets five groups of 128 records and five trailing counters.
+            const auto objects = create(0x643c);
+            link(game,0xc8,objects);
+            put(at(objects),0x1028df3c);
+            for (unsigned i = 0; i < 640; ++i) {
+                auto *entry = at(objects,0x28+0x28*i);
+                put(entry+0x1c,3);
+                put(entry+0x20,3);
+            }
+            std::memcpy(at(objects,0x18),&stage.objectScale,4);
+            const auto notes = tutorialPanel(objects,4,0x46c,0x1028df44);
+            put(at(notes,0x468),256);
+            throw Error("Tutorial note pool 10005DC0 unavailable");
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||

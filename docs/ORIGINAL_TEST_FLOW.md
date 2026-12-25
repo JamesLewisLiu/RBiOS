@@ -1399,3 +1399,18 @@ rollback during both pools. verify_original_tutorial_children.py runs
 100A4C90 and 10148150 and compares all 50 coordinate pairs.
 The +9C owner starts with six slots. Initialization at 100069C0 and
 per-frame use remain open.
+
+### Tutorial effects and stage manager
+
+100069C0 creates six 0x12C children. Each 1015CF30 call owns two
+inactive 0x78 panels and a 10005AC0 array of 32 particles. 1015C870
+selects eff_just_red_00 and 1015C720 hides it. BM2D retains 192
+scene-local sprite records. 101483C0 allocates both sides of six lanes
+and 101484D0 selects their coordinates using laneX and laneY.
+10157DF0 initializes 640 records at +28 with stride 40 and five
+zero counters. 10157EA0 selects scale from stage +400 and 102924C8.
+
+Process tests inspect all lane records and manager defaults and inject
+spark, lane and note-owner failures. Resident inspection checks the
+mounted texture and sprite capacity. Rendering and animation remain
+unverified. Next call is 10005DC0 for the 256-slot note pool.

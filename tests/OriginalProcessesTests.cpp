@@ -186,7 +186,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(tasks.freeCount() == freeTasks);
         }
         if (dumpCaution) return;
-        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u,927u,1027u,1127u,1227u,1327u,1427u,1527u,1627u,1727u}) {
+        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u,927u,1027u,1127u,1227u,1327u,1427u,1527u,1627u,1727u,1827u,1927u,2027u}) {
             if ((dumpChildren || dumpGauges) && routeId != 27) continue;
             if (dumpUnlock && routeId != 23) continue;
             if (dumpOpening && routeId != 24 && routeId != 124) continue;
@@ -325,6 +325,14 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 if (gaugeParts == 29) CHECK(image == "cl_gauge_ar_per_white");
                 if (routeId == 1527 && gaugeParts == 26) throw Error("Gauge digit failure");
                 ++gaugeParts;
+            };
+            unsigned sparks = 0, lanes = 0;
+            const uint8_t *objects = nullptr;
+            std::vector<const uint8_t *> laneRecords;
+            post.createTutorialSpark = [&] {
+                CHECK(phase == 10 && sparks < 192);
+                ++sparks;
+                return routeId == 1827 && sparks == 111 ? 0u : sparks;
             };
             post.bindShutter = [&] {
                 CHECK(gaugeParts == 30 && word(children[8].first+0x60) == 45);
@@ -473,6 +481,30 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 auto block = memory(n);
                 if (n == size) record = block.get();
                 if (sceneId == 27 && panelBound) {
+                    if (phase == 10 && n == 0x643c) {
+                        CHECK(laneRecords.size() == 12);
+                        for (unsigned i = 0; i < 12; ++i) {
+                            const auto *lane = laneRecords[i];
+                            CHECK(word(lane+0x84) == i%6 && word(lane+0x7c) == i/6);
+                            CHECK(word(lane+0x64) == uint32_t(FieldGeometry{}.laneX(i%6)));
+                            CHECK(word(lane+0x68) == uint32_t(FieldGeometry{}.laneY(i%6,i/6)));
+                        }
+                        objects = block.get();
+                    }
+                    if (phase == 10 && n == 0x46c) {
+                        CHECK(objects && word(objects) == 0x1028df3c);
+                        for (unsigned i = 0; i < 640; ++i) {
+                            const auto *entry = objects+0x28+i*0x28;
+                            CHECK(word(entry+28) == 3 && word(entry+32) == 3);
+                        }
+                        if (routeId == 2027) return std::unique_ptr<uint8_t[]>{};
+                    }
+                    if (phase == 10 && n == 0x88) {
+                        laneRecords.push_back(block.get());
+                        CHECK(sparks == 192);
+                        if (routeId == 1927 && lanes == 9) return std::unique_ptr<uint8_t[]>{};
+                        ++lanes;
+                    }
                     if (phase == 10 && n == 0x17c) destinations = block.get();
                     if (phase == 10 && n == 0x78) {
                         if ((routeId == 1627 && slots.size() == 49) ||
@@ -614,6 +646,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                                    routeId == 827 ? "Tutorial line failure" :
                                    routeId == 927 ? "Tutorial caption failure" :
                                    routeId == 1027 ? "Tutorial background layer unavailable" :
+                                   routeId == 1827 ? "Tutorial spark creation failed" :
                                    routeId >= 1627 ? "Game process allocation failed" :
                                    routeId == 1527 ? "Gauge digit failure" :
                                    routeId == 1427 ? "JR slot failure" :
@@ -630,7 +663,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
             } else if (sceneId == 27) {
                 CHECK(skipChecked && panelBound && readyBound && selections == 1);
-                CHECK(phase == 10 && chips == 4 && boundary == "Tutorial display group 100069C0 unavailable");
+                CHECK(sparks == 192 && lanes == 12 && slots.size() == 162);
+                CHECK(phase == 10 && chips == 4 && boundary == "Tutorial note pool 10005DC0 unavailable");
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));

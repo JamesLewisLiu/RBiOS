@@ -25,6 +25,7 @@ struct TutorialController {
     std::array<FramePlayer,2> framePlayers{};
     unsigned framePackage = 92, backgroundPackage = 98;
     uint32_t backgroundLevel = 100, gaugeOption = 0;
+    float objectScale = 1;
     bool centerTop = false, hideOpponentTop = false, topAssist = false;
     uint32_t frameOption = 0;
     std::string frameTitle, songTitle;
