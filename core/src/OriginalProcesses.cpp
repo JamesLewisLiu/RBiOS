@@ -279,6 +279,26 @@ OriginalProcesses::PostCaution::selectSounds(const uint8_t *stages,size_t length
             {first,second,third,first,0x3ae0,fourth,fourth,fourth,fourth,0x2500,0x3a40,0x3a90},levels[percent/10]};
 }
 
+OriginalProcesses::PostCaution::ComboLines
+OriginalProcesses::PostCaution::comboLines(const MusicSheet &sheet) {
+    // 1014A130 updates the running maximum while walking backwards.
+    ComboLines points;
+    points.fill({-100,0});
+    const FieldGeometry field{};
+    for (int side = 0; side < 2; ++side) {
+        int64_t latest = -1;
+        unsigned used = 0;
+        for (auto it = sheet.objects.rbegin(); it != sheet.objects.rend() && used < 5; ++it) {
+            if (it->side != side) continue;
+            const auto end = int64_t(it->start)+it->travel+it->longDuration(sheet.chart);
+            latest = std::max(latest,end);
+            if (latest-end <= 1)
+                points[5*side+used++] = field.destination(-1,uint32_t(it->routeDestination),!side);
+        }
+    }
+    return points;
+}
+
 std::shared_ptr<MusicSheet> OriginalProcesses::PostCaution::readTutorial(
     AvsMountRegistry &registry,uint32_t seed) {
     std::unique_ptr<AvsMountedFile> file;
@@ -4160,7 +4180,42 @@ struct OriginalProcesses::Impl {
             // 100BE440 immediately enters 1013AC40.
             tutorial[0x78] = tutorial[0x79] = 0;
             put(tutorial+0x64,0);
-            throw Error("Tutorial game activation 1015E530 unavailable");
+            // 1015E530 -> 10160E00. Reset the sheet before consuming CPU randomness.
+            if (!following->tutorialRandom || !following->stopTutorialStream ||
+                !following->resetTutorialMovies) throw Error("Missing tutorial activation service");
+            std::memset(g+0x64,0,0x60);
+            put(g+0xbc,UINT32_MAX);
+            clock.tick = -150;
+            clock.previousBpm = clock.bpm;
+            clock.rate = clock.previousRate = 1;
+            clock.lastTick = -1;
+            put(q+0xa0,0);
+            stage.objectFlags.assign(tutorialSheet->objects.size(),0);
+            following->stopTutorialStream();
+            stage.resetScore(*following->tutorialRandom);
+
+            // 101538D0 visits ready, damage and combo in that order.
+            auto *panel = at(target(g+0x58));
+            auto *ready = at(target(panel+0x64));
+            following->resetTutorialMovies(6,1);
+            ready[0x14] = ready[0x16] = 0;
+            put(ready+0x74,0x1014bb40);
+            put(ready+0x7c,0);
+            ready[0x80] = 1;
+            *at(target(panel+0x68),0x14) = 0;
+            following->resetTutorialMovies(7,2);
+            auto *combo = at(target(panel+0x6c));
+            std::memset(combo+0x6c,0,0x15);
+            if (!following->positionComboLines) throw Error("Missing tutorial combo service");
+            following->positionComboLines(PostCaution::comboLines(*tutorialSheet));
+            put(combo+0x84,0);
+            combo[0x14] = 0;
+            auto *lines = at(target(panel+0x70));
+            lines[0x14] = 1;
+            for (unsigned off : {0x1c,0xa4,0xa8,0x7c}) put(lines+off,0);
+            put(lines+0x74,0x1014f4c0);
+            lines[0x80] = 1;
+            throw Error("Tutorial frame activation 1014C370 unavailable");
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||

@@ -1447,3 +1447,18 @@ Process tests cover counts, ordering, partial allocation failure and
 sprite creation failure. Resident inspection checks the initial texture
 names. Display service timing, active sprites and button response still
 need frame comparisons. The next call is 1015E530 from 1013AC40.
+
+### Tutorial activation and combo line placement
+
+1015E530 enters 10160E00. Reset the clock to -150, clear the sheet
+cursor and per-object flags (10149790), and halt only music stream zero
+(100522F0). 10165010 preserves life and stage parameters, copies the
+displayed gauges and rebuilds both CPU sequences in shared stream order.
+101538D0 starts with ready, damage, combo and normal line resets.
+
+1014A130 walks the prepared objects backwards, including hold and switch
+durations. 1014F220 places up to five lines per side with alignment 3,2,
+opponent rotation pi and unused positions (-100,0). Tests cover selective
+stream stop, score and RNG reset, a long-note tie, unused positions and
+the mounted tutorial chart. Only initialization state has been checked.
+The next display callback is 1014C370. Frame playback remains open.

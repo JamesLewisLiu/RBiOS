@@ -693,6 +693,8 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     following.tutorialController = [&](const MusicSheet &sheet) {
         return app.gameData->startTutorialController(tables,sheet,app.stream);
     };
+    following.tutorialRandom = &app.stream;
+    following.stopTutorialStream = [&] { s.sound->stopFirstStream(); };
     following.primeTutorialEffect = [&](uint32_t id) {
         // 10163DE0 continues even when an individual voice cannot play.
         s.sound->primeEffect(id);

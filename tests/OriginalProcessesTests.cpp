@@ -404,6 +404,21 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(stage.normalWindow[3] == 3 && stage.alternateWindow[3] == 4);
             };
             std::weak_ptr<TutorialController> controller;
+            auto activationRandom = OriginalRandom::seeded(901);
+            post.tutorialRandom = &activationRandom;
+            post.stopTutorialStream = [&] {
+                CHECK(phase == 10 && post.tutorialClock.tick == -150);
+                ++phase;
+            };
+            post.positionComboLines = [&](const Dispatch::PostCaution::ComboLines &points) {
+                CHECK(phase == 13 && points[0].x == -100 && points[9].y == 0);
+                ++phase;
+            };
+            post.resetTutorialMovies = [&](unsigned first,unsigned count) {
+                CHECK((phase == 11 && first == 6 && count == 1) ||
+                      (phase == 12 && first == 7 && count == 2));
+                ++phase;
+            };
             post.tutorialController = [&](const MusicSheet &sheet) {
                 CHECK(primed.size() == 9 && sheet.chart.bpm == 148);
                 auto owner = std::make_shared<TutorialController>();
@@ -711,7 +726,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(skipChecked && panelBound && readyBound && selections == 1);
                 CHECK(sparks == 192 && lanes == 12 && slots.size() == 162);
                 CHECK(longSprites == 134 && secondaryCount == 128 && reserveCount == 200);
-                CHECK(phase == 10 && chips == 4 && boundary == "Tutorial game activation 1015E530 unavailable");
+                CHECK(phase == 14 && chips == 4 && boundary == "Tutorial frame activation 1014C370 unavailable");
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));

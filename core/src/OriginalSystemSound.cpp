@@ -711,6 +711,13 @@ void OriginalSystemSound::stopEffect(uint16_t index) {
     if (!s.info.reset || s.closing || !index || index >= Table::effects) return;
     if (s.sounds[index]) s.sounds[index]->halt();
 }
+void OriginalSystemSound::stopFirstStream() {
+    // 100522F0(0) rewinds all copies of stream zero without stopping effects.
+    auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(s.gate);
+    if (!s.info.reset || s.closing) return;
+    if (auto &sample = s.sounds[Table::effects]) sample->halt();
+}
 void OriginalSystemSound::stopSceneVoices() {
     auto &s = *impl_;
     std::lock_guard<std::mutex> lock(s.gate);

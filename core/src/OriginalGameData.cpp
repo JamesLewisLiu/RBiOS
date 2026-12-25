@@ -948,6 +948,22 @@ std::u16string TutorialController::decodeLabel(const std::string &bytes) {
     return out;
 }
 
+void TutorialController::resetScore(OriginalRandom &random) {
+    // 10165010 preserves the stage configuration, life and displayed gauges.
+    battle.score = {};
+    battle.displayedScore = {};
+    battle.animateScore = {};
+    battle.gauge = battle.displayedGauge;
+    battle.stateFlag = false;
+    for (unsigned i = 0; i < 2; ++i) {
+        players[i].reset();
+        auto &cpu = cpus[i];
+        cpu.initialize(uint32_t(cpu.entries.size()),cpu.difficulty,random);
+        cpu.meter = players[i].justReflec;
+        enabled[i] = initialEnabled[i];
+    }
+}
+
 void TutorialController::setupStage(uint32_t fallback) {
     // 100A48C0 at 12498330 followed by the five words at 12498404.
     routeTable = {-3,-1,0,1,3,-4,-3,-2,-1,0,1,2,3,4,1,1,2,2,2,3,3,3,4,4,

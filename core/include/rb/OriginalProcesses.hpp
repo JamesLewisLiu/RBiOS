@@ -469,6 +469,12 @@ class OriginalProcesses {
         std::function<void(unsigned,unsigned)> bindTutorialJR;
         std::function<void(const std::string &,const std::string &)> bindGaugePart;
         std::function<void()> bindShutter;
+        OriginalRandom *tutorialRandom = nullptr;
+        std::function<void()> stopTutorialStream;
+        std::function<void(unsigned,unsigned)> resetTutorialMovies;
+        using ComboLines = std::array<MotionPoint,10>;
+        static ComboLines comboLines(const MusicSheet &);
+        std::function<void(const ComboLines &)> positionComboLines;
         std::function<uint32_t()> createTutorialSpark;
         std::function<uint32_t(unsigned)> createTutorialLongSprite;
         std::function<uint32_t()> createTutorialLayer;

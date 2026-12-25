@@ -98,6 +98,7 @@ class OriginalSystemSound {
     int32_t play(int32_t id, int32_t pan = 50);
     void stopEffect(uint16_t index);
     void stopSceneVoices();
+    void stopFirstStream();
     int32_t requestMusic(const std::string &virtualPath, bool asynchronous);
     int32_t primeEffect(uint32_t id);
     int32_t setEffectVolume(uint16_t index, int16_t value);

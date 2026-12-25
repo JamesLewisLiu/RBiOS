@@ -551,6 +551,26 @@ void cardSummary(bool dump = false,bool tutorial = false) {
     CHECK(ctl->players[0].totalEvents == 93 && ctl->players[0].fullCombo);
     CHECK(ctl->battle.baseCount[1] == 36 && ctl->battle.maxGauge[0] == 10000);
     CHECK(ctl->battle.scale[0] == 1 && ctl->battle.lifeFloor == 100);
+    sheet.objects.resize(4);
+    for (unsigned i = 0; i < 4; ++i) {
+        sheet.objects[i].start = 10+int(i);
+        sheet.objects[i].routeDestination = 9+int(i);
+    }
+    sheet.objects[0].attributes[3] = 1;
+    sheet.objects[0].duration = 3;
+    const auto lines = OriginalProcesses::PostCaution::comboLines(sheet);
+    CHECK(lines[0].x == 384 && lines[1].x == 480 && lines[2].x == 672);
+    CHECK(lines[3].x == -100 && lines[5].x == -100);
+    ctl->players[0].combo = 17;
+    ctl->enabled[1] = 0;
+    ctl->battle.score[1] = 500;
+    ctl->battle.displayedGauge[1] = 300;
+    ctl->battle.life[0] = 42;
+    a.initialize(35,18,expected);
+    b.initialize(34,16,expected);
+    ctl->resetScore(rng);
+    CHECK(rng.words == expected.words && ctl->enabled[1] && !ctl->players[0].combo);
+    CHECK(!ctl->battle.score[1] && ctl->battle.gauge[1] == 300 && ctl->battle.life[0] == 42);
 }
 void guestSession(bool dump) {
     auto tables = inputs();

@@ -121,6 +121,8 @@ struct OriginalBm2d::Impl {
         std::unique_ptr<AfpTimeline> timeline;
         uint32_t frames = 0, tick = 0;
         int32_t originX = 0, originY = 0;
+        float rotation = 0;
+        std::array<unsigned,2> alignment{};
         float opacity = 1.f;
         bool centered = false;
         bool visible = false, playing = false;
@@ -1595,6 +1597,26 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         if (sprites.size() >= 192) throw Error("Tutorial spark capacity exceeded");
         sprites.push_back({"eff_just_red_00",0,0,0,0,1,0});
         return uint32_t(sprites.size());
+    };
+    services.positionComboLines = [this](const Post::ComboLines &points) {
+        for (unsigned i = 0; i < points.size(); ++i) {
+            auto &layer = impl_->tutorialLayers.at(18+i);
+            layer.originX = points[i].x;
+            layer.originY = points[i].y;
+            layer.rotation = i < 5 ? 0.f : 3.1415927410125732f;
+            layer.alignment = {3,2};
+        }
+    };
+    services.resetTutorialMovies = [this](unsigned first,unsigned count) {
+        // 10066920 hides each movie and seeks its initial display list.
+        auto &layers = impl_->tutorialLayers;
+        if (first > layers.size() || count > layers.size()-first)
+            throw Error("Invalid tutorial movie reset");
+        for (unsigned i = first; i < first+count; ++i) {
+            layers[i].visible = false;
+            layers[i].tick = 0;
+            layers[i].options.playbackTicks = 0;
+        }
     };
     services.bindShutter = [this,appendTutorial] {
         const std::array<Post::TutorialLayer,1> row{{{34,"shutter",27,false}}};

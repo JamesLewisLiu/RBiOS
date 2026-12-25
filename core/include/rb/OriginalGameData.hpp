@@ -43,6 +43,8 @@ struct TutorialController {
     std::unique_ptr<OriginalAfpMoviePool> movies;
     std::array<std::shared_ptr<const AfpTimeline>,37> timelines{};
     void setupStage(uint32_t fallback);
+    std::vector<uint8_t> objectFlags;
+    void resetScore(OriginalRandom &);
     float rate = 0;
 };
 

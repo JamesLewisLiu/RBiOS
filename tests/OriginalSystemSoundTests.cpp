@@ -124,7 +124,11 @@ void cold(Rig &rig) {
     CHECK(sound.effect(189).attenuation == -10000 && pull(9) && !left[0] && !right[0]);
     CHECK(sound.requestMusic("/data/sound/sys_sd_rb6/next.2dx", false) == 0);
     CHECK(sound.state().musicEntries == 2 && sound.state().musicResult == 0);
+    CHECK(sound.play(1, 50) == 0);
+    sound.stopFirstStream();
+    CHECK(!pull(8));
     CHECK(sound.play(2, 0) == 0);
+    sound.stopFirstStream();
     CHECK(sound.requestMusic("/data/sound/sys_sd_rb6/music.2dx", true) == 0);
     std::this_thread::sleep_for(40ms);
     CHECK(sound.state().musicPending && sound.state().musicEntries == 2);

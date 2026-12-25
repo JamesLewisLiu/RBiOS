@@ -380,6 +380,11 @@ void run(const fs::path &root, const Temporary *tmp) {
                 post.bindGaugePart("cl_gauge_ar_as_001","cl_gauge_ar_as_white_00");
                 post.bindGaugePart("cl_gauge_ar_per","cl_gauge_ar_per_white");
                 post.bindShutter();
+                post.resetTutorialMovies(6,1);
+                post.resetTutorialMovies(7,2);
+                const auto lines = OriginalProcesses::PostCaution::comboLines(*tutorial);
+                CHECK(lines[0].x >= 0 && lines[5].x >= 0);
+                post.positionComboLines(lines);
                 for (unsigned i = 0; i < 134; ++i)
                     CHECK(post.createTutorialLongSprite(i < 102 ? i%3 : 3) == i+1);
                 for (unsigned i = 1; i <= 192; ++i) CHECK(post.createTutorialSpark() == i);
