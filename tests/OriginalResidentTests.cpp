@@ -1,4 +1,5 @@
 #include <cstring>
+#include <cmath>
 #include "OriginalDisplayRecorder.hpp"
 #include "ResidentFixture.hpp"
 #include "rb/AfpTimeline.hpp"
@@ -384,13 +385,37 @@ void run(const fs::path &root, const Temporary *tmp) {
                 post.hideTutorialLongSprites();
                 post.resetTutorialMovies(6,1);
                 post.startTutorialReady();
-                post.firstTutorialDisplay(1);
+                post.updateTutorialDisplay(1,0);
+                CHECK(post.tutorialPromptsDone() && !post.tutorialMovieEnded());
+                for (unsigned movie : {5,9,6,10}) CHECK(!post.tutorialEffectEnded(movie,0));
                 // Four base attachments and the first JR slot per side at frame zero.
                 CHECK(post.updateTutorialGauges({}) == 0x21f);
                 post.resetTutorialMovies(7,2);
                 const auto lines = OriginalProcesses::PostCaution::comboLines(*tutorial);
                 CHECK(lines[0].x >= 0 && lines[5].x >= 0);
                 post.positionComboLines(lines);
+                const auto beforeTutorial = gpu.sheets.size();
+                std::array<bool,4> ended{};
+                for (unsigned tick = 0; tick < 74; ++tick) {
+                    post.updateTutorialDisplay(std::min(100u,2*tick+1),tick);
+                    unsigned i = 0;
+                    for (unsigned movie : {5,9,6,10}) {
+                        if (!ended[i]) ended[i] = post.tutorialEffectEnded(movie,tick);
+                        ++i;
+                    }
+                    BootFrame display;
+                    bm.appendTutorial(display);
+                    CHECK(!display.sprites.empty() && gpu.sheets.size() > beforeTutorial);
+                    for (const auto &sprite : display.sprites)
+                        for (const auto &v : sprite.vertices) {
+                            CHECK(std::isfinite(v.x) && std::isfinite(v.y) && v.rhw > 0);
+                            CHECK(v.u >= -0.001f && v.u <= 1.001f && v.v >= -0.001f && v.v <= 1.001f);
+                        }
+                    BootFrame duplicate;
+                    bm.appendTutorial(duplicate);
+                    CHECK(duplicate.sprites.empty());
+                }
+                CHECK(std::all_of(ended.begin(),ended.end(),[](bool done) { return done; }));
                 for (unsigned i = 0; i < 134; ++i)
                     CHECK(post.createTutorialLongSprite(i < 102 ? i%3 : 3) == i+1);
                 for (unsigned i = 1; i <= 192; ++i) CHECK(post.createTutorialSpark() == i);

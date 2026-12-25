@@ -186,7 +186,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(tasks.freeCount() == freeTasks);
         }
         if (dumpCaution) return;
-        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u,927u,1027u,1127u,1227u,1327u,1427u,1527u,1627u,1727u,1827u,1927u,2027u,2127u,2227u,2327u,2427u,2527u}) {
+        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u,927u,1027u,1127u,1227u,1327u,1427u,1527u,1627u,1727u,1827u,1927u,2027u,2127u,2227u,2327u,2427u,2527u,2627u}) {
             if ((dumpChildren || dumpGauges || dumpNotes) && routeId != 27) continue;
             if (dumpUnlock && routeId != 23) continue;
             if (dumpOpening && routeId != 24 && routeId != 124) continue;
@@ -406,7 +406,25 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             std::weak_ptr<TutorialController> controller;
             std::vector<const uint8_t *> slots;
             const uint8_t *effectQueue = nullptr;
+            unsigned displayTicks = 0, polls = 0, effectTicks = 0;
+            bool requestedEnd = false;
+            post.tutorialMovieEnded = [&] { return routeId == 2627 && displayTicks == 6; };
+            post.tutorialPromptsDone = [] { return true; };
+            post.tutorialCompletion = [&](bool request) {
+                if (request) {
+                    CHECK(routeId == 2627 && !requestedEnd && polls == 5);
+                    requestedEnd = true;
+                } else ++polls;
+                return requestedEnd;
+            };
+            post.tutorialEffectEnded = [&](unsigned movie,unsigned elapsed) {
+                constexpr unsigned ids[] = {5,9,6,10};
+                CHECK(movie == ids[effectTicks%4] && elapsed == effectTicks/4);
+                ++effectTicks;
+                return elapsed == 3;
+            };
             post.updateTutorialGauges = [&](const Dispatch::PostCaution::GaugeFrame &frame) {
+                if (displayTicks > 1) return 0x21fu;
                 CHECK(phase == 17 && !frame.clear);
                 const auto *score = children[7].first;
                 CHECK(!score[0x15] && word(score+0x70) == 123 && word(score+0x74) == 456);
@@ -416,7 +434,15 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 ++phase;
                 return 0x21fu;
             };
-            post.firstTutorialDisplay = [&](unsigned opacity) {
+            post.updateTutorialDisplay = [&](unsigned opacity,unsigned elapsed) {
+                CHECK(displayTicks == elapsed);
+                ++displayTicks;
+                CHECK(opacity == std::min(100u,elapsed*2+1));
+                if (elapsed) {
+                    CHECK(word(children[3].first+0xa4) == std::min(100u,2*displayTicks));
+                    if (elapsed >= 4) CHECK(!slots[0][20] && !word(slots[0]+0x74));
+                    return;
+                }
                 CHECK(phase == 16 && opacity == 1);
                 CHECK(word(children[0].first+0x84) == 1 && !children[0].first[0x80]);
                 CHECK(word(children[3].first+0xa4) == 2 && word(children[3].first+0xa8) == 2);
@@ -762,12 +788,14 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                                    routeId == 927 ? "Tutorial caption failure" :
                                    routeId == 1027 ? "Tutorial background layer unavailable" :
                                    routeId == 1827 ? "Tutorial spark creation failed" :
+                                   routeId == 2627 ? "Tutorial exit 100BE13E unavailable" :
                                    routeId == 2427 ? "Tutorial long sprite unavailable" :
                                    routeId >= 1627 ? "Game process allocation failed" :
                                    routeId == 1527 ? "Gauge digit failure" :
                                    routeId == 1427 ? "JR slot failure" :
                                    routeId == 1327 ? "Empty tutorial clear gauge" :
                                    routeId >= 1127 ? "Tutorial chip failure" : "Tutorial chart unavailable"));
+                if (routeId == 2627) CHECK(requestedEnd && polls == 6 && controller.expired());
                 CHECK(!word(record+(sceneId == 27 ? 0x48 : 0x120)));
             } else if (routeId >= 200) {
                 CHECK(rows.size() == 2 && boundary == "Scene package failed: "+std::to_string(rows.back()));
@@ -781,7 +809,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(skipChecked && panelBound && readyBound && selections == 1);
                 CHECK(sparks == 192 && lanes == 12 && slots.size() == 162);
                 CHECK(longSprites == 134 && secondaryCount == 128 && reserveCount == 200);
-                CHECK(passes == 2 && phase == 18 && chips == 4 && boundary == "Tutorial skip update 10153E0F unavailable");
+                CHECK(passes == 2 && phase == 18 && chips == 4 && boundary == "Tutorial game phase one 1015EB20 unavailable");
+                CHECK(effectTicks == 16 && polls == 74 && displayTicks == polls);
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));

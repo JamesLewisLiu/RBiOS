@@ -473,7 +473,10 @@ class OriginalProcesses {
         std::function<void()> stopTutorialStream;
         std::function<void(unsigned,unsigned)> resetTutorialMovies;
         std::function<void(unsigned,bool)> activateTutorialLayers;
-        std::function<void(unsigned)> firstTutorialDisplay;
+        std::function<void(unsigned,unsigned)> updateTutorialDisplay;
+        std::function<bool(bool)> tutorialCompletion;
+        std::function<bool()> tutorialMovieEnded, tutorialPromptsDone;
+        std::function<bool(unsigned,unsigned)> tutorialEffectEnded;
         struct GaugeFrame {
             std::array<int32_t,10> jr{};
             int32_t clear = 0;

@@ -1524,3 +1524,27 @@ selection and interpolation. Only the initial exported placements and
 translation are resolved here. Later display-list changes, full transform
 composition and visible score drawing remain unverified. The next call
 is the skip button update at 10153E0F, before queue processing.
+
+### Tutorial pre-roll through phase zero
+
+10153E0F updates the parentless skip button through the hidden branch
+of 1005DB70. 10006BC0 sorts live effect references before 10148940
+tests movie completion and returns finished slots. Native tokens give
+deterministic allocation order. 1013AE70 and 1007C390 use the offline
+network flag at +3274. Live session polling and the exit transition
+are still separate unimplemented paths.
+
+10160800 queues substate one at age 30 and 10168BC0 starts a 40-tick
+transition. The dispatcher tests exercise 74 pre-roll updates, queue
+release, the hidden prompts, offline polling and an early finish.
+The next phase change is 1015EB20. Tutorial exit at 100BE13E and the
+timing trigger at 1013ACE0 are not yet implemented.
+
+BM2D submits visible tutorial timelines and the four pre-roll effects
+through BootFrame. Rotated rectangular masks clip projected geometry
+with reciprocal-W texture interpolation. Mounted inspection separately
+samples 74 frames, verifies nonempty commands, UV bounds and finite
+coordinates, and checks one submission per update. This does not test
+device pixels or prove the complete scene: dynamic labels, portraits,
+standalone sprite submission and later-frame gauge placements remain
+incomplete. No device or live network verification was performed.

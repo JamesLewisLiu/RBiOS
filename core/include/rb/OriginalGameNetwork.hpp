@@ -78,6 +78,7 @@ class OriginalGameNetwork {
     void stop() noexcept;
     State state() const;
     bool modeFlag() const;
+    bool tutorialCompletion(bool request);
     uint32_t binding(Kind, uint32_t key) const;
     std::vector<uint32_t> allocationSizes() const;
     const Bytes &record() const;

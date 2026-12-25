@@ -662,6 +662,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     following.render = title.render;
     following.displayMode = caution.setDisplayMode;
     following.play = cardEntry.playCommand;
+    following.tutorialCompletion = [&s](bool request) { return s.localNetwork.tutorialCompletion(request); };
     following.networkMode = [&s] { return s.localNetwork.modeFlag(); };
     following.alternate = [&app] {
         return app.gameData->block(app.gameData->owner(OriginalGameData::Kind::common)).bytes[4] != 0;
@@ -812,6 +813,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             s.graphics.appendCardIntro(frame);
             s.graphics.appendCaution(frame);
             s.graphics.appendOpening(frame);
+            s.graphics.appendTutorial(frame);
             s.graphics.appendTouchEffects(frame, commands);
             std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);
             frames.labels = uint32_t(commands.labels.size());

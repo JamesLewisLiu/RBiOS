@@ -118,13 +118,15 @@ struct OriginalBm2d::Impl {
     std::map<uint32_t, std::vector<RipplePart>> rippleFrames;
     struct LogoLayer {
         std::string name;
-        std::unique_ptr<AfpTimeline> timeline;
+        std::shared_ptr<const AfpTimeline> timeline;
         uint32_t frames = 0, tick = 0;
         int32_t originX = 0, originY = 0;
         float rotation = 0;
         std::array<unsigned,2> alignment{};
         float opacity = 1.f;
         bool centered = false;
+        const AfpPackage *source = nullptr;
+        unsigned packageId = 0;
         bool visible = false, playing = false;
         std::array<uint32_t,5> userParams{};
         AfpSampleOptions options;
@@ -135,7 +137,9 @@ struct OriginalBm2d::Impl {
     std::unique_ptr<AfpPackage> characterPackage, smallCharacterPackage;
     std::vector<LogoLayer> postLayers, modeLayers, unlockLayers, tutorialLayers;
     std::map<std::string,uint32_t> postTextures;
+    bool tutorialSubmitted = false;
     std::vector<SpriteDraw> tutorialLines, tutorialSparks;
+    std::array<LogoLayer,37> tutorialEffects{};
     struct LongSprite {
         SpriteDraw draw;
         uint32_t priority;
@@ -152,9 +156,11 @@ struct OriginalBm2d::Impl {
         postLayers.clear();
         modeLayers.clear();
         unlockLayers.clear();
+        tutorialSubmitted = false;
         tutorialLayers.clear();
         tutorialLines.clear();
         tutorialSparks.clear();
+        tutorialEffects = {};
         tutorialLongSprites.clear();
         tutorialPortraits = {};
         tutorialClips = {};
@@ -242,13 +248,13 @@ struct OriginalBm2d::Impl {
         logoLayers = {};
         logoPackage.reset();
     }
-    uint32_t movieTexture(const std::string &key, bool title, unsigned card) {
-        auto &textures = card == 69 ? postTextures : card == 27 ? cautionTextures : card ? cardTextures : title ? titleTextures : logoTextures;
-        const auto &package = card == 69 ? postPackages.at(69) : card == 27 ? cautionPackage : card ? cardPackages.at(card) : title ? titlePackage : logoPackage;
+    uint32_t movieTexture(const std::string &key, bool title, unsigned card,const AfpPackage *source = nullptr) {
+        auto &textures = source || card == 69 ? postTextures : card == 27 ? cautionTextures : card ? cardTextures : title ? titleTextures : logoTextures;
+        const auto *package = source ? source : (card == 69 ? postPackages.at(69) : card == 27 ? cautionPackage : card ? cardPackages.at(card) : title ? titlePackage : logoPackage).get();
         const auto cacheKey = card ? std::to_string(card)+"/"+key : key;
         auto found = textures.find(cacheKey);
         if (found != textures.end()) return found->second;
-        const auto handle = (card == 69 ? 0x74000000u : card == 27 ? 0x73000000u : card ? 0x72000000u : title ? 0x71000000u : 0x70000000u) + uint32_t(textures.size());
+        const auto handle = (source || card == 69 ? 0x74000000u : card == 27 ? 0x73000000u : card ? 0x72000000u : title ? 0x71000000u : 0x70000000u) + uint32_t(textures.size());
         auto bitmap = key.empty() ? AfpBitmap{{},1,1,{255,255,255,255}} : package->bitmap(key);
         if (!device->bmUploadSheet(handle,bitmap.width,bitmap.height,bitmap.bgra.data()))
             throw Error("Movie texture upload failed");
@@ -286,8 +292,41 @@ struct OriginalBm2d::Impl {
             output.push_back(std::move(part));
         }
     }
+    // Clip a projected sprite against the four edges in perimeter order.
+    // Interpolate UV times reciprocal W in screen space, as in OriginalScreen.metal.
+    static void clipMovie(std::vector<FontVertex> &polygon,const AfpClipQuad &q) {
+        constexpr unsigned order[] = {0,1,3,2,0};
+        const float area = (q[1][0]-q[0][0])*(q[2][1]-q[0][1])-
+                           (q[1][1]-q[0][1])*(q[2][0]-q[0][0]);
+        if (!std::isfinite(area)) throw Error("Invalid movie clip area");
+        if (area == 0) { polygon.clear(); return; }
+        for (unsigned i = 0; i < 4 && !polygon.empty(); ++i) {
+            const auto &a = q[order[i]], &b = q[order[i+1]];
+            auto distance = [&](const FontVertex &p) {
+                const auto d = (b[0]-a[0])*(p.y+.5f-a[1])-(b[1]-a[1])*(p.x+.5f-a[0]);
+                return area < 0 ? -d : d;
+            };
+            std::vector<FontVertex> result;
+            auto prev = polygon.back();
+            float from = distance(prev);
+            for (auto cur : polygon) {
+                const float to = distance(cur);
+                if ((from < 0) != (to < 0)) {
+                    const float t = from/(from-to);
+                    auto mix = [t](float x,float y) { return x+(y-x)*t; };
+                    const float w = mix(prev.rhw,cur.rhw);
+                    result.push_back({mix(prev.x,cur.x),mix(prev.y,cur.y),0,w,cur.color,
+                        mix(prev.u*prev.rhw,cur.u*cur.rhw)/w,mix(prev.v*prev.rhw,cur.v*cur.rhw)/w});
+                }
+                if (to >= 0) result.push_back(cur);
+                prev = cur;
+                from = to;
+            }
+            polygon.swap(result);
+        }
+    }
     void appendMovie(BootFrame &frame, const LogoLayer &layer, bool title, unsigned card = 0) {
-        const auto &package = card == 69 ? postPackages.at(69) : card == 27 ? cautionPackage : card ? cardPackages.at(card) : title ? titlePackage : logoPackage;
+        const auto *package = layer.source ? layer.source : (card == 69 ? postPackages.at(69) : card == 27 ? cautionPackage : card ? cardPackages.at(card) : title ? titlePackage : logoPackage).get();
         if (!layer.visible) return;
         if (!layer.timeline || !package) throw Error("Unbound scene movie");
         const auto &t = *layer.timeline;
@@ -306,7 +345,20 @@ struct OriginalBm2d::Impl {
         } else if (card == 55) {
             index = t.resolveMovieClipFrame(layer.name,"",layer.tick);
         }
+        if (layer.source) index = layer.tick;
         auto parts = t.sampleExportedFrame(*package,layer.name,index,layer.options);
+        if (layer.source) {
+            const float x = layer.originX-(layer.centered ? float(t.location[1]+t.location[0])/2 : 0);
+            const float y = layer.originY-(layer.centered ? float(t.location[3]+t.location[2])/2 : 0);
+            for (auto &part : parts) {
+                part.matrix.tx += x;
+                part.matrix.ty += y;
+                part.multiply[3] *= layer.opacity;
+                if (layer.afpBlend) part.blend = uint8_t(layer.afpBlend);
+                for (auto &clip : part.clips)
+                    for (auto &point : clip) { point[0] += x; point[1] += y; }
+            }
+        }
         if (card == 69) {
             openingAreas = {};
             std::vector<AfpSpriteCommand> expanded;
@@ -468,10 +520,11 @@ struct OriginalBm2d::Impl {
             if (part.blend != 0 && part.blend != 8)
                 throw Error("Unsupported movie blend");
             int left = 0, top = 0, right = 768, bottom = 1360;
+            bool rotated = false;
             for (const auto &q : part.clips) {
                 if (q[0][0] != q[2][0] || q[1][0] != q[3][0] ||
                     q[0][1] != q[1][1] || q[2][1] != q[3][1])
-                    throw Error("Non-axis-aligned movie mask");
+                    { rotated = true; continue; }
                 auto edge = [](float v) {
                     if (!std::isfinite(v)) throw Error("Invalid movie mask");
                     return int(std::ceil(std::clamp(v,0.f,1360.f) - 0.5f));
@@ -493,7 +546,20 @@ struct OriginalBm2d::Impl {
                 const auto point = m.project(x,y);
                 return FontVertex{point[0]-0.5f,point[1]-0.5f,0,point[2],color,float(u),float(v)};
             };
-            frame.sprites.push_back({movieTexture(part.texture,title,card),
+            const auto texture = movieTexture(part.texture,title,layer.source ? layer.packageId : card,layer.source);
+            if (rotated) {
+                std::vector<FontVertex> polygon{vertex(0,0),vertex(1,0),vertex(1,1),vertex(0,1)};
+                for (const auto &clip : part.clips) clipMovie(polygon,clip);
+                for (size_t j = 2; j < polygon.size(); j += 2) {
+                    const auto &last = polygon[std::min(j+1,polygon.size()-1)];
+                    frame.sprites.push_back({texture,
+                        {polygon[0],polygon[j-1],polygon[j],polygon[0],polygon[j],last},
+                        part.blend==8,{0,0,768,1360}});
+                    frame.clearOnly = false;
+                }
+                continue;
+            }
+            frame.sprites.push_back({texture,
                 {vertex(0,0),vertex(1,0),vertex(0,1),vertex(1,0),vertex(0,1),vertex(1,1)},part.blend==8,
                 {uint32_t(left),uint32_t(top),uint32_t(right-left),uint32_t(bottom-top)}});
             frame.clearOnly = false;
@@ -1419,6 +1485,8 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             }
             Impl::LogoLayer layer;
             layer.name = d.name;
+            layer.source = pkg;
+            layer.packageId = d.package;
             layer.level = d.level;
             layer.playing = true;
             layer.visible = d.visible;
@@ -1607,13 +1675,38 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             layer.alignment = {3,2};
         }
     };
-    services.firstTutorialDisplay = [this](unsigned backgroundOpacity) {
+    services.tutorialMovieEnded = [this] {
+        const auto &movie = impl_->postLayers.at(0);
+        return movie.tick >= movie.frames-1;
+    };
+    services.tutorialPromptsDone = [this] {
+        for (unsigned i : {2,3,4}) {
+            const auto &movie = impl_->tutorialLayers.at(i);
+            if (movie.visible && movie.tick < movie.frames-1) return false;
+        }
+        return true;
+    };
+    services.tutorialEffectEnded = [this](unsigned pool,unsigned elapsed) {
+        auto &effect = impl_->tutorialEffects.at(pool);
+        effect.tick = effect.timeline->playFromIndex(effect.name,0,elapsed);
+        effect.options.playbackTicks = elapsed;
+        effect.visible = effect.tick+1 < effect.frames;
+        return !effect.visible;
+    };
+    services.updateTutorialDisplay = [this](unsigned backgroundOpacity,unsigned elapsed) {
         auto &layers = impl_->tutorialLayers;
         // 1014BB40 runs after the ready label request in the same callback.
         auto &ready = layers.at(6);
         ready.visible = true;
-        ready.tick = 0;
-        ready.options.playbackTicks = 0;
+        ready.tick = ready.timeline->playFromIndex(ready.name,0,elapsed);
+        ready.options.playbackTicks = elapsed;
+        for (unsigned index : {0u,1u,28u}) {
+            auto &movie = layers.at(index);
+            movie.options.playbackTicks = elapsed;
+            movie.tick = movie.timeline->playFromIndex(movie.name,0,elapsed);
+        }
+        layers.at(5).visible = false;
+        impl_->tutorialSubmitted = true;
         layers.at(29).visible = layers.at(30).visible = false;
         if (backgroundOpacity) {
             for (unsigned i : {31u,32u}) {
@@ -1622,8 +1715,8 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
                 layer.originY = 680;
                 layer.opacity = float(backgroundOpacity)/100.f;
             }
-            layers[31].tick = 0;
-            layers[31].options.playbackTicks = 0;
+            layers[31].tick = layers[31].timeline->playFromIndex(layers[31].name,0,elapsed);
+            layers[31].options.playbackTicks = elapsed;
             layers[31].playing = layers[31].visible = true;
         }
     };
@@ -1737,7 +1830,20 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             }
             timelines[i] = std::make_shared<AfpTimeline>(package->movieBytes(d.movieName),
                                                          package->bitStreamBytes(d.movieName));
+            auto &effect = impl_->tutorialEffects[i];
+            effect.source = package;
+            effect.packageId = d.package;
+            effect.timeline = timelines[i];
+            effect.name = d.movieName;
+            effect.level = d.layer;
+            effect.originY = 1360;
+            effect.afpBlend = 8;
+            const auto symbol = effect.timeline->exports.at(effect.name);
+            for (const auto &tag : effect.timeline->root->tags)
+                if (tag.sprite && tag.id == symbol) effect.frames = uint32_t(tag.sprite->frames.size());
+            if (!effect.frames) throw Error("Empty tutorial effect export");
         }
+
         stage.timelines = std::move(timelines);
     };
     services.bindUnlocks = [this] {
@@ -1807,6 +1913,21 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         impl_->releasePost();
     };
 }
+void OriginalBm2d::appendTutorial(BootFrame &frame) {
+    auto &s = *impl_;
+    if (!s.tutorialSubmitted) return;
+    s.tutorialSubmitted = false;
+    std::vector<Impl::LogoLayer *> active;
+    for (auto &layer : s.tutorialLayers)
+        if (layer.visible && layer.opacity > 0) active.push_back(&layer);
+    for (auto &effect : s.tutorialEffects)
+        if (effect.visible) active.push_back(&effect);
+    std::stable_sort(active.begin(),active.end(),[](const auto *a,const auto *b) {
+        return a->level > b->level;
+    });
+    for (auto *layer : active) s.appendMovie(frame,*layer,false);
+}
+
 void OriginalBm2d::appendOpening(BootFrame &frame) {
     auto &s = *impl_;
     if (s.postLayers.empty() || !s.postLayers.front().visible) return;

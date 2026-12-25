@@ -212,6 +212,8 @@ void offline(bool output = false) {
     net.pollOffline(queries);
     CHECK(net.state().heartbeatAttempts == 2 && net.state().heartbeat == packet &&
           f.calls == calls);
+    CHECK(!net.tutorialCompletion(false));
+    CHECK(net.tutorialCompletion(true) && net.tutorialCompletion(false));
     const auto prior = net.record();
     net.resetSession();
     CHECK(net.record() == prior && f.calls == calls && net.state().offlineTicks == 36001);

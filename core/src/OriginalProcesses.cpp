@@ -4570,7 +4570,7 @@ struct OriginalProcesses::Impl {
             if (slot[0x21]) std::memcpy(slot+0x74,pending[i].data(),pending[i].size());
         }
     }
-    void firstTutorialDisplay(uint8_t *panel) {
+    void updateTutorialDisplay(uint8_t *panel,unsigned elapsed) {
         // 10160D14 -> 10153D20. The ready, line and top callbacks were
         // queued during activation. The other callbacks are already installed.
         auto child = [&](unsigned off) { return at(target(panel+off)); };
@@ -4596,90 +4596,181 @@ struct OriginalProcesses::Impl {
             put(p+0x20,3);
             put(p+0x24,2);
             put(p+0x28,100);
-            put(p+0x1c,2);
+            put(p+0x1c,std::min(100u,2*(elapsed+1)));
             advance(p);
         };
         advance(child(0x64));
         // Damage is idle, combo is disabled.
         auto *lines = child(0x70);
         fadeIn(lines);
-        put(lines+0xa4,2);
-        put(lines+0xa8,2);
+        put(lines+0xa4,word(lines+0x1c));
+        put(lines+0xa8,word(lines+0x1c));
         auto *frame = child(0x74);
-        put(frame+0x75c+0x9c,1);
+        put(frame+0x75c+0x9c,std::min(120u,elapsed+1));
         if (word(frame+0x33b0)) throw Error("Tutorial danger threshold unavailable");
         advance(frame);
         auto *background = child(0x78);
         unsigned opacity = 0;
         if (background[0x14]) {
             // 10151EF0 samples the first step before 10152120 advances again.
-            opacity = std::min(word(background+0x28),1u);
-            put(background+0x1c,std::min(word(background+0x28),2u));
+            opacity = std::min(word(background+0x28),elapsed*2+1);
+            put(background+0x1c,std::min(word(background+0x28),elapsed*2+2));
             advance(background);
         }
         fadeIn(child(0x7c));
-        if (!following->firstTutorialDisplay) throw Error("Missing tutorial display update");
-        following->firstTutorialDisplay(opacity);
+        if (!following->updateTutorialDisplay) throw Error("Missing tutorial display update");
+        following->updateTutorialDisplay(opacity,elapsed);
+    }
+    void startTutorialEffects(uint8_t *panel) {
+        auto *pool = at(target(panel+0x90));
+        auto *queue = at(target(panel+0x8c));
+        auto *entries = at(target(queue+4));
+        unsigned column = 0;
+        for (unsigned movie : {5,9,6,10}) {
+            const unsigned cursor = word(pool+0x1f4);
+            put(pool+0x1f4,(cursor+1)%10);
+            const auto id = target(pool+0x64+8*cursor+4*column);
+            column ^= 1;
+            auto *effect = at(id);
+            put(effect+0x64,0);
+            put(effect+0x68,1360);
+            auto slot = tutorialController->movies->acquire(movie);
+            if (!slot) continue;
+            auto &state = tutorialController->movies->state(movie,*slot);
+            state = {};
+            state.visible = state.layerPlaying = true;
+            put(effect+0x70,movie);
+            put(effect+0x74,*slot+1);
+            unsigned index = 0;
+            while (index < word(queue+8) && word(entries+index*4)) ++index;
+            if (index == word(queue+8)) {
+                tutorialController->movies->release(movie,*slot);
+                put(effect+0x74,0);
+                continue;
+            }
+            link(target(queue+4),4*index,id);
+            put(queue+12,word(queue+12)+1);
+            effect[0x14] = 1;
+        }
+        if (!following->startTutorialReady) throw Error("Missing tutorial ready service");
+        following->startTutorialReady();
+    }
+    void stepTutorialEffects(uint8_t *panel) {
+        // 1005DB70: skip has no parent during pre-roll. Do not capture a contact.
+        auto *skip = at(target(panel+0xa8));
+        if (word(skip+0x6c)) throw Error("Unexpected pre-roll skip parent");
+        put(skip+0x28,7);
+        put(skip+0x64,UINT32_MAX);
+        std::memset(skip+0x10,0,16);
+        std::memset(skip+0x5c,0,4);
+        put(skip+0x1e8,0);
+        // 10006BC0 sorts live entries by allocation, with empty entries last.
+        auto *queue = at(target(panel+0x8c));
+        auto *entries = at(target(queue+4));
+        std::vector<uint32_t> live;
+        for (unsigned i = 0; i < word(queue+8); ++i)
+            if (word(entries+4*i)) live.push_back(word(entries+4*i));
+        if (live.size() != word(queue+12)) throw Error("Invalid tutorial effect queue");
+        std::sort(live.begin(),live.end());
+        std::memset(entries,0,4*word(queue+8));
+        for (unsigned i = 0; i < live.size(); ++i) {
+            put(entries+4*i,live[i]);
+            auto *effect = at(target(entries+4*i));
+            if (!effect[0x14] || !word(effect+0x74)) continue;
+            const unsigned movie = word(effect+0x70), slot = word(effect+0x74)-1;
+            auto &state = tutorialController->movies->state(movie,slot);
+            if (following->tutorialEffectEnded(movie,unsigned(state.labelTick))) {
+                tutorialController->movies->release(movie,slot);
+                put(effect+0x74,0);
+                put(effect+0x70,UINT32_MAX);
+                effect[0x14] = 0;
+            } else ++state.labelTick;
+        }
     }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
         if (phase == 1) bindFollowing(scene,app);
         if (followingId == 27 && phase == 3) {
+            if (!following->tutorialMovieEnded || !following->tutorialPromptsDone ||
+                !following->tutorialCompletion || !following->tutorialEffectEnded)
+                throw Error("Missing tutorial pre-roll services");
             auto *tutorial = at(target(scene+0x48));
             auto *game = at(target(tutorial+0x44));
             auto *callback = at(target(game+4));
             if (following->tutorialClock.tick == following->tutorialClock.timingOption)
                 throw Error("Tutorial timeline start 1013ACE0 unavailable");
+            if (word(game+0x10) == 1) throw Error("Tutorial game phase one 1015EB20 unavailable");
             // 1013AC80 has zero opacity and a disabled end button on the pre-roll tick.
             if (word(tutorial+0x4c) || at(target(tutorial+0x3c))[12])
                 throw Error("Unexpected tutorial pre-roll button state");
             put(tutorial+0x24,word(tutorial+0x24)+1);
             put(tutorial+0x28,word(tutorial+0x28)+1);
             put(game+0x5c,game[0xe4] != 0);
-            if (word(callback+0x10) != 0x10160800 || !callback[0x1c])
-                throw Error("Missing tutorial pre-roll callback");
-            put(callback+8,word(callback+4));
-            put(callback+4,word(callback+0x10));
-            put(callback+0x10,0);
-            put(callback+0x14,word(callback+0x18));
-            callback[0x1c] = 0;
-            // 10160825 visits alternating columns of the first ten paired effects.
             auto *panel = at(target(game+0x58));
-            auto *pool = at(target(panel+0x90));
-            auto *queue = at(target(panel+0x8c));
-            auto *entries = at(target(queue+4));
-            unsigned column = 0;
-            for (unsigned movie : {5,9,6,10}) {
-                const unsigned cursor = word(pool+0x1f4);
-                put(pool+0x1f4,(cursor+1)%10);
-                const auto id = target(pool+0x64+8*cursor+4*column);
-                column ^= 1;
-                auto *effect = at(id);
-                put(effect+0x64,0);
-                put(effect+0x68,1360);
-                auto slot = tutorialController->movies->acquire(movie);
-                if (!slot) continue;
-                auto &state = tutorialController->movies->state(movie,*slot);
-                state = {};
-                state.visible = state.layerPlaying = true;
-                put(effect+0x70,movie);
-                put(effect+0x74,*slot+1);
-                unsigned index = 0;
-                while (index < word(queue+8) && word(entries+index*4)) ++index;
-                if (index == word(queue+8)) {
-                    tutorialController->movies->release(movie,*slot);
-                    put(effect+0x74,0);
-                    continue;
-                }
-                link(target(queue+4),4*index,id);
-                put(queue+12,word(queue+12)+1);
-                effect[0x14] = 1;
+
+            if (word(callback+0x10)) {
+                put(callback+8,word(callback+4));
+                put(callback+4,word(callback+0x10));
+                put(callback+0x10,0);
+                put(callback+0x20,0);
+                put(callback+0x28,0);
             }
-            if (!following->startTutorialReady) throw Error("Missing tutorial ready service");
-            following->startTutorialReady();
-            firstTutorialDisplay(panel);
+            if (callback[0x1c]) {
+                put(callback+0x14,word(callback+0x18));
+                callback[0x1c] = 0;
+                put(callback+0x24,0);
+                put(callback+0x2c,0);
+            }
+            const auto elapsed = word(scene+60);
+            auto *render = following->render.data;
+            auto next = [&](unsigned state) {
+                put(callback+0x18,state);
+                callback[0x1c] = 1;
+            };
+            if (word(callback+4) == 0x10160800) {
+                switch (word(callback+0x14)) {
+                case 0:
+                    if (!word(callback+0x24)) startTutorialEffects(panel);
+                    if (word(callback+0x24) >= 30) {
+                        put(render+744,1);
+                        put(render+748,40);
+                        put(render+752,40);
+                        put(render+756,0);
+                        next(1);
+                    }
+                    break;
+                case 1:
+                    if (!word(render+748)) next(2);
+                    break;
+                case 2:
+                    if (following->tutorialPromptsDone()) next(3);
+                    break;
+                case 3:
+                    game[0x68] = 1;
+                    put(callback+0x10,0x1015e6c0);
+                    next(0);
+                    break;
+                default: throw Error("Unknown tutorial pre-roll state");
+                }
+            } else if (word(callback+4) != 0x1015e6c0) throw Error("Unknown tutorial callback");
+            updateTutorialDisplay(panel,elapsed);
             updateTutorialScore(panel,*tutorialController);
-            throw Error("Tutorial skip update 10153E0F unavailable");
+            stepTutorialEffects(panel);
+            put(callback+0x20,word(callback+0x20)+1);
+            put(callback+0x24,word(callback+0x24)+1);
+            if (word(callback+4) == 0x1015e6c0) put(game+0x10,1);
+            if (!tutorial[0x7a] && (following->tutorialMovieEnded() || tutorial[0x7d])) {
+                tutorial[0x79] = following->tutorialCompletion(true);
+                tutorial[0x7a] = 1;
+                put(tutorial+0x68,word(tutorial+0x68)+1);
+            }
+            if (tutorial[0x7a] && !tutorial[0x79]) {
+                put(tutorial+0x68,word(tutorial+0x68)+1);
+                if (word(tutorial+0x68) >= 60) throw Error("Tutorial completion timeout 1013AA60 unavailable");
+            }
+            tutorial[0x79] = following->tutorialCompletion(false);
+            if (tutorial[0x79] || word(scene+52) >= 18000)
+                throw Error("Tutorial exit 100BE13E unavailable");
         }
         if (followingId == 24 && phase >= 1 && phase <= 3) {
             if (!word(scene+60)) seq[4] = 1;
@@ -6304,6 +6395,7 @@ struct OriginalProcesses::Impl {
                     out.labels.insert(out.labels.end(), page.begin(), page.end());
                 }
                 break;
+            case 27: // Tutorial AFP submission follows process dispatch.
             case 24: // Opening is submitted by the AFP layer.
             case 22: // 100BE460. AFP layer submission is independent.
             case 14: // 100C6BE0 submits no immediate geometry.

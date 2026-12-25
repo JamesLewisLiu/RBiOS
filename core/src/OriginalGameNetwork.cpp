@@ -465,6 +465,13 @@ void OriginalGameNetwork::resetSession() {
 void OriginalGameNetwork::stop() noexcept {
     impl_->stop();
 }
+bool OriginalGameNetwork::tutorialCompletion(bool request) {
+    // 1013AE70 and 1007C390: local mode has no matching handle to poll.
+    if (!impl_->main || !modeFlag()) throw Error("Live tutorial completion unavailable");
+    auto *p = impl_->data(impl_->main);
+    if (request) p[0x3274] = 1;
+    return p[0x3274] != 0;
+}
 bool OriginalGameNetwork::modeFlag() const {
     return !impl_->main || impl_->data(impl_->main)[0x3241] != 0;
 }
