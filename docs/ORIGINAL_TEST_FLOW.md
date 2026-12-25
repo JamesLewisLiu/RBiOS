@@ -1430,3 +1430,20 @@ expected initial record for each native slot. The comparison covers
 87,808 non-pointer words across 256 slots, excluding list addresses.
 It checks linked owners for presence only. Active note updates and
 rendering remain open. The next pool starts at 10005FA0.
+
+### Remaining tutorial object pools and return to the scene
+
+10157EA0 calls 10005FA0 for 128 inactive panels, 100061D0 for 34
+long objects and 100063B0 for 32 switch objects. 1015C540 creates two
+subpanels and three sprites per long object. 101574C0 creates 49
+subpanels and one tail sprite per switch object. The initial artwork
+and sprite parameters are retained by BM2D. A 162-entry queue and
+200 reserve panels (10006620) precede the stage +408 option copy.
+The existing display service records mode 12 and the clock start.
+1013AD50 binds tutorial_end_bt to movie three and disables it before
+installing callback 1013AC80.
+
+Process tests cover counts, ordering, partial allocation failure and
+sprite creation failure. Resident inspection checks the initial texture
+names. Display service timing, active sprites and button response still
+need frame comparisons. The next call is 1015E530 from 1013AC40.

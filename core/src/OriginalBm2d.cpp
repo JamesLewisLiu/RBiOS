@@ -134,6 +134,11 @@ struct OriginalBm2d::Impl {
     std::vector<LogoLayer> postLayers, modeLayers, unlockLayers, tutorialLayers;
     std::map<std::string,uint32_t> postTextures;
     std::vector<SpriteDraw> tutorialLines, tutorialSparks;
+    struct LongSprite {
+        SpriteDraw draw;
+        uint32_t priority;
+    };
+    std::vector<LongSprite> tutorialLongSprites;
     std::array<SpriteDraw,2> tutorialPortraits{};
     std::array<std::array<int,4>,2> tutorialClips{};
     std::string openingLabel;
@@ -148,6 +153,7 @@ struct OriginalBm2d::Impl {
         tutorialLayers.clear();
         tutorialLines.clear();
         tutorialSparks.clear();
+        tutorialLongSprites.clear();
         tutorialPortraits = {};
         tutorialClips = {};
         openingAreas = {};
@@ -1570,6 +1576,18 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         if (layers.size() < 47) throw Error("Missing tutorial gauge timelines");
         requireTexture(image);
         layers[layers.size()-14].options.textureOverrides[name] = image;
+    };
+    services.createTutorialLongSprite = [this,requireTexture](unsigned kind) {
+        const char *names[] = {"long_body_red","long_tail_red","long_tail_bg_red","long_tail_switch"};
+        constexpr int layers[] = {62,40,61,40};
+        auto &sprites = impl_->tutorialLongSprites;
+        if (kind >= 4 || sprites.size() >= 134) throw Error("Invalid tutorial long sprite");
+        if (sprites.size() < 3 || sprites.size() == 102) requireTexture(names[kind]);
+        SpriteDraw draw{names[kind],0,0,layers[kind]};
+        if (!kind) draw.anchorY = 0;
+        if (kind == 0 || kind == 2) draw.afpBlend = 8;
+        sprites.push_back({draw,0x80000001u});
+        return uint32_t(sprites.size());
     };
     services.createTutorialSpark = [this,requireTexture] {
         auto &sprites = impl_->tutorialSparks;

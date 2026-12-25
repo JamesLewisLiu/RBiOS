@@ -380,6 +380,8 @@ void run(const fs::path &root, const Temporary *tmp) {
                 post.bindGaugePart("cl_gauge_ar_as_001","cl_gauge_ar_as_white_00");
                 post.bindGaugePart("cl_gauge_ar_per","cl_gauge_ar_per_white");
                 post.bindShutter();
+                for (unsigned i = 0; i < 134; ++i)
+                    CHECK(post.createTutorialLongSprite(i < 102 ? i%3 : 3) == i+1);
                 for (unsigned i = 1; i <= 192; ++i) CHECK(post.createTutorialSpark() == i);
                 const auto progress = bm.createProgressLayers();
                 CHECK(progress[0] != handle && progress[1] != handle);

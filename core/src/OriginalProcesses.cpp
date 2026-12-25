@@ -3070,6 +3070,89 @@ struct OriginalProcesses::Impl {
         }
         *at(pool,0x464) = 1;
     }
+    // 10157EA0. Each owner is linked before its first allocation for partial unwind.
+    void setupRemainingPools(uint32_t objects,const TutorialController &stage) {
+        auto pool = [&](unsigned field,unsigned count,uint32_t methods) {
+            const unsigned size = 0x6c+4*count;
+            const auto id = tutorialPanel(objects,field,size,methods);
+            put(at(id,size-4),count);
+            return id;
+        };
+        auto inactive = [&](uint32_t owner,unsigned field,unsigned size,uint32_t methods) {
+            const auto id = tutorialPanel(owner,field,size,methods);
+            *at(id,0x14) = 0;
+            put(at(id,0x6c),0x3f800000);
+            return id;
+        };
+        const auto secondary = pool(8,128,0x1028dfb4);
+        for (unsigned i = 0; i < 128; ++i) {
+            const auto id = inactive(secondary,0x64+4*i,0x88,0x1028db94);
+            put(at(id,0x70),3);
+            put(at(id,0x84),0x3f800000);
+        }
+        *at(secondary,0x264) = 1;
+        auto sprite = [&](uint32_t owner,unsigned offset,unsigned kind) {
+            if (!following->createTutorialLongSprite) throw Error("Missing long sprite service");
+            const auto handle = following->createTutorialLongSprite(kind);
+            if (!handle) throw Error("Tutorial long sprite unavailable");
+            put(at(owner,offset),handle);
+        };
+        for (unsigned type = 0; type < 2; ++type) {
+            const unsigned count = type ? 32 : 34;
+            const auto group = pool(12+4*type,count,type ? 0x1028e094 : 0x1028e024);
+            for (unsigned i = 0; i < count; ++i) {
+                const auto id = inactive(group,0x64+4*i,type ? 0x278 : 0xa0,
+                                         type ? 0x1028e134 : 0x1028dd44);
+                put(at(id,type ? 0x15c : 0x88),0x3f800000);
+                put(at(id,type ? 0x160 : 0x90),0x3f800000);
+                // 101574C0 has three arrays of sixteen plus the tail.
+                for (unsigned j = 0; j < (type ? 49u : 2u); ++j) {
+                    const auto part = inactive(id,0x70+4*j,0x78,0x1028dc0c);
+                    put(at(part,0x70),UINT32_MAX);
+                }
+                if (type) sprite(id,0x134,3);
+                else for (unsigned j = 0; j < 3; ++j) sprite(id,0x94+4*j,j);
+            }
+            *at(group,0x64+4*count) = 1;
+        }
+        const auto queue = create(16);
+        link(objects,0x14,queue);
+        put(at(queue),0x1028e104);
+        const auto entries = create(162*4);
+        link(queue,4,entries);
+        put(at(queue,8),162);
+        const auto reserve = create(0x340);
+        link(objects,0x24,reserve);
+        put(at(reserve),0x1028e10c);
+        for (unsigned i = 0; i < 200; ++i) inactive(reserve,0x1c+4*i,0x90,0x1028ddbc);
+        *at(reserve,0x33c) = 1;
+        put(at(objects,0x20),stage.noteOption);
+    }
+    void dropRemainingPools(uint32_t objects) {
+        for (unsigned field : {0x24,0x14,0x10,0xc,8}) {
+            if (!word(at(objects,field))) continue;
+            const auto owner = target(at(objects,field));
+            if (field == 0x14) {
+                if (word(at(owner,4))) release(target(at(owner,4)));
+                release(owner);
+                continue;
+            }
+            const unsigned count = field == 0x24 ? 200 : field == 0x10 ? 32 : field == 12 ? 34 : 128;
+            for (unsigned i = 0; i < count; ++i) {
+                auto *slot = at(owner,(field == 0x24 ? 0x1c : 0x64)+4*i);
+                if (!word(slot)) continue;
+                const auto id = target(slot);
+                const unsigned parts = field == 0x10 ? 49 : field == 12 ? 2 : 0;
+                for (unsigned j = 0; j < parts; ++j) {
+                    auto *part = at(id,0x70+4*j);
+                    if (word(part)) dropTutorialPanel(target(part));
+                }
+                dropTutorialPanel(id);
+            }
+            if (field == 0x24) release(owner);
+            else dropTutorialPanel(owner);
+        }
+    }
     void dropTutorialNotes(uint32_t pool) {
         for (unsigned i = 0; i < 256; ++i) {
             auto *slot = at(pool,0x64+4*i);
@@ -3755,13 +3838,14 @@ struct OriginalProcesses::Impl {
             dropPanelList(p,0x90);
         } else if (id == 27 && word(p+0x48)) {
             const auto child = target(p+0x48);
+            if (word(at(child,0x3c))) release(target(at(child,0x3c)));
             tutorialController.reset();
             tutorialSheet.reset();
             if (word(at(child,0x44))) {
                 const auto game = target(at(child,0x44));
                 if (word(at(game,0xc8))) {
                     const auto objects = target(at(game,0xc8));
-                    if (word(at(objects,8))) dropTutorialPanel(target(at(objects,8)));
+                    dropRemainingPools(objects);
                     if (word(at(objects,4))) dropTutorialNotes(target(at(objects,4)));
                     release(objects);
                 }
@@ -4060,9 +4144,23 @@ struct OriginalProcesses::Impl {
             const auto notes = tutorialPanel(objects,4,0x46c,0x1028df44);
             put(at(notes,0x468),256);
             setupTutorialNotes(notes,stage);
-            const auto secondary = tutorialPanel(objects,8,0x26c,0x1028dfb4);
-            put(at(secondary,0x268),128);
-            throw Error("Tutorial secondary pool 10005FA0 unavailable");
+            setupRemainingPools(objects,stage);
+            // 1015E180 returns to 1013AD50 after the mode-12 clock reset.
+            if (!following->displayMode) throw Error("Missing tutorial display mode service");
+            following->displayMode(12);
+            const auto button = create(0x1f0);
+            link(child,0x3c,button);
+            auto *endButton = at(button);
+            cardButton(endButton,true);
+            attachCardButton(endButton,1,"tutorial_end_bt",3);
+            std::memcpy(endButton+0xe5,"touch",6);
+            endButton[12] = 0;
+            link(child,4,child);
+            put(tutorial+8,0x1013ac80);
+            // 100BE440 immediately enters 1013AC40.
+            tutorial[0x78] = tutorial[0x79] = 0;
+            put(tutorial+0x64,0);
+            throw Error("Tutorial game activation 1015E530 unavailable");
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||

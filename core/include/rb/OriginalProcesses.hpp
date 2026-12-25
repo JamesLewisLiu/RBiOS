@@ -470,6 +470,7 @@ class OriginalProcesses {
         std::function<void(const std::string &,const std::string &)> bindGaugePart;
         std::function<void()> bindShutter;
         std::function<uint32_t()> createTutorialSpark;
+        std::function<uint32_t(unsigned)> createTutorialLongSprite;
         std::function<uint32_t()> createTutorialLayer;
         std::function<void(unsigned,unsigned,int,int)> bindTutorialChip;
         std::function<std::shared_ptr<TutorialController>(const MusicSheet &)> tutorialController;
