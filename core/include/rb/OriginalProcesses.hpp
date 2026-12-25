@@ -474,6 +474,11 @@ class OriginalProcesses {
         std::function<void(unsigned,unsigned)> resetTutorialMovies;
         std::function<void(unsigned,bool)> activateTutorialLayers;
         std::function<void(unsigned)> firstTutorialDisplay;
+        struct GaugeFrame {
+            std::array<int32_t,10> jr{};
+            int32_t clear = 0;
+        };
+        std::function<unsigned(const GaugeFrame &)> updateTutorialGauges;
         std::function<void()> hideTutorialLongSprites, startTutorialReady;
         using ComboLines = std::array<MotionPoint,10>;
         static ComboLines comboLines(const MusicSheet &);

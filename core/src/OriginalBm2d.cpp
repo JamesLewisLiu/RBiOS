@@ -1627,6 +1627,49 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             layers[31].playing = layers[31].visible = true;
         }
     };
+    services.updateTutorialGauges = [this](const Post::GaugeFrame &frame) {
+        auto &layers = impl_->tutorialLayers;
+        if (layers.size() < 48) throw Error("Incomplete tutorial gauges");
+        const auto base = layers.size()-15;
+        unsigned attached = 0;
+        auto attach = [&](size_t parent,size_t index,const std::string &path) {
+            auto &owner = layers.at(parent);
+            auto &layer = layers.at(index);
+            layer.visible = false;
+            if (!owner.visible) return;
+            const auto &timeline = *owner.timeline;
+            const auto symbol = timeline.exports.at(owner.name);
+            for (const auto &tag : timeline.root->tags) {
+                if (!tag.sprite || tag.id != symbol) continue;
+                const auto &sprite = *tag.sprite;
+                const auto range = sprite.frames.at(0);
+                for (unsigned i = range.first; i < range.first+range.count; ++i) {
+                    if (sprite.tags[i].kind != 0x7f) continue;
+                    const auto place = timeline.placement(sprite.tags[i]);
+                    if (place.instanceName != path) continue;
+                    attached |= 1u << (index-base);
+                    layer.originX = owner.originX+int(place.matrix.tx);
+                    layer.originY = owner.originY+int(place.matrix.ty);
+                    layer.visible = true;
+                    return;
+                }
+            }
+        };
+        attach(0,base,"cl_gauge_you");
+        attach(base,base+1,"cl_gauge");
+        attach(base,base+2,"jr_gauge_tubu");
+        attach(0,base+3,"jr_gauge_rival");
+        auto &clear = layers[base+1];
+        clear.tick = uint32_t(frame.clear)*(clear.frames-1)/1000;
+        for (unsigned i = 0; i < 10; ++i) {
+            attach(base+2+i/5,base+4+i,"jr_gauge_tubu_0"+std::to_string(i%5));
+            auto &slot = layers[base+4+i];
+            if (!slot.visible) continue;
+            slot.opacity = .75f;
+            slot.tick = uint32_t(frame.jr[i])*106/100;
+        }
+        return attached;
+    };
     services.startTutorialReady = [this] {
         auto &ready = impl_->tutorialLayers.at(6);
         ready.tick = ready.timeline->resolveExportedLabelFrame(ready.name,"start",0);

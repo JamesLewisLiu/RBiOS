@@ -406,6 +406,16 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             std::weak_ptr<TutorialController> controller;
             std::vector<const uint8_t *> slots;
             const uint8_t *effectQueue = nullptr;
+            post.updateTutorialGauges = [&](const Dispatch::PostCaution::GaugeFrame &frame) {
+                CHECK(phase == 17 && !frame.clear);
+                const auto *score = children[7].first;
+                CHECK(!score[0x15] && word(score+0x70) == 123 && word(score+0x74) == 456);
+                CHECK(word(score+0x78) == 17 && word(score+0x84) == 4);
+                CHECK(frame.jr[0] == 10 && frame.jr[1] == 7 && frame.jr[2] == 0);
+                CHECK(frame.jr[5] == 10 && frame.jr[9] == 10);
+                ++phase;
+                return 0x21fu;
+            };
             post.firstTutorialDisplay = [&](unsigned opacity) {
                 CHECK(phase == 16 && opacity == 1);
                 CHECK(word(children[0].first+0x84) == 1 && !children[0].first[0x80]);
@@ -417,6 +427,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             post.startTutorialReady = [&] {
                 auto stage = controller.lock();
                 CHECK(stage && phase == 15 && stage->movies);
+                stage->battle.displayedScore = {123,456};
+                stage->players[0].combo = 17;
+                stage->players[1].counts[4] = 4;
+                stage->players[0].displayedJustReflec = 107;
+                stage->players[1].displayedJustReflec = 500;
                 CHECK(effectQueue && !word(effectQueue+16));
                 unsigned ordinal = 0;
                 for (unsigned movie : {5,9,6,10}) {
@@ -766,7 +781,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(skipChecked && panelBound && readyBound && selections == 1);
                 CHECK(sparks == 192 && lanes == 12 && slots.size() == 162);
                 CHECK(longSprites == 134 && secondaryCount == 128 && reserveCount == 200);
-                CHECK(passes == 2 && phase == 17 && chips == 4 && boundary == "Tutorial score update 10152600 unavailable");
+                CHECK(passes == 2 && phase == 18 && chips == 4 && boundary == "Tutorial skip update 10153E0F unavailable");
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));

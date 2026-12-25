@@ -4518,6 +4518,58 @@ struct OriginalProcesses::Impl {
         link(owner,0x48,owner);
         put(scene+0x50,0x100b4270);
     }
+    void updateTutorialScore(uint8_t *panel,const TutorialController &stage) {
+        // 10152E10 -> 10152600 copies values even when tutorial digits are hidden.
+        auto *score = at(target(panel+0x80));
+        if (score[0x14]) {
+            for (unsigned i = 0; i < 2; ++i) {
+                put(score+0x70+4*i,stage.battle.displayedScore[i]);
+                put(score+0x78+4*i,stage.players[i].combo);
+                put(score+0x80+4*i,stage.players[i].counts[4]);
+            }
+            if (score[0x15]) throw Error("Unexpected visible tutorial score");
+        }
+        auto *gauge = at(target(panel+0x84));
+        if (!gauge[0x15]) return;
+        PostCaution::GaugeFrame frame;
+        for (unsigned i = 0; i < 5; ++i) put(gauge+0x120+4*i,stage.players[0].counts[i]);
+        const auto mode = word(gauge+0x134);
+        // Tutorial mode zero reads performanceScore at catalog difficulty zero.
+        if (mode) throw Error("Unexpected tutorial clear gauge mode");
+        auto *clear = at(target(gauge+0x11c));
+        put(clear+0x64,std::max(0,stage.players[0].performanceScore(0)/10));
+        auto advance = [](uint8_t *r) {
+            // 10065BB0: wait for the configured interval, then approach the target.
+            if (!r[0x18]) return;
+            const auto tick = word(r+0x14)+1;
+            if (tick < word(r+0x10)) { put(r+0x14,tick); return; }
+            put(r+0x14,0);
+            const auto value = word(r+4), goal = word(r+8), step = word(r+12);
+            put(r+4,value < goal ? value+std::min(step,goal-value) : value-std::min(step,value-goal));
+        };
+        advance(clear+0x5c);
+        frame.clear = int32_t(word(clear+0x60));
+        std::array<std::array<uint8_t,28>,10> pending{};
+        for (unsigned i = 0; i < 10; ++i) {
+            auto *slot = at(target(gauge+0x7c+4*i));
+            const auto meter = stage.players[i/5].displayedJustReflec;
+            put(slot+0x7c,std::clamp(meter-int(i%5)*100,0,100));
+            put(slot+0x48,75);
+            std::memcpy(pending[i].data(),slot+0x74,pending[i].size());
+            advance(pending[i].data());
+            frame.jr[i] = int32_t(word(pending[i].data()+4));
+        }
+        if (!following->updateTutorialGauges) throw Error("Missing tutorial gauge update");
+        const auto attached = following->updateTutorialGauges(frame);
+        for (unsigned i = 0; i < 4; ++i)
+            *at(target(gauge+0x6c+4*i),0x21) = (attached >> i) & 1;
+        for (unsigned i = 0; i < 10; ++i) {
+            auto *slot = at(target(gauge+0x7c+4*i));
+            slot[0x21] = (attached >> (4+i)) & 1;
+            // 10073E30 exits before 10065BB0 if the path is absent.
+            if (slot[0x21]) std::memcpy(slot+0x74,pending[i].data(),pending[i].size());
+        }
+    }
     void firstTutorialDisplay(uint8_t *panel) {
         // 10160D14 -> 10153D20. The ready, line and top callbacks were
         // queued during activation. The other callbacks are already installed.
@@ -4626,7 +4678,8 @@ struct OriginalProcesses::Impl {
             if (!following->startTutorialReady) throw Error("Missing tutorial ready service");
             following->startTutorialReady();
             firstTutorialDisplay(panel);
-            throw Error("Tutorial score update 10152600 unavailable");
+            updateTutorialScore(panel,*tutorialController);
+            throw Error("Tutorial skip update 10153E0F unavailable");
         }
         if (followingId == 24 && phase >= 1 && phase <= 3) {
             if (!word(scene+60)) seq[4] = 1;

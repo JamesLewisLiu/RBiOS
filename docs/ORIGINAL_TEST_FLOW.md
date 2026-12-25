@@ -1507,3 +1507,20 @@ Process tests verify the callback order, ramps and caption state.
 Mounted inspection exercises the timeline changes. No completed
 frame or pixel parity is claimed. The active score child next invokes
 10152600. The subsequent gauge, queue and completion calls remain open.
+
+### First tutorial score and gauge update
+
+10152E10 calls 10152600 even with the tutorial score hidden. It copies
+both displayed scores, combos and miss counts before checking +15.
+10150BF0 copies five local judgment counts, selects performanceScore(0)
+for mode zero, and splits each displayed JR meter into five 100-unit
+targets. The 10065BB0 interval and step apply to attached JR slots.
+10073E30 skips interpolation when its named placement is absent.
+
+Mounted inspection checks the frame-zero attachment mask 0x21F:
+four parent movies and slot zero on each side. The dispatcher fixture
+uses nonzero scores, combo, misses and asymmetric meters to check target
+selection and interpolation. Only the initial exported placements and
+translation are resolved here. Later display-list changes, full transform
+composition and visible score drawing remain unverified. The next call
+is the skip button update at 10153E0F, before queue processing.
