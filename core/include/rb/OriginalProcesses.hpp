@@ -472,6 +472,8 @@ class OriginalProcesses {
         OriginalRandom *tutorialRandom = nullptr;
         std::function<void()> stopTutorialStream;
         std::function<void(unsigned,unsigned)> resetTutorialMovies;
+        std::function<void(unsigned,bool)> activateTutorialLayers;
+        std::function<void()> hideTutorialLongSprites;
         using ComboLines = std::array<MotionPoint,10>;
         static ComboLines comboLines(const MusicSheet &);
         std::function<void(const ComboLines &)> positionComboLines;

@@ -380,6 +380,8 @@ void run(const fs::path &root, const Temporary *tmp) {
                 post.bindGaugePart("cl_gauge_ar_as_001","cl_gauge_ar_as_white_00");
                 post.bindGaugePart("cl_gauge_ar_per","cl_gauge_ar_per_white");
                 post.bindShutter();
+                post.activateTutorialLayers(4,true);
+                post.hideTutorialLongSprites();
                 post.resetTutorialMovies(6,1);
                 post.resetTutorialMovies(7,2);
                 const auto lines = OriginalProcesses::PostCaution::comboLines(*tutorial);

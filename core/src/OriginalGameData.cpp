@@ -885,6 +885,8 @@ std::shared_ptr<TutorialController> OriginalGameData::startTutorialController(
     result->objectScale = scale <= 4 ? scales[scale] : 1.f;
     const auto layout = word(row+0x430);
     result->centerTop = word(row+12) >= 2 || layout == 2 || layout == 3;
+    result->lifeOption = word(row+0x43c);
+    result->stageParameter = word(row+0x11c);
     result->noteOption = word(row+0x408);
     result->noteDisplay = word(row+0x414);
     result->hideOpponentTop = result->noteDisplay == 1;

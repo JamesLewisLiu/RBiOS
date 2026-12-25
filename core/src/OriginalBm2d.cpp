@@ -1607,6 +1607,35 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             layer.alignment = {3,2};
         }
     };
+    services.hideTutorialLongSprites = [this] {
+        for (auto &sprite : impl_->tutorialLongSprites) sprite.draw.alpha = 0;
+    };
+    services.activateTutorialLayers = [this](unsigned chips,bool playSkip) {
+        auto &s = *impl_;
+        auto &layers = s.tutorialLayers;
+        if (chips > 6 || layers.size() != 48+2*chips || s.tutorialLines.size() != 4+3*chips)
+            throw Error("Incomplete tutorial display graph");
+        auto seek = [](Impl::LogoLayer &layer,bool play) {
+            layer.tick = 0;
+            layer.options.playbackTicks = 0;
+            layer.playing = play;
+        };
+        seek(layers[28],true);
+        layers[28].visible = true;
+        for (unsigned i = 31; i < 33; ++i) {
+            seek(layers[i],false);
+            layers[i].visible = false;
+        }
+        for (unsigned i = 0; i < chips; ++i) {
+            layers[33+2*i].opacity = 0;
+            layers[34+2*i].visible = false;
+            for (unsigned j = 0; j < 3; ++j) s.tutorialLines[4+3*i+j].alpha = 0;
+        }
+        seek(layers.back(),false);
+        layers.back().visible = false;
+        seek(layers[5],playSkip);
+        for (auto &spark : s.tutorialSparks) spark.alpha = 0;
+    };
     services.resetTutorialMovies = [this](unsigned first,unsigned count) {
         // 10066920 hides each movie and seeks its initial display list.
         auto &layers = impl_->tutorialLayers;

@@ -1462,3 +1462,19 @@ opponent rotation pi and unused positions (-100,0). Tests cover selective
 stream stop, score and RNG reset, a long-note tie, unused positions and
 the mounted tutorial chart. Only initialization state has been checked.
 The next display callback is 1014C370. Frame playback remains open.
+
+### Initial tutorial activation
+
+101538D0 resets the frame (1014C370), background, top chips, score,
+gauge parts, shutter and skip button before dispatching phase zero.
+1015E530 performs two display passes around the 10157810 pool reset.
+The native path assumes newly constructed, inactive slots. An isolated
+run of 101591D0 on a fresh note and its linked records changed only
+note +11C to 40. This optimization does not cover reuse of live slots.
+Long sprites are hidden, the queue cleared and 10160800 scheduled.
+The game reads stage +43C, +434 and +11C before the second display pass.
+
+Process tests check callback order, both title flags, phase transitions
+and cleanup at the phase-three update boundary. Resident inspection
+exercises the mounted display graph. The first 100BE130 update and
+on-screen output remain unverified.

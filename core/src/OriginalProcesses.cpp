@@ -3558,6 +3558,84 @@ struct OriginalProcesses::Impl {
             }
         }
     }
+    // 101538D0 after the normal judgment lines, on the first activation.
+    void activateTutorialPanels(uint8_t *panel) {
+        auto child = [&](unsigned field) { return at(target(panel+field)); };
+        auto *frame = child(0x74);
+        frame[0x75c+12] = !frame[0x33ac];
+        frame[0x810+12] = frame[0x33ac];
+        for (unsigned i = 0; i < 8; ++i) {
+            auto *part = frame+0x9c+0xd8*i;
+            part[0x88] = part[0x89] = 0;
+        }
+        auto reset = [](uint8_t *owner,uint32_t callback) {
+            std::memset(owner+0x6c,0,0x28);
+            put(owner+0x68,callback);
+            owner[0x81] = 1;
+        };
+        reset(frame,0x1014c2a0);
+        auto *background = child(0x78);
+        background[0x14] = 0;
+        background[0xa4] = 1;
+        put(background+0x1c,0);
+        reset(background,0x10151ef0);
+        auto *top = child(0x7c);
+        top[0x14] = 0;
+        put(top+0x1c,0);
+        put(top+0x74,0x1014f930);
+        put(top+0x7c,0);
+        top[0x80] = 1;
+        unsigned chips = 0;
+        for (unsigned i = 0; i < 6; ++i) chips += word(top+0x94+i*4) != 0;
+        auto *score = child(0x80);
+        score[0x14] = score[0x15] = 0;
+        auto *gauges = child(0x84);
+        gauges[0x15] = 1;
+        auto *clear = at(target(gauges+0x11c));
+        put(clear+0x60,word(clear+0x84));
+        put(clear+0x64,word(clear+0x84));
+        for (unsigned off = 0xa4; off <= 0x118; off += 4) {
+            auto *part = at(target(gauges+off));
+            part[0x88] = part[0x89] = 0;
+        }
+        auto *shutter = child(0x88);
+        shutter[0x14] = shutter[0x15] = 0;
+        if (!following->activateTutorialLayers) throw Error("Missing tutorial layer activation");
+        following->activateTutorialLayers(chips,child(0xa8)[44] != 0);
+
+        // Phase zero is dispatched after the skip button reset.
+        child(0x64)[0x14] = 1;
+        auto *lines = child(0x70);
+        put(lines+0x74,0x1014f480);
+        const auto level = word(background+0x9c);
+        if (level) {
+            background[0x14] = 1;
+            put(background+0x20,3);
+            put(background+0x24,1);
+            put(background+0x28,level);
+        }
+        top[0x14] = score[0x14] = 1;
+        score[0x15] = score[0x6c];
+        auto *queue = child(0x8c);
+        std::memset(at(target(queue+4)),0,4*word(queue+8));
+        put(queue+12,0);
+        // All pool entries are unbound at first activation (10164BC0).
+        auto *group = child(0x9c);
+        for (unsigned i = 0; i < 6; ++i) {
+            auto *spark = at(target(group+0x64+4*i));
+            spark[0x14] = 0;
+            spark[0x128] = 1;
+            for (unsigned j = 0; j < 32; ++j) {
+                auto *particle = at(target(spark+0x94+4*j));
+                particle[4] = 0;
+                put(particle+0x1c,100);
+                put(particle+0x20,0);
+                put(particle+0x24,3);
+                put(particle+0x2c,7);
+            }
+        }
+        put(panel+0xac,UINT32_MAX);
+    }
     void setupTutorialFrame(uint32_t labels,const TutorialController &stage) {
         // 1014C440, game panel slots 29..31 follow the combo movies.
         if (!following->bindTutorialFrame || !following->tutorialCaptionSpace)
@@ -4194,28 +4272,57 @@ struct OriginalProcesses::Impl {
             following->stopTutorialStream();
             stage.resetScore(*following->tutorialRandom);
 
-            // 101538D0 visits ready, damage and combo in that order.
-            auto *panel = at(target(g+0x58));
-            auto *ready = at(target(panel+0x64));
-            following->resetTutorialMovies(6,1);
-            ready[0x14] = ready[0x16] = 0;
-            put(ready+0x74,0x1014bb40);
-            put(ready+0x7c,0);
-            ready[0x80] = 1;
-            *at(target(panel+0x68),0x14) = 0;
-            following->resetTutorialMovies(7,2);
-            auto *combo = at(target(panel+0x6c));
-            std::memset(combo+0x6c,0,0x15);
-            if (!following->positionComboLines) throw Error("Missing tutorial combo service");
-            following->positionComboLines(PostCaution::comboLines(*tutorialSheet));
-            put(combo+0x84,0);
-            combo[0x14] = 0;
-            auto *lines = at(target(panel+0x70));
-            lines[0x14] = 1;
-            for (unsigned off : {0x1c,0xa4,0xa8,0x7c}) put(lines+off,0);
-            put(lines+0x74,0x1014f4c0);
-            lines[0x80] = 1;
-            throw Error("Tutorial frame activation 1014C370 unavailable");
+            auto resetDisplay = [&] {
+                // 101538D0 visits ready, damage and combo in that order.
+                auto *panel = at(target(g+0x58));
+                auto *ready = at(target(panel+0x64));
+                following->resetTutorialMovies(6,1);
+                ready[0x14] = ready[0x16] = 0;
+                put(ready+0x74,0x1014bb40);
+                put(ready+0x7c,0);
+                ready[0x80] = 1;
+                *at(target(panel+0x68),0x14) = 0;
+                following->resetTutorialMovies(7,2);
+                auto *combo = at(target(panel+0x6c));
+                std::memset(combo+0x6c,0,0x15);
+                if (!following->positionComboLines) throw Error("Missing tutorial combo service");
+                following->positionComboLines(PostCaution::comboLines(*tutorialSheet));
+                put(combo+0x84,0);
+                combo[0x14] = 0;
+                auto *lines = at(target(panel+0x70));
+                lines[0x14] = 1;
+                for (unsigned off : {0x1c,0xa4,0xa8,0x7c}) put(lines+off,0);
+                put(lines+0x74,0x1014f4c0);
+                lines[0x80] = 1;
+                activateTutorialPanels(panel);
+            };
+            resetDisplay();
+            // 10157810 on newly constructed pools. Only +11C changes in the inactive notes.
+            for (unsigned i = 0; i < 256; ++i)
+                put(at(target(at(notes,0x64+4*i)),0x11c),40);
+            if (!following->hideTutorialLongSprites) throw Error("Missing long sprite reset");
+            following->hideTutorialLongSprites();
+            auto *queue = at(target(at(objects,0x14)));
+            std::memset(at(target(queue+4)),0,4*word(queue+8));
+            put(queue+12,0);
+            auto *callback = at(target(g+4));
+            put(callback+0x10,0x10160800);
+            put(callback+0x18,0);
+            callback[0x1c] = 1;
+            put(g+0xc,0);
+            put(g+0x10,UINT32_MAX);
+            put(g+0xb4,stage.lifeOption);
+            put(g+0xb8,stage.frameOption);
+            put(g+0xc0,stage.stageParameter);
+            put(g+0xd8,0);
+            // 1015E530 repeats the display pass after 10160E00 returns.
+            resetDisplay();
+            auto *score = at(target(at(target(g+0x58),0x80)));
+            score[0x14] = 1;
+            score[0x15] = score[0x6c];
+            put(g+0x10,0);
+            put(tutorial+0x4c,0);
+            return;
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||
@@ -4414,6 +4521,8 @@ struct OriginalProcesses::Impl {
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
         if (phase == 1) bindFollowing(scene,app);
+        if (followingId == 27 && phase == 3)
+            throw Error("Tutorial frame update 100BE130 unavailable");
         if (followingId == 24 && phase >= 1 && phase <= 3) {
             if (!word(scene+60)) seq[4] = 1;
             if (word(scene+0x68)) {

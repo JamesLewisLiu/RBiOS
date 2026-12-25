@@ -410,8 +410,23 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(phase == 10 && post.tutorialClock.tick == -150);
                 ++phase;
             };
+            unsigned passes = 0;
+            post.hideTutorialLongSprites = [&] {
+                CHECK(phase == 15 && passes == 1);
+                phase = 11;
+            };
             post.positionComboLines = [&](const Dispatch::PostCaution::ComboLines &points) {
                 CHECK(phase == 13 && points[0].x == -100 && points[9].y == 0);
+                ++phase;
+            };
+            post.activateTutorialLayers = [&](unsigned count,bool playSkip) {
+                CHECK(phase == 14 && count == 4 && playSkip);
+                ++passes;
+                const auto *frame = children[4].first;
+                CHECK(!frame[0x75c+12] && frame[0x810+12] && word(frame+0x68) == 0x1014c2a0);
+                CHECK(!children[5].first[20] && children[5].first[0xa4]);
+                CHECK(!children[6].first[20] && word(children[6].first+0x74) == 0x1014f930);
+                CHECK(!children[7].first[21] && !children[9].first[21]);
                 ++phase;
             };
             post.resetTutorialMovies = [&](unsigned first,unsigned count) {
@@ -726,7 +741,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(skipChecked && panelBound && readyBound && selections == 1);
                 CHECK(sparks == 192 && lanes == 12 && slots.size() == 162);
                 CHECK(longSprites == 134 && secondaryCount == 128 && reserveCount == 200);
-                CHECK(phase == 14 && chips == 4 && boundary == "Tutorial frame activation 1014C370 unavailable");
+                CHECK(passes == 2 && phase == 15 && chips == 4 && boundary == "Tutorial frame update 100BE130 unavailable");
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));
