@@ -92,7 +92,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                dumpResume = dump == "--resume", dumpTutorial = dump == "--tutorial",
                dumpCredit = dump == "--credit", dumpCaution = dump == "--caution",
                dumpOpening = dump == "--opening", dumpUnlock = dump == "--unlock",
-               dumpChildren = dump == "--tutorial-children", dumpGauges = dump == "--tutorial-gauges";
+               dumpChildren = dump == "--tutorial-children" || dump == "--tutorial-destinations", dumpGauges = dump == "--tutorial-gauges";
     AvsDescriptors descriptors(96);
     AvsMutexes mutexes(descriptors,32);
     const auto id = reinterpret_cast<uintptr_t>(&mutexes);
@@ -186,7 +186,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(tasks.freeCount() == freeTasks);
         }
         if (dumpCaution) return;
-        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u,927u,1027u,1127u,1227u,1327u,1427u,1527u}) {
+        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u,927u,1027u,1127u,1227u,1327u,1427u,1527u,1627u,1727u}) {
             if ((dumpChildren || dumpGauges) && routeId != 27) continue;
             if (dumpUnlock && routeId != 23) continue;
             if (dumpOpening && routeId != 24 && routeId != 124) continue;
@@ -247,7 +247,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(word(labels+0x75c+0x78) == 0x3f800000);
                 CHECK(word(labels+0x2934+0x53c) == 0x1028f424);
                 CHECK(word(children[5].first+0xa0) == 98 && !children[7].first[0x6c]);
-                if (dumpChildren) {
+                if (dump == "--tutorial-children") {
                     for (auto [ptr,n] : children) {
                         for (size_t off = 0; off < n; off += 4)
                             std::cout << (off == 0x48 || off == 0x5c ? 0u : word(ptr+off)) << ' ';
@@ -466,11 +466,34 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             bool modeChecked = false, unlockChecked = false;
             const uint8_t *unlock = nullptr;
             std::vector<const uint8_t *> effects, names, captions, texts;
+            std::vector<const uint8_t *> slots;
+            const uint8_t *destinations = nullptr;
             const auto size = sceneId == 23 ? 0x138u : sceneId == 24 ? 0xd8u : 0x50u;
             test::ProcessRig::startFollowing(d,sceneId,[&](size_t n) {
                 auto block = memory(n);
                 if (n == size) record = block.get();
                 if (sceneId == 27 && panelBound) {
+                    if (phase == 10 && n == 0x17c) destinations = block.get();
+                    if (phase == 10 && n == 0x78) {
+                        if ((routeId == 1627 && slots.size() == 49) ||
+                            (routeId == 1727 && slots.size() == 139)) return std::unique_ptr<uint8_t[]>{};
+                        slots.push_back(block.get());
+                    }
+                    if (phase == 10 && n == 0x84) {
+                        CHECK(slots.size() == 150 && destinations);
+                        if (dump == "--tutorial-destinations")
+                            for (unsigned i = 100; i < slots.size(); ++i)
+                                std::cout << word(slots[i]+100) << ' ' << word(slots[i]+104) << '\n';
+                        for (unsigned i = 0; i < 150; ++i) {
+                            CHECK(word(slots[i]) == (i < 100 ? 0x1028e914u : 0x1028eadcu));
+                            CHECK(!slots[i][20] && word(slots[i]+0x70) == UINT32_MAX);
+                        }
+                        CHECK(word(slots[100]+100) == 768 && !word(slots[101]+100));
+                        CHECK(word(slots[118]+100) == 0 && word(slots[119]+100) == 768);
+                        CHECK(word(slots[136]+100) == 672 && word(slots[137]+100) == 96);
+                        for (unsigned i = 0; i < 35; ++i)
+                            CHECK(bool(word(destinations+100+8*i)) == (i < 9 || (i >= 16 && i < 25) || i >= 28));
+                    }
                     if (phase == 9) {
                         if (n == 0x5c || n == 0x88 || n == 0x90 || n == 0xd8) gaugeRecords.push_back(block.get());
                         else if (!gaugeRecords.empty() && gaugePaths.size() < 14 &&
@@ -591,6 +614,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                                    routeId == 827 ? "Tutorial line failure" :
                                    routeId == 927 ? "Tutorial caption failure" :
                                    routeId == 1027 ? "Tutorial background layer unavailable" :
+                                   routeId >= 1627 ? "Game process allocation failed" :
                                    routeId == 1527 ? "Gauge digit failure" :
                                    routeId == 1427 ? "JR slot failure" :
                                    routeId == 1327 ? "Empty tutorial clear gauge" :
@@ -606,7 +630,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
             } else if (sceneId == 27) {
                 CHECK(skipChecked && panelBound && readyBound && selections == 1);
-                CHECK(phase == 10 && chips == 4 && boundary == "Tutorial display extension 1015444C unavailable");
+                CHECK(phase == 10 && chips == 4 && boundary == "Tutorial display group 100069C0 unavailable");
                 CHECK(controller.expired());
                 CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));
@@ -2599,7 +2623,7 @@ int main(int argc, char **argv) {
                 return 0;
             }
             for (std::string_view option : {"--opening","--caution","--credit","--tutorial",
-                                            "--resume","--guest","--common-panel","--unlock","--tutorial-children","--tutorial-gauges"}) {
+                                            "--resume","--guest","--common-panel","--unlock","--tutorial-destinations","--tutorial-children","--tutorial-gauges"}) {
                 if (option != argv[1]) continue;
                 scene4(7200,true,-1,0,0,option);
                 return 0;

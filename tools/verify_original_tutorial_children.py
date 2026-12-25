@@ -121,11 +121,38 @@ def effect_requests(image):
             yield f"{package} {name} {layer} {visible}"
 
 
+def destinations(image):
+    cpu = Uc(UC_ARCH_X86, UC_MODE_32)
+    cpu.mem_map(0x10000000, 0x3000000)
+    cpu.mem_write(0x10000000, image)
+    obj, sp, end = 0x20000000, 0x20010000, 0x20011000
+    cpu.mem_map(obj, 0x20000)
+
+    def call(address, side=0, index=0):
+        cpu.mem_write(sp, struct.pack("<4I", end, side, index, 0))
+        cpu.reg_write(UC_X86_REG_ESP, sp)
+        cpu.reg_write(UC_X86_REG_ECX, obj)
+        cpu.emu_start(address, end, count=10000)
+        if cpu.reg_read(UC_X86_REG_EIP) != end:
+            raise RuntimeError("Incomplete destination initialization")
+
+    call(0x100A4C90)
+    for index in (*range(9), *range(16, 25), *range(28, 35)):
+        for side in range(2):
+            call(0x10148150, side, index)
+            x, y = struct.unpack("<2I", cpu.mem_read(obj + 100, 8))
+            yield f"{x} {y}"
+
+
 if __name__ == "__main__":
     module = Path(sys.argv[1]).read_bytes()
     if hashlib.sha256(module).hexdigest() != DIGEST:
         raise ValueError("Unexpected game module")
     image = pefile.PE(data=module, fast_load=True).get_memory_mapped_image()
+    points = subprocess.check_output([sys.argv[2], "--tutorial-destinations"], text=True).splitlines()
+    if points != list(destinations(image)):
+        raise RuntimeError("Tutorial destination coordinates differ")
+    print("PASS 50 tutorial destination pairs")
     effects = subprocess.check_output(
         [sys.argv[2], "--tutorial-effects"], text=True
     ).splitlines()

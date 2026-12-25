@@ -1387,3 +1387,15 @@ animated gauge values or pixel parity. OriginalResidentTests --inspect
 checks mounted score and gauge exports and initial textures. Process
 tests inject empty clear-gauge, partial JR and digit failures. Next
 display allocation is 1015444C.
+
+### Tutorial display pools
+
+1015444C allocates the +90 owner. 10148840 initializes 5 x 10 x 2
+inactive children, each with its own list. The +94 owner uses 10147FB0
+to populate both sides of indices 0..8, 16..24 and 28..34. 10148150
+inverts the side argument for 100A53C0 and snaps wall X to the field
+edge. OriginalProcessesTests checks the sparse table, defaults and
+rollback during both pools. verify_original_tutorial_children.py runs
+100A4C90 and 10148150 and compares all 50 coordinate pairs.
+The +9C owner starts with six slots. Initialization at 100069C0 and
+per-frame use remain open.

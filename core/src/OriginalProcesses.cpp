@@ -3323,6 +3323,31 @@ struct OriginalProcesses::Impl {
         const auto entries = create(512*4);
         link(queue,4,entries);
         put(at(queue,8),512);
+
+        // 10148840 and 10147FB0 use the same inactive display base.
+        auto slot = [&](uint32_t owner,unsigned index,uint32_t methods) {
+            const auto id = tutorialPanel(owner,0x64+4*index,0x78,methods);
+            *at(id,0x14) = 0;
+            put(at(id,0x6c),0x3f800000);
+            put(at(id,0x70),UINT32_MAX);
+            return id;
+        };
+        const auto pool = tutorialPanel(panel,0x90,0x208,0x1028e984);
+        for (unsigned i = 0; i < 5*10*2; ++i) slot(pool,i,0x1028e914);
+        const auto destinations = tutorialPanel(panel,0x94,0x17c,0x1028eb54);
+        for (unsigned i = 0; i < 35; ++i) {
+            if ((i >= 9 && i <= 15) || (i >= 25 && i <= 27)) continue;
+            for (unsigned side = 0; side < 2; ++side) {
+                const auto id = slot(destinations,2*i+side,0x1028eadc);
+                // 10148150 snaps wall effects to the outer field edge.
+                auto point = field.destination(-1,i,side == 0);
+                if (i < 25) point.x = field.x(point.x >= (field.x(0)+field.x(1))/2);
+                put(at(id,0x64),uint32_t(point.x));
+                put(at(id,0x68),uint32_t(point.y));
+            }
+        }
+        const auto group = tutorialPanel(panel,0x9c,0x84,0x1028e23c);
+        put(at(group,0x80),6);
     }
     void setupTutorialFrame(uint32_t labels,const TutorialController &stage) {
         // 1014C440, game panel slots 29..31 follow the combo movies.
@@ -3635,6 +3660,16 @@ struct OriginalProcesses::Impl {
                         auto *ready = at(target(manager+0x64),0x94);
                         if (word(ready)) release(target(ready));
                     }
+                    if (word(manager+0x9c)) dropTutorialPanel(target(manager+0x9c));
+                    for (unsigned off : {0x94,0x90}) {
+                        if (!word(manager+off)) continue;
+                        const auto pool = target(manager+off);
+                        for (unsigned i = 0; i < (off == 0x94 ? 70u : 100u); ++i) {
+                            auto *slot = at(pool,0x64+4*i);
+                            if (word(slot)) dropTutorialPanel(target(slot));
+                        }
+                        dropTutorialPanel(pool);
+                    }
                     if (word(manager+0x8c)) {
                         const auto queue = target(manager+0x8c);
                         if (word(at(queue,4))) release(target(at(queue,4)));
@@ -3877,7 +3912,7 @@ struct OriginalProcesses::Impl {
             if (!following->bindTutorialMovies) throw Error("Missing tutorial movie service");
             following->bindTutorialMovies(stage);
             setupTutorialPanel(game,stage);
-            throw Error("Tutorial display extension 1015444C unavailable");
+            throw Error("Tutorial display group 100069C0 unavailable");
         }
         if (followingId == 23) {
             if (!following->modePhases || !following->hasModeInfo || !following->smallModeInfo || !following->bindMode ||
