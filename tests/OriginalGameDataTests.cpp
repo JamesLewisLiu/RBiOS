@@ -285,6 +285,7 @@ void tableBounds() {
     }
     set(0x2ad07c-delta,0x101b0010);
     for(size_t i=0;i<55;++i)set(0x246fbc+16*i-delta,0x101b0010);
+    for(size_t i=0;i<86;++i)set(0x1ae91c+36*i-delta,0x101b0010);
     set(0x284fd0+18*24-delta,18);
     for(size_t i=1;i<=3;++i)set(0x284fd0+18*24+4*i-delta,0x101b0010);
     for(size_t i=0;i<83;++i)set(0x27c3b8+36*i-delta,0x101b0010);
@@ -395,6 +396,18 @@ void modeUnlocks(bool dump = false) {
     auto *account = blocks.at(data.owner(Kind::account));
     auto *records = blocks.at(data.owner(Kind::musicRecord));
     auto *config = blocks.at(data.owner(Kind::playerConfig));
+    if (!dump) {
+        constexpr unsigned offsets[] = {0x88,0x54,0x8c,0x90,0x94};
+        for (unsigned g = 1; g <= 5; ++g) {
+            data.equipModeItem(tables,g,1);
+            data.equipModeItem(tables,g,2);
+            CHECK(config[offsets[g-1]] == 1);
+            data.equipModeItem(tables,g,0);
+            CHECK(!config[offsets[g-1]]);
+        }
+        data.equipModeItem(tables,0,1);
+        data.equipModeItem(tables,6,1);
+    }
     std::memset(account+32,0,4);
     account[32] = 4;
     for (unsigned i = 0; i < 4; ++i) records[0x90+148*(44+i*945)] = 0;

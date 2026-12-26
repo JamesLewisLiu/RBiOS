@@ -106,8 +106,15 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         panel.bonuses[i] = {Reader(pe,table(0x10242234+4*i,4)).i32(),
                             Reader(pe,table(0x1024225c+4*i,4)).i32()};
     }
-    for (unsigned i = 0; i < 86; ++i)
-        panel.properties[i] = Reader(pe,table(0x101ae920+36*i,4)).u32();
+    for (unsigned i = 0; i < 86; ++i) {
+        Reader character(pe,table(0x101ae91c+36*i,8));
+        const auto name = character.u32();
+        if (name < 0x10000000) throw Error("Invalid unlock character name");
+        tables.unlockCharacters[i] = cstring(pe,table(name,64),64);
+        panel.properties[i] = character.u32();
+    }
+    tables.unlockTitleFormats = {cstring(pe,table(0x10279d78,184),184),
+                                 cstring(pe,table(0x10279e30,116),116)};
     // 100ACC50 builds the first eleven skill colors from single-precision constants.
     constexpr unsigned palette[][3] = {
         {0x94,0x98,0x9c},{0x8c,0x90,0},{0x80,0x84,0x88},{0x78,0x7c,0},
@@ -167,10 +174,27 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     Reader initial(pe, table(0x1024f778, 66 * 24));
     for (unsigned i = 0; i < 66; ++i) {
         const auto group = initial.u32(), index = initial.u32();
-        initial.skip(12);
+        initial.skip(8);
+        const auto icon = initial.u32();
+        if (group < tables.itemCounts.size() && index < tables.itemCounts[group] && icon) {
+            if (icon < 0x10000000) throw Error("Invalid item icon address");
+            auto &names = tables.unlockIcons[group];
+            names.resize(tables.itemCounts[group]);
+            names[index] = cstring(pe,table(icon,64),64);
+        }
         if (initial.u8() && group < tables.itemCounts.size() && index < tables.itemCounts[group])
             tables.sessionItems.emplace_back(group, index);
         initial.skip(3);
+    }
+    // The jacket resolver uses the catalog index, including rows whose ID differs.
+    tables.unlockSongs.resize(songs);
+    for (unsigned i = 0; i < songs; ++i) {
+        const auto address = 0x101b4198+556*i;
+        auto &entry = tables.unlockSongs[i];
+        entry.name = cstring(pe,table(address+56,128),128);
+        entry.artist = cstring(pe,table(address+184,128),128);
+        for (unsigned j = 0; j < 4; ++j)
+            entry.jacket[j] = cstring(pe,table(address+320+32*j,32),32);
     }
     Reader catalog(pe, table(0x101b4198, 556 * songs));
     for (auto &row : tables.catalog) {

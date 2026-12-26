@@ -544,6 +544,83 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
                     CHECK(!display.sprites.empty());
                     for (const auto &sprite : display.sprites) CHECK(gpu.sheets.count(sprite.sheet));
                 }
+                if (normal) {
+                    using Post = OriginalProcesses::PostCaution;
+                    CHECK(tables.unlockSongs.at(435).jacket[0] == "4k02");
+                    CHECK(!tables.unlockCharacters[2].empty() && tables.unlockIcons[1][1] == "icon_shot_01");
+                    const Post::Unlock notices[] = {
+                        {0,435,15,0,0},{0,435,8,0,0},{6,2,0,0,0},{6,1,0,0,1},
+                        {1,1,0,0,0},{2,0,0,0,0},{3,1,0,0,0},{4,0,0,0,0},{5,2,0,0,0},
+                        {7,1,0,0,0},{8,1,0,0,0},{9,1,0,0,0},{10,1,0,0,0},{11,1,0,0,0},
+                        {12,1,0,0,0},{13,435,0,1,0},{13,435,8,15,0},{14,1,37,0,0}
+                    };
+                    unsigned elapsed = 41;
+                    auto sample = [&](const Post::UnlockFrame &state) {
+                        post.updateMode(elapsed++);
+                        BootFrame display;
+                        Post::UnlockResult result{};
+                        try {
+                            result = post.updateUnlock(state);
+                            bm.appendMode(display);
+                        } catch (const std::exception &e) {
+                            throw Error("Unlock group "+std::to_string(state.row.group)+" age "+
+                                        std::to_string(state.age)+": "+e.what());
+                        }
+                        std::vector<BootLabel> labels;
+                        post.drawUnlockLabels(labels);
+                        CHECK(!display.sprites.empty());
+                        for (const auto &sprite : display.sprites) CHECK(gpu.sheets.count(sprite.sheet));
+                        if (!state.closing && state.age == 40) {
+                            if (state.movie == 0) {
+                                CHECK(labels.size() == 2 && !labels[0].text.empty());
+                                CHECK(labels[1].text == tables.unlockSongs[435].artist);
+                            } else if (state.movie == 1 || state.movie == 2) {
+                                CHECK(labels.size() == 1);
+                                CHECK(labels[0].text == tables.unlockCharacters[state.row.id]);
+                            } else if (state.movie == 3) {
+                                CHECK(result.equip.tx == 437 && result.equip.ty == 699);
+                                CHECK(result.equip.bounds[1] == 164 && result.equip.bounds[3] == 58);
+                            } else if (state.movie == 4) {
+                                CHECK(labels.size() == 2 && labels[0].formatted);
+                                CHECK(labels[0].text.find("%s") == std::string::npos);
+                            }
+                        }
+                        return result;
+                    };
+                    for (auto row : notices) {
+                        Post::UnlockFrame state{};
+                        state.row = row;
+                        state.movie = Post::unlockMovie(row);
+                        state.change = row.group == 0 && row.parameter == 8;
+                        sample(state);
+                        state.age = 40;
+                        sample(state);
+                        if (state.movie == 3) {
+                            state.equippedAt = 41;
+                            state.age = 60;
+                            CHECK(!sample(state).equip.bounds[1]);
+                        }
+                        if (row.group == 13 && row.parameter == 8) {
+                            for (state.age = 41; state.age < 176; ++state.age)
+                                CHECK(!sample(state).coverEnded);
+                            state.age = 176;
+                            CHECK(sample(state).coverEnded);
+                            state.revealedAt = 177;
+                            state.age = 217;
+                            sample(state);
+                        }
+                        state.closing = true;
+                        state.age = 0;
+                        CHECK(!sample(state).ended);
+                        state.age = row.group == 13 ? 19 : 14;
+                        CHECK(sample(state).ended);
+                        post.hideUnlock();
+                        std::vector<BootLabel> labels;
+                        post.drawUnlockLabels(labels);
+                        CHECK(labels.empty());
+                    }
+                    CHECK(files.registry().mountedCount() == 1);
+                }
                 post.release(23);
                 CHECK(!bm.state().modeLayer && !bm.state().primitiveBytes && gpu.sheets.size() == beforeMode);
                 if (normal) {

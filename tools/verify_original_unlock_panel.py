@@ -1,7 +1,8 @@
 """Compare mode unlock descriptors with 1012DFB0 in the verified module.
 
 The initializer runs against isolated movie, allocation, font and list
-services. Only descriptor values are compared, not rendered output.
+services. A separate 1012D990 trace checks control flow with isolated movie and
+input services. Neither trace compares rendered pixels.
 """
 
 import argparse
@@ -170,6 +171,110 @@ def trace(image):
     return [" ".join(map(str, row)) for row in records]
 
 
+def playback(image):
+    """Run 1012D990 with AFP, button and sound edges supplied by the fixture."""
+    cpu = Uc(UC_ARCH_X86, UC_MODE_32)
+    cpu.mem_map(0x10000000, 0x3000000)
+    cpu.mem_write(0x10000000, image)
+    panel = 0x20000000
+    cpu.mem_map(panel, 0x100000)
+    stack = panel + 0xF0000
+    button, movies, rows = panel + 0x800, panel + 0x1000, panel + 0x2000
+
+    def put(p, value):
+        cpu.mem_write(p, struct.pack("<I", value))
+
+    def word(p):
+        return int.from_bytes(cpu.mem_read(p, 4), "little")
+
+    def byte(offset):
+        return cpu.mem_read(panel + offset, 1)[0]
+
+    for offset, value in (
+        (0, 0x1028F17C), (0x14, panel), (0x24, 0x1012FE70),
+        (0x30, 0x101), (0x44, panel), (0x64, movies), (0x68, 11),
+        (0xFC, button), (0x110, rows), (0x114, rows + 60), (0x118, rows + 60),
+    ):
+        put(panel + offset, value)
+    for i, (group, index, param) in enumerate(((6, 2, 1), (6, 3, 1), (1, 1, 0))):
+        cpu.mem_write(rows + 20 * i, struct.pack("<5I", group, index, param, 0, 0))
+    for i in range(11):
+        movie = panel + 0x3000 + 256 * i
+        put(movies + 4 * i, movie)
+        put(movie, panel)
+    put(panel + 0x104, panel + 0x500)
+    put(panel + 0x500, panel + 0x104)
+    put(button, panel)
+    put(button + 0xC4, word(movies + 36))
+    put(0x10A71F9C, 1)
+    cues, equipment = [], []
+    decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+
+    def hook(cpu, address, size, unused):
+        if address == 0x1012F14A:
+            # The movie choice, previous-movie comparison, equip flag and
+            # button requests ran. Asset attachment is covered by --tutorial.
+            cpu.reg_write(IP, 0x1012FBF5)
+            return
+        if cpu.mem_read(address, 1)[0] not in (0xE8, 0xFF):
+            return
+        ins = next(decoder.disasm(bytes(cpu.mem_read(address, size)), address))
+        if ins.mnemonic != "call":
+            return
+        if address == 0x10008DA2 or ins.op_str in {
+            "0x10008d60", "0x1012ef40", "0x1012d7b0", "0x1012dc60",
+            "0x1012fd60", "0x10008710", "0x1002f29a",
+        }:
+            return
+        sp = cpu.reg_read(SP)
+        pop = result = 0
+        if address in (0x1012D9A5, 0x1012FE8B):
+            pass
+        elif address in (0x1012F0C0, 0x1012F10D, 0x1012F11A, 0x1012F129, 0x1012DC99):
+            pop = 4
+        elif address == 0x1012DC7B:
+            result = int(tick == 162)
+        elif ins.op_str == "0x100616b0":
+            result = int(tick in (10, 79, 120, 161, 171))
+        elif ins.op_str == "0x100539b0":
+            cues.append(cpu.reg_read(AX))
+            pop, result = 4, 1
+        elif ins.op_str == "0x100891e0":
+            equipment.append((tick, cpu.reg_read(CX), cpu.reg_read(AX)))
+        elif ins.op_str == "0x100298f0":
+            result = int(word(panel + 0x34) == 14)
+        elif ins.op_str == "0x100299a0":
+            result = int(bool(equipment))
+        elif ins.op_str == "0x10066920":
+            pass
+        elif ins.op_str in ("0x100297b0", "0x10029810", "0x10029800", "0x100297f0"):
+            pop = {"0x100297b0": 4, "0x10029810": 4, "0x10029800": 8, "0x100297f0": 12}[ins.op_str]
+        else:
+            raise ValueError(f"Unexpected playback call at {address:08x} to {ins.op_str}")
+        cpu.reg_write(AX, result)
+        cpu.reg_write(SP, sp + pop)
+        cpu.reg_write(IP, address + size)
+
+    cpu.hook_add(UC_HOOK_CODE, hook)
+    records = []
+    for tick in range(400):
+        cpu.reg_write(SP, stack)
+        cpu.reg_write(CX, panel)
+        cpu.emu_start(0x1012D990, 0x1012D9C4, count=3000)
+        if cpu.reg_read(IP) != 0x1012D9C4 or cpu.reg_read(SP) != stack:
+            raise ValueError(f"Playback dispatch failed at {tick}")
+        values = [tick]
+        values.extend(word(panel + n) for n in (0x18, 0x24, 0x28, 0x34, 0x38, 0x11C, 0x120))
+        values.extend(byte(n) for n in (0x30, 0x124, 0x125, 0x130, 0x131, 0x132))
+        values.extend((cues.count(202), cues.count(206)))
+        records.append(" ".join(map(str, values)))
+        if byte(0x125):
+            break
+    if cues != [202, 202, 202, 206, 195] or equipment != [(162, 1, 1)] or not byte(0x125):
+        raise ValueError((cues, equipment, len(records)))
+    return records
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
@@ -178,7 +283,8 @@ def main():
     raw = args.module.read_bytes()
     if hashlib.sha256(raw).hexdigest() != DIGEST:
         raise ValueError("Unexpected game module")
-    expected = trace(pefile.PE(data=raw, fast_load=True).get_memory_mapped_image())
+    image = pefile.PE(data=raw, fast_load=True).get_memory_mapped_image()
+    expected = trace(image)
     native = subprocess.check_output(
         [str(args.executable.resolve()), "--unlock"], text=True
     ).splitlines()
@@ -188,6 +294,16 @@ def main():
         if left != right:
             raise ValueError(f"Row {i}: expected {left!r}, got {right!r}")
     print("PASS 55 mode unlock descriptors and registration order")
+    expected = playback(image)
+    native = subprocess.check_output(
+        [str(args.executable.resolve()), "--unlock-playback"], text=True
+    ).splitlines()
+    for i, (left, right) in enumerate(zip(expected, native)):
+        if left != right:
+            raise ValueError(f"Playback tick {i}: expected {left!r}, got {right!r}")
+    if len(expected) != len(native):
+        raise ValueError((len(expected), len(native)))
+    print("PASS", len(native), "mode unlock callbacks, equipment and exit")
 
 
 if __name__ == "__main__":

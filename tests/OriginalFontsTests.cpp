@@ -243,6 +243,11 @@ void synthetic(const fs::path &root) {
         CHECK(centered.size() == 18 && centered[0].x == 380 && centered[6].x == 385 &&
               centered[12].x == 383);
         batch.beginFrame();
+        const auto formatted = batch.compose(
+            {{384, 16, 0x80ffffff, "<color=2b6F07ff>A</color>B", true, 2, true}}, flags.data());
+        CHECK(formatted.size() == 12 && formatted[0].color == 0x802b6f07 &&
+              formatted[6].color == 0x80ffffff && formatted[0].x == centered[0].x);
+        batch.beginFrame();
         CHECK(batch.compose({}, flags.data()).empty() && !flags[0]);
         batch.beginFrame();
         rejects([&] { batch.compose({{0, 0, 0, std::string(3000, 'A')}}, flags.data()); });

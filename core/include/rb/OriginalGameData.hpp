@@ -79,6 +79,14 @@ struct OriginalGameTables {
     std::vector<GuestUnlock> guestUnlocks;
     std::array<uint32_t,112> titleSides{};
     uint32_t modeTitleCount = 0;
+    struct UnlockSong {
+        std::string name, artist;
+        std::array<std::string,4> jacket;
+    };
+    std::vector<UnlockSong> unlockSongs;
+    std::array<std::string,86> unlockCharacters{};
+    std::array<std::vector<std::string>,15> unlockIcons;
+    std::array<std::string,2> unlockTitleFormats{};
     std::array<std::string,83> modeInfoNames, modeSmallNames;
     std::array<std::string,3> tutorialText;
     std::array<std::array<int32_t,2>,86> portraitCenters{};
@@ -204,6 +212,7 @@ class OriginalGameData {
                       const Before & = {});
     void prepareCardSummary();
     void prepareMode(const OriginalGameTables &);
+    void equipModeItem(const OriginalGameTables &,unsigned group,unsigned id);
     // 1008B1B0 replaces the auxiliary item_ctrl list only on nonempty input.
     void loadItemControl(const Property &);
     std::vector<OriginalProcesses::PostCaution::Unlock> collectModeUnlocks(

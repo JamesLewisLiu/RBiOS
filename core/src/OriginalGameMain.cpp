@@ -22,6 +22,9 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
     alternate = [&data] {
         return data.block(data.owner(OriginalGameData::Kind::common)).bytes[4] != 0;
     };
+    equipModeItem = [&data,&tables](unsigned group,unsigned id) {
+        data.equipModeItem(tables,group,id);
+    };
     prepareMode = [&data,&tables] { data.prepareMode(tables); };
     modeInfoSeen = [&data](unsigned id) { return data.modeInfoSeen(id); };
     resetModeSession = [&network] { network.resetSceneCompletion(); };
@@ -774,6 +777,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     following.tutorialSheet = [&](uint32_t seed) {
         return OriginalProcesses::PostCaution::readTutorial(files.registry(),seed);
     };
+    following.region = s.info.region;
     s.graphics.bindPostCautionGraphics(following,tables,files);
     services.app.postCaution = &following;
     std::memcpy(services.app.calibration.data(), cabinetBlock.bytes + 212, 32);

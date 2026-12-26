@@ -140,6 +140,20 @@ struct OriginalBm2d::Impl {
     std::map<std::string,uint32_t> postTextures;
     bool tutorialSubmitted = false, modeSubmitted = false;
     std::string modeCharacter;
+    struct UnlockImage {
+        const AfpPackage *source;
+        unsigned package;
+        std::string key;
+    };
+    std::map<std::string,UnlockImage> unlockImages;
+    std::vector<BootLabel> unlockLabels;
+    std::unique_ptr<AfpPackage> unlockJacket;
+    std::string jacketKey;
+    void hideUnlock() {
+        for (auto &layer : unlockLayers) layer.visible = false;
+        unlockImages.clear();
+        unlockLabels.clear();
+    }
     OriginalProcesses::PostCaution::ModeIcons modeIcons;
     std::array<OriginalProcesses::StartArea,7> modeAreas{};
     std::unique_ptr<GamePresentation> tutorialPresentation;
@@ -150,7 +164,7 @@ struct OriginalBm2d::Impl {
         if (it != postPackages.end()) return *it->second;
         const auto &state = residents->state();
         auto found = std::find(state.rows.begin(),state.rows.end(),row);
-        if (found == state.rows.end()) throw Error("Missing mounted tutorial package");
+        if (found == state.rows.end()) throw Error("Missing mounted scene package");
         return residents->package(state.packageIds.at(size_t(found-state.rows.begin())));
     }
     static unsigned stagePackageId(const std::string &name) {
@@ -183,7 +197,10 @@ struct OriginalBm2d::Impl {
         modeCharacter.clear();
         modeIcons = {};
         modeAreas = {};
+        hideUnlock();
         unlockLayers.clear();
+        unlockJacket.reset();
+        jacketKey.clear();
         tutorialSubmitted = false;
         tutorialPresentation.reset();
         tutorialDraws = {};
@@ -571,7 +588,18 @@ struct OriginalBm2d::Impl {
             }
             parts = std::move(expanded);
         }
-        for (const auto &part : parts) {
+        for (auto &part : parts) {
+            auto source = layer.source;
+            auto packageId = source ? layer.packageId : card;
+            if (source && packageId == 13 && !unlockImages.empty()) {
+                auto image = unlockImages.find(part.instancePath);
+                if (image != unlockImages.end()) {
+                    source = image->second.source;
+                    packageId = image->second.package;
+                    part.texture = image->second.key;
+                    part.solidColor.reset();
+                }
+            }
             if (part.blend != 0 && part.blend != 8)
                 throw Error("Unsupported movie blend");
             int left = 0, top = 0, right = 768, bottom = 1360;
@@ -601,8 +629,6 @@ struct OriginalBm2d::Impl {
                 const auto point = m.project(x,y);
                 return FontVertex{point[0]-0.5f,point[1]-0.5f,0,point[2],color,float(u),float(v)};
             };
-            auto source = layer.source;
-            auto packageId = source ? layer.packageId : card;
             if (source && layer.name == "mode" && part.texture == modeCharacter && !modeCharacter.empty()) {
                 source = characterPackage.get();
                 packageId = 7;
@@ -2068,6 +2094,8 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             layer.name = descriptors[i].name;
             layer.level = descriptors[i].level;
             layer.playing = descriptors[i].play;
+            layer.source = &package;
+            layer.packageId = 13;
             layer.timeline = std::make_unique<AfpTimeline>(package.movieBytes(layer.name),
                                                            package.bitStreamBytes(layer.name));
             const auto &t = *layer.timeline;
@@ -2077,6 +2105,182 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             if (!layer.frames) throw Error("Empty unlock movie: " + layer.name);
         }
         impl_->unlockLayers = std::move(layers);
+    };
+    services.hideUnlock = [this] { impl_->hideUnlock(); };
+    services.drawUnlockLabels = [this](std::vector<BootLabel> &out) {
+        const auto &labels = impl_->unlockLabels;
+        out.insert(out.end(),labels.begin(),labels.end());
+    };
+    services.updateUnlock = [this,&files,&tables,region=services.region](const Post::UnlockFrame &frame) {
+        // 1012EF40 binds the selected export and its named children. The same
+        // movie may be reused for the next record with different image owners.
+        auto &s = *impl_;
+        s.hideUnlock();
+        Post::UnlockResult result{};
+        const auto &row = frame.row;
+        if (frame.movie != Post::unlockMovie(row) || row.group >= tables.itemCounts.size() ||
+            row.id >= tables.itemCounts[row.group]) throw Error("Invalid unlock record");
+        auto play = [&](unsigned slot,const char *label,unsigned age) -> Impl::LogoLayer & {
+            auto &layer = s.unlockLayers.at(slot);
+            layer.visible = true;
+            layer.options = {};
+            layer.opacity = 1;
+            layer.originX = layer.originY = 0;
+            layer.tick = layer.timeline->resolveMovieClipFrame(layer.name,label,age);
+            // A seek to a named frame includes placements created before the label.
+            layer.options.playbackTicks = std::max(age,layer.tick);
+            return layer;
+        };
+        auto &main = play(frame.movie,frame.closing ? "out" : frame.change ? "change" : "",frame.age);
+        result.ended = main.tick+1 == main.frames;
+        auto image = [&](const Impl::LogoLayer &layer,const std::string &name,const std::string &key,
+                         unsigned id=13) {
+            const auto *source = id == 104 ? s.unlockJacket.get() : id == 103 ? s.smallCharacterPackage.get() :
+                                 &s.stagePackage(id);
+            if (!source || key.empty()) throw Error("Missing unlock image: "+name);
+            s.unlockImages.emplace(layer.name+"/"+name,Impl::UnlockImage{source,id,key});
+        };
+        auto digits = [](unsigned number) { return std::to_string(100+number).substr(1); };
+        auto markers = [&](Impl::LogoLayer &layer) {
+            const auto parts = layer.timeline->sampleExportedFrame(*layer.source,layer.name,layer.tick,layer.options);
+            for (const auto &part : parts) {
+                const auto name = part.instancePath.substr(part.instancePath.rfind('/')+1);
+                const auto &m = part.matrix;
+                const int x = int(m.tx), y = int(m.ty);
+                const auto alpha = uint32_t(std::lround(255*std::clamp(part.multiply[3],0.f,1.f)))<<24;
+                if (name == "item_set_bt") {
+                    layer.options.hiddenObjects.insert(name);
+                    if (!alpha) continue;
+                    const bool equipped = frame.equippedAt != UINT32_MAX;
+                    if (!equipped && !frame.closing) result.equip = {m.a,m.b,m.c,m.d,m.tx,m.ty,part.bounds};
+                    auto &button = play(9,"normal",frame.age);
+                    button.originX = x;
+                    button.originY = y;
+                    button.opacity = part.multiply[3];
+                    if (equipped) play(10,frame.closing ? "out" : "",frame.closing ? frame.age :
+                                       frame.age-frame.equippedAt);
+                } else if (name == "music_name" || name == "art_name") {
+                    layer.options.hiddenObjects.insert(name);
+                    const auto &song = tables.unlockSongs.at(row.id);
+                    if (alpha) s.unlockLabels.push_back({x,y,alpha|(frame.movie == 0 ? 0x593512u : 0xffffffu),
+                        name == "music_name" ? song.name : song.artist,false,14});
+                } else if (name == "card_name") {
+                    layer.options.hiddenObjects.insert(name);
+                    if (alpha) s.unlockLabels.push_back({x+int(part.bounds[1]/2),y,
+                        alpha|(frame.movie == 1 ? 0x593512u : 0xffffffu),tables.unlockCharacters.at(row.id),true,10});
+                } else if (name == "text" && frame.movie == 4) {
+                    layer.options.hiddenObjects.insert(name);
+                    if (!alpha) continue;
+                    auto text = tables.unlockTitleFormats[region != 0];
+                    const auto insertion = text.find("%s");
+                    if (insertion != std::string::npos)
+                        text.replace(insertion,2,tables.playerPanel.titles.at(row.id));
+                    const auto newline = text.find('\n');
+                    if (newline == std::string::npos) throw Error("Invalid unlock title format");
+                    auto second = text.substr(newline+1);
+                    if (region) second.insert(0,text.substr(0,16));
+                    const int center = x+int(part.bounds[1]/2);
+                    s.unlockLabels.push_back({center,y,alpha|0x593512u,text.substr(0,newline),true,8,true});
+                    s.unlockLabels.push_back({center,y+24,alpha|0x593512u,second,true,8,true});
+                } else if (name.rfind("reflesia_music_cover_",0) == 0 && frame.movie == 6) {
+                    layer.options.hiddenObjects.insert(name);
+                    const auto index = unsigned(name.back()-'0');
+                    if (index < row.parameter || index > 8 || frame.revealedAt != UINT32_MAX) continue;
+                    auto &cover = s.unlockLayers.at(11+index);
+                    cover.visible = true;
+                    cover.originX = x;
+                    cover.originY = y;
+                    cover.opacity = part.multiply[3];
+                }
+            }
+        };
+        switch (frame.movie) {
+        case 0:
+        case 6: {
+            const bool covered = frame.movie == 6;
+            const auto &song = tables.unlockSongs.at(row.id);
+            const auto &key = song.jacket[!covered && row.parameter == 8 ? 3 : 0];
+            if (key.empty() || key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") !=
+                std::string::npos) throw Error("Invalid unlock jacket key");
+            if (s.jacketKey != key) {
+                auto jacket = s.readTitle(files,104,key+".ifs","/data/graphics_jacket2/");
+                if (!jacket) throw Error("Missing unlock jacket: "+key);
+                (void)jacket->texture(key);
+                s.unlockJacket = std::move(jacket);
+                s.jacketKey = key;
+            }
+            image(main,"mj",key,104);
+            if (covered && frame.revealedAt == UINT32_MAX) {
+                // 1012F85B starts the cover players independently of the
+                // parent's placement list. 1012DAC0 polls player eight.
+                for (unsigned i = row.parameter; i < 9; ++i) {
+                    auto &cover = play(11+i,i == row.parameter ? "start" : "",frame.age);
+                    cover.visible = false;
+                    if (i == 8) result.coverEnded = cover.tick+1 == cover.frames;
+                }
+                break;
+            }
+            // 1012DAF5 sends "out" to the reveal one tick before 1012DBE0
+            // closes the parent. Only the parent's end retires the panel.
+            if (covered && frame.closing) {
+                const auto &reveal = s.unlockLayers.at(8);
+                const auto first = reveal.timeline->resolveMovieClipFrame(reveal.name,"out",0);
+                if (frame.age+1 >= reveal.frames-first) break;
+            }
+            auto &songLayer = covered ? play(8,frame.closing ? "out" : "",frame.closing ? frame.age+1 :
+                                              frame.age-frame.revealedAt) : main;
+            if (covered) {
+                image(songLayer,"mj",key,104);
+                markers(songLayer);
+            }
+            const auto mask = covered ? row.extra : row.parameter;
+            const std::string prefix = covered ? "reflesia_" : "";
+            const char *suffix[] = {"b","m","h","wh"};
+            std::string base = "all";
+            unsigned slot = 0;
+            for (int i = 3; i >= 0; --i) {
+                if (mask == (1u<<i)) base = suffix[i];
+                if (mask & (1u<<i)) image(songLayer,"open_dif_"+digits(slot++),prefix+"open_dif_"+suffix[i]);
+            }
+            for (; slot < 4; ++slot) songLayer.options.hiddenObjects.insert("open_dif_"+digits(slot));
+            image(songLayer,"mj_base",prefix+"mj_base_"+base);
+            break;
+        }
+        case 1:
+        case 2:
+            if (!s.smallCharacterPackage)
+                s.smallCharacterPackage = s.readTitle(files,103,"characard_s_00.ifs");
+            image(main,"characard_s","characard_s_"+std::to_string(1000+row.id).substr(1),103);
+            image(main,frame.movie == 1 ? "card_element" : "reflesia_card_element",
+                  "card_element_"+digits(tables.playerPanel.properties.at(row.id)));
+            break;
+        case 3: {
+            constexpr unsigned types[] = {0,1,3,2,4};
+            const auto type = digits(types[row.group-1]);
+            image(main,"icon",tables.unlockIcons.at(row.group).at(row.id),9);
+            image(main,"item_title","item_title_"+type);
+            image(main,"item_info","item_info_"+type);
+            break;
+        }
+        case 4:
+            image(main,"item_title","item_title_05");
+            break;
+        case 5: {
+            const bool stamp = row.group == 8;
+            constexpr const char *prefixes[] = {"b_ic_head_","b_ic_top_","b_ic_under_","b_ic_arm_r_"};
+            const auto icon = stamp ? tables.unlockIcons.at(8).at(row.id) : prefixes[row.group-9]+digits(row.id);
+            image(main,"reflesia_icon",icon,stamp ? 10 : 62);
+            image(main,"reflesia_title",stamp ? "reflesia_title_01" : "reflesia_title_00");
+            image(main,"reflesia_info",stamp ? "reflesia_info_01" : "reflesia_info_00");
+            break;
+        }
+        case 7:
+            image(main,"return_as_01","return_as_"+digits(row.parameter%10));
+            image(main,"return_as_10","return_as_"+digits(row.parameter/10));
+            break;
+        }
+        markers(main);
+        return result;
     };
     services.bindMode = [this](bool normal) {
         // 100B9E3B binds ten independent movie instances from three packages.
@@ -2197,6 +2401,9 @@ void OriginalBm2d::appendMode(BootFrame &frame) {
     for (const char *name : {"bt_normal","bt_new","bt_class"}) layers[0].options.hiddenObjects.insert(name);
     layers[5].options.hiddenObjects.insert("mode_info_s_icon");
     for (unsigned index : {0u,5u,1u,2u,3u,6u,7u,8u,9u,4u}) s.appendMovie(frame,layers[index],false);
+    for (unsigned level : {21u,20u,19u,18u})
+        for (const auto &layer : s.unlockLayers)
+            if (layer.visible && layer.level == level) s.appendMovie(frame,layer,false);
 }
 void OriginalBm2d::appendTutorial(BootFrame &frame) {
     auto &s = *impl_;

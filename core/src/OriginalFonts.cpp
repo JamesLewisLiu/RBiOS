@@ -435,10 +435,33 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
             throw Error("Invalid game label encoding");
         put(s.owner.data(), uint32_t(label.style));
         rgba(s.owner.data() + 12, label.color);
+        auto color = label.color;
         float pen = float(label.x);
         const auto start = s.drawCursor;
         for (size_t i = 0; i < codes.size(); ++i) {
             const auto c = codes[i];
+            // Only the PE's formatted captions interpret color runs. Ordinary
+            // labels (including user names) keep literal angle brackets.
+            if (label.formatted && c == u'<') {
+                if (codes.compare(i,8,u"</color>") == 0) {
+                    color = label.color;
+                    i += 7;
+                    continue;
+                }
+                if (i+15 < codes.size() && codes.compare(i,7,u"<color=") == 0 && codes[i+15] == u'>') {
+                    uint32_t value = 0;
+                    for (size_t j = i+7; j < i+15; ++j) {
+                        const auto h = codes[j];
+                        if (h >= u'0' && h <= u'9') value = (value<<4) | (h-u'0');
+                        else if (h >= u'a' && h <= u'f') value = (value<<4) | (h-u'a'+10);
+                        else if (h >= u'A' && h <= u'F') value = (value<<4) | (h-u'A'+10);
+                        else throw Error("Invalid caption color");
+                    }
+                    color = (value>>8) | (((value&255)*(label.color>>24)/255)<<24);
+                    i += 15;
+                    continue;
+                }
+            }
             // 10026E30 consumes a doubled '<' as one literal character.
             if (c == u'<' && i + 1 < codes.size() && codes[i + 1] == u'<')
                 ++i;
@@ -457,7 +480,7 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
                                       y + dy,
                                       0.f,
                                       1.f,
-                                      label.color,
+                                      color,
                                       (g->x + dx + 0.5f) / side,
                                       (g->y + dy + 0.5f) / side};
                 };

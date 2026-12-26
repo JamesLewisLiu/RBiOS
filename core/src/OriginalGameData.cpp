@@ -816,6 +816,13 @@ void OriginalGameData::prepareGuestStart(const Tables &t, uint32_t result) {
         }
     }
 }
+void OriginalGameData::equipModeItem(const Tables &tables,unsigned group,unsigned id) {
+    // 1012DC60 calls 100891E0 only for item groups 1..5.
+    constexpr unsigned offsets[] = {0x88,0x54,0x8c,0x90,0x94};
+    if (impl_->info.initialized != count) throw Error("Mode equipment owner unavailable");
+    if (group < 1 || group > 5 || id >= tables.itemCounts[group]) return;
+    put(impl_->bytes(Kind::playerConfig)+offsets[group-1],id);
+}
 void OriginalGameData::prepareMode(const Tables &tables) {
     if (impl_->info.initialized != count || tables.itemCounts[6] < 3)
         throw Error("Mode character data unavailable");

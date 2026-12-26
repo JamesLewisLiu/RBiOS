@@ -46,6 +46,7 @@ struct BootLabel {
     std::string text;
     bool centered = false;
     uint8_t style = 2;
+    bool formatted = false;
 };
 struct BootPanel {
     std::string image;
@@ -419,6 +420,22 @@ class OriginalProcesses {
         struct Unlock {
             uint32_t group, id, parameter, extra, flags;
         };
+        unsigned region = 0;
+        struct UnlockFrame {
+            Unlock row{};
+            unsigned movie = 0, age = 0;
+            bool change = false, closing = false;
+            uint32_t equippedAt = UINT32_MAX, revealedAt = UINT32_MAX;
+        };
+        struct UnlockResult {
+            StartArea equip;
+            bool ended = false, coverEnded = false;
+        };
+        static unsigned unlockMovie(const Unlock &);
+        std::function<UnlockResult(const UnlockFrame &)> updateUnlock;
+        std::function<void()> hideUnlock;
+        std::function<void(std::vector<BootLabel> &)> drawUnlockLabels;
+        std::function<void(unsigned,unsigned)> equipModeItem;
         std::function<std::vector<Unlock>()> collectUnlocks;
         std::function<bool()> beginModeChoice;
         std::function<void(unsigned)> submitModeChoice;

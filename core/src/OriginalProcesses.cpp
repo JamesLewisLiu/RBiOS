@@ -262,6 +262,13 @@ uint32_t OriginalProcesses::CardEntry::guestCost(uint32_t eventMode,uint16_t fre
     return ratio < std::size(rates) ? rates[ratio]*(multiplier <= 9 ? multiplier+1 : 1) : 0;
 }
 
+unsigned OriginalProcesses::PostCaution::unlockMovie(const Unlock &row) {
+    // 1012D7B0 dispatches on group, with a second character layout selected by the flag.
+    constexpr unsigned movies[] = {0,3,3,3,3,3,1,4,5,5,5,5,5,6,7};
+    if (row.group == 6 && (row.flags & 255)) return 2;
+    return row.group < std::size(movies) ? movies[row.group] : 4;
+}
+
 OriginalProcesses::PostCaution::SoundSelection
 OriginalProcesses::PostCaution::selectSounds(const uint8_t *stages,size_t length) {
     // 10163DE0 reads the active stage again after the music worker completes.
@@ -3025,6 +3032,8 @@ struct OriginalProcesses::Impl {
     std::array<Title::StartButton,4> openingButtons{};
     std::array<Title::StartButton,7> modeButtons{};
     unsigned modeTicks = 0;
+    PostCaution::UnlockFrame reward{};
+    Title::StartButton equipButton{};
     AppSelection *followingSelection = nullptr;
     std::shared_ptr<MusicSheet> tutorialSheet;
     std::unique_ptr<StageSession> tutorialSession;
@@ -4093,6 +4102,8 @@ struct OriginalProcesses::Impl {
         openingButtons = {};
         modeButtons = {};
         modeTicks = 0;
+        reward = {};
+        equipButton = {};
         followingId = id;
         followingOwner = target(find(id)+12);
         sceneTasks = s->tasks;
@@ -4870,6 +4881,96 @@ struct OriginalProcesses::Impl {
         put(game+0x70,cursor);
         game[0x74] = cursor == tutorialSheet->initialObjects.size();
     }
+    void stepUnlockPanel(uint8_t *panel) {
+        // 1012D990 dispatches the pending method before sampling the next press.
+        if (!following->updateUnlock || !following->hideUnlock || !following->play)
+            throw Error("Missing unlock presentation services");
+        const auto count = (word(panel+0x114)-word(panel+0x110))/20;
+        auto schedule = [&](uint32_t method) {
+            put(panel+0x24,method);
+            put(panel+0x2c,0);
+            panel[0x30] = 1;
+        };
+        if (word(panel+0x24)) {
+            put(panel+0x1c,word(panel+0x18));
+            put(panel+0x18,word(panel+0x24));
+            put(panel+0x24,0);
+            put(panel+0x34,0);
+            put(panel+0x3c,0);
+        }
+        if (panel[0x30]) {
+            put(panel+0x28,word(panel+0x2c));
+            put(panel+0x38,0);
+            put(panel+0x40,0);
+            panel[0x30] = 0;
+        }
+        const auto method = word(panel+0x18), age = word(panel+0x34);
+        const bool first = method == 0x1012fe70;
+        auto *button = at(target(panel+0xfc));
+        if (!age && (first || method == 0x1012fc70)) {
+            const auto index = first ? 0u : word(panel+0x11c)+1;
+            if (index >= count) throw Error("Invalid unlock panel cursor");
+            if (first) panel[0x124] = panel[0x125] = 0;
+            put(panel+0x11c,index);
+            put(panel+0x120,index+1);
+            reward = {};
+            std::memcpy(&reward.row,at(target(panel+0x110),index*20),20);
+            reward.movie = PostCaution::unlockMovie(reward.row);
+            const auto movie = word(at(target(panel+0x64),reward.movie*4));
+            reward.change = !first && reward.movie <= 2 && word(panel+0x100) == movie;
+            panel[0x131] = reward.change;
+            put(panel+0x100,movie);
+            panel[0x130] = 0;
+            equipButton = {};
+            button[12] = button[44] = reward.movie == 3;
+            following->play(0x2000+202*80);
+            if (reward.row.group == 13 && reward.row.parameter == 8) schedule(0x1012dac0);
+        } else if (method == 0x1012dbe0 && !age) {
+            panel[0x124] = 1;
+            reward.closing = true;
+            reward.age = 0;
+            following->play(0x2000+195*80);
+        }
+        const auto result = following->updateUnlock(reward);
+        const auto next = word(panel+0x120) == count ? 0x1012dbe0u : 0x1012fc70u;
+        if (method == 0x1012dbe0) {
+            if (result.ended) {
+                panel[0x125] = 1;
+                following->hideUnlock();
+            }
+        } else if (method == 0x1012dac0) {
+            if (!word(panel+0x28)) {
+                if (result.coverEnded) {
+                    following->play(0x2000+202*80);
+                    reward.revealedAt = reward.age+1;
+                    put(panel+0x2c,1);
+                    panel[0x30] = 1;
+                }
+            } else if (word(panel+0x38) >= 300 || (word(panel+0x38) >= 40 && panel[0x132]))
+                schedule(next);
+        } else if (age) {
+            const bool equip = !panel[0x130] && button[12] && equipButton.ready();
+            if (equip) {
+                if (!following->equipModeItem) throw Error("Missing mode equipment service");
+                following->equipModeItem(reward.row.group,reward.row.id);
+                panel[0x130] = 1;
+                button[12] = 0;
+                reward.equippedAt = reward.age+1;
+                following->play(0x2000+206*80);
+            }
+            if (age >= (first ? 340u : 300u) ||
+                (age >= (first ? 80u : 40u) && panel[0x132] && !equip)) schedule(next);
+        }
+        ++reward.age;
+        put(panel+0x34,age+1);
+        put(panel+0x38,word(panel+0x38)+1);
+        panel[0x132] = std::any_of(lastInput.contacts.begin(),lastInput.contacts.end(),
+            [](const auto &p) { return p.active && p.pressed && !p.claimed; });
+        if (button[12]) {
+            equipButton.update(result.equip,lastInput.contacts);
+            put(button+40,uint32_t(equipButton.state));
+        }
+    }
     void stepModeEntry(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         // 100B9590 commits the queued callback before processing the timer.
         if (word(scene+0x68)) {
@@ -4945,15 +5046,7 @@ struct OriginalProcesses::Impl {
             }
             if (word(panel+0x114) == word(panel+0x110) || panel[0x125])
                 queue(0x100bb090);
-            else {
-                // The panel list runs after its parent in this same update.
-                put(panel+0x18,word(panel+0x24));
-                put(panel+0x24,0);
-                panel[0x30] = panel[0x124] = panel[0x125] = 0;
-                put(panel+0x11c,0);
-                put(panel+0x120,0);
-                throw Error("Mode unlock presentation 1012EF40 unavailable");
-            }
+            else stepUnlockPanel(panel);
             break;
         }
         case 0x100bb090:
@@ -6827,7 +6920,9 @@ struct OriginalProcesses::Impl {
                 if (following && following->drawTutorialLabels)
                     following->drawTutorialLabels(out.labels);
                 break;
-            case 23: // Mode and opening are submitted by the AFP layer.
+            case 23:
+                if (following && following->drawUnlockLabels) following->drawUnlockLabels(out.labels);
+                break;
             case 24:
             case 22: // 100BE460. AFP layer submission is independent.
             case 14: // 100C6BE0 submits no immediate geometry.

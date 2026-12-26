@@ -149,3 +149,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Scene 27 playback and exit](ORIGINAL_TEST_FLOW.md#scene-27-playback-and-exit) covers the live prepared session, mounted AFP and audio, automatic-to-manual handover, and offline return dispatch.
 - [Mode overlay and entry](ORIGINAL_TEST_FLOW.md#mode-overlay-and-entry-after-the-tutorial) covers the initial hidden overlay, guest character reconciliation and timed entry callbacks.
 - [Mode unlocks and offline choice](ORIGINAL_TEST_FLOW.md#mode-unlock-collection-and-offline-selection) covers request filtering, item and chart mutations, the guest selection callbacks and return arguments for scenes 7 through 10.
+- [Mode reward playback](ORIGINAL_TEST_FLOW.md#mode-reward-playback) covers scene 23's nonempty list, AFP bindings, equip input, cover reveal, expiry and return to the selection callbacks.

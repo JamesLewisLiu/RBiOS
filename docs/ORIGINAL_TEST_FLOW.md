@@ -1132,8 +1132,8 @@ The callback appends nine attachments, twenty parts, two captions
 and three standalone text records to the list at +0x5c. The two mj
 parts set +0xd4 to 3 and are tracked in registration order. The
 icon at +0xc0 receives 0x80000001. The final control at +0xfc binds
-item_set_bt and its touch label. The next boundary is the level-22
-overlay at 1012D560.
+item_set_bt and its touch label. See [Mode reward playback](#mode-reward-playback)
+for the runtime behavior after the level-22 overlay.
 
 Run `python tools/verify_original_unlock_panel.py <rboriginalprocesses> <reflecbeat.dll>`
 to compare 55 descriptors against the isolated initializer. The
@@ -1672,7 +1672,7 @@ and does not construct a player identity.
 | 10085E90 and 1008C790 | Mark changed 24-byte items and update their timestamp only when the parameter changes. Check each chart against its level and override. |
 | 1012DD40 and 1012D8E0 | Apply automatic title placement and deduplicate the display list by group and ID. Each 20-byte notice carries group, ID, parameter, extra value and flags. |
 | 100BAD15 | For count 5 and multiples of 10, advance key 38 by up to eight using the tagged rows at 10365078. |
-| 100BB1A0 and 100BB090 | Empty lists advance to local acknowledgement. A nonempty list enters the unlock panel at 1012FE70. Its first presentation call at 1012EF40 is still open. |
+| 100BB1A0 and 100BB090 | Empty lists advance to local acknowledgement. A nonempty list enters the unlock panel at 1012FE70. 1012EF40 selects its movie and binds the current record. The parent waits for +0x125 before resuming. |
 | 100BAE10 and 100B93F0 | Gate seven controls on menu state, branch flags and countdown. Consume presses on the following callback and apply the timer default. |
 | 1007C1D0 and 1007C240 | Local mode stores the chosen value and consumes the completion latch. The network path with a live peer remains unavailable. |
 | 100B98F0 | Disable controls, submit the local mode event, stop prior audio, request confirmation and voice cues, then return after age 60 with a capture transition. |
@@ -1684,9 +1684,8 @@ and does not construct a player identity.
 | Reflesia | 10 | 98 |
 | Class | 9 | 99 |
 
-The mode information branch at 10139FD0 and nonempty reward rendering
-are not complete. The subsequent scene owners are not validated by
-checking return arguments. No live matching, server acknowledgement,
+The mode information branch at 10139FD0 remains open. The return
+arguments alone do not validate the subsequent scene owners. No live matching, server acknowledgement,
 payment or account writes are exercised by the tests.
 
 #### Verification
@@ -1708,3 +1707,49 @@ payment or account writes are exercised by the tests.
   from AFP placements. Each selection submits 110 frames and releases
   the mode layer. These are isolated dispatcher roots, not a Release
   boot-to-selection test.
+
+### Mode reward playback
+
+Scene 23 runs the nonempty child from 100BB1A0 after collecting the
+20-byte rows at +0x110. Each row contains the group, index, parameter,
+linked difficulty mask and flags. The range ends at +0x114, the cursor
+is at +0x11c and +0x120 counts rows presented. +0x124 marks closing and
++0x125 reports completion to the parent on its next update.
+
+| Original code | Native behavior |
+| --- | --- |
+| 1012D990 and 10008D60 | Commit the pending callback and substate, dispatch, advance both counters and latch an unclaimed down edge in +0x132. |
+| 1012FE70, 1012FC70 and 1012FD60 | The first row accepts the prior press from age 80 and expires at 340. Later rows use 40 and 300. Cue 202 starts a presentation. Reusing slots 0 through 2 selects the change label. |
+| 1012D7B0 and 1012EF40 | Eight layouts use package 13 with the localized fallback. Bind song, character, equipment, title, stamp, clothing, cover or return-count parts in the AFP display list. |
+| 1012DC60 and 100891E0 | The item_set_bt placement supplies the affine touch area. Equipping once consumes the press, disables the control and requests cue 206. Groups 1 through 5 update volatile player configuration at +0x88, +0x54, +0x8c, +0x90 and +0x94 respectively. |
+| 1012DAC0 and 1012DBE0 | The last cover waits for player eight, starts reflesia_open_02 and gives the reveal its own skip and expiry interval. Cue 195 accompanies the main out label. Only the main movie end retires the panel. |
+
+The character table starts at 101AE91C with 36-byte records. Item
+icons use +16 of the 24-byte records at 1024F778. The title templates
+at 10279D78 and 10279E30 contain CP932 text and RGBA color runs. The
+catalog at 101B4198 supplies song names, artists and jacket keys.
+1008E130 selects the fourth jacket for an isolated white difficulty.
+The native adapter reads the requested IFS through the mounted file
+system. Row 9 belongs to the resident bank. Scene teardown releases
+the scene texture handles. No player archive or account writes occur.
+
+#### Verification and differences
+
+- The playback trace in verify_original_unlock_panel.py executes the
+  original dispatcher, method changes, record indexing, slot selection,
+  equip and exit logic for 188 updates. It compares counters, pending
+  methods, cursor, flags and cue counts with --unlock-playback. It
+  substitutes the AFP controls, resource attachment, sound output,
+  input and equipment sink. It checks the exact request to 100891E0.
+- The process fixture also exercises the first-row timeout followed
+  by the last cover and a second timeout without a touch. The font
+  fixture checks color changes and restoration inside a centered line.
+- The --tutorial inspection includes 18 fixture notices spanning all
+  15 groups, both character exports, the original 4k02 jacket, button
+  geometry, cover playback, exit and release. It uses the mounted data
+  with a host rendering device. It does not establish pixel parity,
+  every catalog jacket, live card grants or iPad touch latency.
+- The global jacket manager, text fitting, exact submovie transforms,
+  sound timing on a device and transitions between every pair of
+  announcements still require original runtime captures. Release
+  hardware admission remains independent of the fixture.
