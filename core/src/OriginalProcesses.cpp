@@ -3032,6 +3032,8 @@ struct OriginalProcesses::Impl {
     std::array<Title::StartButton,4> openingButtons{};
     std::array<Title::StartButton,7> modeButtons{};
     unsigned modeTicks = 0;
+    PostCaution::ModeInfoFrame infoMovie{};
+    std::array<Title::StartButton,5> infoButtons{};
     PostCaution::UnlockFrame reward{};
     Title::StartButton equipButton{};
     AppSelection *followingSelection = nullptr;
@@ -4881,16 +4883,8 @@ struct OriginalProcesses::Impl {
         put(game+0x70,cursor);
         game[0x74] = cursor == tutorialSheet->initialObjects.size();
     }
-    void stepUnlockPanel(uint8_t *panel) {
-        // 1012D990 dispatches the pending method before sampling the next press.
-        if (!following->updateUnlock || !following->hideUnlock || !following->play)
-            throw Error("Missing unlock presentation services");
-        const auto count = (word(panel+0x114)-word(panel+0x110))/20;
-        auto schedule = [&](uint32_t method) {
-            put(panel+0x24,method);
-            put(panel+0x2c,0);
-            panel[0x30] = 1;
-        };
+    static void commitPanelCallback(uint8_t *panel) {
+        // 10008D60 commits the pending method and its substate independently.
         if (word(panel+0x24)) {
             put(panel+0x1c,word(panel+0x18));
             put(panel+0x18,word(panel+0x24));
@@ -4904,6 +4898,102 @@ struct OriginalProcesses::Impl {
             put(panel+0x40,0);
             panel[0x30] = 0;
         }
+    }
+    void startModeInfo(uint8_t *panel,unsigned slot) {
+        // 10139FD0 validates the selected page against the loaded graphics.
+        if (slot >= word(panel+0xc0) || slot >= 4) { panel[0xcd] = 1; return; }
+        const auto id = word(panel+0xb0+4*slot);
+        if (id > 82 || !following->hasModeInfo(id)) { panel[0xcd] = 1; return; }
+        if (!following->updateModeInfo || !following->markModeInfo || !following->hideModeInfo || !following->play)
+            throw Error("Missing mode information services");
+        infoButtons = {};
+        infoMovie = {};
+        infoMovie.slot = slot;
+        infoMovie.id = id;
+        put(panel+0xc4,slot);
+        panel[0xcc] = panel[0xcd] = 0;
+        // All 83 rows at 1027C3B8 have a zero voice count in this revision.
+        put(panel+0xac,UINT32_MAX);
+        following->markModeInfo(id);
+        *at(target(panel+0x84+4*slot),12) = 0;
+        put(panel+0x24,0x10139c00);
+        put(panel+0x2c,0);
+        panel[0x30] = 1;
+    }
+    void stepModeInfo(uint8_t *panel) {
+        // 10139060 consumes the previous button states before polling all five.
+        using Phase = PostCaution::ModeInfoFrame::Phase;
+        if (panel[0xcd] || (!word(panel+0x24) && word(panel+0x18) == 0x100050e0)) return;
+        panel[0xce] = 0;
+        commitPanelCallback(panel);
+        auto queue = [&](unsigned state) {
+            put(panel+0x2c,state);
+            panel[0x30] = 1;
+        };
+        const auto age = word(panel+0x38), state = word(panel+0x28);
+        const bool closing = word(panel+0x18) == 0x10139350;
+        if (closing) {
+            if (!word(panel+0x34)) {
+                panel[0xcc] = 1;
+                infoMovie.phase = Phase::closing;
+                infoMovie.age = 0;
+                following->play(0x2000+215*80);
+            }
+        } else if (state == 0) {
+            following->play(0x2000+214*80);
+            queue(2);
+        } else if (state == 2) {
+            if (panel[0xcc] || infoButtons[0].ready()) queue(4);
+            else for (unsigned i = 0; i < word(panel+0xc0); ++i) {
+                if (i == word(panel+0xc4)) continue;
+                const bool requested = word(panel+0xc8) == i;
+                if (!requested && !infoButtons[1+i].ready()) continue;
+                if (!requested) following->play(0x2000+217*80);
+                put(panel+0xc4,i);
+                put(panel+0xc8,UINT32_MAX);
+                panel[0xce] = 1;
+                queue(3);
+                break;
+            }
+        } else if (state == 3 && !age) {
+            infoMovie.phase = Phase::changing;
+            infoMovie.age = 0;
+            infoMovie.slot = word(panel+0xc4);
+            infoMovie.id = word(panel+0xb0+4*infoMovie.slot);
+        } else if (state == 4) {
+            put(panel+0x24,0x10139350);
+            queue(0);
+        }
+        const auto result = following->updateModeInfo(infoMovie);
+        if (closing && result.ended) {
+            panel[0xcd] = 1;
+            following->hideModeInfo();
+        } else if (!closing && state == 3 && age && result.changed) {
+            following->markModeInfo(infoMovie.id);
+            *at(target(panel+0x84+4*infoMovie.slot),12) = 0;
+            queue(2);
+        }
+        for (unsigned i = 0; i <= word(panel+0xc0); ++i) {
+            auto &control = infoButtons.at(i);
+            control.update(result.controls[i],lastInput.contacts);
+            put(at(target(panel+0x94+4*i),40),uint32_t(control.state));
+            if (control.ready()) info.lastContact = *control.captured;
+        }
+        ++infoMovie.age;
+        put(panel+0x34,word(panel+0x34)+1);
+        put(panel+0x38,age+1);
+    }
+    void stepUnlockPanel(uint8_t *panel) {
+        // 1012D990 dispatches the pending method before sampling the next press.
+        if (!following->updateUnlock || !following->hideUnlock || !following->play)
+            throw Error("Missing unlock presentation services");
+        const auto count = (word(panel+0x114)-word(panel+0x110))/20;
+        auto schedule = [&](uint32_t method) {
+            put(panel+0x24,method);
+            put(panel+0x2c,0);
+            panel[0x30] = 1;
+        };
+        commitPanelCallback(panel);
         const auto method = word(panel+0x18), age = word(panel+0x34);
         const bool first = method == 0x1012fe70;
         auto *button = at(target(panel+0xfc));
@@ -5077,7 +5167,12 @@ struct OriginalProcesses::Impl {
                         }
                     if (chosen == UINT32_MAX) {
                         for (unsigned i = 0; i < word(scene+0x12c); ++i)
-                            if (modeButtons[i+3].ready()) throw Error("Mode information 10139FD0 unavailable");
+                            if (modeButtons[i+3].ready()) {
+                                startModeInfo(at(target(scene+0x11c)),i);
+                                put(scene+0x74,2);
+                                scene[0x78] = 1;
+                                break;
+                            }
                     }
                 }
                 if (chosen != UINT32_MAX) {
@@ -5087,6 +5182,13 @@ struct OriginalProcesses::Impl {
                     put(scene+0x74,3);
                     scene[0x78] = 1;
                 }
+            } else if (state == 2) {
+                auto *panel = at(target(scene+0x11c));
+                if (panel[0xcd]) {
+                    put(scene+0x74,1);
+                    scene[0x78] = 1;
+                }
+                if (scene[0x132]) panel[0xcc] = 1;
             }
             if (auto chosen = following->takeModeChoice()) {
                 if (*chosen > 3) throw Error("Invalid mode selection");
@@ -5123,6 +5225,7 @@ struct OriginalProcesses::Impl {
                 for (unsigned i = 0; i < 4; ++i) *at(target(scene+0x108+4*i),12) = 0;
             }
         }
+        stepModeInfo(at(target(scene+0x11c)));
         for (unsigned i = 0; i < modeButtons.size(); ++i) {
             auto *button = at(target(scene+0xfc+4*i));
             if (!button[12] || !button[44]) { modeButtons[i] = {}; continue; }

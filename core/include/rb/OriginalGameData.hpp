@@ -219,6 +219,7 @@ class OriginalGameData {
         const OriginalGameTables &,const Clock &);
     uint32_t modeTitleLimit() const;
     bool modeInfoSeen(unsigned) const;
+    void markModeInfo(unsigned);
     void chooseOpeningCharacter(const OriginalGameTables &,unsigned);
     std::shared_ptr<TutorialController> startTutorialController(
         const OriginalGameTables &,const MusicSheet &,OriginalRandom &) const;

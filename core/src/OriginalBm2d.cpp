@@ -139,7 +139,7 @@ struct OriginalBm2d::Impl {
     std::vector<LogoLayer> postLayers, modeLayers, unlockLayers, tutorialLayers;
     std::map<std::string,uint32_t> postTextures;
     bool tutorialSubmitted = false, modeSubmitted = false;
-    std::string modeCharacter;
+    std::string modeCharacter, modeInfoPicture;
     struct UnlockImage {
         const AfpPackage *source;
         unsigned package;
@@ -195,6 +195,7 @@ struct OriginalBm2d::Impl {
         modeLayers.clear();
         modeSubmitted = false;
         modeCharacter.clear();
+        modeInfoPicture.clear();
         modeIcons = {};
         modeAreas = {};
         hideUnlock();
@@ -410,9 +411,17 @@ struct OriginalBm2d::Impl {
                     for (auto &point : clip) { point[0] += x; point[1] += y; }
             }
         }
+        if (layer.source && layer.name == "mode_info" && layer.packageId == 17) {
+            for (auto &part : parts) {
+                if (part.instancePath != "mode_info/mode_info") continue;
+                part.texture = modeInfoPicture;
+                part.solidColor.reset();
+            }
+        }
         if (layer.source && layer.name == "mode_info_s_icon" && layer.packageId == 17) {
             for (unsigned i = 0; i < modeIcons.count; ++i) {
-                if (&layer != &modeLayers.at(6+i) || modeIcons.labels[i].empty()) continue;
+                if (modeIcons.labels[i].empty() ||
+                    (&layer != &modeLayers.at(6+i) && &layer != &postLayers.at(1+i))) continue;
                 for (auto &part : parts) {
                     if (part.instancePath != "mode_info_s_icon/mode_info_s") continue;
                     part.texture = modeIcons.labels[i];
@@ -637,6 +646,10 @@ struct OriginalBm2d::Impl {
                 part.instancePath == "mode_info_s_icon/mode_info_s") {
                 source = &stagePackage(15);
                 packageId = 15;
+            }
+            if (source && layer.name == "mode_info" && part.instancePath == "mode_info/mode_info") {
+                source = &stagePackage(16);
+                packageId = 16;
             }
             const auto texture = movieTexture(part.texture,title,packageId,source);
             if (rotated) {
@@ -1556,6 +1569,10 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             layer.level = desc[i].level;
             layer.playing = desc[i].play;
             layer.visible = id == 24 && i == 0;
+            if (id == 23) {
+                layer.source = &package;
+                layer.packageId = 17;
+            }
             layer.timeline = std::make_unique<AfpTimeline>(package.movieBytes(layer.name),
                                                            package.bitStreamBytes(layer.name));
             auto &t = *layer.timeline;
@@ -2340,6 +2357,61 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             throw;
         }
     };
+    services.hideModeInfo = [this] {
+        for (auto &layer : impl_->postLayers) layer.visible = false;
+        impl_->modeInfoPicture.clear();
+    };
+    services.updateModeInfo = [this,&tables](const Post::ModeInfoFrame &frame) {
+        auto &s = *impl_;
+        using Phase = Post::ModeInfoFrame::Phase;
+        Post::ModeInfoResult result{};
+        if (frame.slot >= s.modeIcons.count || frame.id >= tables.modeInfoNames.size() ||
+            s.postLayers.size() != 6) throw Error("Invalid information page");
+        for (auto &layer : s.postLayers) layer.visible = false;
+        auto &page = s.postLayers[0];
+        const auto &timeline = *page.timeline;
+        const bool change = frame.phase == Phase::changing;
+        const bool closing = frame.phase == Phase::closing;
+        const char *label = change ? "start" : closing ? "out" : "";
+        page.tick = timeline.resolveMovieClipFrame(page.name,label,frame.age);
+        page.options = {};
+        page.options.playbackTicks = std::max(page.tick,frame.age);
+        page.visible = true;
+        result.changed = change && page.tick >= timeline.resolveMovieClipFrame(page.name,"change",0);
+        result.ended = closing && page.tick+1 == page.frames;
+        if ((frame.phase == Phase::opening && !frame.age) || result.changed) {
+            s.modeInfoPicture = tables.modeInfoNames[frame.id];
+            (void)s.stagePackage(16).texture(s.modeInfoPicture);
+            s.modeIcons.seen[frame.slot] = true;
+            s.modeLayers.at(6+frame.slot).options.hiddenObjects.insert("new_mark");
+        }
+        const auto parts = timeline.sampleExportedFrame(*page.source,page.name,page.tick,page.options);
+        for (const auto &part : parts) {
+            const auto &m = part.matrix;
+            auto attach = [&](unsigned slot,int dx) {
+                auto &button = s.postLayers[slot];
+                button.originX = int(m.tx)+dx;
+                button.originY = int(m.ty);
+                button.visible = part.multiply[3] > 0;
+                button.opacity = part.multiply[3];
+                button.tick = button.timeline->resolveMovieClipFrame(button.name,"normal",frame.age);
+                button.options = {};
+                if (slot != 5) {
+                    if (s.modeIcons.seen[slot-1]) button.options.hiddenObjects.insert("new_mark");
+                    if (s.modeIcons.labels[slot-1].empty()) button.options.hiddenObjects.insert("mode_info_s");
+                }
+                if (button.visible)
+                    result.controls[slot == 5 ? 0 : slot] = {m.a,m.b,m.c,m.d,m.tx+dx,m.ty,part.bounds};
+            };
+            if (part.instancePath == "mode_info/bt_close") attach(5,0);
+            if (part.instancePath == "mode_info/mode_info_s_icon")
+                for (unsigned i = 0; i < s.modeIcons.count; ++i)
+                    attach(i+1,(2*int(i)+1-int(s.modeIcons.count))*89);
+        }
+        page.options.hiddenObjects.insert("bt_close");
+        page.options.hiddenObjects.insert("mode_info_s_icon");
+        return result;
+    };
     services.modeArea = [this](unsigned slot) { return impl_->modeAreas.at(slot); };
     services.updateMode = [this](unsigned age) {
         auto &s = *impl_;
@@ -2401,6 +2473,7 @@ void OriginalBm2d::appendMode(BootFrame &frame) {
     for (const char *name : {"bt_normal","bt_new","bt_class"}) layers[0].options.hiddenObjects.insert(name);
     layers[5].options.hiddenObjects.insert("mode_info_s_icon");
     for (unsigned index : {0u,5u,1u,2u,3u,6u,7u,8u,9u,4u}) s.appendMovie(frame,layers[index],false);
+    for (const auto &layer : s.postLayers) s.appendMovie(frame,layer,false);
     for (unsigned level : {21u,20u,19u,18u})
         for (const auto &layer : s.unlockLayers)
             if (layer.visible && layer.level == level) s.appendMovie(frame,layer,false);

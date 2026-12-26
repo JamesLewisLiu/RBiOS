@@ -186,10 +186,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(tasks.freeCount() == freeTasks);
         }
         if (dumpCaution) return;
-        for (unsigned routeId : {23u,123u,1023u,1123u,1223u,1323u,1423u,1523u,24u,27u,124u,223u,224u,227u,323u,423u,327u,427u,527u,627u,727u,827u,927u,1027u,1127u,1227u,1327u,1427u,1527u,1627u,1727u,1827u,1927u,2027u,2127u,2227u,2327u,2427u,2527u,2627u,2727u}) {
+        for (unsigned routeId : {23u,123u,1023u,1123u,1223u,1323u,1423u,1523u,1623u,24u,27u,124u,223u,224u,227u,323u,423u,327u,427u,527u,627u,727u,827u,927u,1027u,1127u,1227u,1327u,1427u,1527u,1627u,1727u,1827u,1927u,2027u,2127u,2227u,2327u,2427u,2527u,2627u,2727u}) {
             if ((dumpChildren || dumpGauges || dumpNotes) && routeId != 27) continue;
             if ((dumpUnlock || dump == "--mode-entry") && routeId != 23) continue;
             if (dump == "--unlock-playback" && routeId != 1323) continue;
+            if (dump == "--mode-info" && routeId != 1423) continue;
             if (dump == "--mode-choice" && routeId != 23 && routeId != 123 && routeId != 1023 &&
                 routeId != 1123 && routeId != 1223) continue;
             if (dumpOpening && routeId != 24 && routeId != 124) continue;
@@ -242,10 +243,27 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 return routeId == 423 ? 0u : 0x10000008u;
             };
             post.modeInfoSeen = [](unsigned id) { return id == 82; };
+            std::optional<unsigned> choice;
+            unsigned infoTicks = 0, infoCloses = 0;
+            std::vector<unsigned> pages, infoCues;
+            post.markModeInfo = [&](unsigned id) { pages.push_back(id); };
+            post.hideModeInfo = [&] { ++infoCloses; };
+            post.updateModeInfo = [&](const Dispatch::PostCaution::ModeInfoFrame &frame) {
+                using Phase = Dispatch::PostCaution::ModeInfoFrame::Phase;
+                CHECK((routeId == 1423 || routeId == 1623) && !infoCloses && !choice);
+                CHECK(frame.id == (frame.slot ? 82u : 2u));
+                Dispatch::PostCaution::ModeInfoResult result{};
+                result.controls[0] = {1,0,0,1,264,1103,{0,240,0,90}};
+                for (unsigned i = 0; i < 2; ++i)
+                    result.controls[i+1] = {1,0,0,1,195.f+i*178,202,{0,200,0,100}};
+                result.changed = frame.phase == Phase::changing && frame.age >= 4;
+                result.ended = frame.phase == Phase::closing && frame.age == 11;
+                ++infoTicks;
+                return result;
+            };
             post.prepareMode = [&] { preparedMode = true; };
             post.resetModeSession = [&] { CHECK(preparedMode); ++modeResets; };
             unsigned modeGrants = 0, sync = 0, confirmed = UINT32_MAX;
-            std::optional<unsigned> choice;
             post.collectUnlocks = [&] {
                 CHECK(++modeGrants == 1 && modeTicks == 41);
                 std::vector<Dispatch::PostCaution::Unlock> entries;
@@ -701,6 +719,10 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 return Dispatch::PostCaution::ReadyFrame{age,131};
             };
             post.play = [&](int32_t cmd) {
+                if (routeId == 1423 || routeId == 1623) {
+                    infoCues.push_back(unsigned(cmd-0x2000)/80);
+                    if (cmd == 0x2000+214*80 || cmd == 0x2000+215*80) return;
+                }
                 if (cmd == 0x2000+202*80) { ++presentations; return; }
                 if (cmd == 0x2000+206*80) { ++equipCues; return; }
                 if (cmd == 0x2000+92*80) {
@@ -724,7 +746,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             post.choose = [&](unsigned i) { chosen = i; };
             std::vector<const uint8_t *> controls, parts;
             bool modeChecked = false, unlockChecked = false;
-            const uint8_t *unlock = nullptr;
+            const uint8_t *unlock = nullptr, *infoOwner = nullptr;
             std::vector<const uint8_t *> effects, names, captions, texts;
             const uint8_t *destinations = nullptr, *pool = nullptr;
             std::vector<const uint8_t *> notes, motions, displays, noteParts;
@@ -842,6 +864,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 if (sceneId == 23 && n == 0x1f0) controls.push_back(block.get());
                 if (sceneId == 23 && n == 0xd8) parts.push_back(block.get());
                 // Observe live attachments before the next subscene allocation.
+                if (sceneId == 23 && n == 0xd0 && !infoOwner) infoOwner = block.get();
                 if (sceneId == 23 && n == 0x134) {
                     unlock = block.get();
                     CHECK(controls.size() == 12 && parts.size() == 26);
@@ -913,10 +936,17 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                     if (sceneId == 23 && modeTicks == (routeId == 1323 ? 234u : routeId == 1523 ? 885u : 46u)) {
                         if (routeId == 1223) menu.countdown = 0;
                         else {
-                            const int row = routeId == 123 ? 1 : routeId == 1023 ? 2 : routeId == 1423 ? 3 : 0;
+                            const int row = routeId == 123 ? 1 : routeId == 1023 ? 2 : (routeId == 1423 || routeId == 1623) ? 3 : 0;
                             input.contacts[0] = {11,true,true,false,150,225+100*row,false};
                         }
                     }
+                    if (routeId == 1423 && infoTicks == 10)
+                        input.contacts[0] = {32,true,true,false,480,250,false};
+                    if (routeId == 1423 && infoTicks == 25)
+                        input.contacts[0] = {33,true,true,false,370,1150,false};
+                    if (routeId == 1623 && infoTicks == 8) menu.countdown = 301;
+                    if ((routeId == 1423 || routeId == 1623) && modeTicks == 104)
+                        input.contacts[0] = {34,true,true,false,150,225,false};
                     if (sceneId == 27 && (timelineCalls == 5 || timelineCalls == 20))
                         input.contacts[0] = {90,true,true,false,600,265,false};
                     if (sceneId == 24 && openingTick == 42)
@@ -927,8 +957,17 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                         else if (age == 1) input.contacts[0] = {56,true,true,false,100,700,false};
                         else if (age == 3) input.contacts[0] = {57,true,true,false,380,1120,false};
                     }
-                    const auto beforeReward = rewardTicks+closingTicks;
+                    const auto beforeReward = rewardTicks+closingTicks, beforeInfo = infoTicks;
                     CHECK(d.update(services,input));
+                    if (dump == "--mode-info" && beforeInfo != infoTicks) {
+                        CHECK(infoOwner && word(infoOwner) == 0x1028f034);
+                        std::cout << beforeInfo;
+                        for (unsigned offset : {0x18,0x24,0x28,0x2c,0x34,0x38,0xc4,0xc8})
+                            std::cout << ' ' << word(infoOwner+offset);
+                        for (unsigned offset : {0x30,0xcc,0xcd,0xce})
+                            std::cout << ' ' << unsigned(infoOwner[offset]);
+                        std::cout << ' ' << pages.size() << '\n';
+                    }
                     if (dump == "--unlock-playback" && beforeReward != rewardTicks+closingTicks) {
                         std::cout << beforeReward;
                         for (unsigned offset : {0x18,0x24,0x28,0x34,0x38,0x11c,0x120})
@@ -962,14 +1001,16 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
                 if (routeId == 1523) CHECK(hidden && presentations == 3 && !equipped && !equipCues);
                 if (routeId == 1323) CHECK(hidden && presentations == 3 && equipped == 1 && equipCues == 1);
-                if (routeId == 1423) {
-                    CHECK(boundary == "Mode information 10139FD0 unavailable");
-                    CHECK(confirmed == UINT32_MAX);
-                } else {
-                    if (!boundary.empty()) throw Error(boundary);
-                    CHECK(!d.state().active && sync == 1 && modeResets == 2);
-                    CHECK(confirmed == (routeId == 123 ? 2u : routeId == 1023 ? 3u : routeId == 1123 ? 1u : 0u));
+                if (!boundary.empty()) throw Error(boundary);
+                if (routeId == 1423 || routeId == 1623) {
+                    CHECK(infoCloses == 1 && infoTicks > 20 && infoTicks < 50);
+                    CHECK((pages == (routeId == 1423 ? std::vector<unsigned>{2,82} : std::vector<unsigned>{2})));
+                    const std::vector<unsigned> expected = routeId == 1423 ?
+                        std::vector<unsigned>{92,214,217,215} : std::vector<unsigned>{92,214,215};
+                    CHECK(infoCues == expected);
                 }
+                CHECK(!d.state().active && sync == 1 && modeResets == 2);
+                CHECK(confirmed == (routeId == 123 ? 2u : routeId == 1023 ? 3u : routeId == 1123 ? 1u : 0u));
             } else if (routeId == 2627) {
                 CHECK(boundary.empty() && !d.state().active && finishes == 1);
                 CHECK(requestedEnd && polls == 6 && controller.expired());
@@ -1025,7 +1066,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             d.stop();
         }
     }
-    if (dumpOpening || dumpUnlock || dumpChildren || dumpGauges || dumpNotes || dump == "--mode-entry" || dump == "--mode-choice" || dump == "--unlock-playback") return;
+    if (dumpOpening || dumpUnlock || dumpChildren || dumpGauges || dumpNotes || dump == "--mode-entry" || dump == "--mode-choice" || dump == "--unlock-playback" || dump == "--mode-info") return;
     if (busy) for (unsigned trial : {0u,908u,909u,910u,911u,912u,913u,914u,915u,916u,917u,918u,919u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
         const bool resume = trial == 908 || (trial >= 911 && trial <= 913);
         if (dumpCredit && (trial < 914 || trial > 918)) continue;
@@ -3002,7 +3043,7 @@ int main(int argc, char **argv) {
                 return 0;
             }
             for (std::string_view option : {"--opening","--caution","--credit","--tutorial",
-                                            "--resume","--guest","--common-panel","--unlock","--unlock-playback","--mode-entry","--mode-choice","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
+                                            "--resume","--guest","--common-panel","--unlock","--unlock-playback","--mode-entry","--mode-info","--mode-choice","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
                 if (option != argv[1]) continue;
                 scene4(7200,true,-1,0,0,option);
                 return 0;

@@ -27,6 +27,7 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
     };
     prepareMode = [&data,&tables] { data.prepareMode(tables); };
     modeInfoSeen = [&data](unsigned id) { return data.modeInfoSeen(id); };
+    markModeInfo = [&data](unsigned id) { data.markModeInfo(id); };
     resetModeSession = [&network] { network.resetSceneCompletion(); };
     collectUnlocks = [&data,&tables,clock] { return data.collectModeUnlocks(tables,clock); };
     beginModeChoice = [&network] { return network.beginModeChoice(); };

@@ -187,6 +187,98 @@ def trace(module, route=None):
         raise ValueError(("Bad mode event", route, events))
 
 
+def info_trace(module):
+    """Run the mode child with controlled touch, rendering and sound services."""
+    cpu = Uc(UC_ARCH_X86, UC_MODE_32)
+    cpu.mem_map(0x10000000, 0x3000000)
+    cpu.mem_write(0x10000000, pefile.PE(data=module, fast_load=True).get_memory_mapped_image())
+    panel = 0x20000000
+    stack = panel + 0x10000
+    cpu.mem_map(panel, 0x20000)
+
+    def put(p, v):
+        cpu.mem_write(p, struct.pack("<I", v))
+
+    def word(p):
+        return int.from_bytes(cpu.mem_read(p, 4), "little")
+
+    for off, v in (
+        (0, 0x1028F034), (0x14, panel), (0x18, 0x100050E0), (0x30, 0x100),
+        (0x44, panel), (0x6C, panel + 0x300), (0x70, panel + 0x400),
+        (0xAC, 0xFFFFFFFF), (0xB0, 2), (0xB4, 82), (0xC0, 2), (0xC8, 0xFFFFFFFF),
+    ):
+        put(panel + off, v)
+    put(panel + 0x400, panel)
+    for i in range(5):
+        button = panel + 0x500 + 0x100 * i
+        put(panel + 0x94 + 4 * i, button)
+        put(button, panel)
+    put(0x10A71F9C, 1)
+    pages, cues = [], []
+    tick = 0
+
+    def hook(cpu, address, size, unused):
+        # The dispatcher and the complete five-way state switch run in the PE.
+        # Isolate just virtual input callbacks, AFP attachment and audio.
+        sp = cpu.reg_read(UC_X86_REG_ESP)
+        if address in (0x1013907C, 0x10139089, 0x1013909D, 0x10139CC5, 0x10139CF0, 0x10139DCF):
+            if address in (0x10139CC5, 0x10139CF0):
+                slot = (cpu.reg_read(UC_X86_REG_ECX) - panel - 0x500) // 0x100
+                cpu.reg_write(UC_X86_REG_EAX, int((tick, slot) in ((11, 2), (26, 0))))
+            if address == 0x10139DCF:
+                if word(sp) != word(0x1027C3BC + 36 * 82):
+                    raise ValueError("Unexpected large information image")
+                cpu.reg_write(UC_X86_REG_ESP, sp + 4)
+            cpu.reg_write(UC_X86_REG_EIP, address + size)
+            return
+        pops = {
+            0x100663F0: 0, 0x10139E30: 0, 0x10139B50: 0, 0x10029800: 8,
+            0x100297B0: 4, 0x100297F0: 12, 0x100539B0: 4, 0x10066430: 0,
+            0x100298F0: 0, 0x10066920: 0,
+        }
+        if address not in pops:
+            return
+        result = 1
+        if address in (0x10139E30, 0x10139B50):
+            pages.append(word(panel + 0xB0 + word(panel + 0xC4) * 4))
+        elif address == 0x100539B0:
+            cues.append(cpu.reg_read(UC_X86_REG_EAX))
+        elif address == 0x10066430:
+            result = int(word(panel + 0x38) >= 4)
+        elif address == 0x100298F0:
+            result = int(word(panel + 0x34) >= 11)
+        cpu.reg_write(UC_X86_REG_EAX, result)
+        cpu.reg_write(UC_X86_REG_ESP, sp + 4 + pops[address])
+        cpu.reg_write(UC_X86_REG_EIP, word(sp))
+
+    cpu.hook_add(UC_HOOK_CODE, hook)
+
+    def run(address):
+        end = panel + 0x18000
+        put(stack, end)
+        cpu.reg_write(UC_X86_REG_ESP, stack)
+        cpu.reg_write(UC_X86_REG_ECX, panel)
+        cpu.emu_start(address, end, count=2000)
+        if cpu.reg_read(UC_X86_REG_EIP) != end or cpu.reg_read(UC_X86_REG_ESP) != stack + 4:
+            raise ValueError(f"Mode info callback failed at {tick}")
+
+    cpu.reg_write(UC_X86_REG_EAX, panel)
+    run(0x10139FD0)
+    records = []
+    for tick in range(100):
+        run(0x10139060)
+        values = [tick]
+        values.extend(word(panel + n) for n in (0x18, 0x24, 0x28, 0x2C, 0x34, 0x38, 0xC4, 0xC8))
+        values.extend(byte_flag(cpu, panel + n) for n in (0x30, 0xCC, 0xCD, 0xCE))
+        values.append(len(pages))
+        records.append(" ".join(map(str, values)))
+        if byte_flag(cpu, panel + 0xCD):
+            break
+    if pages != [2, 82] or cues != [214, 217, 215] or not byte_flag(cpu, panel + 0xCD):
+        raise ValueError((pages, cues, len(records)))
+    return records
+
+
 def byte_flag(cpu, addr):
     return cpu.mem_read(addr, 1)[0]
 
@@ -218,3 +310,13 @@ if __name__ == "__main__":
                 raise ValueError(f"Choice tick {i}: native {a}, original {b}")
         raise ValueError("Choice length mismatch")
     print("PASS", len(expected), "mode selection ticks including timeout")
+    expected = info_trace(raw)
+    native = subprocess.check_output(
+        [sys.argv[2], "--mode-info"], text=True
+    ).splitlines()
+    for i, (a, b) in enumerate(zip(native, expected)):
+        if a != b:
+            raise ValueError(f"Information tick {i}: native {a}, original {b}")
+    if len(native) != len(expected):
+        raise ValueError("Information length mismatch")
+    print("PASS", len(native), "mode information ticks including page change and exit")

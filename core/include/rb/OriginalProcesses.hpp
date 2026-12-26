@@ -416,6 +416,18 @@ class OriginalProcesses {
             bool extraButtons = true;
         };
         std::function<uint32_t(const ModeIcons &)> bindModeOverlay;
+        struct ModeInfoFrame {
+            enum class Phase { opening, changing, closing };
+            Phase phase = Phase::opening;
+            unsigned slot = 0, id = 0, age = 0;
+        };
+        struct ModeInfoResult {
+            std::array<StartArea,5> controls{};
+            bool changed = false, ended = false;
+        };
+        std::function<ModeInfoResult(const ModeInfoFrame &)> updateModeInfo;
+        std::function<void(unsigned)> markModeInfo;
+        std::function<void()> hideModeInfo;
         std::function<void()> prepareMode, resetModeSession;
         struct Unlock {
             uint32_t group, id, parameter, extra, flags;

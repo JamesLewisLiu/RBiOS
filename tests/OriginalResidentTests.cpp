@@ -529,9 +529,13 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
                 post.bindMode(normal);
                 CHECK(post.hasModeInfo(1) && post.smallModeInfo(1) == "mode_info_s_00");
                 OriginalProcesses::PostCaution::ModeIcons icons;
-                icons.count = 1;
+                icons.count = normal ? 2 : 1;
                 icons.extraButtons = normal;
                 icons.labels[0] = post.smallModeInfo(1);
+                if (normal) {
+                    CHECK(post.hasModeInfo(2));
+                    icons.labels[1] = post.smallModeInfo(2);
+                }
                 const auto beforeMode = gpu.sheets.size();
                 CHECK(post.bindModeOverlay(icons));
                 CHECK(bm.state().modeLayer && !bm.state().tutorialLayer && bm.state().primitiveBytes == 120);
@@ -555,6 +559,32 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
                         {12,1,0,0,0},{13,435,0,1,0},{13,435,8,15,0},{14,1,37,0,0}
                     };
                     unsigned elapsed = 41;
+                    using Phase = Post::ModeInfoFrame::Phase;
+                    for (auto phase : {Phase::opening,Phase::changing,Phase::closing}) {
+                        const bool first = phase == Phase::opening;
+                        const unsigned duration = phase == Phase::closing ? 12 : 41;
+                        bool changed = false;
+                        for (unsigned age = 0; age < duration; ++age) {
+                            post.updateMode(elapsed++);
+                            const auto result = post.updateModeInfo({phase,first ? 0u : 1u,first ? 1u : 2u,age});
+                            if (first && age == 40) {
+                                CHECK(result.controls[0].tx == 264 && result.controls[0].ty == 1103);
+                                CHECK(result.controls[1].tx == 195 && result.controls[2].tx == 373);
+                                CHECK(!result.controls[3].bounds[1] && !result.controls[4].bounds[1]);
+                            }
+                            if (result.changed && !changed) {
+                                CHECK(phase == Phase::changing && age == 4);
+                                changed = true;
+                            }
+                            CHECK(result.ended == (phase == Phase::closing && age == 11));
+                            BootFrame display;
+                            bm.appendMode(display);
+                            CHECK(!display.sprites.empty());
+                            for (const auto &sprite : display.sprites) CHECK(gpu.sheets.count(sprite.sheet));
+                        }
+                        CHECK(changed == (phase == Phase::changing));
+                    }
+                    post.hideModeInfo();
                     auto sample = [&](const Post::UnlockFrame &state) {
                         post.updateMode(elapsed++);
                         BootFrame display;

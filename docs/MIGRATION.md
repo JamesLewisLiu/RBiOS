@@ -150,3 +150,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Mode overlay and entry](ORIGINAL_TEST_FLOW.md#mode-overlay-and-entry-after-the-tutorial) covers the initial hidden overlay, guest character reconciliation and timed entry callbacks.
 - [Mode unlocks and offline choice](ORIGINAL_TEST_FLOW.md#mode-unlock-collection-and-offline-selection) covers request filtering, item and chart mutations, the guest selection callbacks and return arguments for scenes 7 through 10.
 - [Mode reward playback](ORIGINAL_TEST_FLOW.md#mode-reward-playback) covers scene 23's nonempty list, AFP bindings, equip input, cover reveal, expiry and return to the selection callbacks.
+- [Mode information pages](ORIGINAL_TEST_FLOW.md#mode-information-pages) covers scene 23's information thumbnails, guest seen bits, AFP page change, close and timeout.

@@ -831,6 +831,13 @@ void OriginalGameData::prepareMode(const Tables &tables) {
     if (word(characters+12) == 1 && (word(characters+36) == 2 || word(characters+60) == 2))
         put(characters+12,0);
 }
+void OriginalGameData::markModeInfo(unsigned id) {
+    // 100AB090 updates one 64-bit parameter. Its guest storage is session-only.
+    if (id > 82 || modeInfoSeen(id)) return;
+    const unsigned base = id < 64 ? 9 : 68;
+    const unsigned bit = id%64;
+    impl_->guestParameters[base+bit/32] |= 1u<<(bit%32);
+}
 bool OriginalGameData::modeInfoSeen(unsigned id) const {
     // 100AB110 reads bits in parameters 9 and 68. A fresh guest has no entries.
     if (id > 82) return false;

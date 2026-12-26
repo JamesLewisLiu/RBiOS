@@ -1069,7 +1069,8 @@ The mode information owner at +0x11c uses 101391B0 and 101393D0.
 Four phase values select bounded image names from 1027C3BC. The
 available entries are spaced 178 units apart. Native bindings cover
 the six information movies and ten main movies, including the alternate
-bt_shop export. Full mode graphics and interaction remain open.
+bt_shop export. See [Mode information pages](#mode-information-pages)
+for page selection, close handling and remaining differences.
 
 100B4270 waits for the 40-tick screen transition. 100B41C0 accepts
 an unclaimed press or a counter above 300 and plays characard_select.
@@ -1628,8 +1629,8 @@ Release boot path.
 
 This is a host integration result. Pixel parity, evolving gauge masks,
 all original special effects, physical audio latency, frame pacing and
-device touch accuracy remain unverified. Full Release entry, the mode
-overlay at 1012D560, later stages and online validation remain open.
+device touch accuracy remain unverified. Full Release entry, later
+stages and online validation remain open.
 
 ### Mode overlay and entry after the tutorial
 
@@ -1637,17 +1638,17 @@ overlay at 1012D560, later stages and online validation remain open.
 black), allocates one 120-byte primitive, and calls 1012D4C0 to hide
 the overlay. Mode and tutorial ownership are mutually exclusive.
 100B9AA0 resolves the information icons and new marks. For a guest,
-the parameter map is empty. Reading nonempty player parameters 9 and
-68 is still outstanding. 100BA82E only clears a provisional default
+the parameter map starts empty. Seen pages update the volatile guest
+parameters at 9 and 68. Loading a remote player map remains open. 100BA82E only clears a provisional default
 character when starter one or two has already been acquired.
 
 100B9590 dispatches 100BB240. The first update disables seven buttons,
 clears the completion latch and starts the 40-tick transition. At zero,
 sound slot 92 is requested once and 100BB1A0 is queued. BM2D uses
 the original mode, button, information and character packages. The
-normal and shop variants both submit the entry sequence. The subsequent
-unlock collection at 100BA880, interactive mode selection and transition
-to the song list remain open.
+normal and shop variants both submit the entry sequence. The following
+sections cover unlock collection, mode selection and information pages.
+The transition into a playable song list remains open.
 
 verify_original_mode_entry.py takes the pinned DLL and the host process
 test executable. The isolated trace runs 1000DEC0, 100BB240, the overlay
@@ -1684,8 +1685,9 @@ and does not construct a player identity.
 | Reflesia | 10 | 98 |
 | Class | 9 | 99 |
 
-The mode information branch at 10139FD0 remains open. The return
-arguments alone do not validate the subsequent scene owners. No live matching, server acknowledgement,
+The mode information branch at 10139FD0 returns to selection when
+the panel finishes. The return arguments alone do not validate the
+subsequent scene owners. No live matching, server acknowledgement,
 payment or account writes are exercised by the tests.
 
 #### Verification
@@ -1753,3 +1755,40 @@ the scene texture handles. No player archive or account writes occur.
   sound timing on a device and transitions between every pair of
   announcements still require original runtime captures. Release
   hardware admission remains independent of the fixture.
+
+### Mode information pages
+
+100BAE10 accepts a thumbnail press at 100BAF4C. Scene 23 transfers
+control to the child at +0x11c and waits in substate 2. This path
+leaves the mode choice unsubmitted. The child can also receive the
+parent's final countdown request at +0xcc.
+
+| Original code | State and side effects |
+| --- | --- |
+| 10139FD0 and 10139E30 | Validate the page against +0xc0 and the 83 rows at 1027C3B8, set +0xc4, clear +0xcc and +0xcd and bind the selected image. An unavailable page sets +0xcd immediately. All voice counts at row +8 are zero in the pinned module. |
+| 10139060 and 10008D60 | Dispatch the pending method and substate, then sample the close and thumbnail controls. The five hit regions come from the original AFP transforms. |
+| 10139C00 | Request slot 214, wait for a close or page change and ignore the current page. A new selection requests slot 217, sets +0xce and plays start. At change, 10138EE0 selects the new image and 10139B50 marks it seen. |
+| 100AB090 and 100AB110 | Update and read the guest bitsets at parameters 9 and 68. IDs above 82 are ignored. No new player data is stored on disk. |
+| 10139350 | Send the out label and request slot 215. Set +0xcd when the parent movie reaches its last frame. The selection owner resumes on the next callback. |
+
+Package 17 supplies mode_info, four mode_info_s_icon instances and
+bt_close with the regional fallback. Rows 15 and 16 supply the
+thumbnail and large textures. The thumbnail centers are 178 units
+apart. Seen markers disappear in both the child and the main layer.
+
+#### Verification and differences
+
+- verify_original_mode_entry.py compares 40 updates with --mode-info.
+  The pinned dispatcher, selection, page switch and exit branches run
+  against controlled AFP, sound, button and guest-parameter services.
+  The trace checks methods, counters, slot selection, flags, cue order
+  and the two visited page IDs. A separate native fixture exercises
+  forced close in the final countdown.
+- --tutorial submits 94 frames with mounted original images. It checks
+  the close and two thumbnail areas, the frame-four image change, the
+  twelve-frame exit and teardown. The guest parameter tests cover the
+  32-bit and 64-bit boundaries, repeated reads and the upper limit.
+- Button highlight timing, sound mixing on hardware, remote player
+  parameters and pixel parity need further comparison. These checks
+  exercise isolated scene 23. They do not bypass the normal device
+  check or establish entry into the destination scenes.
