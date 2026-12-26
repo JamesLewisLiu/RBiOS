@@ -2223,8 +2223,8 @@ decide. Flow 8 reaches 100E4E60. Flow 7 reaches 100E6120. The checks
 verify the selected chart and reason, task and memory cleanup and
 the absence of additional mounts. They use no external transport.
 
-The current boundaries are the matching and local confirmation
-controllers. The filter, sort, options, customization, jacket and
+The offline confirmation paths continue into the VS scene described
+below. The filter, sort, options, customization, jacket and
 memory window actions do not yet run their full subcontrollers.
 The preview channel is covered below. Specialized effect paths, complete
 active session handling, live stage handoff and physical touch timing
@@ -2254,3 +2254,47 @@ worker. They wait for completion only in the test harness, then check
 the selected preview, stream cursor and cleanup in both battle modes.
 No audio data is stored by the verification scripts. Device output
 latency and audible transition timing have not been measured.
+
+### Offline confirmation and stage handoff
+
+The selection dispatcher now returns through 10068190 to the suspended
+battle flow. It calls the original stage-selection rule to request scene
+35. The fixture starts the battle at 7 or 8 and observes the real
+selection teardown, resume message and VS allocation in that order.
+
+| Original code | Native behavior |
+| --- | --- |
+| 100E4E60 and 100A21E0 | Read the service status at publication +4. The offline poll supplies status 5. A nonzero status queues 100E49B0. Status zero requires the live matching display and remains an explicit boundary. |
+| 100E6120, 1007C510 and 1007CA30 | With a missing peer, copy the current counter at session +32 to +12904. The next poll increments +32, resets the absent connection and sets +13368. The callback consumes this result on the next frame. |
+| 100E4A90 and 100E49B0 | The local branch sets +32 to 3600, +44 to 1800 and +20 to zero, then takes state 3 and posts the single_local event to the existing local POS sink. Clear the remote-player flag and queue 100E3BD0. |
+| 100E3BD0 and 100793C0 | Retire the preview, set render bytes +741 and +742, queue a 40-tick outgoing transition and apply display modes 16 and 15. Pack the 15, 8 and 7 filter bits into separate 16-bit groups. Copy 128 and 92 bytes to the in-memory player configuration. |
+| 100E3A50 and 1007FFD0 | Resolve the six-row stage index and reset the 1,780-byte slot. Copy the session mode, stage type, song, both chart slots, network side, confirmation reason and filter parameters. Preserve the existing vector owner and stage index. |
+| 10080790 and 1007FD90 | Fill the human player and four ordered rank records. Select scores, misses and clears from the requested score set. Include the preceding stage result when applicable. |
+| 1015D4C0 and 10080AE0 | Choose the opponent from grade, stage type, difficulty, both score records and the application random stream. Read the 24-byte table entries at 10284FD0. Use the original regional text and equipment draws. Both players receive the live 92-byte option window. |
+| 10002050, 100B6A70 and 100B69E0 | Construct the 0x1B8-byte CVsScene with two callback owners and the component list at +216. The VS sequence starts with its draw gate closed. |
+| 100B7E50 and 100B7EA0 | The AVS task requests rows 38, 39, 10, 11 and 68 in order. The foreground callback reads the stage options and flags, installs the sixteen movie players at +248 and applies the skip and color parameters. |
+
+tools/verify_original_battle_stages.py exercises 512 synthetic exit
+cases with the pinned module and the native game data executable.
+It compares the entire stage slot, 232-byte configuration owner,
+280-byte battle setup and all four final random words. The original
+instructions execute the filter conversion, stage reset, score history,
+rank sort, opponent selection and equipment draws. Clock, area, string
+services, empty-vector storage, display callbacks and mailbox submission
+are controlled. The matrix covers both sides, all chart slots, stage
+index fallback and CPU indices 1 through 15. The tutorial comparison
+independently checks its 640 player bytes and RNG state.
+
+The mounted regression observes the normal route on song 700 and
+the local route on song 662. It checks the scene methods, stage fields,
+timer and local event, ordered resource requests and both scene cleanup
+paths. The fixture uses an empty interface table and calls pollOffline
+as the main loop does. It sends no external requests.
+
+The VS composition after the movie table at 100B83A0 remains open,
+as do the active service and remote-player paths. The native display
+adapter tracks the two mode changes and scene transition. The transient
+color fade inside the original display controller has no exact device
+comparison. Configuration updates are in memory only. Release boot,
+physical touch, the complete stage and result cycle remain separate
+acceptance requirements.

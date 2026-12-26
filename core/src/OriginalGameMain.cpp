@@ -17,8 +17,9 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
                                                      OriginalGameNetwork &network,OriginalSystemSound &audio,
                                                      OriginalRandom &stream,
                                                      std::function<uint64_t()> clock,
-                                                     std::function<void(std::string_view)> event) {
-    if (!clock || !event) throw Error("Missing mode services");
+                                                     std::function<void(std::string_view)> event,
+                                                     std::function<uint32_t()> area) {
+    if (!clock || !event || !area) throw Error("Missing mode services");
     networkMode = [&network] { return network.modeFlag(); };
     alternate = [&data] {
         return data.block(data.owner(OriginalGameData::Kind::common)).bytes[4] != 0;
@@ -103,6 +104,47 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
         data.buildMusicFolder(tables,clock,catalog,folder);
     };
     finishMusicSelect = [&data,&tables,&network] { return data.finishMusicSelect(tables,network.modeFlag()); };
+    matchingAvailable = [&network] { return network.matchingAvailable(); };
+    submitLocalSelection = [&network] { network.submitLocalSelection(); };
+    finishLocalSelection = [&network] { return network.finishLocalSelection(); };
+    singleBattleEvent = [&data,event](bool local,unsigned difficulty) {
+        if (!local) data.setSingleBattleDifficulty(difficulty);
+        event(local ? "/coin/single_local" : "/coin/single_online");
+    };
+    prepareBattleStage = [&data,&tables,&network,&stream,clock,area](const StageChoice &choice) {
+        data.prepareBattleStage(tables,clock,stream,choice,network.battleSide(),area());
+    };
+    prepareVersus = [&data](AvsArenaSpan scene) {
+        // 100B7EA0 snapshots the selected stage and current player options.
+        if (!scene.data || scene.size < 0x1b8) throw Error("Missing VS owner");
+        using Kind = OriginalGameData::Kind;
+        const auto *stages = data.block(data.owner(Kind::stageResult)).bytes;
+        const auto *config = data.block(data.owner(Kind::playerConfig)).bytes;
+        auto read = [](const uint8_t *p) {
+            uint32_t value;
+            std::memcpy(&value,p,4);
+            return value;
+        };
+        auto write = [&](unsigned field,uint32_t value) { std::memcpy(scene.data+field,&value,4); };
+        const auto index = read(stages+10684);
+        const auto *row = stages+4+1780*(index <= 5 ? index : 0);
+        write(396,read(row+8));
+        write(400,read(row+12));
+        scene.data[419] = !(read(row+284)&4);
+        scene.data[420] = !read(row+284);
+        write(380,scene.data[419] ? read(config+196) : 0);
+        write(384,read(config+204));
+        write(388,read(config+200));
+        scene.data[421] = scene.data[420] ? config[224] : 0;
+        const auto filter = read(row+288);
+        write(392,row[28] ? UINT32_MAX : filter);
+        if (filter != UINT32_MAX && !row[28]) write(388,0);
+        scene.data[417] = !row[28];
+        scene.data[418] = !row[28] && read(row) != 3 && read(scene.data+392) == UINT32_MAX;
+        if (!read(row) && read(row+4) <= 3 && read(scene.data+392) &&
+            read(data.block(data.owner(Kind::playerParam)).bytes+32))
+            throw Error("Profile VS parameter 10084D10 unavailable");
+    };
     modeInfoSeen = [&data](unsigned id) { return data.modeInfoSeen(id); };
     markModeInfo = [&data](unsigned id) { data.markModeInfo(id); };
     resetModeSession = [&network] { network.resetSceneCompletion(); };
@@ -832,7 +874,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     following.play = cardEntry.playCommand;
     following.tutorialCompletion = [&s](bool request) { return s.localNetwork.tutorialCompletion(request); };
     following.bindModeSession(*app.gameData,tables,s.localNetwork,*s.sound,app.stream,
-        [&] { return avsClock.milliseconds(1); },[&pos](std::string_view path) { pos.postLocal(path); });
+        [&] { return avsClock.milliseconds(1); },[&pos](std::string_view path) { pos.postLocal(path); },currentArea);
     following.tutorialTiming = tables.tutorialTiming;
     following.tutorialTicks = [&] { return uint32_t(avsClock.milliseconds(1)); };
     following.tutorialSounds = [&] {

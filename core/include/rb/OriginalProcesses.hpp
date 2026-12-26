@@ -450,6 +450,19 @@ class OriginalProcesses {
             unsigned level;
             bool play, visible;
         };
+        // 100B7E50 and the 16 descriptors passed to 10066D20 at 100B8352.
+        static constexpr std::array<unsigned,5> versusPackages{38,39,10,11,68};
+        static constexpr std::array<MusicPanelMovie,16> versusMovies{{
+            {38,"gmvs",24,true,true},{38,"main",24,true,false},
+            {38,"main_dif",23,true,false},{38,"main_dif_select_eff",22,false,false},
+            {38,"main_skip_bt",23,false,false},{38,"hspeed_bt_plus",23,true,false},
+            {38,"hspeed_bt_minus",23,true,false},{38,"color_select",23,false,false},
+            {38,"justcol_bt_01",23,true,false},{38,"justcol_bt_00",23,true,false},
+            {38,"record_info",18,true,false},{38,"record_stone_s",22,false,false},
+            {38,"record_change_bt",21,true,false},{0,"connect_base",20,true,false},
+            {0,"connecting",19,false,false},{0,"connect_failed",19,false,false}
+        }};
+        std::function<void(AvsArenaSpan)> prepareVersus;
         // 1011EC40 uses level 57, 101237A0 uses the next level.
         static constexpr std::array<MusicPanelMovie,8> musicPanelMovies{{
             {42,"card",59,true,true},{42,"card_select",62,false,true},
@@ -669,6 +682,15 @@ class OriginalProcesses {
         std::function<StartArea()> musicSortArea;
         std::function<std::array<StartArea,2>(unsigned)> musicOptionAreas;
         std::function<uint32_t(unsigned,unsigned,unsigned)> confirmMusic;
+        struct StageChoice {
+            unsigned song = 0, difficulty = 0;
+            uint32_t filter = UINT32_MAX, parameter = UINT32_MAX;
+            std::array<uint8_t,31> groups{};
+        };
+        std::function<bool()> matchingAvailable, finishLocalSelection;
+        std::function<void()> submitLocalSelection;
+        std::function<void(bool,unsigned)> singleBattleEvent;
+        std::function<void(const StageChoice &)> prepareBattleStage;
         std::function<SelectedMusic(unsigned,unsigned,bool)> describeMusic;
         std::function<void(AvsArenaSpan,AvsArenaSpan,unsigned)> changeMusicDifficulty;
         std::function<void(bool)> changeMusicDisplay;
@@ -779,7 +801,7 @@ class OriginalProcesses {
         std::function<void()> stopTutorialStream;
         void bindModeSession(OriginalGameData &,const OriginalGameTables &,OriginalGameNetwork &,
                              OriginalSystemSound &,OriginalRandom &,std::function<uint64_t()>,
-                             std::function<void(std::string_view)>);
+                             std::function<void(std::string_view)>,std::function<uint32_t()> area);
         void bindTutorialAudio(OriginalSystemSound &,std::function<void()> cancel = {});
         std::function<bool()> playTutorialStream;
         std::function<void(unsigned,double)> displayTiming;

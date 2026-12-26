@@ -1779,6 +1779,14 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         return true;
     };
     services.bind = [this](unsigned id) {
+        if (id == 35) {
+            auto &s = *impl_;
+            if (!s.postLayers.empty()) throw Error("Stale VS movie table");
+            for (const auto &movie : OriginalProcesses::PostCaution::versusMovies)
+                s.postLayers.push_back(s.makeMusicLayer(movie));
+            for (unsigned index : {4,7}) s.postLayers.at(index).userParams[0] = 0x80000001u;
+            return;
+        }
         using Desc = OriginalProcesses::CardEntry::IntroMovie;
         const std::vector<Desc> desc = id == 23 ? std::vector<Desc>{
             {"mode_info",20,true},{"mode_info_s_icon",19,false},{"mode_info_s_icon",19,false},

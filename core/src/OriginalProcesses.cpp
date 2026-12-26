@@ -4005,7 +4005,10 @@ struct OriginalProcesses::Impl {
         put(p+0x18,0x100050e0);
     }
     void releaseFollowing(unsigned id,uint8_t *p) {
-        if (id == 25) {
+        if (id == 35) {
+            if (word(p+248)) release(target(p+248));
+            dropPanelList(p,216);
+        } else if (id == 25) {
             following->preview.release(musicPanels.preview);
             memoryLayers = {};
             recommendations = {};
@@ -5710,7 +5713,8 @@ struct OriginalProcesses::Impl {
         } else if (followingId == 25) {
             load(PostCaution::musicSelect);
             following->loadSmallJackets();
-        } else if (followingId == 24) load(PostCaution::opening);
+        } else if (followingId == 35) load(PostCaution::versusPackages);
+        else if (followingId == 24) load(PostCaution::opening);
         else load(PostCaution::tutorial);
     }
     void bindFollowing(uint8_t *scene,const AppServices &app) {
@@ -7074,7 +7078,8 @@ struct OriginalProcesses::Impl {
         stepMusicInputs(scene);
         stepMusicMethod(at(target(scene+236),28));
         stepMusicMethod(at(target(scene+240)));
-        following->preview.update({at(target(scene+224)),24},pool.preview);
+        if (word(scene+88) != 0x100e3bd0)
+            following->preview.update({at(target(scene+224)),24},pool.preview);
         // 100E23C0 keeps the first info caption opaque throughout entry.
         put(scene+532,word(scene+532)+1);
     }
@@ -7663,7 +7668,35 @@ struct OriginalProcesses::Impl {
         }
         stepMusicSwipe(scene);
     }
-    void stepMusicPicker(uint8_t *scene,const AppServices &app) {
+    void finishMusicStage(uint8_t *scene,uint8_t *seq,SceneOverlays::Menu *menu) {
+        // 100E3BD0 transfers the in-memory options and chosen chart to
+        // 100E3A50. The enclosing battle resumes via 10068190 with arg 0.
+        if (!following->prepareBattleStage || !following->displayMode)
+            throw Error("Missing music stage handoff services");
+        if (scene[507]) throw Error("Remote player transfer 1007F570 unavailable");
+        if (!word(scene+136)) {
+            if (menu) menu->timerPending = false;
+            following->preview.release(musicPanels.preview);
+            auto *render = following->render.data;
+            render[741] = 0;
+            render[742] = 1;
+            put(render+744,0);
+            put(render+748,40);
+            put(render+752,40);
+            put(render+756,0);
+            following->displayMode(16);
+        }
+        following->displayMode(15);
+        PostCaution::StageChoice choice{};
+        choice.song = word(scene+416);
+        choice.difficulty = word(scene+420);
+        choice.filter = word(scene+520);
+        choice.parameter = word(scene+524);
+        std::copy_n(scene+424,choice.groups.size(),choice.groups.begin());
+        following->prepareBattleStage(choice);
+        if (!router->pop(25,seq,0)) throw Error("Selection return mailbox full");
+    }
+    void stepMusicPicker(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         auto *menu = app.overlays ? app.overlays->menu : nullptr;
         switch (word(scene+88)) {
         case 0x100e6fa0: stepGenreGuide(scene,menu); break;
@@ -7688,9 +7721,50 @@ struct OriginalProcesses::Impl {
             musicMethod(scene,0x100e29a0);
             break;
         case 0x100e5b80: stepMusicSelection(scene,menu); break;
-        case 0x100e4e60: throw Error("Music matching 100E4E60 unavailable");
-        case 0x100e6120: throw Error("Local music confirmation 100E6120 unavailable");
-        case 0x100e4a10: throw Error("Music decision 100E4A10 unavailable");
+        case 0x100e4e60:
+            if (!following->matchingAvailable) throw Error("Missing matching status service");
+            // 100A21E0 gates the live matching display on status zero.
+            if (following->matchingAvailable()) throw Error("Live music matching 100E4E60 unavailable");
+            musicMethod(scene,0x100e49b0);
+            break;
+        case 0x100e6120:
+            if (!following->submitLocalSelection || !following->finishLocalSelection)
+                throw Error("Missing local confirmation service");
+            if (!word(scene+120)) {
+                if (!scene[504]) following->submitLocalSelection();
+                musicState(scene,1);
+            } else if (word(scene+120) == 1 && scene[504]) {
+                musicMethod(scene,following->finishLocalSelection() ? 0x100e4a90 : 0x100e5dd0);
+            }
+            break;
+        case 0x100e4a90:
+            if (!word(scene+120)) {
+                if (!following->networkMode || !following->networkMode())
+                    throw Error("Live rival wait 100E4A90 unavailable");
+                musicState(scene,3);
+            } else if (word(scene+120) == 3) {
+                if (!following->singleBattleEvent) throw Error("Missing local battle event");
+                following->singleBattleEvent(true,word(scene+420));
+                musicMethod(scene,0x100e49b0);
+            }
+            break;
+        case 0x100e5dd0: throw Error("Peer confirmation 100E5DD0 unavailable");
+        case 0x100e4a10:
+            scene[412] = 0;
+            scene[505] = 1;
+            enableMusicInput(scene,false);
+            following->preview.release(musicPanels.preview);
+            if (!following->singleBattleEvent) throw Error("Missing single battle event");
+            following->singleBattleEvent(false,word(scene+420));
+            musicMethod(scene,0x100e49b0);
+            break;
+        case 0x100e49b0:
+            scene[507] = 0;
+            musicMethod(scene,0x100e3bd0);
+            break;
+        case 0x100e3bd0:
+            finishMusicStage(scene,seq,menu);
+            break;
         case 0x100e2da0: throw Error("Music sort window 100E2DA0 unavailable");
         case 0x100e5560: throw Error("Music filter window 100E5560 unavailable");
         case 0x100e3780: throw Error("Music options 100E3780 unavailable");
@@ -7701,7 +7775,7 @@ struct OriginalProcesses::Impl {
         }
         if (menu && menu->timerEnabled && menu->countdown > 0) --menu->countdown;
     }
-    void stepMusicEntry(uint8_t *scene,const AppServices &app) {
+    void stepMusicEntry(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         auto &frame = musicPanels.frame;
         if (word(scene+112)) {
             put(scene+96,word(scene+88));
@@ -7727,7 +7801,7 @@ struct OriginalProcesses::Impl {
         auto *render = following->render.data;
         frame.age = musicPanels.ticks;
         if (word(scene+88) != 0x100e71b0) {
-            stepMusicPicker(scene,app);
+            stepMusicPicker(scene,seq,app);
         } else if (!word(scene+120)) {
             if (app.overlays && app.overlays->menu) app.overlays->menu->timerEnabled = false;
             std::memset(folder+48,0,16);
@@ -7790,6 +7864,21 @@ struct OriginalProcesses::Impl {
     }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
+        if (followingId == 35) {
+            if (phase == 1) {
+                if (!following->prepareVersus) throw Error("Missing VS preparation service");
+                following->prepareVersus({scene,blocks.at(followingOwner).size});
+                following->bind(35);
+                const auto count = unsigned(PostCaution::versusMovies.size());
+                const auto movies = create(4*count);
+                link(followingOwner,248,movies);
+                put(scene+252,count);
+                for (unsigned i = 0; i < count; ++i) put(at(movies,4*i),i+1);
+                throw Error("VS composition 100B83A0 unavailable");
+            }
+            stepBaseScene(scene,seq);
+            return;
+        }
         if (followingId == 25) {
             if (!phase && selectBlocks.empty()) {
                 scene[0x201] = following->prepareMusicSelect();
@@ -7847,7 +7936,7 @@ struct OriginalProcesses::Impl {
                 bindSelectedSong(scene,catalog,folder);
             }
             if (phase == 3) {
-                stepMusicEntry(scene,app);
+                stepMusicEntry(scene,seq,app);
                 // 100E3540 latches completion. 100E26D0 only rebuilds the
                 // matching list for a new publication or a forced refresh.
                 if (!following->pollMusicSession) throw Error("Missing music session service");
@@ -8796,6 +8885,16 @@ struct OriginalProcesses::Impl {
         } else if (level == 4 && id == 25 && row->factory == 0x100019e0) {
             scene = createScene(0x220,0x1029090c);
             createMusicSelect(scene);
+        } else if (level == 4 && id == 35 && row->factory == 0x10002050) {
+            // 100B6A70 constructs two callback owners and a component list.
+            scene = createScene(0x1b8,0x10292324);
+            auto *p = at(scene);
+            p[72+49] = p[144+49] = 1;
+            initPanelList(scene,216);
+            for (unsigned field : {392,396,400}) put(p+field,UINT32_MAX);
+            put(p+404,3);
+            put(p+408,3);
+            p[419] = p[420] = 1;
         } else if (level == 4 && ((id == 23 && row->factory == 0x10001900) ||
                    (id == 24 && row->factory == 0x10001970))) {
             scene = createScene(id == 23 ? 0x138 : 0xd8,id == 23 ? 0x102922a4 : 0x10292424);
@@ -9176,7 +9275,7 @@ struct OriginalProcesses::Impl {
             put(scene+44,0);
             break;
         }
-        case 23: case 24: case 25: case 27:
+        case 23: case 24: case 25: case 27: case 35:
             startFollowing(id,scene,seq,services.app);
             break;
         case 22:
@@ -9347,7 +9446,7 @@ struct OriginalProcesses::Impl {
         case 7: case 8:
             stepBattle(id,scene,seq,argument);
             break;
-        case 23: case 24: case 25: case 27:
+        case 23: case 24: case 25: case 27: case 35:
             try { stepFollowing(scene,seq,services.app); }
             catch (...) {
                 joinBaseScene();
@@ -9731,7 +9830,7 @@ struct OriginalProcesses::Impl {
         } else if ((id == 7 || id == 8) && battleServices) {
             if (id == 7) battleServices->endLocalBattle();
             battleServices = nullptr;
-        } else if ((id == 23 || id == 24 || id == 25 || id == 27) && following) {
+        } else if ((id == 23 || id == 24 || id == 25 || id == 27 || id == 35) && following) {
             joinBaseScene();
             releaseFollowing(id,at(owner));
         } else if (id == 22 && caution) {

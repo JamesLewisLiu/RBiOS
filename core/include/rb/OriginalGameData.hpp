@@ -97,6 +97,11 @@ struct OriginalGameTables {
     std::string tutorialSongTitle;
     uint32_t tutorialCharacter = 0;
     int32_t tutorialTiming = 0;
+    struct Opponent {
+        std::array<std::string,3> text;
+        uint32_t character = 0;
+    };
+    std::array<Opponent,22> opponents{};
     std::array<uint32_t,22> cpuLevels{};
     struct SongRule {
         uint32_t id = 0, category = 0;
@@ -251,6 +256,9 @@ class OriginalGameData {
     OriginalProcesses::PostCaution::MusicChoice initialMusicChoice(const OriginalGameTables &);
     void setMusicLevelDisplay(bool);
     uint32_t confirmMusic(unsigned song,unsigned difficulty,unsigned reason);
+    void setSingleBattleDifficulty(unsigned difficulty);
+    void prepareBattleStage(const OriginalGameTables &,const Clock &,OriginalRandom &,
+                            const OriginalProcesses::PostCaution::StageChoice &,uint32_t side,uint32_t area);
     OriginalProcesses::PostCaution::SelectedMusic describeMusic(
         const OriginalGameTables &,unsigned song,unsigned difficulty,bool levels) const;
     void changeMusicDifficulty(const OriginalGameTables &,const Clock &,
@@ -298,6 +306,8 @@ class OriginalGameData {
                                     int32_t grade,const OriginalGameTables &);
     static uint32_t populateHitChart(AvsArenaSpan, Rankings &, const OriginalGameTables &,
                                      OriginalRandom &);
+    void stagePlayers(uint8_t *row,const OriginalGameTables &,OriginalRandom &,uint32_t area,
+                      unsigned opponent);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

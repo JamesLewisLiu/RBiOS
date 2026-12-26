@@ -584,6 +584,38 @@ bool OriginalGameNetwork::pollMusicSession(bool cancel,const uint8_t *account,si
         return true;
     }
 }
+bool OriginalGameNetwork::matchingAvailable() const {
+    // 100A21E0 reads the published service status, not the mode flag.
+    const auto &s = *impl_;
+    if (s.closed || !s.main) throw Error("Missing matching service");
+    return !s.global || !word(publication().data()+4);
+}
+void OriginalGameNetwork::submitLocalSelection() {
+    auto &s = *impl_;
+    if (s.closed || !s.main) throw Error("Missing local music session");
+    auto *p = s.data(s.main);
+    if (word(p) != 1 || !p[12865] || word(p+12888))
+        throw Error("Active peer selection 1007C510 unavailable");
+    // 1007C510 publishes the current poll counter. The following call
+    // to 1007CA30 observes it even when there is no remote connection.
+    put(p+12904,word(p+32));
+}
+bool OriginalGameNetwork::finishLocalSelection() {
+    auto &s = *impl_;
+    if (s.closed || !s.main) throw Error("Missing local music completion");
+    auto *p = s.data(s.main);
+    if (word(p) != 1 || !p[12865] || word(p+12888) || !word(p+12904))
+        throw Error("Invalid local selection completion");
+    put(p+32,3600);
+    put(p+44,1800);
+    put(p+20,p[13368] ? 0 : 4);
+    return p[13368] != 0;
+}
+uint32_t OriginalGameNetwork::battleSide() const {
+    const auto &s = *impl_;
+    if (s.closed || !s.main) throw Error("Missing battle session");
+    return word(record().data()+13280);
+}
 void OriginalGameNetwork::stop() noexcept {
     impl_->stop();
 }

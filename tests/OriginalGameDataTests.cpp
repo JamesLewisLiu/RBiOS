@@ -286,8 +286,11 @@ void tableBounds() {
     set(0x2ad07c-delta,0x101b0010);
     for(size_t i=0;i<55;++i)set(0x246fbc+16*i-delta,0x101b0010);
     for(size_t i=0;i<86;++i)set(0x1ae91c+36*i-delta,0x101b0010);
-    set(0x284fd0+18*24-delta,18);
-    for(size_t i=1;i<=3;++i)set(0x284fd0+18*24+4*i-delta,0x101b0010);
+    for (unsigned index = 0; index < 22; ++index) {
+        const auto offset = 0x284fd0+index*24-delta;
+        set(offset,index);
+        for (size_t i = 1; i <= 3; ++i) set(offset+4*i,0x101b0010);
+    }
     for(size_t i=0;i<83;++i)set(0x27c3b8+36*i-delta,0x101b0010);
     for(size_t i=0;i<83;++i)set(0x27c3bc+36*i-delta,0x101b0010);
     for(size_t i=0;i<112;++i)set(0x1b06e4+28*i-delta,0x101b0010);
@@ -512,7 +515,7 @@ void musicFolders(const char *path = nullptr,bool restore = false) {
         }
     }
 }
-void battleData(const char *path = nullptr,bool dumpChoice = false) {
+void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStages = false) {
     auto tables = inputs();
     tables.itemCounts[0] = tables.itemCounts[13] = 945;
     tables.itemCounts[6] = 86;
@@ -555,6 +558,83 @@ void battleData(const char *path = nullptr,bool dumpChoice = false) {
     data.collectModeUnlocks(tables,clock);
     CHECK(data.modeTitleLimit() == 8);
     if (path) tables = OriginalGameTables::read(readFile(path));
+    if (dumpStages) {
+        // Synthetic current-session owners only. The instruction oracle
+        // receives the live input spans and compares memory in the pipe.
+#ifdef _WIN32
+        _setmode(_fileno(stdout),_O_BINARY);
+#endif
+        auto send = [](const void *bytes,size_t n) {
+            std::cout.write(static_cast<const char *>(bytes),std::streamsize(n));
+        };
+        for (unsigned i = 0; i < 5; ++i) {
+            store(profile+228+i*4,35+i);
+            store(profile+248+i*4,i == 2 ? 0 : 6-i);
+        }
+        std::memcpy(profile+4,"TEST",5);
+        std::memcpy(cabinet+252,"TEST SHOP",10);
+        for (unsigned i = 9; i <= 12; ++i) {
+            auto *gear = blocks.at(data.block(data.owner(Kind::item)).links.at(i).target);
+            store(gear+24+12,i&1 ? 2 : 1);
+            gear[24+21] = i == 10;
+            tables.itemCounts[i] = 2;
+            send(gear,48);
+        }
+        unsigned serial,grade,song,diff,stage,mode,primary,other,score0,score1,seed;
+        while (std::cin >> serial >> grade >> song >> diff >> stage >> mode >> primary >> other >> score0 >> score1 >> seed) {
+            CHECK(song < 945 && diff < 4 && mode < 4);
+            const auto side = (serial/2)%2;
+            store(profile+24,grade);
+            store(stages+10684,stage);
+            store(cabinet+20,1+serial%4);
+            store(cabinet+24,1+(serial/4)%3);
+            store(config+8,serial%100);
+            store(config+12,serial%115);
+            store(config+16,(serial*7)%115);
+            store(config+80,mode);
+            for (unsigned i = 0; i < 92; ++i) config[136+i] = uint8_t(i*11+serial);
+            data.beginBattle(tables,serial%2);
+            data.prepareMusicSelect();
+            data.confirmMusic(song,diff,1+serial%6);
+            auto *record = records+4+148*(song+945*diff);
+            for (unsigned i = 0; i < 148; ++i) record[i] = uint8_t(i*7+serial);
+            store(record+8,3);
+            store(record+52,4);
+            store(record+12,primary);
+            store(record+56,other);
+            store(record+20,score0);
+            store(record+64,score1);
+            store(record+24,813);
+            store(record+68,serial%2 ? 799 : 1345);
+            store(record+32,serial%3 ? 12 : UINT32_MAX);
+            store(record+72,serial%5 ? 4 : UINT32_MAX);
+            store(record+100,UINT32_MAX-serial);
+            const auto previous = stage ? stage-1 : 0;
+            if (stage) store(stages+4+1780*(previous < 6 ? previous : 0)+1500,serial+100);
+            auto *row = stages+4+1780*(stage < 6 ? stage : 0);
+            std::memset(row,0,1780);
+            store(row+1776,stage < 6 ? stage : 0);
+            OriginalProcesses::PostCaution::StageChoice choice{song,diff,
+                serial%2 ? 2u : UINT32_MAX,serial%2 ? serial+25 : UINT32_MAX,{}};
+            for (unsigned i = 0; i < choice.groups.size(); ++i)
+                choice.groups[i] = uint8_t(((serial+1)*31+i*7)%11 < 6);
+            rng = OriginalRandom::seeded(seed);
+            send(account,168);
+            send(profile,3892);
+            send(config,232);
+            send(cabinet,340);
+            send(record,148);
+            send(data.battle().setup.data(),280);
+            send(choice.groups.data(),31);
+            send(rng.words.data(),16);
+            data.prepareBattleStage(tables,clock,rng,choice,side,13);
+            send(row,1780);
+            send(config,232);
+            send(data.battle().setup.data(),280);
+            send(rng.words.data(),16);
+        }
+        return;
+    }
     if (dumpChoice) {
         store(cabinet+4,1);
         data.beginBattle(tables,false);
@@ -1308,6 +1388,10 @@ int main(int argc, char **argv) {
         }
         if (argc == 3 && std::string(argv[1]) == "--music-choice") {
             battleData(argv[2],true);
+            return 0;
+        }
+        if (argc == 3 && std::string(argv[1]) == "--battle-stages") {
+            battleData(argv[2],false,true);
             return 0;
         }
         if (argc == 3 && std::string(argv[1]) == "--battle-data") {

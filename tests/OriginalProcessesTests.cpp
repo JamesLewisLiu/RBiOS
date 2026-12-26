@@ -593,6 +593,8 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
                 pose.areas[i] = {1,0,0,1,float(58+226*(i%3)),float(603+96*(i/3)),{0,200,0,72}};
             return pose;
         };
+        // A published status of zero belongs to the live matching path.
+        post.matchingAvailable = [] { return true; };
         post.confirmMusic = [&](unsigned song,unsigned diff,unsigned reason) {
             CHECK(song == targetSong && diff == 1 && reason == 6 && !confirmed);
             confirmed = true;
@@ -824,10 +826,10 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
         const std::string expected = test == 2 ? "Scene package failed: 44" :
             test == 3 ? "Jacket fixture failure" : test == 4 ? "Selection fixture allocation failure" :
             test == 15 ? "Music memory primitive unavailable" : test == 14 ? "Composer allocation failure" :
-            test == 13 ? "Music matching 100E4E60 unavailable" :
+            test == 13 ? "Live music matching 100E4E60 unavailable" :
             test == 11 ? "Sort window primitive unavailable" : test >= 10 ? "Window allocation failure" :
             test >= 7 ? "Music controls allocation failure" : test >= 5 ?
-            "Music panel allocation failure" : "Music matching 100E4E60 unavailable";
+            "Music panel allocation failure" : "Live music matching 100E4E60 unavailable";
         if (boundary != expected) throw Error("Unexpected selection failure: "+boundary);
         CHECK(prepares == 1 && releases == 1 && tasks.freeCount() == free);
         CHECK(finishes == unsigned(test < 2 || test >= 5) && joined == (test != 4));

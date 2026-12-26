@@ -1611,6 +1611,10 @@ uint32_t OriginalGameData::confirmMusic(unsigned song,unsigned difficulty,unsign
     if (word(p+0xe8) == 1) put(p+0xe4,1);
     return word(p) == 2 || word(p+0xe8) == 1 ? 0x100e4a10 : 0x100e4e60;
 }
+void OriginalGameData::setSingleBattleDifficulty(unsigned difficulty) {
+    if (!impl_->battle.active || difficulty > 3) throw Error("Invalid single battle difficulty");
+    put(impl_->battle.setup.data()+12,difficulty);
+}
 void OriginalGameData::changeMusicDifficulty(const Tables &tables,const Clock &clock,
     AvsArenaSpan catalog,AvsArenaSpan folder,unsigned difficulty) {
     auto &d = *impl_;
@@ -1972,6 +1976,97 @@ uint32_t OriginalGameData::prepareTutorialStage(const Tables &tables,const Clock
     auto *row = stages+4+stageStride*(current <= 5 ? current : 0);
     d.stage(row,tables,clock);
     fields(row+4,{6,435,0,0,0});
+    stagePlayers(row,tables,stream,area,18);
+    for (unsigned i = 0; i < 2; ++i) {
+        auto *side = row+820+320*i;
+        std::memset(side+0xb4,0,0x5c);
+        fields(side+0xc4,{100,100,3});
+    }
+    return word(row+24);
+}
+
+namespace {
+unsigned battleOpponent(int32_t grade,unsigned difficulty,unsigned stageType,
+                        const Byte *record,OriginalRandom &stream) {
+    // 1015D4C0. Both stored score sets influence the grade and the
+    // high-score thresholds. Only a primary clear enables the extra draw.
+    int level = (stageType == 3 ? 4 : 3)-int(difficulty == 0);
+    for (int threshold : {7,12,24,36,41,45,48})
+        if (grade >= threshold) ++level;
+    if (grade >= 19 && stream.chance(2.5f)) ++level;
+    const auto primary = int32_t(word(record+12));
+    const auto cleared = std::max(primary,int32_t(word(record+56))) != 0;
+    const auto score = std::max(word(record+20)&65535,word(record+64)&65535);
+    const auto rank = selectionGrade(score);
+    if (!cleared || rank <= 2) --level;
+    else if (rank == 4 || rank == 5) ++level;
+    if (cleared && score < 9300) level = std::clamp(level,0,9);
+    if (!primary) level = std::min(level,10);
+    else if (stream.chance(stageType == 3 ? 100.f : 50.f)) {
+        // 100AFAF0 truncates the product of the original float and 10000
+        // before comparison. The two lowest cutoffs are below 9550/9650.
+        constexpr float cutoffs[] = {.955f,.965f,.975f,.985f,.995f};
+        for (unsigned i = 5; i > 0; --i) {
+            if (score < unsigned(double(cutoffs[i-1])*10000.)) continue;
+            level = 9+int(i)+int(stream.chance(30.f));
+            break;
+        }
+    }
+    return unsigned(std::clamp(level,0,15));
+}
+void copyBattleRecord(Byte *row,const Byte *record,unsigned mode,const Byte *stages,unsigned index) {
+    // 1007FD90 stores the best score and minimum non-sentinel miss count
+    // separately. Mode two adds the play counts from the two record sets.
+    auto best = [&](int a,int b) -> uint32_t {
+        return uint32_t(mode == 0 ? a : mode == 1 ? b : mode == 2 ? std::max(a,b) : 0);
+    };
+    auto left = int32_t(word(record+32)), right = int32_t(word(record+72));
+    const auto miss = mode == 0 ? left : mode == 1 ? right :
+                      mode != 2 ? 0 : left == -1 || (right != -1 && left >= right) ? right : left;
+    const auto previous = index ? word(stages+4+stageStride*(index <= 6 ? index-1 : 0)+1500) : 0;
+    fields(row+1628,{best(int32_t(word(record+24)),int32_t(word(record+68))),word(record+100),
+                     uint32_t(miss),best(word(record+20)&65535,word(record+64)&65535),
+                     best(int32_t(word(record+12)),int32_t(word(record+56))),
+                     (mode == 0 || mode == 2 ? word(record+8) : 0)+
+                     (mode == 1 || mode == 2 ? word(record+52) : 0),previous,0,0});
+}
+} // namespace
+
+void OriginalGameData::prepareBattleStage(const Tables &tables,const Clock &clock,OriginalRandom &stream,
+        const OriginalProcesses::PostCaution::StageChoice &choice,uint32_t side,uint32_t area) {
+    auto &d = *impl_;
+    if (!d.battle.active || !clock || choice.song >= songCount || choice.difficulty >= 4 || side > 1)
+        throw Error("Invalid music stage handoff");
+    auto *setup = d.battle.setup.data();
+    // 100793C0 packs three independent bitfields at offsets 0, 16 and 32.
+    uint64_t mask = 0;
+    unsigned next = 1;
+    constexpr unsigned widths[] = {15,8,7};
+    for (unsigned g = 0; g < 3; ++g)
+        for (unsigned i = 0; i < widths[g]; ++i)
+            if (choice.groups[next++]) mask |= uint64_t(1)<<(g*16+i);
+    fields(setup+0x80,{uint32_t(mask),uint32_t(mask>>32)});
+    // 100E3BD0 writes the two in-memory configuration windows only.
+    auto *config = d.bytes(Kind::playerConfig);
+    std::memcpy(config+8,setup+0x18,128);
+    std::memcpy(config+136,setup+0x98,92);
+    const auto *record = d.bytes(Kind::musicRecord)+4+recordStride*(choice.song+songCount*choice.difficulty);
+    auto *stages = d.bytes(Kind::stageResult);
+    const auto index = word(stages+0x29bc);
+    auto *row = stages+4+stageStride*(index <= 5 ? index : 0);
+    d.stage(row,tables,clock);
+    fields(row,{word(setup),word(setup+4),choice.song,choice.difficulty,choice.difficulty,side});
+    put(row+32,word(setup+0xf4));
+    fields(row+288,{choice.filter,choice.parameter});
+    copyBattleRecord(row,record,word(setup+0x60),stages,index);
+    const auto opponent = battleOpponent(int32_t(word(d.bytes(Kind::playerInfo)+24)),choice.difficulty,
+                                         word(setup+4),record,stream);
+    stagePlayers(row,tables,stream,area,opponent);
+    for (unsigned offset : {1000,1320}) std::memcpy(row+offset,setup+0x98,92);
+}
+void OriginalGameData::stagePlayers(Byte *row,const Tables &tables,OriginalRandom &stream,
+                                    uint32_t area,unsigned opponent) {
+    auto &d = *impl_;
     const auto *account = d.bytes(Kind::account);
     const auto *info = d.bytes(Kind::playerInfo);
     const auto *config = d.bytes(Kind::playerConfig);
@@ -1979,7 +2074,7 @@ uint32_t OriginalGameData::prepareTutorialStage(const Tables &tables,const Clock
     auto bounded = [](const Byte *src,size_t cap,const std::string &fallback) {
         if (!*src) return fallback;
         const auto *last = std::find(src,src+cap,0);
-        if (last == src+cap) throw Error("Unterminated tutorial text");
+        if (last == src+cap) throw Error("Unterminated stage text");
         return std::string(reinterpret_cast<const char *>(src),last-src);
     };
     const auto shopName = bounded(shop,25,tables.names[1]);
@@ -1988,6 +2083,8 @@ uint32_t OriginalGameData::prepareTutorialStage(const Tables &tables,const Clock
     auto *human = row+0x334;
     auto *cpu = human+320;
     const auto stageIndex = word(row+0x6f0);
+    std::memset(human+72,0,108);
+    std::memset(cpu+72,0,108);
     const auto character = word(config+8);
     fields(human,{word(account+8),word(account+12),stageIndex,0,area,character<86 ? character : 0,
                   word(info+24),word(info+28),word(info+0xb4),21,0,word(info+0x44),
@@ -2010,13 +2107,16 @@ uint32_t OriginalGameData::prepareTutorialStage(const Tables &tables,const Clock
         const auto type = order[i];
         fields(human+0x110+12*i,{type+1,word(info+0xe4+4*type),uint32_t(rank(type))});
     }
-    // 10080AE0 uses row 18. 100ABEC0 always includes item zero.
-    fields(cpu,{0,0,stageIndex,0,area,tables.tutorialCharacter,word(info+24),word(info+28),
-                UINT32_MAX,18,1,0,0,0});
-    text(cpu+72,17,tables.tutorialText[0]);
+    // 10080AE0. The tutorial supplies the separately verified row 18.
+    const auto &descriptor = tables.opponents.at(opponent);
+    const auto &labels = opponent == 18 ? tables.tutorialText : descriptor.text;
+    const auto portrait = opponent == 18 ? tables.tutorialCharacter : descriptor.character;
+    fields(cpu,{0,0,stageIndex,0,area,portrait,word(info+24),word(info+28),
+                UINT32_MAX,opponent,1,0,0,0});
+    text(cpu+72,17,labels[0]);
     text(cpu+89,25,shopName);
     text(cpu+114,33,greeting);
-    text(cpu+147,33,tables.tutorialText[d.region == 2 ? 2 : 1]);
+    text(cpu+147,33,labels[d.region == 2 ? 2 : 1]);
     for (unsigned i = 0; i < 4; ++i) {
         const auto *items = d.itemArray(Kind::item,9+i,tables);
         std::array<unsigned,34> available{};
@@ -2027,11 +2127,6 @@ uint32_t OriginalGameData::prepareTutorialStage(const Tables &tables,const Clock
         }
         put(cpu+0x38+4*i,available[(stream.next()&0x7fffffffu)%count]);
     }
-    for (auto *side : {human,cpu}) {
-        std::memset(side+0xb4,0,0x5c);
-        fields(side+0xc4,{100,100,3});
-    }
-    return word(row+24);
 }
 void OriginalGameData::prepareCardSummary() {
     auto &d = *impl_;

@@ -146,8 +146,6 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         if (ptr < 0x10000000) throw Error("Invalid mode info texture pointer");
         tables.modeInfoNames[i] = cstring(pe,table(ptr,64),64);
     }
-    for (unsigned i = 0; i < tables.cpuLevels.size(); ++i)
-        tables.cpuLevels[i] = Reader(pe,table(0x10284fd0+24*i+20,4)).u32();
     for (unsigned i = 0; i < tables.portraitCenters.size(); ++i) {
         Reader center(pe,table(0x101ae930+36*i,8));
         tables.portraitCenters[i] = {center.i32(),center.i32()};
@@ -159,14 +157,22 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     }
     tables.tutorialLabels = {cstring(pe,table(0x10282768,16),16),cstring(pe,table(0x10282778,12),12)};
     tables.tutorialSongTitle = cstring(pe,table(0x101b4198+435*556+56,128),128);
-    Reader tutorial(pe,table(0x10284fd0+18*24,24));
-    if (tutorial.u32() != 18) throw Error("Invalid tutorial opponent descriptor");
-    for (auto &s : tables.tutorialText) {
-        const auto ptr = tutorial.u32();
-        if (ptr < 0x10000000) throw Error("Invalid tutorial label");
-        s = cstring(pe,table(ptr,33),33);
+    // 10080AE0 reads one of 22 original opponent descriptors. The
+    // tutorial uses entry 18, while 1015D4C0 chooses rows 0 through 15.
+    for (unsigned i = 0; i < tables.opponents.size(); ++i) {
+        Reader row(pe,table(0x10284fd0+24*i,24));
+        if (row.u32() != i) throw Error("Invalid opponent descriptor");
+        auto &opponent = tables.opponents[i];
+        for (auto &label : opponent.text) {
+            const auto ptr = row.u32();
+            if (ptr < 0x10000000) throw Error("Invalid opponent label");
+            label = cstring(pe,table(ptr,33),33);
+        }
+        opponent.character = row.u32();
+        tables.cpuLevels[i] = row.u32();
     }
-    tables.tutorialCharacter = tutorial.u32();
+    tables.tutorialText = tables.opponents[18].text;
+    tables.tutorialCharacter = tables.opponents[18].character;
     tables.tutorialTiming = Reader(pe,table(0x101b4198+556*435+464,4)).i32();
     Reader sizes(pe, table(0x10293870, 60));
     for (auto &n : tables.itemCounts)

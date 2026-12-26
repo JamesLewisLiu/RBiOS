@@ -372,16 +372,23 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     OriginalGameNetwork::Inputs net;
     net.driver = OriginalGameNetwork::loopback(thread.descriptors,local,boot,heap);
     AvsInterfaceTable interfaces;
-    interfaces.count = 1;
-    const uint8_t loopback[] = {127,0,0,1,255,0,0,0,127,255,255,255};
-    std::copy_n(loopback,12,interfaces.records[0].begin()+8);
+    // An empty interface table drives the normal offline publication.
+    // The loopback driver releases both sockets on the failed address query.
+    interfaces.count = 0;
     net.interfaces = [&](unsigned selector,AvsArenaSpan dst) { return interfaces.read(selector,dst); };
     net.facility = [](unsigned,const char *) -> std::optional<uint32_t> { return {}; };
     net.ticks = [] { return 41000u; };
-    CHECK(network.start(std::move(net)) && network.modeFlag());
+    OriginalGameNetwork::Inputs poll;
+    poll.interfaces = net.interfaces;
+    poll.facility = net.facility;
+    poll.ticks = net.ticks;
+    CHECK(!network.start(std::move(net)) && network.modeFlag());
+    CHECK(network.state().pairFailure == OriginalGameNetwork::Failure::localAddress);
+    network.pollOffline(poll);
+    CHECK(!network.matchingAvailable());
     std::vector<std::string> events;
     post.bindModeSession(data,tables,network,audio,random,[] { return 41000u; },
-        [&](std::string_view path) { events.emplace_back(path); });
+        [&](std::string_view path) { events.emplace_back(path); },[] { return 13u; });
     OriginalProcesses::SceneOverlays::Menu menu{};
     OriginalProcesses::SceneOverlays overlays{};
     overlays.menu = &menu;
@@ -647,6 +654,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         submitSelection(current,labels);
         ++selectionTicks;
     };
+    const auto releaseSelection = post.release;
+    const auto bindVersus = post.bind;
+    const auto makeStage = post.prepareBattleStage;
+    const auto loadStage = post.load;
     for (unsigned id : {8u,7u}) {
         selectionTicks = guideTicks = inputTicks = 0;
         requestedSong = UINT32_MAX;
@@ -654,13 +665,51 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         moved = switched = cardSelected = false;
         genreIndex = id == 8 ? 0 : 5;
         OriginalProcesses flow;
-        uint8_t *select = nullptr;
+        uint8_t *select = nullptr, *versus = nullptr;
+        unsigned confirmedSong = UINT32_MAX, confirmedDifficulty = UINT32_MAX;
+        bool retired = false, versusJoined = false, versusBound = false, finishedLocal = false;
+        const auto eventsBefore = events.size();
+        size_t vsPackages = 0;
+        std::vector<unsigned> exitMethods;
+        post.load = [&](unsigned row) {
+            if (retired) {
+                CHECK(row == OriginalProcesses::PostCaution::versusPackages.at(vsPackages));
+                ++vsPackages;
+            }
+            return loadStage(row);
+        };
+        post.prepareBattleStage = [&](const auto &choice) {
+            CHECK(select && !retired && !select[507]);
+            CHECK(word(select+88) == 0x100e3bd0 && choice.song == word(select+416));
+            CHECK(choice.difficulty == word(select+420));
+            confirmedSong = choice.song;
+            confirmedDifficulty = choice.difficulty;
+            finishedLocal = select[504];
+            makeStage(choice);
+        };
+        post.release = [&](unsigned child) {
+            if (child == 25) {
+                retired = true;
+                select = nullptr;
+            }
+            releaseSelection(child);
+        };
+        post.bind = [&](unsigned child) {
+            bindVersus(child);
+            if (child == 35) {
+                CHECK(versus && retired && versusJoined && word(versus+396) == confirmedSong);
+                CHECK(word(versus+400) == confirmedDifficulty && word(versus+392) == UINT32_MAX);
+                CHECK(versus[417] && versus[418] && versus[419] && versus[420]);
+                versusBound = true;
+            }
+        };
         menu = {};
         menu.apply = [](unsigned row) { CHECK(row == 2); };
         const auto free = tasks.freeCount();
         test::ProcessRig::startBattle(flow,id,[&](size_t n) {
             auto block = std::make_unique<uint8_t[]>(n);
-            if (n == 0x220 && !select) select = block.get();
+            if (!retired && n == 0x220 && !select) select = block.get();
+            if (retired && n == 0x1b8 && !versus) versus = block.get();
             return block;
         });
         std::string boundary;
@@ -681,21 +730,29 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 if (inputTicks == 15) press(levelArea,71);
                 if (inputTicks == 24) sample.contacts[0] = {72,true,true,false,tapX,tapY,false};
                 if (inputTicks == 37) press(decideArea,73);
-                if (select && (word(select+112) == 0x100e4e60 || word(select+112) == 0x100e6120 ||
-                               word(select+112) == 0x100e4a10)) {
-                    CHECK(flow.update(services,sample));
-                    throw Error("Expected music decision boundary");
-                }
-                bm.advanceBootFrame(1.f/60.f);
+                if (!(versus && word(versus+44) == 1)) bm.advanceBootFrame(1.f/60.f);
+                const auto drawnBefore = selectionTicks;
                 CHECK(flow.update(services,sample));
+                if (select && selectionTicks >= 156 && word(select+88)) {
+                    exitMethods.push_back(word(select+88));
+                    if (id == 7 && exitMethods.size() == 1) {
+                        const auto &record = network.record();
+                        CHECK(word(record.data()+12904) == 156 && word(record.data()+32) == 157);
+                        CHECK(select[504] && record[13368]);
+                    }
+                }
                 if (select && select[66] && !loaded) {
                     CHECK(word(select) == 0x1029090c && tasks.wait(word(select+68)) == 0);
                     loaded = true;
                 }
+                if (versus && versus[66] && !versusJoined) {
+                    CHECK(word(versus) == 0x10292324 && tasks.wait(word(versus+68)) == 0);
+                    versusJoined = true;
+                }
                 const auto commands = flow.draw({},{});
                 auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
                 bm.appendMusic(frame);
-                if (selectionTicks) CHECK(!frame.glyphs.empty() && frame.sprites.size() > 50);
+                if (selectionTicks != drawnBefore) CHECK(!frame.glyphs.empty() && frame.sprites.size() > 50);
                 frame.advanceTransition(post.render);
                 sink->source->render(left.data(),right.data(),735);
                 if (previewStarted) {
@@ -714,20 +771,42 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             }
         } catch (const Error &e) { boundary = e.what(); }
         std::cerr << "music flow=" << id << " rendered=" << selectionTicks << " genre=" << guideTicks
-                  << " input=" << inputTicks << " start=" << startSong << " song=" << word(select+416)
+                  << " input=" << inputTicks << " start=" << startSong << " song=" << confirmedSong
                   << " moved=" << moved << " switched=" << switched << " next=" << boundary << '\n';
-        if (boundary != (id == 7 ? "Local music confirmation 100E6120 unavailable" :
-                                  "Music matching 100E4E60 unavailable"))
+        if (boundary != "VS composition 100B83A0 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
-        CHECK(guideSong != startSong && word(select+416) == tapSong);
+        CHECK(guideSong != startSong && confirmedSong == tapSong && retired && versusBound);
+        CHECK(vsPackages == 5 && versusJoined && selectionTicks == (id == 7 ? 162u : 159u));
+        if (id == 7) {
+            CHECK(exitMethods == std::vector<unsigned>({0x100e6120,0x100e6120,0x100e4a90,
+                                                        0x100e4a90,0x100e49b0,0x100e3bd0}));
+            const auto &record = network.record();
+            CHECK(word(record.data()+32) == 3600 && word(record.data()+44) == 1800 &&
+                  !word(record.data()+20) && record[13368]);
+        } else {
+            CHECK(exitMethods == std::vector<unsigned>({0x100e4e60,0x100e49b0,0x100e3bd0}));
+        }
+        CHECK(modes.size() >= 2 && modes[modes.size()-2] == 16 && modes.back() == 15);
+        const auto *stages = data.block(data.owner(OriginalGameData::Kind::stageResult)).bytes;
+        const auto *stage = stages+4+1780*word(stages+10684);
+        CHECK(word(stage) == (id == 7) && word(stage+8) == confirmedSong && word(stage+12) == confirmedDifficulty);
+        CHECK(word(stage+16) == confirmedDifficulty && word(stage+20) == network.battleSide());
+        CHECK(!stage[28] && word(stage+32) == 1 && word(stage+1176) < 16 && stage[1180]);
+        CHECK(!std::memcmp(stage+1000,stage+1320,92));
+        CHECK(word(stage+836) == 13 && word(stage+1156) == 13);
+        CHECK(!std::memcmp(stage+1000,data.battle().setup.data()+0x98,92));
+        const auto *config = data.block(data.owner(OriginalGameData::Kind::playerConfig)).bytes;
+        CHECK(!std::memcmp(config+8,data.battle().setup.data()+24,220));
+        CHECK(events.size() == eventsBefore+unsigned(id == 7));
+        if (id == 7) CHECK(events.back() == "/coin/single_local");
         CHECK(word(data.battle().setup.data()+0xf4) == 1);
         CHECK(previewRequests >= 2 && previewPlays == previewRequests && requestedSong == tapSong);
         std::cerr << "preview flow=" << id << " requests=" << previewRequests
                   << " starts=" << previewPlays << " final=" << requestedSong << '\n';
         CHECK(!audio.firstStreamMilliseconds());
         CHECK(loaded && tasks.freeCount() == free && menu.current == 2);
-        CHECK(!select[504] && network.state().musicSearch.attempts == unsigned(id == 8));
+        CHECK(finishedLocal == (id == 7) && network.state().musicSearch.attempts == unsigned(id == 8));
         CHECK(!bm.state().primitiveBytes);
         const auto &battle = data.battle();
         CHECK(battle.active && word(battle.setup.data()) == (id == 7));

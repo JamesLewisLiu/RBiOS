@@ -88,6 +88,10 @@ class OriginalGameNetwork {
     void stop() noexcept;
     State state() const;
     bool modeFlag() const;
+    bool matchingAvailable() const;
+    void submitLocalSelection();
+    bool finishLocalSelection();
+    uint32_t battleSide() const;
     void resetSceneCompletion();
     bool beginModeChoice();
     void submitModeChoice(unsigned mode);
