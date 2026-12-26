@@ -1307,7 +1307,7 @@ void refreshSelectionRow(Byte *row,const Tables::SongRule &song,unsigned index,u
 } // namespace
 
 void OriginalGameData::buildMusicFolder(const Tables &tables,const Clock &clock,
-                                         AvsArenaSpan catalog,AvsArenaSpan folder,unsigned selected) const {
+                                         AvsArenaSpan catalog,AvsArenaSpan folder,unsigned selected,bool refresh) const {
     auto &d = *impl_;
     const auto &state = d.battle;
     if (!state.active || !clock || !catalog.data || catalog.size < 0x2f3f4 ||
@@ -1358,6 +1358,33 @@ void OriginalGameData::buildMusicFolder(const Tables &tables,const Clock &clock,
             }
         }
         fields(c+192804+16*category,{category,0,0,matched});
+    }
+    auto updateSections = [&] {
+        const auto groups = word(f+7688);
+        if (groups > 43 || word(f+28) > 3780) throw Error("Invalid section table");
+        // 10125180 aggregates the weakest grade and worst miss count per group.
+        put(f+8380,groups);
+        for (unsigned i = 0; i < groups; ++i) {
+            const auto *group = f+7692+16*i;
+            const auto start = word(group+4), end = word(group+8);
+            if (end > word(f+28) || start > end) throw Error("Invalid section range");
+            int grade = 6, misses = 0;
+            for (unsigned j = start; j < end; ++j) {
+                const auto offset = word(f+477792+4*j);
+                if (offset < 9072 || offset >= 477792 || (offset-9072)%124) throw Error("Invalid section row");
+                const auto *p = f+offset;
+                if (!word(p+108)) { grade = misses = -1; break; }
+                grade = std::min(grade,int(selectionGrade(word(p+104))));
+                const auto *record = getRecord(tables.catalog.at(word(p+20)-1).id,word(p+24));
+                const auto flags = selectionScore(record,word(d.bytes(Kind::playerConfig)+80)).flags;
+                misses = std::max(misses,(flags&2) ? -2 : int(word(p+100)));
+            }
+            fields(f+8384+16*i,{word(group),unsigned(grade+1),misses < 0 ? 0u : 4u-std::min(3u,unsigned(misses)),end-start});
+        }
+    };
+    if (refresh) {
+        updateSections();
+        return;
     }
     // 10120630 initially requests category 34, without rival or play filters.
     put(f+629712,selected);
@@ -1451,22 +1478,7 @@ void OriginalGameData::buildMusicFolder(const Tables &tables,const Clock &clock,
     put(f+7688,groups);
     if (groups) put(f+7692+16*groups-8,uint32_t(order.size()));
     f[9] = 1;
-    // 10125180 aggregates the weakest grade and worst miss count per group.
-    put(f+8380,groups);
-    for (unsigned i = 0; i < groups; ++i) {
-        const auto *group = f+7692+16*i;
-        const auto start = word(group+4), end = word(group+8);
-        int grade = 6, misses = 0;
-        for (unsigned j = start; j < end; ++j) {
-            const auto *p = f+order[j];
-            if (!word(p+108)) { grade = misses = -1; break; }
-            grade = std::min(grade,int(selectionGrade(word(p+104))));
-            const auto *record = getRecord(songId(order[j]),word(p+24));
-            const auto flags = selectionScore(record,word(d.bytes(Kind::playerConfig)+80)).flags;
-            misses = std::max(misses,(flags&2) ? -2 : int(word(p+100)));
-        }
-        fields(f+8384+16*i,{word(group),unsigned(grade+1),misses < 0 ? 0u : 4u-std::min(3u,unsigned(misses)),end-start});
-    }
+    updateSections();
 }
 OriginalProcesses::PostCaution::SelectedMusic OriginalGameData::restoreMusicFolder(
     const Tables &tables,const Clock &clock,AvsArenaSpan catalog,AvsArenaSpan folder) {
@@ -1553,6 +1565,29 @@ OriginalProcesses::PostCaution::SelectedMusic OriginalGameData::restoreMusicFold
         std::memcpy(f+40,&selection.scroll,4);
         std::memcpy(f+44,&residual,4);
     }
+    const auto current = describeMusic(tables,selection.song,selection.difficulty,selection.levels);
+    selection.available = current.available;
+    selection.values = current.values;
+    selection.score = current.score;
+    selection.stamp = current.stamp;
+    return selection;
+}
+OriginalProcesses::PostCaution::SelectedMusic OriginalGameData::describeMusic(
+    const Tables &tables,unsigned selected,unsigned difficulty,bool levels) const {
+    auto &d = *impl_;
+    if (!d.battle.active || selected >= songCount || difficulty >= 4) throw Error("Invalid selected chart");
+    const auto *music = d.bytes(Kind::musicInfo), *records = d.bytes(Kind::musicRecord);
+    const auto limit = selectionLevelLimit(tables,records,d.bytes(Kind::account),
+        d.bytes(Kind::stageResult),d.bytes(Kind::cabinet));
+    OriginalProcesses::PostCaution::SelectedMusic selection{};
+    selection.song = selected;
+    selection.difficulty = difficulty;
+    selection.levels = levels;
+    selection.sort = word(d.battle.setup.data()+0x70);
+    selection.category = word(d.battle.setup.data()+0x74);
+    const auto *record = records+4+recordStride*(selected+songCount*difficulty);
+    selection.score = word(record+24);
+    selection.stamp = word(record+100);
     const auto &song = tables.catalog[selection.song];
     const auto category = word(music+ruleBase+144*(song.id < songCount ? song.id : 0)+24);
     for (unsigned i = 0; i < 4; ++i) {
@@ -1563,6 +1598,44 @@ OriginalProcesses::PostCaution::SelectedMusic OriginalGameData::restoreMusicFold
         selection.values[i] = selection.levels ? level : song.skillRates[i];
     }
     return selection;
+}
+uint32_t OriginalGameData::confirmMusic(unsigned song,unsigned difficulty,unsigned reason) {
+    auto &battle = impl_->battle;
+    if (!battle.active || song >= songCount || difficulty >= 4 || reason > 6)
+        throw Error("Invalid music confirmation");
+    auto *p = battle.setup.data();
+    // 100E61F0 records the reason. The scene still owns the live chart
+    // until its exit handler transfers the selection to the battle.
+    put(p+0xf4,reason);
+    if (word(p) == 1) return 0x100e6120;
+    if (word(p+0xe8) == 1) put(p+0xe4,1);
+    return word(p) == 2 || word(p+0xe8) == 1 ? 0x100e4a10 : 0x100e4e60;
+}
+void OriginalGameData::changeMusicDifficulty(const Tables &tables,const Clock &clock,
+    AvsArenaSpan catalog,AvsArenaSpan folder,unsigned difficulty) {
+    auto &d = *impl_;
+    if (!d.battle.active || !clock || difficulty >= 4 || !catalog.data || catalog.size < 0x2f3f4 ||
+        !folder.data || folder.size < 0x99c24) throw Error("Invalid difficulty change");
+    auto *f = folder.data;
+    const auto category = word(f+629712), count = word(f+28);
+    if (category >= 43 || count > 3780) throw Error("Invalid active folder");
+    const auto *music = d.bytes(Kind::musicInfo), *records = d.bytes(Kind::musicRecord);
+    const auto limit = selectionLevelLimit(tables,records,d.bytes(Kind::account),
+        d.bytes(Kind::stageResult),d.bytes(Kind::cabinet));
+    const bool multiple = category < 15 || (category >= 22 && category <= 33) || category == 35;
+    // 100E65C0 changes only the selected row in a multi-chart category.
+    // 101258B0 otherwise refreshes every logical row without retiring its view.
+    const auto seconds = uint32_t(clock()/1000);
+    for (unsigned i = 0; i < count; ++i) {
+        auto *row = f+9072+124*i;
+        if (multiple && word(row+32) != word(f+32)) continue;
+        const auto index = word(row+20)-1;
+        if (index >= songCount) throw Error("Invalid music chart reference");
+        refreshSelectionRow(row,tables.catalog[index],index,difficulty,music,records,
+                            word(d.battle.setup.data()+0x60),limit,seconds,d.region);
+    }
+    put(f+36,difficulty);
+    buildMusicFolder(tables,clock,catalog,folder,category,true);
 }
 void OriginalGameData::prepareMode(const Tables &tables) {
     if (impl_->info.initialized != count || tables.itemCounts[6] < 3)

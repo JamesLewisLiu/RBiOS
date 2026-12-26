@@ -594,6 +594,7 @@ class OriginalProcesses {
             uint32_t columns = 0;
             float scroll = 0, extent = 0;
             bool levels = true;
+            uint32_t score = 0, stamp = 0;
             std::array<bool,4> available{};
             std::array<int32_t,4> values{};
         };
@@ -611,6 +612,7 @@ class OriginalProcesses {
         struct MusicEntry {
             uint32_t style = 0;
             bool preview = false, guide = false;
+            bool longTimer = false, local = false, identified = false;
         };
         struct MusicCard {
             unsigned view = 0, song = 0, difficulty = 0, level = 0;
@@ -624,8 +626,21 @@ class OriginalProcesses {
             uint32_t score = 0;
             int32_t x = 0, y = 0;
         };
+        struct GenrePose {
+            std::array<StartArea,6> areas{};
+            unsigned frame = 0;
+            bool ended = false;
+        };
         struct MusicFrame {
             unsigned age = 0, effectFrame = 0, gridFrame = 0, sort = 0, friendsBy = 0;
+            unsigned song = 0, difficulty = 0, captionAge = 0;
+            bool genreVisible = false, interactive = false;
+            uint32_t method = 0, substate = 0;
+            int genrePressed = -1;
+            GenrePose genre{};
+            unsigned genreAge = 0, optionAge = 0;
+            bool optionVisible = false;
+            std::array<unsigned,6> genreTouchAge{};
             int32_t scrollX = 0;
             bool gridMoving = false, levels = false;
             std::array<bool,15> groups{};
@@ -638,6 +653,13 @@ class OriginalProcesses {
             std::array<bool,9> markers{};
         };
         std::function<MusicEntry()> musicEntry;
+        std::function<GenrePose(bool,unsigned)> genrePose;
+        std::function<StartArea()> musicSortArea;
+        std::function<std::array<StartArea,2>(unsigned)> musicOptionAreas;
+        std::function<uint32_t(unsigned,unsigned,unsigned)> confirmMusic;
+        std::function<SelectedMusic(unsigned,unsigned,bool)> describeMusic;
+        std::function<void(AvsArenaSpan,AvsArenaSpan,unsigned)> changeMusicDifficulty;
+        std::function<void(bool)> changeMusicDisplay;
         std::function<bool(unsigned,unsigned)> musicBaseAnimated;
         std::function<MusicGrid(unsigned)> musicGrid;
         std::function<std::array<StartArea,15>(unsigned)> musicJumpAreas;

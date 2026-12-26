@@ -69,7 +69,19 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
             return value;
         };
         return MusicEntry{read(setup+0x64),setup[16] != 0,
-                          !read(stage+10684) && (!account[24] || int32_t(read(account+32)) <= 1)};
+                          !read(stage+10684) && (!account[24] || int32_t(read(account+32)) <= 1),
+                          read(data.block(data.owner(OriginalGameData::Kind::cabinet)).bytes+4) == 1,
+                          read(setup) == 1,account[24] != 0};
+    };
+    describeMusic = [&data,&tables](unsigned song,unsigned difficulty,bool levels) {
+        return data.describeMusic(tables,song,difficulty,levels);
+    };
+    changeMusicDifficulty = [&data,&tables,clock](AvsArenaSpan catalog,AvsArenaSpan folder,unsigned difficulty) {
+        data.changeMusicDifficulty(tables,clock,catalog,folder,difficulty);
+    };
+    changeMusicDisplay = [&data](bool levels) { data.setMusicLevelDisplay(levels); };
+    confirmMusic = [&data](unsigned song,unsigned difficulty,unsigned reason) {
+        return data.confirmMusic(song,difficulty,reason);
     };
     initialMusicChoice = [&data,&tables] { return data.initialMusicChoice(tables); };
     restoreMusicFolder = [&data,&tables,clock](AvsArenaSpan catalog,AvsArenaSpan folder) {

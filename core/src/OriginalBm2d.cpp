@@ -159,7 +159,8 @@ struct OriginalBm2d::Impl {
     std::array<int,2> cardBaseOrigin{},cardSelectOrigin{},friendScoreOrigin{},friendTextOrigin{};
     std::array<std::pair<std::string,std::string>,15> jumpPaths{};
     std::array<bool,15> jumpGroups{};
-    unsigned jumpIndex = 0;
+    unsigned jumpIndex = 0, genreIndex = 0, optionIndex = 0;
+    OriginalProcesses::StartArea sortArea{};
     int scrollMarker = 0;
     bool musicSubmitted = false;
     std::vector<unsigned> musicActive;
@@ -2147,6 +2148,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             auto m = Impl::composePlacement(jump.placement,part.matrix);
             if (part.instancePath == jump.name+"/sort_bt") {
                 button.placement = m;
+                s.sortArea = {m.a,m.b,m.c,m.d,m.tx,m.ty,part.bounds};
                 button.options.textureOverrides["sort_bt"] = Post::sortTitles[sort];
                 jump.options.hiddenObjects.insert("sort_bt");
                 continue;
@@ -2224,7 +2226,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         root.options.hiddenObjects.insert("position_range_r");
         s.scrollMarker = frame.scrollX;
         auto &main = present(2);
-        caption(main,s.selectedMusic.song,s.selectedMusic.difficulty,true,frame.age);
+        caption(main,s.selectedMusic.song,s.selectedMusic.difficulty,true,frame.captionAge);
         for (unsigned i = 3; i < 8; ++i) present(i,layers[i].visible);
         constexpr unsigned first = Post::musicInfoFirst-1;
         for (unsigned i = 0; i < 5; ++i) present(first+i,layers[first+i].visible);
@@ -2291,6 +2293,25 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
                 labels.push_back({card.originX+s.friendTextOrigin[0]+64,card.originY+s.friendTextOrigin[1],
                                   friendCard.player.source ? 0xffffffffu : 0xffffff00u,
                                   friendCard.player.name,true,12});
+        }
+        root.options.textureOverrides["friend_switch_text"] = Post::friendSwitchImage(frame.friendsBy);
+        if (frame.genreVisible) {
+            auto &genre = present(s.genreIndex);
+            genre.tick = frame.genre.frame;
+            genre.options.playbackTicks = frame.genreAge;
+            for (unsigned i = 0; i < 6; ++i) {
+                const auto slot = s.genreIndex+1+i;
+                auto &button = present(slot,layers[slot].visible);
+                if (!button.visible) continue;
+                const auto age = frame.genreTouchAge[i];
+                button.tick = age ? button.timeline->resolveMovieClipFrame(button.name,"touch",age-1)
+                                  : button.timeline->playFromIndex(button.name,0,frame.genreAge);
+            }
+        }
+        if (frame.optionVisible) {
+            auto &options = present(s.optionIndex);
+            options.tick = options.timeline->playFromIndex(options.name,0,frame.optionAge);
+            for (unsigned i = 1; i <= 2; ++i) present(s.optionIndex+i,layers[s.optionIndex+i].visible);
         }
         std::stable_sort(active.begin(),active.end(),[&](unsigned a,unsigned b) {
             return layers[a].level > layers[b].level;
@@ -2510,9 +2531,65 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             throw;
         }
     };
+    services.musicSortArea = [this] { return impl_->sortArea; };
+    services.genrePose = [this](bool leaving,unsigned tick) {
+        // 10123A00 starts the actual genre player. 10123910 seeks the out
+        // label and 100298F0 tests its last frame, including the loop jump.
+        auto &s = *impl_;
+        auto &parent = s.postLayers.at(s.genreIndex);
+        OriginalProcesses::PostCaution::GenrePose pose{};
+        const auto &t = *parent.timeline;
+        const auto first = leaving ? t.resolveMovieClipFrame(parent.name,"out",0) : 0u;
+        parent.tick = pose.frame = t.playFromIndex(parent.name,first,tick);
+        pose.ended = parent.tick+1 >= parent.frames;
+        const auto parts = t.sampleExportedFrame(*parent.source,parent.name,parent.tick);
+        for (unsigned i = 0; i < pose.areas.size(); ++i) {
+            const std::string name = "genre_select_bt_0"+std::to_string(i);
+            auto &button = s.postLayers.at(s.genreIndex+1+i);
+            button.visible = false;
+            for (const auto &part : parts) {
+                if (part.instancePath != parent.name+"/"+name) continue;
+                button.placement = Impl::composePlacement(parent.placement,part.matrix);
+                button.opacity = parent.opacity*part.multiply[3];
+                button.visible = button.opacity > 0;
+                if (button.visible) {
+                    const auto &m = button.placement;
+                    pose.areas[i] = {m.a,m.b,m.c,m.d,m.tx,m.ty,part.bounds};
+                }
+                break;
+            }
+            parent.options.hiddenObjects.insert(name);
+        }
+        return pose;
+    };
+    services.musicOptionAreas = [this](unsigned tick) {
+        using Post = OriginalProcesses::PostCaution;
+        auto &s = *impl_;
+        auto &parent = s.postLayers.at(s.optionIndex);
+        parent.tick = parent.timeline->playFromIndex(parent.name,0,tick);
+        const auto parts = parent.timeline->sampleExportedFrame(*parent.source,parent.name,parent.tick);
+        std::array<OriginalProcesses::StartArea,2> areas{};
+        for (unsigned i = 0; i < areas.size(); ++i) {
+            auto &button = s.postLayers.at(s.optionIndex+1+i);
+            button.visible = false;
+            const std::string name = Post::optionMovies[i+1].name;
+            parent.options.hiddenObjects.insert(name);
+            for (const auto &part : parts) {
+                if (part.instancePath != parent.name+"/"+name) continue;
+                button.placement = Impl::composePlacement(parent.placement,part.matrix);
+                button.opacity = parent.opacity*part.multiply[3];
+                button.visible = button.opacity > 0;
+                const auto &m = button.placement;
+                if (button.visible) areas[i] = {m.a,m.b,m.c,m.d,m.tx,m.ty,part.bounds};
+                break;
+            }
+        }
+        return areas;
+    };
     services.bindGenreWindow = [this] {
         auto &s = *impl_;
         using Post = OriginalProcesses::PostCaution;
+        s.genreIndex = unsigned(s.postLayers.size());
         s.postLayers.push_back(s.makeMusicLayer({42,"genre_select",30,true,false}));
         const auto button = s.makeMusicLayer({42,"genre_select_bt",0,true,false});
         for (auto image : Post::genreImages) {
@@ -2701,6 +2778,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             }
             s.composerPage = state.page;
         }
+        s.optionIndex = unsigned(layers.size());
         for (const auto &d : Post::optionMovies) layers.push_back(s.makeMusicLayer(d));
         try {
             result.list = s.createUserLayer(s.memoryList,9,120*1024,3,32);

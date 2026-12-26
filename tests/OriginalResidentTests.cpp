@@ -428,6 +428,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         return layout;
     };
     const auto bindInfo = post.bindMusicInfo;
+    OriginalProcesses::StartArea decideArea{}, levelArea{};
     unsigned infoBound = 0;
     unsigned shopBound = 0;
     post.bindMusicInfo = [&](bool shop) {
@@ -439,6 +440,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             return info;
         }
         for (bool attached : info.attached) CHECK(attached);
+        decideArea = info.controls[0];
+        levelArea = info.controls[1];
         for (unsigned i = 0; i < info.controls.size(); ++i) {
             const auto &area = info.controls[i];
             const float x = (area.bounds[0]+area.bounds[1])/2, y = (area.bounds[2]+area.bounds[3])/2;
@@ -576,19 +579,53 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         return labels;
     };
     post.displayTiming = [&](unsigned mode,double rate) {
-        CHECK(mode == 7 && rate == 140 && selections == clocks+1);
+        CHECK(mode == 7 && rate == 140 && selections > clocks);
         ++clocks;
     };
     const auto submitSelection = post.drawMusic;
-    unsigned selectionTicks = 0;
+    unsigned selectionTicks = 0, guideTicks = 0, inputTicks = 0;
+    unsigned genreIndex = 0, startSong = 0;
+    OriginalProcesses::StartArea genreArea{};
+    int initialX = 0, tapX = 0, tapY = 0;
+    unsigned tapSong = 0, guideSong = 0;
+    bool cardSelected = false;
+    bool moved = false, switched = false, originalLevels = false;
     post.drawMusic = [&](const auto &current,std::vector<BootLabel> &labels) {
         CHECK(current.age == selectionTicks && current.gridMoving == (selectionTicks < 4));
         CHECK(!current.cards.empty() && current.cards.size() <= 15 && !current.friends.empty());
+        if (current.genreVisible) {
+            CHECK(!current.interactive);
+            genreArea = current.genre.areas[genreIndex];
+            if (!guideTicks) startSong = current.song;
+            ++guideTicks;
+        }
+        if (current.interactive && current.method == 0x100e5b80) {
+            if (!inputTicks) {
+                initialX = current.cards.front().x;
+                originalLevels = current.levels;
+            }
+            if (!inputTicks) guideSong = current.song;
+            if (inputTicks == 23) {
+                const auto card = std::find_if(current.cards.begin(),current.cards.end(),[&](const auto &row) {
+                    return row.x >= 0 && row.x < 440 && row.song != current.song && row.enabled;
+                });
+                CHECK(card != current.cards.end());
+                tapX = card->x+170;
+                tapY = card->y+90;
+                tapSong = card->song;
+            }
+            if (inputTicks > 24 && current.song == tapSong) cardSelected = true;
+            if (current.cards.front().x != initialX) moved = true;
+            if (current.levels != originalLevels) switched = true;
+            ++inputTicks;
+        }
         submitSelection(current,labels);
         ++selectionTicks;
     };
     for (unsigned id : {8u,7u}) {
-        selectionTicks = 0;
+        selectionTicks = guideTicks = inputTicks = 0;
+        moved = switched = cardSelected = false;
+        genreIndex = id == 8 ? 0 : 5;
         OriginalProcesses flow;
         uint8_t *select = nullptr;
         menu = {};
@@ -602,10 +639,28 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         std::string boundary;
         bool loaded = false;
         try {
-            for (unsigned tick = 0; tick < 60; ++tick) {
-                // The boundary call below never submits a frame.
-                if (selectionTicks < 41) bm.advanceBootFrame(1.f/60.f);
-                CHECK(flow.update(services,{}));
+            for (unsigned tick = 0; tick < 240; ++tick) {
+                OriginalCabinetInput::Frame sample{};
+                auto press = [&](const OriginalProcesses::StartArea &area,unsigned contact) {
+                    const auto x = (area.bounds[0]+area.bounds[1])*.5f;
+                    const auto y = (area.bounds[2]+area.bounds[3])*.5f;
+                    CHECK(x > 0 && y > 0);
+                    sample.contacts[0] = {contact,true,true,false,int(area.tx+area.a*x+area.c*y),
+                                            int(area.ty+area.b*x+area.d*y),false};
+                };
+                if (guideTicks == 20) press(genreArea,62);
+                if (inputTicks >= 4 && inputTicks < 9)
+                    sample.contacts[0] = {70,true,inputTicks == 4,false,575-80*int(inputTicks-4),944,false};
+                if (inputTicks == 15) press(levelArea,71);
+                if (inputTicks == 24) sample.contacts[0] = {72,true,true,false,tapX,tapY,false};
+                if (inputTicks == 37) press(decideArea,73);
+                if (select && (word(select+112) == 0x100e4e60 || word(select+112) == 0x100e6120 ||
+                               word(select+112) == 0x100e4a10)) {
+                    CHECK(flow.update(services,sample));
+                    throw Error("Expected music decision boundary");
+                }
+                bm.advanceBootFrame(1.f/60.f);
+                CHECK(flow.update(services,sample));
                 if (select && select[66] && !loaded) {
                     CHECK(word(select) == 0x1029090c && tasks.wait(word(select+68)) == 0);
                     loaded = true;
@@ -619,10 +674,16 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 flow.finishFrame();
             }
         } catch (const Error &e) { boundary = e.what(); }
-        if (boundary != "Music guide 100E6FA0 unavailable")
+        std::cerr << "music flow=" << id << " rendered=" << selectionTicks << " genre=" << guideTicks
+                  << " input=" << inputTicks << " start=" << startSong << " song=" << word(select+416)
+                  << " moved=" << moved << " switched=" << switched << " next=" << boundary << '\n';
+        if (boundary != (id == 7 ? "Local music confirmation 100E6120 unavailable" :
+                                  "Music matching 100E4E60 unavailable"))
             throw Error("Unexpected music selection boundary: "+boundary);
-        std::cerr << "music entry flow=" << id << " rendered=" << selectionTicks << " callback=100E6FA0\n";
-        CHECK(selectionTicks == 41 && loaded && tasks.freeCount() == free && menu.current == 2);
+        CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
+        CHECK(guideSong != startSong && word(select+416) == tapSong);
+        CHECK(word(data.battle().setup.data()+0xf4) == 1);
+        CHECK(loaded && tasks.freeCount() == free && menu.current == 2);
         CHECK(!select[504] && network.state().musicSearch.attempts == unsigned(id == 8));
         CHECK(!bm.state().primitiveBytes);
         const auto &battle = data.battle();
@@ -633,7 +694,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(files.registry().mountedCount() == 1);
         flow.stop();
     }
-    CHECK(selections == 2 && clocks == 2);
+    CHECK(selections >= 4 && clocks == 2);
     CHECK(panelsBound == 2 && foldersBuilt == 2 && infoBound == 2 && friendsBound == 2);
     CHECK(shopBound == 2 && recommendationWindows == 2 && memoryCount == 2);
     network.stop();

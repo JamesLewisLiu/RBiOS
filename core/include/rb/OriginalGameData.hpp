@@ -249,10 +249,15 @@ class OriginalGameData {
     OriginalProcesses::PostCaution::MemoryWindow musicMemory(const OriginalGameTables &,bool enabled);
     OriginalProcesses::PostCaution::MusicChoice initialMusicChoice(const OriginalGameTables &);
     void setMusicLevelDisplay(bool);
+    uint32_t confirmMusic(unsigned song,unsigned difficulty,unsigned reason);
+    OriginalProcesses::PostCaution::SelectedMusic describeMusic(
+        const OriginalGameTables &,unsigned song,unsigned difficulty,bool levels) const;
+    void changeMusicDifficulty(const OriginalGameTables &,const Clock &,
+                               AvsArenaSpan catalog,AvsArenaSpan folder,unsigned difficulty);
     std::vector<OriginalProcesses::PostCaution::FriendRow> musicFriends(
         const OriginalGameTables &,const Clock &) const;
     void buildMusicFolder(const OriginalGameTables &,const Clock &,
-                          AvsArenaSpan catalog,AvsArenaSpan folder,unsigned category = 34) const;
+                          AvsArenaSpan catalog,AvsArenaSpan folder,unsigned category = 34,bool refresh = false) const;
     OriginalProcesses::PostCaution::SelectedMusic restoreMusicFolder(
         const OriginalGameTables &,const Clock &,AvsArenaSpan catalog,AvsArenaSpan folder);
     void equipModeItem(const OriginalGameTables &,unsigned group,unsigned id);

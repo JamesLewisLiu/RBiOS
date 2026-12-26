@@ -2153,13 +2153,10 @@ finger gesture.
 
 The mounted --tutorial runs independently require nonempty text and
 more than 50 submitted sprites for each of the 41 entry frames per
-battle root, then check reference and primitive cleanup. The mounted
-guest reaches 100E6FA0. The alternate fixture reaches 100E5B80.
-These limits are explicit in the dispatcher. Full genre and picker
-input, preview playback, image captions, all rank and clear effects,
-active windows, peer data, stage handoff and
-physical-device validation remain open. Sprite submission alone does
-not establish visual or audio equivalence.
+battle root. The guest reaches 100E6FA0 and the alternate fixture
+reaches 100E5B80. The next section on genre and picker input describes
+the interactive frames and current stop points. Sprite submission
+alone does not establish visual or audio equivalence.
 
 ### Selection captions and layer priorities
 
@@ -2187,3 +2184,49 @@ atlas. It exposed and confirmed fixes for caption overflow, the opaque
 difficulty effect, the misplaced card shadow and the missing scrollbar
 point. The image covers only the submitted scene layers. It does not
 include the full cabinet background or prove Metal or device parity.
+
+### Genre guide and music picker input
+
+The scene dispatches a pending method at +112 and substate at +124
+on the next tick. The method, substate and overall animation clocks
+have independent lifetimes. The loop samples controls after dispatch,
+so a release inside a button becomes visible to the handler on the
+next update.
+
+| Original code | State and effects |
+| --- | --- |
+| 100E6FA0, 10123A00 and 10123950 | Start the original genre_select timeline and follow the six animated markers. Map their indices through 10279464 to groups 0, 2, 3, 4, 5 and 6. A timer expiration chooses group zero. |
+| 101246C0 and 100E68D0 | Resolve the first sorted record in the requested section. Select the requested chart or fall back toward BASIC when the chart is unavailable. Update the catalog, selected index, jacket, captions, tempo, difficulty numbers and friend scores. |
+| 101238C0, 10123910 and 100298F0 | Close the six input gates. After the hold, seek the out label. At the last frame, reset the menu to 4,200 or 5,940 ticks and queue 100E29A0. |
+| 10125F80 and 10126400 | Command 3 centers a chart, 5 targets a jump group and 7 accepts the scrollbar position. Use the folder bounds and shortest circular displacement, a sine ease over 40 ticks and the original subpixel completion test. |
+| 100E29A0, 100E2870 and 100E2A00 | Wait for movement to finish. Restore the independent control gates. A card change temporarily disables input and then returns to the previous method. |
+| 1005EE10 and 1005EDB0 | Handle down and release activation modes, pointer capture, leaving the active rectangle and contact cancellation. Preserve the per-button double press clock. |
+| 100E5B80, 100E5940 and 100E2EB0 | Route confirmation and timeout before the other actions. Read the previous button events for chart selection, jump and friend controls. The embedded swipe area drives the song grid. |
+| 10120800, 10125980 and 10119C30 | Move directly during drag and clear inertia. Transfer the last displacement on release. Apply the separate friend strip motion. |
+| 100E2940, 100E65C0 and 101258B0 | Reapply the level or skill flag. Refresh chart records and section summaries while retaining active view assignments. Difficulty-dependent resort and filter transitions still need the separate 100E6540 rebuild path. |
+| 100E61F0 | Store the normal, timeout or peer completion reason at 1247C674. Select the next entry from the battle mode and current session flags. The active chart still belongs to the scene at this point. |
+
+tools/verify_original_music_guide.py compares 461 frames from six
+choices and a timeout. The original method dispatcher, genre routing,
+group lookup, movement and floating-point positions run in the pinned
+module. The test controls the event returned by a button, movie end,
+display timer and selected-song binding. It compares the native and
+original counters, next method, song, motion command, duration and
+exact float bits. The native fixture also cancels a contact outside the
+button before making a valid selection.
+
+The two mounted runs each submit 156 frames, with 68 guide frames
+and 39 main input frames. They inject contacts through the existing
+cabinet input frame, use the actual AFP hit regions, drag the grid,
+toggle the number display, select another visible chart and press
+decide. Flow 8 reaches 100E4E60. Flow 7 reaches 100E6120. The checks
+verify the selected chart and reason, task and memory cleanup and
+the absence of additional mounts. They use no external transport.
+
+The current boundaries are the matching and local confirmation
+controllers. The filter, sort, options, customization, jacket and
+memory window actions do not yet run their full subcontrollers.
+Audio preview, specialized effect paths, complete active session
+handling, live stage handoff and physical touch timing remain open.
+The normal Release boot still requires original device handling.
+These tests use isolated battle roots.
