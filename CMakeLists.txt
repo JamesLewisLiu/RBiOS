@@ -33,6 +33,7 @@ foreach(component IN ITEMS Motion Protocol Score JudgeDispatch Touch CPU Gamepla
 endforeach()
 if(WIN32)
   target_link_libraries(rboriginalfonts PRIVATE gdi32)
+  target_link_libraries(rboriginalresident PRIVATE gdi32)
   target_link_libraries(rboriginallauncher PRIVATE gdi32)
   target_link_libraries(rboriginalprocesses PRIVATE gdi32)
   target_link_libraries(rboriginaltestmain PRIVATE gdi32)

@@ -1,6 +1,9 @@
 #include <cstring>
 #include <cmath>
 #include "OriginalDisplayRecorder.hpp"
+#include "OriginalProcessRig.hpp"
+#include "SoundFixture.hpp"
+#include "WindowsFontDevice.hpp"
 #include "ResidentFixture.hpp"
 #include "rb/AfpTimeline.hpp"
 #include "rb/MusicSheet.hpp"
@@ -129,14 +132,16 @@ size_t compare(AvsNativeFilesystem &files, const OriginalGameTables &tables) {
     }
     return checked;
 }
-void records(const OriginalBm2d &bm, const rb::test::DisplayRecorder &gpu, bool original) {
+void records(const OriginalBm2d &bm, const rb::test::DisplayRecorder &gpu, bool original,bool withFonts) {
     const auto &owner = bm.residents();
     const auto &state = owner.state();
     const auto *rows = bm.inspect(OriginalBm2d::Image::resources).data;
     CHECK(state.listReady && state.firstGroup && state.secondGroup && !state.error);
     CHECK(state.tasks == state.joined && state.mounts == state.unmounts &&
           state.mounts == state.packages);
-    CHECK(gpu.sheets.size() == state.packages && bm.heap(true).stats().used == state.utilityUsed);
+    CHECK(gpu.sheets.count(OriginalFonts::textureId) == unsigned(withFonts));
+    CHECK(gpu.sheets.size() == state.packages+unsigned(withFonts));
+    CHECK(bm.heap(true).stats().used == state.utilityUsed);
     size_t k = 0;
     for (uint32_t i = 0; i < state.packages; ++i) {
         const auto *row = rows + 792 * i;
@@ -217,7 +222,143 @@ void records(const OriginalBm2d &bm, const rb::test::DisplayRecorder &gpu, bool 
               Bytes({1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255}));
     }
 }
-void run(const fs::path &root, const Temporary *tmp) {
+// Offline scene 27 integration. The host sink consumes exactly 735 frames per tick.
+void tutorialRun(OriginalBm2d &bm,AvsNativeFilesystem &files,AvsTasks &tasks,
+                 const OriginalGameTables &tables,OriginalGameData &data,OriginalRandom &random) {
+    auto sink = std::make_shared<test::RecordingAudio>();
+    OriginalSystemSound audio;
+    audio.start(tables.sounds,files.registry(),tasks,sink);
+    CHECK(sink->source && !audio.state().bankResult);
+    bm.startFonts(tables.fonts,files.registry(),test::windowsFonts());
+    OriginalProcesses::PostCaution post{};
+    bm.bindPostCautionGraphics(post,tables,files);
+    post.bindTutorialAudio(audio);
+    post.play = [&](int32_t command) { audio.play(command); };
+    post.tutorialRandom = &random;
+    post.tutorialTiming = tables.tutorialTiming;
+    post.tutorialTicks = [] { return 41000u; };
+    post.prepareTutorial = [&] { return data.prepareTutorialStage(tables,post.tutorialTicks,random,13); };
+    post.tutorialSounds = [&] {
+        const auto block = data.block(data.owner(OriginalGameData::Kind::stageResult));
+        return OriginalProcesses::PostCaution::selectSounds(block.bytes,block.size);
+    };
+    post.tutorialController = [&](const MusicSheet &sheet) {
+        return data.startTutorialController(tables,sheet,random);
+    };
+    post.tutorialSheet = [&](uint32_t seed) {
+        return OriginalProcesses::PostCaution::readTutorial(files.registry(),seed);
+    };
+    std::array<uint8_t,760> render{};
+    post.render = {render.data(),render.size()};
+    post.tasks = &tasks;
+    bool completed = false;
+    post.tutorialCompletion = [&](bool request) {
+        if (request) completed = true;
+        return completed;
+    };
+    std::vector<unsigned> modes;
+    post.displayMode = [&](unsigned mode) { modes.push_back(mode); };
+    post.tutorialDisplayTiming = [&](unsigned mode,double rate) {
+        CHECK(rate == 74);
+        modes.push_back(mode);
+    };
+    unsigned presented = 0, submitted = 0, activeTicks = 0;
+    unsigned cues = 0, holdStarts = 0, holdStops = 0;
+    const auto cue = post.play;
+    post.play = [&](int32_t id) { ++cues; cue(id); };
+    const auto hold = post.tutorialHoldSound;
+    post.tutorialHoldSound = [&](bool on) { if (on) ++holdStarts; else ++holdStops; hold(on); };
+    int32_t firstNote = -1, created = 0, processed = 0;
+    OriginalCabinetInput::Frame input{};
+    unsigned injected = 0, manualHits = 0, lastContact = 0;
+    int32_t touchedId = -1;
+    auto bind = post.bindTutorialSession;
+    post.bindTutorialSession = [&](SessionOptions &options,TutorialController &stage) {
+        bind(options,stage);
+        auto judge = options.onJudgment;
+        options.onJudgment = [&,judge](const SessionJudgmentEvent &event) {
+            if (judge) judge(event);
+            if (event.side == 0 && event.tick >= 4368 && event.object == touchedId &&
+                event.result.original.grade == 0) ++manualHits;
+        };
+        auto present = options.onPresentationFrame;
+        options.onPresentationFrame = [&,present](const SessionSnapshot &snap) {
+            present(snap);
+            CHECK(snap.tick == int32_t(presented)-150);
+            ++presented;
+            input = {};
+            if (snap.tick >= 4368) {
+                for (const auto &note : snap.notes) {
+                    if (note.side || note.relativeTick != 0 || note.kind != 0) continue;
+                    input.contacts[0] = {++lastContact,true,true,false,note.x,note.y,false};
+                    touchedId = note.object;
+                    ++injected;
+                    break;
+                }
+            }
+            if (!snap.notes.empty()) {
+                if (firstNote < 0) firstNote = snap.tick;
+                ++activeTicks;
+            }
+            created = snap.created;
+            processed = snap.processed;
+        };
+    };
+    OriginalProcesses::BootServices services{};
+    OriginalProcesses::AppSelection selection{};
+    services.app.selection = &selection;
+    services.app.postCaution = &post;
+    OriginalProcesses dispatcher;
+    uint8_t *scene = nullptr;
+    test::ProcessRig::startFollowing(dispatcher,27,[&](size_t n) {
+        auto block = std::make_unique<uint8_t[]>(n);
+        if (n == 0x50 && !scene) scene = block.get();
+        return block;
+    });
+    std::array<float,735> left{},right{};
+    uint32_t maximumPosition = 0;
+    for (unsigned i = 0; i < 7400 && dispatcher.state().active; ++i) {
+        bm.advanceBootFrame(1.f/60.f);
+        CHECK(dispatcher.update(services,input));
+        if (!i) CHECK(scene && tasks.wait(word(scene+68)) == 0);
+        const auto commands = dispatcher.draw({},{});
+        auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
+        if (presented) {
+            CHECK(commands.labels.size() == 9 && !frame.glyphs.empty());
+            CHECK(commands.labels.back().style == 15 && commands.labels.back().centered);
+            CHECK(commands.labels.back().x == 384 && commands.labels.back().y == 24);
+        }
+        bm.appendTutorial(frame);
+        if (!frame.sprites.empty()) ++submitted;
+        if (presented == 1) {
+            for (float x : {14.f,609.f}) {
+                const auto found = std::find_if(frame.sprites.begin(),frame.sprites.end(),[&](const auto &sprite) {
+                    return std::all_of(sprite.vertices.begin(),sprite.vertices.end(),[&](const auto &v) {
+                        return v.x >= x-.51f && v.x <= x+143.51f && v.y >= 1244.49f && v.y <= 1338.51f;
+                    }) && sprite.vertices[0].u > 0 && sprite.vertices[0].u < 1;
+                });
+                CHECK(found != frame.sprites.end());
+            }
+        }
+        frame.advanceTransition(post.render);
+        sink->source->render(left.data(),right.data(),735);
+        maximumPosition = std::max(maximumPosition,audio.firstStreamMilliseconds());
+        dispatcher.finishFrame();
+    }
+    std::cerr << "tutorial ticks=" << presented << " submitted=" << submitted
+              << " active=" << activeTicks << " first=" << firstNote << " notes=" << created
+              << " manual=" << manualHits << "/" << injected << " judgments=" << processed << " cues=" << cues << " holds=" << holdStarts << "/" << holdStops << " musicMs=" << maximumPosition << '\n';
+    CHECK(completed && !dispatcher.state().active && firstNote == 542);
+    CHECK(presented == 7055 && submitted == 7260 && activeTicks > 0);
+    CHECK(created == 70 && processed == 186 && maximumPosition > 110000);
+    CHECK(cues > 1 && holdStarts > 0 && holdStarts == holdStops);
+    CHECK(injected && manualHits == injected);
+    CHECK(modes == std::vector<unsigned>({12,14}));
+    CHECK(!audio.firstStreamMilliseconds());
+    dispatcher.stop();
+    audio.stop();
+}
+void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
     Thread t;
     auto image = importAvsBootConfig();
     std::copy_n("posix=0", 8, image.begin() + 412);
@@ -420,6 +561,37 @@ void run(const fs::path &root, const Temporary *tmp) {
                     CHECK(duplicate.sprites.empty());
                 }
                 CHECK(std::all_of(ended.begin(),ended.end(),[](bool done) { return done; }));
+                ctl->resetScore(random);
+                SessionOptions liveOptions;
+                liveOptions.endTick = 7005;
+                post.bindTutorialSession(liveOptions,*ctl);
+                StageSession live(*tutorial,liveOptions,*ctl,random);
+                TouchState contacts{};
+                unsigned activeTicks = 0;
+                for (int tick = -150; tick <= 6904; ++tick) {
+                    bool autoPlay = false;
+                    if (tick >= 0) {
+                        const auto movie = post.tutorialTimeline(unsigned(tick),1.f);
+                        CHECK(movie.autoOff == 4368 && movie.current == unsigned(tick));
+                        if (tick == 15) CHECK(movie.endButton.tx == 484 && movie.endButton.ty == 222);
+                        if (tick == 6904) CHECK(movie.endButton.bounds[1] == 0);
+                        autoPlay = tick > 0 && movie.current < movie.autoOff;
+                    }
+                    live.advanceLiveTick(tick,{int(autoPlay),1},contacts);
+                    const auto snapshot = live.snapshot();
+                    if (tick == 541) CHECK(!snapshot.created);
+                    if (tick == 542) CHECK(snapshot.created == 2 && snapshot.notes.size() == 2);
+                    if (!snapshot.notes.empty()) ++activeTicks;
+                    if (tick%60 == 0 || tick == 542 || tick == 6904) {
+                        post.updateTutorialDisplay(100,unsigned(tick+355));
+                        BootFrame display;
+                        bm.appendTutorial(display);
+                        CHECK(!display.sprites.empty());
+                    }
+                }
+                CHECK(post.tutorialMovieEnded() && activeTicks && live.snapshot().created == 70);
+                CHECK(live.snapshot().processed == 186);
+                CHECK(ctl->players[0].counts[4] > 0 && !ctl->players[1].counts[4]);
                 for (unsigned i = 0; i < 134; ++i)
                     CHECK(post.createTutorialLongSprite(i < 102 ? i%3 : 3) == i+1);
                 for (unsigned i = 1; i <= 192; ++i) CHECK(post.createTutorialSpark() == i);
@@ -436,8 +608,14 @@ void run(const fs::path &root, const Temporary *tmp) {
                 CHECK(ctl->cpus[0].entries.size()+ctl->cpus[1].entries.size() == 70);
                 CHECK(ctl->battle.lifeFloor == 100 && ctl->battle.maxGauge[0] == 10000);
                 CHECK(ctl->players[0].totalEvents == 93 && ctl->players[1].extraEvents == 58);
+                if (integrated) {
+                    post.release(27);
+                    const auto before = gpu.sheets.size();
+                    tutorialRun(bm,files,tasks,tables,data,random);
+                    CHECK(gpu.sheets.count(OriginalFonts::textureId) && gpu.sheets.size() == before+1);
+                }
             }
-            post.release(27);
+            if (!integrated) post.release(27);
             CHECK(!bm.state().tutorialLayer && !bm.state().primitiveBytes);
             const auto beforeOpening = gpu.sheets.size();
             for (auto row : OriginalProcesses::PostCaution::opening) CHECK(post.load(row));
@@ -688,7 +866,7 @@ void run(const fs::path &root, const Temporary *tmp) {
             CHECK(gpu.sheets.size() == sheets);
         }
         if (!pass)
-            records(bm, gpu, !tmp);
+            records(bm, gpu, !tmp,integrated);
         else {
             CHECK(res.error && !res.firstGroup && res.secondGroup == (pass != 3));
             CHECK(res.rows == std::vector<uint32_t>({5, 1}) && res.tasks == 2 && res.joined == 2);
@@ -713,6 +891,10 @@ void run(const fs::path &root, const Temporary *tmp) {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 3 && std::string(argv[1]) == "--tutorial") {
+            run(fs::canonical(argv[2]), nullptr,true);
+            return 0;
+        }
         if (argc == 3 && std::string(argv[1]) == "--inspect") {
             run(fs::canonical(argv[2]), nullptr);
             return 0;

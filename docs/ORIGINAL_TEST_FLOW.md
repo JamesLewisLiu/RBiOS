@@ -1567,3 +1567,66 @@ Sound tests cover selected and unselected variants with no retrigger.
 The isolated dispatcher does not install the physical touch owner.
 Device contact continuity, per-frame pixel parity and audible music
 start remain unverified. Next boundary is 1015FAA0.
+
+### Scene 27 playback and exit
+
+The tutorial now runs beyond 1015FAA0. It uses the prepared chart,
+the two existing player and CPU records, battle parameters and the
+application RNG. StageSession accepts one already-associated contact
+snapshot per logic tick. It does not seed another opponent or run
+another nearest-contact search. The original stage mode selects mode
+six scoring. The scene owns completion even after all actors drain.
+
+| Original call | Native behavior |
+| --- | --- |
+| 1013AD50 and 1007C390 | Clear the prior completion bit and session counter on entry, poll the local session on update. |
+| 1015FAA0 and 10053320 | Start stream zero at the sheet timing threshold once, centered, and select display mode 14 or 13 at half the initial BPM. |
+| 10051960 and 1013A9C0 | Read the front stream sample cursor in milliseconds and seek the movie when the error reaches two ticks. The logic clock remains monotonic. |
+| 1013ACE0, 1013AC80 and 1013AEF0 | Start the tutorial and end-button movies, ramp opacity over 15 ticks, test the prior press, and switch local control at auto_off. |
+| 1015FC60, 10160620 and 1015DF70 | Advance active notes, dispatch judgments, launch initial objects, and publish the presentation snapshot. The live path uses the existing StageSession actor pool. |
+| 10158910 and 10163CE0 | Drain local judgment cues with the selected shot bank, start or halt the held-note loop, and preserve other effect voices. |
+| 100BE130 and 100BE230 | Stop scene voices, request the original dummy bank, prepare the capture transition and submit the return destination. Clean up the session and resume the menu loop. |
+
+BM2D resolves the tutorial, notes and long-object textures through
+mounted packages. It shares the scene movie pool with the note presenter.
+The field uses the original line assets, portrait atlas and clipping
+rectangles. Player text anchors and the mode-six caption come from exported
+placements. The end button takes its hit area from the current tutorial
+display list. The inactive button cannot claim an early press.
+
+#### Verification
+
+On Windows, after building the host tests, run the following with the
+original library root in RBIOS_GAME_ROOT. The private asset path is not
+embedded in the project.
+
+```powershell
+.build/rboriginalresident.exe --tutorial $env:RBIOS_GAME_ROOT
+```
+
+The isolated dispatcher enters scene 27 directly. It uses the mounted
+original resources, the GDI comparison font device, an in-memory graphics
+recorder, a 735-frame stereo pull per tick and a local completion provider.
+The test injects contacts into cabinet frames after auto_off. It does not
+exercise UIKit, network services, a physical cabinet or the preceding
+Release boot path.
+
+- The export contains 6905 frames and auto_off is at 4368. The test
+  completed 7055 play ticks including the 150-tick lead-in, and submitted
+  7260 nonempty frames including pre-roll and ready.
+- First note creation occurred at tick 542. The run created 70 chart
+  objects and processed 186 judgments. Eleven injected ordinary-note
+  presses after the handover received grade zero. The independent
+  no-input run recorded local misses.
+- The stream cursor reached 115066 ms. The fixture counted 41 cue
+  requests and two matched hold starts and stops. Separate tests cover
+  loop wrapping, selective stream stop, failed playback, early and valid
+  end-button presses, and a delayed audio cursor.
+- Stage resources returned to baseline except for the active font atlas.
+  Final graphics shutdown released that atlas. Both 2309-chart side runs
+  with two input modes matched the previous native logs for 9236 runs.
+
+This is a host integration result. Pixel parity, evolving gauge masks,
+all original special effects, physical audio latency, frame pacing and
+device touch accuracy remain unverified. Full Release entry, the mode
+overlay at 1012D560, later stages and online validation remain open.

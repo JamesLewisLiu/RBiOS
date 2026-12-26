@@ -13,6 +13,46 @@
 #include <utility>
 
 namespace rb {
+void OriginalProcesses::PostCaution::bindTutorialAudio(OriginalSystemSound &audio,
+                                                       std::function<void()> cancel) {
+    stopTutorialStream = [&audio] { audio.stopFirstStream(); };
+    playTutorialStream = [&audio] { return audio.play(1,50) == 0; };
+    tutorialStreamMs = [&audio] { return audio.firstStreamMilliseconds(); };
+    cleanupTutorial = [&audio](bool completed) {
+        audio.stopSceneVoices();
+        if (completed) audio.loopEffect(0x2000+189*80+1); // 100BE230
+    };
+    tutorialHoldSound = [&audio](bool active) {
+        constexpr unsigned id = 0x3950;
+        if (active) audio.loopEffect(id);
+        else audio.stopEffect((id-0x2000)/80);
+    };
+    finishTutorial = [&audio] {
+        audio.stopSceneVoices();
+        if (audio.requestMusic("/data/sound/2dx2/sounddummy.2dx",false) ||
+            audio.state().musicResult != 0)
+            throw Error("Tutorial dummy bank unavailable");
+    };
+    setTutorialLevel = [&audio](uint32_t id,int16_t level) {
+        audio.setVariationVolume(id,level);
+    };
+    primeTutorialEffect = [&audio](uint32_t id) {
+        // 10163DE0 continues even when an individual voice cannot play.
+        audio.primeEffect(id);
+    };
+    requestTutorialMusic = [&audio,cancel] {
+        // 1015E180 requests the mounted original bank and waits for its worker.
+        if (audio.requestMusic("/data/sound/2dx2/4k02_radetzky.2dx",true)) return false;
+        while (audio.state().musicPending) {
+            if (cancel) cancel();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const auto sound = audio.state();
+        return sound.musicResult == 0 && sound.musicEntries != 0;
+    };
+}
+
+
 OriginalWindow OriginalWindow::forMode(uint32_t mode) {
     const uint32_t scale = mode == 2 ? 2 : mode == 3 ? 4 : 1;
     return {768 / scale, 1360 / scale, mode == 0, mode == 4};
@@ -640,10 +680,15 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     OriginalProcesses::Caution caution{};
     caution.tasks = &tasks;
     caution.render = title.render;
-    caution.setDisplayMode = [&](unsigned mode) {
+    // 10096190 reads the floating parameter only for the speed-bearing modes.
+    cardEntry.timing = [&](unsigned mode,double rate) {
         cardEntry.displayMode = mode;
+        cardEntry.displaySpeed = (!mode || (mode >= 4 && mode <= 11) ||
+                                  mode == 13 || mode == 14 || mode == 19) ? rate : 1.;
         cardEntry.displayStarted = app.ticks();
     };
+    title.timing = cardEntry.timing;
+    caution.setDisplayMode = [&](unsigned mode) { cardEntry.timing(mode,1.); };
     caution.incrementCounter = [&books](unsigned index) {
         using Command = Ea3BookkeepingData::Command;
         const auto n = books.command(Command::variableSum,1u<<index).value;
@@ -661,6 +706,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     following.choose = [&](unsigned id) { app.gameData->chooseOpeningCharacter(tables,id); };
     following.render = title.render;
     following.displayMode = caution.setDisplayMode;
+    following.tutorialDisplayTiming = cardEntry.timing;
     following.play = cardEntry.playCommand;
     following.tutorialCompletion = [&s](bool request) { return s.localNetwork.tutorialCompletion(request); };
     following.networkMode = [&s] { return s.localNetwork.modeFlag(); };
@@ -687,6 +733,9 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
         return OriginalProcesses::PostCaution::selectSounds(stages.bytes,stages.size);
     };
     following.prepareTutorial = [&] {
+        s.localNetwork.beginTutorial();
+        if (cardEntry.followingScene == 23 || cardEntry.followingScene == 24)
+            following.tutorialDestination = cardEntry.followingScene;
         const auto stamp = app.gameData->prepareTutorialStage(
             tables,[&] { return avsClock.milliseconds(1); },app.stream,currentArea());
         return stamp ? stamp : uint32_t(avsClock.milliseconds(1));
@@ -695,24 +744,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
         return app.gameData->startTutorialController(tables,sheet,app.stream);
     };
     following.tutorialRandom = &app.stream;
-    following.stopTutorialStream = [&] { s.sound->stopFirstStream(); };
-    following.setTutorialLevel = [&](uint32_t id,int16_t level) {
-        s.sound->setVariationVolume(id,level);
-    };
-    following.primeTutorialEffect = [&](uint32_t id) {
-        // 10163DE0 continues even when an individual voice cannot play.
-        s.sound->primeEffect(id);
-    };
-    following.requestTutorialMusic = [&] {
-        // 1015E180 requests the mounted original bank and waits for its worker.
-        if (s.sound->requestMusic("/data/sound/2dx2/4k02_radetzky.2dx",true)) return false;
-        while (s.sound->state().musicPending) {
-            if (cancel) cancel();
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        const auto sound = s.sound->state();
-        return sound.musicResult == 0 && sound.musicEntries != 0;
-    };
+    following.bindTutorialAudio(*s.sound,cancel);
     following.tutorialSheet = [&](uint32_t seed) {
         return OriginalProcesses::PostCaution::readTutorial(files.registry(),seed);
     };

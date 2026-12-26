@@ -35,17 +35,23 @@ struct GamePresentation::Impl {
     unsigned difficulty;
     int32_t tick = -151, backgroundStart = -150;
     bool backgroundChanged = false;
-    OriginalAfpMoviePool pool;
+    std::unique_ptr<OriginalAfpMoviePool> ownedPool;
+    OriginalAfpMoviePool &pool;
+    GamePresentation::PackageLookup lookup;
     std::map<int32_t, Note> notes;
     std::map<std::string, std::unique_ptr<AfpPackage>> packages;
     std::map<std::pair<std::string, std::string>, std::unique_ptr<AfpTimeline>> timelines;
     std::map<std::pair<std::string, std::string>, AfpBitmap> bitmaps;
     std::set<std::string> unresolved;
-    Impl(std::string path, unsigned d) : root(std::move(path)), difficulty(d) {
+    Impl(GamePresentation::PackageLookup resolve,OriginalAfpMoviePool &source)
+        : difficulty(0),pool(source),lookup(std::move(resolve)) {}
+    Impl(std::string path, unsigned d) : root(std::move(path)), difficulty(d),
+        ownedPool(std::make_unique<OriginalAfpMoviePool>()),pool(*ownedPool) {
         if (d >= 4)
             throw Error("presentation difficulty outside original range");
     }
-    AfpPackage &package(const std::string &name) {
+    const AfpPackage &package(const std::string &name) {
+        if (lookup) return lookup(name);
         auto &p = packages[name];
         if (!p)
             p = std::make_unique<AfpPackage>(
@@ -165,6 +171,8 @@ struct GamePresentation::Impl {
 };
 GamePresentation::GamePresentation(std::string root, unsigned difficulty)
     : impl(std::make_unique<Impl>(std::move(root), difficulty)) {}
+GamePresentation::GamePresentation(PackageLookup lookup,OriginalAfpMoviePool &pool)
+    : impl(std::make_unique<Impl>(std::move(lookup),pool)) {}
 GamePresentation::~GamePresentation() = default;
 void GamePresentation::noteCreated(int32_t id, const std::vector<SessionMovieBinding> &bindings) {
     if (impl->notes.count(id))
@@ -273,6 +281,15 @@ PresentationFrame GamePresentation::frame(const SessionSnapshot &snapshot) {
         impl->sprite(out, "score:" + std::to_string(part++), "gmparts", d.name, float(d.x),
                      float(d.y), d.layer, d.angle, d.scale, d.scale, d.alpha, d.anchorX, d.anchorY,
                      d.afpBlend);
+    auto notes = noteFrame(snapshot);
+    for (auto &sprite : notes.sprites) out.sprites.push_back(std::move(sprite));
+    for (auto &item : notes.unresolved) out.unresolved.push_back(std::move(item));
+    return out;
+}
+PresentationFrame GamePresentation::noteFrame(const SessionSnapshot &snapshot) {
+    if (snapshot.tick != impl->tick) throw Error("Unprepared note presentation tick");
+    PresentationFrame out;
+    unsigned part = 0;
     for (const auto &note : snapshot.notes) {
         part = 0;
         const auto prefix = std::to_string(note.object) + ":";

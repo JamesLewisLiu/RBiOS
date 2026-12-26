@@ -834,6 +834,7 @@ std::shared_ptr<TutorialController> OriginalGameData::startTutorialController(
     const auto *music = impl_->bytes(Kind::musicInfo);
     const auto *rules = music+ruleBase+144*id;
     auto result = std::make_shared<TutorialController>();
+    result->mode = word(row+4);
     // 101650E0 interleaves 10164630 and 1015DE90 in player order.
     for (unsigned i = 0; i < 2; ++i) {
         auto &player = result->players[i];

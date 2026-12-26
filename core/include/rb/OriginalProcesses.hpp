@@ -14,8 +14,10 @@
 
 namespace rb {
 class AvsTasks;
+class OriginalSystemSound;
 struct MusicSheet;
 struct TutorialController;
+struct SessionOptions;
 struct OriginalRandom;
 class AvsMountRegistry;
 struct OriginalTestBindings;
@@ -305,6 +307,7 @@ class OriginalProcesses {
         std::function<void(bool)> completeGuest;
         uint32_t displayMode = 0, followingScene = 0;
         uint64_t displayStarted = 0;
+        double displaySpeed = 1;
         bool tutorialSelected = false;
         std::function<void()> resetMatching, releaseSessionOwner, stopSessionAudio, cancelSession;
         std::function<void(const uint8_t *)> cancelMember;
@@ -471,6 +474,21 @@ class OriginalProcesses {
         std::function<void()> bindShutter;
         OriginalRandom *tutorialRandom = nullptr;
         std::function<void()> stopTutorialStream;
+        void bindTutorialAudio(OriginalSystemSound &,std::function<void()> cancel = {});
+        std::function<bool()> playTutorialStream;
+        std::function<void(unsigned,double)> tutorialDisplayTiming;
+        std::function<uint32_t()> tutorialStreamMs;
+        std::function<void(SessionOptions &,TutorialController &)> bindTutorialSession;
+        struct TimelineFrame {
+            uint32_t current = 0, autoOff = 0;
+            StartArea endButton;
+        };
+        std::function<TimelineFrame(uint32_t,float)> tutorialTimeline;
+        std::function<void()> finishTutorial;
+        std::function<void(std::vector<BootLabel> &)> drawTutorialLabels;
+        std::function<void(bool)> cleanupTutorial;
+        std::function<void(bool)> tutorialHoldSound;
+        unsigned tutorialDestination = 23;
         std::function<void(unsigned,unsigned)> resetTutorialMovies;
         std::function<void(unsigned,bool)> activateTutorialLayers;
         std::function<void(unsigned,unsigned)> updateTutorialDisplay;

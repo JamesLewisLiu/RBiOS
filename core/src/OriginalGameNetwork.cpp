@@ -465,6 +465,12 @@ void OriginalGameNetwork::resetSession() {
 void OriginalGameNetwork::stop() noexcept {
     impl_->stop();
 }
+void OriginalGameNetwork::beginTutorial() {
+    if (!impl_->main) throw Error("Missing tutorial network owner");
+    auto *p = impl_->data(impl_->main);
+    p[0x3274] = 0;
+    put(p+0x20,0);
+}
 bool OriginalGameNetwork::tutorialCompletion(bool request) {
     // 1013AE70 and 1007C390: local mode has no matching handle to poll.
     if (!impl_->main || !modeFlag()) throw Error("Live tutorial completion unavailable");

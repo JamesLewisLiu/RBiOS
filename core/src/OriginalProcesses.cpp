@@ -4,6 +4,7 @@
 #include "rb/AvsNativeFilesystem.hpp"
 #include "rb/Motion.hpp"
 #include "rb/MusicSheet.hpp"
+#include "rb/StageSound.hpp"
 #include "rb/AvsTasks.hpp"
 #include <atomic>
 #include "rb/AvsMountRegistry.hpp"
@@ -671,7 +672,9 @@ struct OriginalProcesses::Impl {
                     const auto dx = int32_t(word(s+24) - point(i,0));
                     const auto dy = int32_t(word(s+28) - point(i,4));
                     const float distance = std::sqrt(float(double(dx)*dx + double(dy)*dy));
-                    if (distance < best) {
+                    float limit = -1;
+                    std::memcpy(&limit,s+60,4);
+                    if (distance < best && (limit < 0 || limit > distance)) {
                         best = distance;
                         match = s;
                         index = i;
@@ -3022,6 +3025,11 @@ struct OriginalProcesses::Impl {
     std::array<Title::StartButton,4> openingButtons{};
     AppSelection *followingSelection = nullptr;
     std::shared_ptr<MusicSheet> tutorialSheet;
+    std::unique_ptr<StageSession> tutorialSession;
+    Title::StartButton tutorialEndButton{};
+    TouchState tutorialTouch{};
+    StageSoundQueue tutorialCues;
+    bool tutorialHolding = false;
     std::shared_ptr<TutorialController> tutorialController;
     PostCaution *following = nullptr;
     uint32_t followingId = 0;
@@ -3937,6 +3945,12 @@ struct OriginalProcesses::Impl {
         } else if (id == 27 && word(p+0x48)) {
             const auto child = target(p+0x48);
             if (word(at(child,0x3c))) release(target(at(child,0x3c)));
+            tutorialSession.reset();
+            tutorialTouch = {};
+            tutorialEndButton = {};
+            tutorialCues.reset();
+            tutorialHolding = false;
+            if (following->cleanupTutorial) following->cleanupTutorial(p[0x4e] != 0);
             tutorialController.reset();
             tutorialSheet.reset();
             if (word(at(child,0x44))) {
@@ -4709,6 +4723,124 @@ struct OriginalProcesses::Impl {
             put(slot+60,0xbf800000);
         }
     }
+    void updateTutorialTimeline(uint8_t *tutorial,uint8_t *game) {
+        // 1013AEF0 runs before 1015E120 and therefore sees the previous audio cursor.
+        const auto &clock = following->tutorialClock;
+        if (clock.tick == clock.timingOption && !tutorial[0x78]) {
+            tutorial[0x78] = 1;
+            put(tutorial+0x64,0);
+        }
+        if (!tutorial[0x78]) return;
+        if (!following->tutorialTimeline || !following->tutorialStreamMs)
+            throw Error("Missing tutorial timeline services");
+        uint32_t age = word(tutorial+0x64);
+        if (clock.tick != clock.timingOption) {
+            ++age;
+            const auto ms = following->tutorialStreamMs();
+            if (ms) {
+                const auto sampleTick = uint32_t(uint64_t(ms)*60/1000);
+                if (std::abs(int64_t(age)-sampleTick) >= 2) age = sampleTick;
+            }
+        }
+        put(tutorial+0x64,age);
+        // 10063CF0(-1,15) and 10063BB0 advance the opacity once per logic update.
+        float alpha;
+        std::memcpy(&alpha,tutorial+0x4c,4);
+        alpha = std::min(1.f,alpha+1.f/15.f);
+        std::memcpy(tutorial+0x4c,&alpha,4);
+        const auto frame = following->tutorialTimeline(age,alpha);
+        if (clock.tick != clock.timingOption) game[0xe4] = frame.current < frame.autoOff;
+        auto *button = at(target(tutorial+0x3c));
+        std::memcpy(button+0xcc,&alpha,4);
+        if (alpha == 1) button[12] = 1;
+        // 1013AC80 tests the prior button event before the button's own update.
+        if (tutorialEndButton.ready()) tutorial[0x7d] = 1;
+        if (button[12]) {
+            tutorialEndButton.update(frame.endButton,lastInput.contacts);
+            put(button+40,uint32_t(tutorialEndButton.state));
+            if (tutorialEndButton.ready()) info.lastContact = *tutorialEndButton.captured;
+        }
+    }
+    void playTutorialTick(uint8_t *game) {
+        auto &clock = following->tutorialClock;
+        auto &stage = *tutorialController;
+        if (!tutorialSession) {
+            SessionOptions options;
+            options.endTick = clock.end;
+            options.input.field = touchField;
+            options.input.degradeMiddle = (stage.stageParameter & 0x20) != 0;
+            options.input.touchScale = stage.objectScale;
+            if (!following->bindTutorialSession || !following->tutorialRandom)
+                throw Error("Missing tutorial session binding");
+            following->bindTutorialSession(options,stage);
+            const auto observe = options.onJudgment;
+            options.onJudgment = [this,observe](const SessionJudgmentEvent &event) {
+                if (observe) observe(event);
+                const auto &result = event.result.original;
+                tutorialCues.submit(event.tick,event.side,event.kind,result.grade,result.reason,
+                                    event.switchDirection,true);
+            };
+            const auto present = options.onPresentationFrame;
+            options.onPresentationFrame = [this,present,game](const SessionSnapshot &snapshot) {
+                if (present) present(snapshot);
+                const auto *bank = at(target(game+0x4c));
+                const auto cues = tutorialCues.drain(snapshot.tick);
+                if (!word(bank+0x38)) return;
+                for (const auto &cue : cues) {
+                    auto id = uint32_t(cue.id);
+                    for (unsigned i = 0; i < 3; ++i)
+                        if (cue.id == stageSoundResources()[i].id) id = word(bank+8+4*i);
+                    following->play(int32_t(id));
+                }
+                if (snapshot.holdSoundActive != tutorialHolding && following->tutorialHoldSound) {
+                    tutorialHolding = snapshot.holdSoundActive;
+                    following->tutorialHoldSound(tutorialHolding);
+                }
+            };
+            tutorialSession = std::make_unique<StageSession>(*tutorialSheet,std::move(options),
+                                                            stage,*following->tutorialRandom);
+        }
+        if (!game[0x66] && clock.tick >= clock.timingOption) {
+            if (!following->playTutorialStream || !following->playTutorialStream())
+                throw Error("Tutorial music playback failed");
+            game[0x66] = 1;
+            if (!following->tutorialDisplayTiming) throw Error("Missing music display clock");
+            following->tutorialDisplayTiming(stage.movieSettings[0] ? 13 : 14,double(clock.bpm)*.5);
+        }
+        for (unsigned i = 0; i < tutorialTouch.contacts.size(); ++i) {
+            auto &contact = tutorialTouch.contacts[i];
+            const auto &src = lastInput.contacts[i];
+            contact = {};
+            contact.reuseDelay = -1;
+            if (!src.active) continue;
+            contact.active = true;
+            contact.id = int32_t(src.id);
+            contact.x = src.x;
+            contact.y = src.y;
+            contact.stateBits = src.pressed ? 1 : 2;
+            contact.blocked = src.claimed || tutorialEndButton.captured == src.id;
+            if (touchActive) std::memcpy(&contact.reuseDelay,at(touchBlocks[1],4+64*i+60),4);
+        }
+        tutorialSession->advanceLiveTick(clock.tick,{int32_t(word(game+0x5c)),int32_t(word(game+0x60))},tutorialTouch);
+        for (unsigned i = 0; touchActive && i < tutorialTouch.contacts.size(); ++i) {
+            const auto &contact = tutorialTouch.contacts[i];
+            if (!contact.active) continue;
+            auto *slot = at(touchBlocks[1],4+64*i);
+            slot[53] = contact.selected;
+            slot[54] = contact.captured;
+            std::memcpy(slot+60,&contact.reuseDelay,4);
+        }
+        // 1015DF70: the prepared initial list contains all tutorial chart objects.
+        unsigned cursor = word(game+0x70);
+        while (cursor < tutorialSheet->initialObjects.size()) {
+            const auto index = tutorialSheet->initialObjects[cursor];
+            if (tutorialSheet->objects[index].start > clock.tick) break;
+            stage.objectFlags[index] = 1;
+            ++cursor;
+        }
+        put(game+0x70,cursor);
+        game[0x74] = cursor == tutorialSheet->initialObjects.size();
+    }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
         if (phase == 1) bindFollowing(scene,app);
@@ -4719,12 +4851,7 @@ struct OriginalProcesses::Impl {
             auto *tutorial = at(target(scene+0x48));
             auto *game = at(target(tutorial+0x44));
             auto *callback = at(target(game+4));
-            if (following->tutorialClock.tick == following->tutorialClock.timingOption)
-                throw Error("Tutorial timeline start 1013ACE0 unavailable");
-
-            // 1013AC80 has zero opacity and a disabled end button on the pre-roll tick.
-            if (word(tutorial+0x4c) || at(target(tutorial+0x3c))[12])
-                throw Error("Unexpected tutorial pre-roll button state");
+            updateTutorialTimeline(tutorial,game);
             put(tutorial+0x24,word(tutorial+0x24)+1);
             put(tutorial+0x28,word(tutorial+0x28)+1);
             put(game+0x5c,game[0xe4] != 0);
@@ -4815,7 +4942,7 @@ struct OriginalProcesses::Impl {
                 auto *bank = at(target(game+0x4c));
                 for (unsigned off : {0x3c,0x48,0x50,0x58,0x60}) put(bank+off,0x2500);
                 for (unsigned off : {0x44,0x4c,0x54,0x5c}) put(bank+off,word(bank+off)+1);
-                throw Error("Tutorial playback update 1015FAA0 unavailable");
+                playTutorialTick(game);
             } else if (word(callback+4) == 0x1015ef50) {
                 startTutorialTouch();
                 put(callback+0x10,0x1015e6c0);
@@ -4835,6 +4962,12 @@ struct OriginalProcesses::Impl {
             }
             updateTutorialScore(panel,*tutorialController);
             stepTutorialEffects(panel);
+            if (word(game+12) == 2) {
+                auto &clock = following->tutorialClock;
+                clock.lastTick = clock.tick++;
+                clock.previousBpm = clock.bpm;
+                clock.previousRate = clock.rate;
+            }
             put(callback+0x20,word(callback+0x20)+1);
             put(callback+0x24,word(callback+0x24)+1);
             if (!word(game+12) && word(callback+4) == 0x1015e6c0) put(game+0x10,1);
@@ -4849,8 +4982,21 @@ struct OriginalProcesses::Impl {
                 if (word(tutorial+0x68) >= 60) throw Error("Tutorial completion timeout 1013AA60 unavailable");
             }
             tutorial[0x79] = following->tutorialCompletion(false);
-            if (tutorial[0x79] || word(scene+52) >= 18000)
-                throw Error("Tutorial exit 100BE13E unavailable");
+            if (tutorial[0x79] || word(scene+52) >= 18000) {
+                if (tutorial[0x79] && !scene[0x4e]) {
+                    if (!following->finishTutorial) throw Error("Missing tutorial sound teardown");
+                    following->finishTutorial();
+                    scene[0x4e] = 1;
+                    put(render+744,0);
+                    put(render+748,40);
+                    put(render+752,40);
+                    put(render+756,0);
+                    render[741] = 0;
+                    render[742] = 1;
+                }
+                if (!router->pop(27,seq,following->tutorialDestination))
+                    throw Error("Tutorial return mailbox full");
+            }
         }
         if (followingId == 24 && phase >= 1 && phase <= 3) {
             if (!word(scene+60)) seq[4] = 1;
@@ -6475,7 +6621,10 @@ struct OriginalProcesses::Impl {
                     out.labels.insert(out.labels.end(), page.begin(), page.end());
                 }
                 break;
-            case 27: // Tutorial AFP submission follows process dispatch.
+            case 27:
+                if (following && following->drawTutorialLabels)
+                    following->drawTutorialLabels(out.labels);
+                break;
             case 24: // Opening is submitted by the AFP layer.
             case 22: // 100BE460. AFP layer submission is independent.
             case 14: // 100C6BE0 submits no immediate geometry.

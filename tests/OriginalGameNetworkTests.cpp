@@ -214,6 +214,8 @@ void offline(bool output = false) {
           f.calls == calls);
     CHECK(!net.tutorialCompletion(false));
     CHECK(net.tutorialCompletion(true) && net.tutorialCompletion(false));
+    net.beginTutorial();
+    CHECK(!net.tutorialCompletion(false));
     const auto prior = net.record();
     net.resetSession();
     CHECK(net.record() == prior && f.calls == calls && net.state().offlineTicks == 36001);

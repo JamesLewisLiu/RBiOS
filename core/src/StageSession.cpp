@@ -65,25 +65,36 @@ struct StageSession::Impl {
     std::vector<std::unique_ptr<Slot>> pool;
     std::vector<Slot *> order;
     std::vector<bool> created;
-    std::array<PlayerScore, 2> players;
+    SessionActors local;
+    OriginalRandom localRandom{};
+    SessionActors &actors;
+    std::array<PlayerScore, 2> &players;
     std::array<StageScoreState, 2> scoring;
-    BattleScore battle;
-    CPUState cpu;
-    OriginalRandom random;
+    BattleScore &battle;
+    OriginalRandom &random;
+    bool live = false;
     TouchInput touch;
     StageContinuousSound continuousSound;
     int32_t tick = -151, createdCount = 0;
     size_t initialCursor = 0;
     bool dirty = true, complete = false;
     std::string failure;
-    Impl(MusicSheet s, SessionOptions o)
+    Impl(MusicSheet s, SessionOptions o, SessionActors *prepared = nullptr, OriginalRandom *stream = nullptr)
         : sheet(std::move(s)), options(std::move(o)), created(sheet.objects.size()),
-          battle(options.initialBattle), random(OriginalRandom::seeded(options.randomSeed)) {
+          actors(prepared ? *prepared : local), players(actors.players), battle(actors.battle),
+          random(stream ? *stream : localRandom), live(prepared != nullptr) {
+        if (!live) {
+            battle = options.initialBattle;
+            random = OriginalRandom::seeded(options.randomSeed);
+        }
         if (options.endTick <= 0)
             throw Error("invalid original minimum completion tick");
         for (unsigned side = 0; side < 2; ++side) {
             unsigned chartSide = side == 0 ? unsigned(sheet.options.localChartSide)
                                            : unsigned(1 - sheet.options.localChartSide);
+            scoring[side].difficulty = unsigned(sheet.options.difficulty);
+            scoring[side].stageModeSix = actors.mode == 6;
+            if (live) continue;
             auto &p = players[side];
             p.side = int(side);
             p.chartSide = int(chartSide);
@@ -91,10 +102,10 @@ struct StageSession::Impl {
             p.extraEvents = sheet.counts.longTicks[chartSide];
             p.totalJustReflec = sheet.counts.justReflec[chartSide];
             p.reset();
-            scoring[side].difficulty = unsigned(sheet.options.difficulty);
         }
-        cpu.initialize(unsigned(sheet.counts.objects[unsigned(1 - sheet.options.localChartSide)]),
-                       options.cpuDifficulty, random);
+        if (!live)
+            actors.cpus[1].initialize(unsigned(sheet.counts.objects[unsigned(1-sheet.options.localChartSide)]),
+                                      options.cpuDifficulty, random);
         for (unsigned i = 0; i < 256; ++i) {
             pool.push_back(std::make_unique<Slot>());
             order.push_back(pool.back().get());
@@ -436,7 +447,7 @@ struct StageSession::Impl {
     void step(const std::vector<TouchPoint> &points) {
         ++tick;
         continuousSound.beginFrame();
-        touch.advance(points, {70, 80, 1142});
+        if (!live) touch.advance(points, {70, 80, 1142});
         if (dirty)
             sortNotes();
         // 0x1015FC60: actor state update precedes judgments and source launches;
@@ -475,9 +486,9 @@ struct StageSession::Impl {
             auto rules = options.input;
             rules.mode = options.inputModes[unsigned(s->note.side)];
             auto &score = scoring[unsigned(s->note.side)];
-            auto result =
-                evaluateNote(s->note, touch.state, rules, battle, players[unsigned(s->note.side)],
-                             score, s->note.side && rules.mode == 3 ? &cpu : nullptr, &random);
+            auto *cpu = rules.mode == 3 && (live || s->note.side) ? &actors.cpus[unsigned(s->note.side)] : nullptr;
+            auto result = evaluateNote(s->note,touch.state,rules,battle,players[unsigned(s->note.side)],
+                                       score,cpu,&random);
             continuousSound.observe(s->note.side, s->note.judgment.kind, s->note.judgment.held);
             if (result) {
                 presentationJudgment(*s, result->original);
@@ -534,10 +545,25 @@ struct StageSession::Impl {
 };
 StageSession::StageSession(MusicSheet s, SessionOptions o)
     : impl(std::make_unique<Impl>(std::move(s), std::move(o))) {}
+StageSession::StageSession(MusicSheet sheet,SessionOptions options,SessionActors &actors,OriginalRandom &stream)
+    : impl(std::make_unique<Impl>(std::move(sheet),std::move(options),&actors,&stream)) {}
+void StageSession::advanceLiveTick(int32_t tick, std::array<int32_t,2> modes, TouchState &contacts) {
+    // The mode-six scene polls its AFP/network completion path even after
+    // the last actor drains. A delayed stream can finish after endTick.
+    if (!impl->live || tick != impl->tick+1 || (impl->complete && impl->actors.mode != 6))
+        throw Error("Unexpected live stage tick");
+    impl->options.inputModes = modes;
+    impl->touch.state = contacts;
+    impl->step({});
+    updateScoreDisplay(impl->battle);
+    contacts = impl->touch.state;
+    if (impl->options.onPresentationFrame) impl->options.onPresentationFrame(snapshot());
+}
 StageSession::~StageSession() = default;
 StageSession::StageSession(StageSession &&) noexcept = default;
 StageSession &StageSession::operator=(StageSession &&) noexcept = default;
 void StageSession::advanceToTick(int32_t target, const std::vector<TouchPoint> &points) {
+    if (impl->live) throw Error("Live sessions require associated input");
     if (!impl->failure.empty())
         throw Error(impl->failure);
     if (target < impl->tick)

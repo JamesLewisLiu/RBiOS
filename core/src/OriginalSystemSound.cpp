@@ -109,17 +109,18 @@ struct OriginalSoundSource::Sample {
                 return true;
         return false;
     }
-    void position(uint32_t index, uint32_t frame) {
-        const auto generation = (cursor[index].load() >> 32) + 1;
-        cursor[index].store((generation << 32) | frame);
+    static constexpr uint64_t looping = uint64_t(1) << 63;
+    void position(uint32_t index, uint32_t frame, bool loop = false) {
+        const auto generation = ((cursor[index].load() >> 32) + 1) & 0x7fffffffu;
+        cursor[index].store((loop ? looping : 0) | (generation << 32) | frame);
     }
     void halt() {
         for (uint32_t i = 0; i < copies; ++i)
             position(i, stopped);
     }
-    void trigger() {
+    void trigger(bool loop = false) {
         // 1004FD00 then 100500C0: rewind this duplicate pair, not the bank.
-        position(next, 0);
+        position(next, 0, loop);
         next = (next + 1) % copies;
     }
     void volume(int32_t a, int32_t b) {
@@ -164,11 +165,14 @@ bool OriginalSoundSource::render(float *left, float *right, uint32_t count, floa
             if (start >= s->frames)
                 continue;
             playing = true;
-            const auto n = std::min(count, s->frames - start);
+            const bool loop = (pos & Sample::looping) != 0;
+            const auto n = loop ? count : std::min(count, s->frames - start);
+            uint32_t next = start;
             const float l = s->left.load() / 32768.f, r = s->right.load() / 32768.f;
             const float a = s->front.load(), b = s->rear.load();
             for (uint32_t j = 0; j < n; ++j) {
-                const auto offset = 2 * (start + j);
+                const auto offset = 2 * next;
+                if (++next == s->frames) next = loop ? 0u : stopped;
                 const float x = l * s->pcm[offset], y = r * s->pcm[offset + 1];
                 left[j] += a * x;
                 right[j] += a * y;
@@ -177,7 +181,6 @@ bool OriginalSoundSource::render(float *left, float *right, uint32_t count, floa
                     rearRight[j] += b * y;
                 }
             }
-            const uint32_t next = start + n == s->frames ? stopped : start + n;
             voice.compare_exchange_strong(pos, (pos & 0xffffffff00000000ull) | next);
         }
     }
@@ -559,7 +562,7 @@ struct OriginalSystemSound::Impl {
         info.reset = true;
         info.returned = true;
     }
-    int32_t playEffect(uint16_t index, uint16_t variant) {
+    int32_t playEffect(uint16_t index, uint16_t variant, bool loop = false) {
         if (index >= Table::effects)
             return 1;
         if (index && variant != get<uint16_t>(at(selectionBase + 2 * index))) {
@@ -583,7 +586,7 @@ struct OriginalSystemSound::Impl {
                 sounds[i]->halt();
             }
         }
-        s->trigger();
+        s->trigger(loop);
         put(record(index).bytes.data() + 56, s->next);
         mirror();
         return Table::effects;
@@ -705,11 +708,28 @@ void OriginalSystemSound::updateBootFrame(const std::array<uint32_t, 4> &ids, ui
         }
     }
 }
+int32_t OriginalSystemSound::loopEffect(uint32_t id) {
+    auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(s.gate);
+    const auto key = id-0x2000u;
+    if (!s.info.reset || s.closing || key >= Table::effects*Table::variations) return 1;
+    return s.playEffect(uint16_t(key/Table::variations),uint16_t(key%Table::variations),true);
+}
 void OriginalSystemSound::stopEffect(uint16_t index) {
     auto &s = *impl_;
     std::lock_guard<std::mutex> lock(s.gate);
     if (!s.info.reset || s.closing || !index || index >= Table::effects) return;
     if (s.sounds[index]) s.sounds[index]->halt();
+}
+uint32_t OriginalSystemSound::firstStreamMilliseconds() const {
+    const auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(impl_->gate);
+    const auto *sample = s.sounds[Table::effects].get();
+    if (!s.info.reset || s.closing || !sample) return 0;
+    const auto pos = uint32_t(sample->cursor[0].load());
+    // 10051960 returns zero when stopped and at least one while playing.
+    if (pos >= sample->frames) return 0;
+    return std::max(1u,uint32_t(uint64_t(pos)*1000/OriginalSoundSource::rate));
 }
 void OriginalSystemSound::stopFirstStream() {
     // 100522F0(0) rewinds all copies of stream zero without stopping effects.

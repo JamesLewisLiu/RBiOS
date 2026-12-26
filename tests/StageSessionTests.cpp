@@ -68,6 +68,25 @@ int main(int argc, char **argv) {
                     x.battle.score[side] != y.battle.score[side])
                     throw Error("stage step size changed deterministic score");
             }
+            // A live scene supplies score totals and the already advanced random stream.
+            SessionActors actors;
+            actors.mode = 6;
+            actors.battle = options.initialBattle;
+            actors.players[0].totalEvents = actors.players[1].totalEvents = 1;
+            auto stream = OriginalRandom::seeded(137);
+            const auto words = stream.words;
+            StageSession live(sheet,options,actors,stream);
+            TouchState contacts{};
+            if (stream.words != words) throw Error("Live session reseeded CPU");
+            bool skippedTickRejected = false;
+            try { live.advanceLiveTick(-149,{1,1},contacts); }
+            catch (const Error &) { skippedTickRejected = true; }
+            if (!skippedTickRejected) throw Error("Live clock accepted a skipped tick");
+            for (int tick = -150; tick <= 1001; ++tick)
+                live.advanceLiveTick(tick,{1,1},contacts);
+            if (actors.players[0].counts[0] != 1 || actors.players[1].counts[0] != 1 ||
+                actors.battle.score[0] != live.snapshot().battle.score[0] || live.snapshot().tick != 1001)
+                throw Error("Live actor state diverged after the last note");
             StageSoundQueue sounds;
             std::vector<int32_t> played;
             unsigned observedTicks = 0;

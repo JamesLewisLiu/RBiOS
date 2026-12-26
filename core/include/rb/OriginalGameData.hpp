@@ -2,6 +2,7 @@
 #include "rb/Binary.hpp"
 #include "rb/CPU.hpp"
 #include "rb/Score.hpp"
+#include "rb/StageSession.hpp"
 #include "rb/OriginalAfpMoviePool.hpp"
 #include "rb/OriginalCabinet.hpp"
 #include "rb/OriginalCabinetInput.hpp"
@@ -16,7 +17,7 @@
 #include <optional>
 
 namespace rb {
-struct TutorialController {
+struct TutorialController : SessionActors {
     struct FramePlayer {
         std::string portrait;
         std::array<int32_t,2> offset{};
@@ -31,10 +32,7 @@ struct TutorialController {
     uint32_t frameOption = 0;
     std::string frameTitle, songTitle;
     static std::u16string decodeLabel(const std::string &);
-    std::array<PlayerScore,2> players{};
-    std::array<CPUState,2> cpus{};
     std::array<uint8_t,2> enabled{}, initialEnabled{};
-    BattleScore battle{};
     std::array<uint32_t,4> movieSettings{};
     std::array<int32_t,53> routeTable{};
     std::array<uint32_t,5> routeState{};

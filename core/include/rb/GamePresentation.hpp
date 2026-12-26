@@ -27,6 +27,9 @@ class GamePresentation {
     std::unique_ptr<Impl> impl;
   public:
     GamePresentation(std::string gameRoot,unsigned difficulty);
+    using PackageLookup = std::function<const AfpPackage &(const std::string &)>;
+    GamePresentation(PackageLookup, class OriginalAfpMoviePool &);
+    PresentationFrame noteFrame(const SessionSnapshot &);
     ~GamePresentation();
     void noteCreated(int32_t,const std::vector<SessionMovieBinding>&);
     void noteReleased(int32_t);

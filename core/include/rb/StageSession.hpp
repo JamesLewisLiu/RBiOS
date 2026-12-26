@@ -16,6 +16,12 @@ struct SessionJudgmentEvent {
     SubmittedJudgment result;
     int32_t switchDirection = -1; // recovered note +372 after evaluation
 };
+struct SessionActors {
+    uint32_t mode = 0;
+    std::array<PlayerScore,2> players{};
+    std::array<CPUState,2> cpus{};
+    BattleScore battle{};
+};
 struct SessionOptions {
     BattleScore initialBattle; // supply recovered original 101554C0 configuration
     uint32_t cpuDifficulty = 0, randomSeed = 77;
@@ -51,6 +57,10 @@ struct SessionSnapshot {
 class StageSession {
   public:
     StageSession(MusicSheet, SessionOptions);
+    // The caller owns the actor state and shared game random stream through teardown.
+    StageSession(MusicSheet, SessionOptions, SessionActors &, OriginalRandom &);
+    // Already associated by the cabinet touch owner. Consume exactly one logic tick.
+    void advanceLiveTick(int32_t tick, std::array<int32_t,2> modes, TouchState &);
     ~StageSession();
     StageSession(StageSession &&) noexcept;
     StageSession &operator=(StageSession &&) noexcept;

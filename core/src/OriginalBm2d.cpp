@@ -1,4 +1,5 @@
 #include "rb/StageGraphic.hpp"
+#include "rb/GamePresentation.hpp"
 #include "rb/OriginalBm2d.hpp"
 #include "rb/Binary.hpp"
 #include "rb/AfpTimeline.hpp"
@@ -138,6 +139,23 @@ struct OriginalBm2d::Impl {
     std::vector<LogoLayer> postLayers, modeLayers, unlockLayers, tutorialLayers;
     std::map<std::string,uint32_t> postTextures;
     bool tutorialSubmitted = false;
+    std::unique_ptr<GamePresentation> tutorialPresentation;
+    PresentationFrame tutorialDraws;
+    unsigned tutorialAutoOff = 0;
+    const AfpPackage &stagePackage(unsigned row) const {
+        auto it = postPackages.find(row);
+        if (it != postPackages.end()) return *it->second;
+        const auto &state = residents->state();
+        auto found = std::find(state.rows.begin(),state.rows.end(),row);
+        if (found == state.rows.end()) throw Error("Missing mounted tutorial package");
+        return residents->package(state.packageIds.at(size_t(found-state.rows.begin())));
+    }
+    static unsigned stagePackageId(const std::string &name) {
+        if (name == "gmobject") return 33;
+        if (name == "gmparts") return 34;
+        if (name == "gmexp_effect") return 36;
+        throw Error("Unbound tutorial sprite package: "+name);
+    }
     std::vector<SpriteDraw> tutorialLines, tutorialSparks;
     std::array<LogoLayer,37> tutorialEffects{};
     struct LongSprite {
@@ -145,7 +163,10 @@ struct OriginalBm2d::Impl {
         uint32_t priority;
     };
     std::vector<LongSprite> tutorialLongSprites;
+    std::vector<BootLabel> tutorialLabels;
     std::array<SpriteDraw,2> tutorialPortraits{};
+    std::vector<PresentationSprite> tutorialField;
+    float tutorialLineAlpha = 0;
     std::array<std::array<int,4>,2> tutorialClips{};
     std::string openingLabel;
     std::array<OriginalProcesses::StartArea,4> openingAreas{};
@@ -157,12 +178,18 @@ struct OriginalBm2d::Impl {
         modeLayers.clear();
         unlockLayers.clear();
         tutorialSubmitted = false;
+        tutorialPresentation.reset();
+        tutorialDraws = {};
+        tutorialAutoOff = 0;
         tutorialLayers.clear();
         tutorialLines.clear();
         tutorialSparks.clear();
         tutorialEffects = {};
         tutorialLongSprites.clear();
         tutorialPortraits = {};
+        tutorialField.clear();
+        tutorialLabels.clear();
+        tutorialLineAlpha = 0;
         tutorialClips = {};
         openingAreas = {};
         openingHighlight = 0;
@@ -562,6 +589,35 @@ struct OriginalBm2d::Impl {
             frame.sprites.push_back({texture,
                 {vertex(0,0),vertex(1,0),vertex(0,1),vertex(1,0),vertex(0,1),vertex(1,1)},part.blend==8,
                 {uint32_t(left),uint32_t(top),uint32_t(right-left),uint32_t(bottom-top)}});
+            frame.clearOnly = false;
+        }
+    }
+    void appendStageSprite(BootFrame &frame,const PresentationSprite &sprite) {
+        const bool portrait = sprite.package == "characard_s_00";
+        const unsigned id = portrait ? 103 : stagePackageId(sprite.package);
+        const auto &pkg = portrait ? *smallCharacterPackage : stagePackage(id);
+        auto rgba = sprite.multiply;
+        if (sprite.solidColor)
+            for (unsigned i = 0; i < 4; ++i) rgba[i] *= (*sprite.solidColor)[i];
+        rgba[3] *= sprite.alpha;
+        if (rgba[3] <= 0) return;
+        auto byte = [](float value) { return uint32_t(std::lround(std::clamp(value,0.f,1.f)*255)); };
+        const auto tint = (byte(rgba[3])<<24)|(byte(rgba[0])<<16)|(byte(rgba[1])<<8)|byte(rgba[2]);
+        auto vertex = [&](unsigned index) {
+            const auto &p = sprite.quad[index];
+            return FontVertex{p.x-.5f,p.y-.5f,0,1,tint,float(index&1),float(index<2)};
+        };
+        std::vector<FontVertex> poly{vertex(2),vertex(3),vertex(1),vertex(0)};
+        for (const auto &clip : sprite.clips) {
+            AfpClipQuad q{};
+            for (unsigned i = 0; i < 4; ++i) q[i] = {clip[i].x,clip[i].y};
+            clipMovie(poly,q);
+        }
+        if (poly.size() < 3) return;
+        const auto handle = movieTexture(sprite.texture,false,id,&pkg);
+        for (size_t j = 2; j < poly.size(); j += 2) {
+            frame.sprites.push_back({handle,{poly[0],poly[j-1],poly[j],poly[0],poly[j],
+                poly[std::min(j+1,poly.size()-1)]},sprite.blend == 8,{0,0,768,1360}});
             frame.clearOnly = false;
         }
     }
@@ -1442,6 +1498,17 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
                 if (tag.sprite && tag.id == symbol) layer.frames = uint32_t(tag.sprite->frames.size());
             if (!layer.frames) throw Error("Empty post-caution export: " + layer.name);
         }
+        if (id == 27) {
+            for (auto &movie : layers) {
+                movie.source = &package;
+                movie.packageId = 53;
+            }
+            const auto &tl = *layers[0].timeline;
+            for (const auto &tag : tl.root->tags)
+                if (tag.sprite && tag.id == tl.exports.at("tutorial"))
+                    impl_->tutorialAutoOff = tag.sprite->labels.at("auto_off");
+            layers[0].options.hiddenObjects.insert("tutorial_end_bt");
+        }
         if (id == 24) {
             for (unsigned i = 0; i < 3; ++i)
                 layers[1].options.hiddenObjects.insert("characard_select_0"+std::to_string(i));
@@ -1540,6 +1607,11 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         if (!space) throw Error("Missing tutorial caption font metrics");
         return float(space->advance);
     };
+    services.drawTutorialLabels = [this](std::vector<BootLabel> &out) {
+        const auto &s = *impl_;
+        if (s.tutorialSubmitted)
+            out.insert(out.end(),s.tutorialLabels.begin(),s.tutorialLabels.end());
+    };
     services.bindTutorialFrame = [this,appendTutorial,requireTexture,&files](const TutorialController &stage) {
         // 100B27A0 loads the small card atlas separately from the 103 resident rows.
         if (!impl_->smallCharacterPackage)
@@ -1559,6 +1631,34 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             impl_->tutorialPortraits[i] = {player.portrait,player.offset[0],player.offset[1],23};
             impl_->tutorialClips[i] = {i ? 609 : 14,1245,144,94};
         }
+        // Resolve attachment points from the original display list before
+        // suppressing its untextured placeholders. Include the frame offset.
+        auto marker = [](const Impl::LogoLayer &layer,const std::string &name) {
+            const auto parts = layer.timeline->sampleExportedFrame(*layer.source,layer.name,0);
+            for (const auto &part : parts)
+                if (part.instancePath == layer.name+"/"+name) return part;
+            throw Error("Missing tutorial frame marker: "+name);
+        };
+        auto &s = *impl_;
+        for (unsigned i = 0; i < 2; ++i) {
+            const std::string suffix = i ? "_rival" : "_you";
+            auto &portrait = s.tutorialPortraits[i];
+            const auto anchor = marker(main,"characard_s"+suffix);
+            const auto point = anchor.matrix.project((anchor.bounds[0]+anchor.bounds[1])*.5f,
+                                                     (anchor.bounds[2]+anchor.bounds[3])*.5f);
+            portrait.x += main.originX+int(point[0]);
+            portrait.y += main.originY+int(point[1]);
+            const char *fields[] = {"area","name","shop","torina"};
+            for (unsigned j = 0; j < 4; ++j) {
+                const auto label = marker(main,fields[j]+suffix);
+                s.tutorialLabels.push_back({main.originX+int(label.matrix.tx),main.originY+int(label.matrix.ty),
+                    0xff64350b,stage.framePlayers[i].text[j],false,uint8_t(j == 3 ? 16 : 8)});
+            }
+        }
+        const auto title = marker(s.tutorialLayers.at(1),"mn");
+        s.tutorialLayers[1].options.hiddenObjects.insert("mn");
+        s.tutorialLabels.push_back({int(title.matrix.tx+(title.bounds[0]+title.bounds[1])*.5f),
+                                    int(title.matrix.ty),0xffffffff,stage.frameTitle,true,15});
     };
     services.bindTutorialBackground = [this,appendTutorial](unsigned package) {
         const std::array<Post::TutorialLayer,2> background{{
@@ -1683,6 +1783,48 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         ready.playing = ready.visible;
         return Post::ReadyFrame{ready.tick,ready.frames};
     };
+    services.bindTutorialSession = [this](SessionOptions &options,TutorialController &controller) {
+        auto &s = *impl_;
+        if (!controller.movies || s.tutorialPresentation) throw Error("Invalid tutorial presentation");
+        s.tutorialPresentation = std::make_unique<GamePresentation>(
+            [this](const std::string &name) -> const AfpPackage & {
+                return impl_->stagePackage(Impl::stagePackageId(name));
+            },*controller.movies);
+        options.onNoteCreated = [this](int32_t id,const std::vector<SessionMovieBinding> &bindings) {
+            impl_->tutorialPresentation->noteCreated(id,bindings);
+        };
+        options.onNoteReleased = [this](int32_t id) { impl_->tutorialPresentation->noteReleased(id); };
+        options.onPresentationFrame = [this](const SessionSnapshot &snapshot) {
+            auto &s = *impl_;
+            s.tutorialPresentation->advance(snapshot);
+            s.tutorialDraws = s.tutorialPresentation->noteFrame(snapshot);
+        };
+    };
+    services.tutorialTimeline = [this](uint32_t age,float alpha) {
+        auto &s = *impl_;
+        auto &movie = s.postLayers.at(0);
+        auto &end = s.postLayers.at(2);
+        // The pinned 60 Hz export is linear. 1013A9C0 may seek in either direction.
+        movie.visible = true;
+        movie.tick = std::min(age,movie.frames-1);
+        movie.options.playbackTicks = movie.tick;
+        Post::TimelineFrame result{movie.tick,s.tutorialAutoOff,{}};
+        end.visible = false;
+        const auto commands = movie.timeline->sampleExportedFrame(*movie.source,movie.name,movie.tick);
+        for (const auto &part : commands) {
+            if (part.instancePath != "tutorial/tutorial_end_bt") continue;
+            const auto &m = part.matrix;
+            result.endButton = {m.a,m.b,m.c,m.d,m.tx,m.ty,part.bounds};
+            end.originX = int(m.tx);
+            end.originY = int(m.ty);
+            end.tick = end.timeline->playFromIndex(end.name,0,age);
+            end.options.playbackTicks = age;
+            end.visible = true;
+            end.opacity = alpha*part.multiply[3];
+            break;
+        }
+        return result;
+    };
     services.tutorialMovieEnded = [this] {
         const auto &movie = impl_->postLayers.at(0);
         return movie.tick >= movie.frames-1;
@@ -1705,9 +1847,11 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         auto &layers = impl_->tutorialLayers;
         // 1014BB40 runs after the ready label request in the same callback.
         auto &ready = layers.at(6);
-        ready.visible = true;
-        ready.tick = ready.timeline->playFromIndex(ready.name,0,elapsed);
-        ready.options.playbackTicks = elapsed;
+        ready.visible = !impl_->tutorialPresentation;
+        if (ready.visible) {
+            ready.tick = ready.timeline->playFromIndex(ready.name,0,elapsed);
+            ready.options.playbackTicks = elapsed;
+        }
         for (unsigned index : {0u,1u,28u}) {
             auto &movie = layers.at(index);
             movie.options.playbackTicks = elapsed;
@@ -1715,6 +1859,27 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         }
         layers.at(5).visible = false;
         impl_->tutorialSubmitted = true;
+        impl_->tutorialLineAlpha = std::min(1.f,float(elapsed+1)*.02f);
+        if (impl_->tutorialField.empty()) {
+            auto add = [&](const SpriteDraw &draw,const AfpPackage &pkg,const std::string &name) {
+                const auto &uv = pkg.texture(draw.name).uvRect;
+                PresentationSprite part;
+                part.texture = draw.name;
+                part.package = name;
+                part.layer = draw.layer;
+                part.blend = draw.afpBlend;
+                part.quad = originalSpriteQuad(float(uv[1]-uv[0]),float(uv[3]-uv[2]),
+                    float(draw.x),float(draw.y),draw.angle,draw.scale,draw.scale,draw.anchorX,draw.anchorY);
+                impl_->tutorialField.push_back(std::move(part));
+            };
+            for (const auto &line : impl_->tutorialLines) add(line,impl_->stagePackage(34),"gmparts");
+            for (unsigned i = 0; i < 2; ++i) {
+                add(impl_->tutorialPortraits[i],*impl_->smallCharacterPackage,"characard_s_00");
+                const auto &r = impl_->tutorialClips[i];
+                const auto x = float(r[0]), y = float(r[1]), x1 = x+r[2], y1 = y+r[3];
+                impl_->tutorialField.back().clips.push_back({{{x,y1},{x1,y1},{x,y},{x1,y}}});
+            }
+        }
         layers.at(29).visible = layers.at(30).visible = false;
         if (backgroundOpacity) {
             for (unsigned i : {31u,32u}) {
@@ -1930,15 +2095,38 @@ void OriginalBm2d::appendTutorial(BootFrame &frame) {
         if (layer.visible && layer.opacity > 0) active.push_back(&layer);
     for (auto &effect : s.tutorialEffects)
         if (effect.visible) active.push_back(&effect);
+    for (auto &movie : s.postLayers)
+        if (movie.visible) active.push_back(&movie);
     std::stable_sort(active.begin(),active.end(),[](const auto *a,const auto *b) {
         return a->level > b->level;
     });
-    for (auto *layer : active) s.appendMovie(frame,*layer,false);
+    auto sprites = s.tutorialDraws.sprites;
+    for (const auto &field : s.tutorialField) {
+        sprites.push_back(field);
+        if (field.package == "gmparts") {
+            auto &item = sprites.back();
+            item.alpha = s.tutorialLineAlpha;
+            if (item.texture.find("_mark_") != std::string::npos) item.alpha *= .5f;
+        }
+    }
+    std::stable_sort(sprites.begin(),sprites.end(),[](const auto &a,const auto &b) {
+        return a.layer > b.layer;
+    });
+    auto next = sprites.begin();
+    auto emit = [&](int level) {
+        while (next != sprites.end() && next->layer > level)
+            s.appendStageSprite(frame,*next++);
+    };
+    for (auto *layer : active) {
+        emit(int(layer->level));
+        s.appendMovie(frame,*layer,false);
+    }
+    emit(-1);
 }
 
 void OriginalBm2d::appendOpening(BootFrame &frame) {
     auto &s = *impl_;
-    if (s.postLayers.empty() || !s.postLayers.front().visible) return;
+    if (s.postLayers.empty() || s.postLayers.front().source || !s.postLayers.front().visible) return;
     auto &layer = s.postLayers.front();
     s.appendMovie(frame,layer,false,69);
     for (auto &entry : s.postLayers) ++entry.tick;

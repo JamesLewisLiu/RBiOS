@@ -146,3 +146,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [TEST display checks](ORIGINAL_TEST_DISPLAY.md): processes 44 and 45, resident screen sprite, level-17 rectangles and lines, bounded panel press capture, SERVICE priority, original menu resume and Metal readback fixture.
 - [TEST I/O](ORIGINAL_TEST_IO.md): process 39, nested input and output checks (40 and 43), watch lifecycle, repeat and chord routing, absent-driver handling and menu resume. Physical outputs remain unavailable.
 - [TEST lamp commands](ORIGINAL_TEST_LAMP.md): process 41, previous-frame key handling, all 18 modes, RGB indicator draws, two full timer cycles and normal all-off requests. The physical port remains unavailable.
+- [Scene 27 playback and exit](ORIGINAL_TEST_FLOW.md#scene-27-playback-and-exit) covers the live prepared session, mounted AFP and audio, automatic-to-manual handover, and offline return dispatch.

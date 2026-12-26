@@ -125,10 +125,18 @@ void cold(Rig &rig) {
     CHECK(sound.setVariationVolume(effect(189,0),127) == 0 && sound.effect(189).attenuation == -10000);
     CHECK(sound.setVariationVolume(effect(189,1),150) == 0 && sound.effect(189).attenuation > -10000);
     CHECK(!pull(8) && sound.setVariationVolume(0x1fff,0) == 1);
+    CHECK(sound.loopEffect(effect(3)) == 234);
+    CHECK(!sound.setEffectVolume(3,127) && pull(13));
+    CHECK(std::abs(left[0]-nominal/2) < .000001f);
+    CHECK(left[12] == left[0] && right[12] == -left[12]);
+    sound.stopEffect(3);
+    CHECK(!pull(8));
     CHECK(sound.requestMusic("/data/sound/sys_sd_rb6/next.2dx", false) == 0);
     CHECK(sound.state().musicEntries == 2 && sound.state().musicResult == 0);
     CHECK(sound.play(1, 50) == 0);
+    CHECK(sound.firstStreamMilliseconds() == 1);
     sound.stopFirstStream();
+    CHECK(!sound.firstStreamMilliseconds());
     CHECK(!pull(8));
     CHECK(sound.play(2, 0) == 0);
     sound.stopFirstStream();
