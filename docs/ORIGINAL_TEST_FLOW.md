@@ -2014,9 +2014,8 @@ does not yet enter the live selection loop.
 
 The scene 25 setup path now continues from 100E790F through the end of
 100E7380. The first operation in 100E8050 after binding is 100E3CD0.
-It resolves the initial chart and updates the friend entries. The next
-unbound call is 100E3160, which reapplies the saved category, sort order
-and difficulty to the prepared folder.
+It resolves the initial chart and updates the friend entries. The saved
+folder and the entry callback are described in the next section.
 
 | Original code | Recovered behavior |
 | --- | --- |
@@ -2057,6 +2056,48 @@ the pinned game module and runs the following isolated checks.
 The native offline receive manager retains its preallocated empty
 queue owners and mutexes across a reset. Live peer state is unsupported.
 The fixture supplies the event gate and performs no login or payment.
-The song picker is still short of interactive playback. Reapplying the
-saved folder, preview audio, live scrolling, stage handoff and physical
-device validation remain open.
+The following section covers the transition out of setup.
+
+### Saved folder and selection entry
+
+The scene 25 initialization path now completes 100E8050 and reaches
+100E3640 in phase 3. The first frame stops at the session update
+100E3540 before the component updates and draw. No select-screen
+interaction or stage handoff is implied by the initial bindings.
+
+| Original code | State and ownership |
+| --- | --- |
+| 100E3160, 101258B0 and 10120840 | Apply the saved song, difficulty, sort and category. A first visit on stage zero selects category 34. Refresh outgoing single-chart records before rebuilding. Fall back to 34 if the requested list is empty. |
+| 10125A60, 10125480 and 10123DC0 | Preserve the unused tail of the first section table, clear the jump table and rebuild the index over 3,780 logical records. Select one of eight comparisons using the two text keys, score, play history, skill or group fields and the corresponding tie breaks. |
+| 101241E0, 10124A70 and 10125790 | Place the selected three-row column according to circular, bounded or fixed-width scrolling. Retain the relative byte offsets into the 0x99C24 owner and reset the 60 shared views. |
+| 100AC9D0 and 10122570 | Update the category image, enqueue the large jacket and bind single or range BPM. The selected information owner uses fields +20 and +24 and the component at +100. Table 101B4198 supplies the signed tempo pair and the text versus image selectors. |
+| 10128EA0, 10128DC0, 10120E60 and 10121030 | Populate the two caption owners, apply difficulty colors and choose original text visibility. Use level or table 102427C0 to initialize four number targets. Apply difficulty layer order and hide unavailable controls. |
+| 100E8050 and 100E2870 | Copy the 692-byte table from folder +8380 to jump +168. Queue 1010FF40, set display mode 7 at 140 BPM and close the input gate on scroll, selection, friend, jump and option controls. |
+| 1000DEC0, 100E71B0, 10125F80 and 1011CB10 | Run entry state zero. Queue the next state, pass movie one to folder command zero, queue 1011CC60 and initialize the 40-frame transition. Offset the scrollbar marker or move it off-screen for zero extent. |
+
+The restored catalog is compared as a complete 0x2F3F4-byte owner and
+the folder as a complete 0x99C24-byte owner after pointer normalization.
+Run tools/verify_original_music_folders.py with the module and host data
+executable for four initial and twelve saved cases. The optional
+--matrix pass matched the original on all 344 combinations of 43 category
+requests and eight sorts. Empty categories exercise the fallback and
+need not yield distinct lists.
+
+tools/verify_original_music_memory.py also compares 72 selection records
+across three fixtures. The original code runs with controlled resource,
+clock, eligibility, caption and movie services. The comparison covers
+image keys, number targets, tempo layout, jump data and initial entry
+counters. Separate mounted runs cover flows 7 and 8 with real packages.
+They verify acquisition and cleanup without capturing a live menu frame.
+
+A separate instruction probe covered 100E3540 for 740 calls in each of
+five cases. With request admission refused at the service boundary,
+1007CC00 and 100A13A0 retried on zero-based frames 0, 362 and 724.
+Cancellation at frame 23 set the result at session +24 to 3. In local
+mode 1007CA30 kept waiting without a peer. A controlled acknowledgement
+at frame 42 latched completion after 43 polls. Mode 2 completed on the
+first call. These are reference observations only. No transport ran.
+
+Pending work includes the offline and local session updates at 100E3540,
+per-frame panel assignment, caption and image drawing, audio preview,
+live touch and scroll, stage handoff and physical-device validation.

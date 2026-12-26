@@ -107,6 +107,9 @@ struct OriginalGameTables {
         uint32_t availability = 0; // Catalog +8, also used by 1008C740.
         uint32_t series = 0, releasedAt = 0;
         int32_t artistSortKey = 0;
+        std::array<int32_t,4> skillRates{};
+        int16_t minimumBpm = 0, maximumBpm = 0;
+        int32_t titleImage = -1, artistImage = -1;
     };
     struct SelectionRule {
         int32_t month = 0;
@@ -249,7 +252,9 @@ class OriginalGameData {
     std::vector<OriginalProcesses::PostCaution::FriendRow> musicFriends(
         const OriginalGameTables &,const Clock &) const;
     void buildMusicFolder(const OriginalGameTables &,const Clock &,
-                          AvsArenaSpan catalog,AvsArenaSpan folder) const;
+                          AvsArenaSpan catalog,AvsArenaSpan folder,unsigned category = 34) const;
+    OriginalProcesses::PostCaution::SelectedMusic restoreMusicFolder(
+        const OriginalGameTables &,const Clock &,AvsArenaSpan catalog,AvsArenaSpan folder);
     void equipModeItem(const OriginalGameTables &,unsigned group,unsigned id);
     // 1008B1B0 replaces the auxiliary item_ctrl list only on nonempty input.
     void loadItemControl(const Property &);

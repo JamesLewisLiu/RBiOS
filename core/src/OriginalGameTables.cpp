@@ -212,16 +212,22 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         selection.skip(12);
     }
     Reader catalog(pe, table(0x101b4198, 556 * songs));
+    Reader skills(pe,table(0x102427c0,16*songs));
     for (auto &row : tables.catalog) {
+        for (auto &rate : row.skillRates) rate = skills.i32();
         row.id = catalog.u32();
         row.series = catalog.u32();
         const auto excluded = catalog.u32();
         row.availability = excluded;
         row.groups = catalog.u8();
-        catalog.skip(435);
+        catalog.skip(299);
+        row.titleImage = catalog.i32();
+        row.artistImage = catalog.i32();
+        catalog.skip(128);
         row.sortKey = catalog.i32();
         row.artistSortKey = catalog.i32();
-        catalog.skip(4);
+        row.minimumBpm = catalog.i16();
+        row.maximumBpm = catalog.i16();
         for (auto &level : row.levels)
             level = catalog.u8();
         catalog.skip(8);

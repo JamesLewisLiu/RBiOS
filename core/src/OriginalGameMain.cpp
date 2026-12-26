@@ -46,6 +46,9 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
         data.setMusicLevelDisplay(levels);
     };
     initialMusicChoice = [&data,&tables] { return data.initialMusicChoice(tables); };
+    restoreMusicFolder = [&data,&tables,clock](AvsArenaSpan catalog,AvsArenaSpan folder) {
+        return data.restoreMusicFolder(tables,clock,catalog,folder);
+    };
     buildMusicFolder = [&data,&tables,clock](AvsArenaSpan catalog,AvsArenaSpan folder) {
         data.buildMusicFolder(tables,clock,catalog,folder);
     };
@@ -775,7 +778,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     following.choose = [&](unsigned id) { app.gameData->chooseOpeningCharacter(tables,id); };
     following.render = title.render;
     following.displayMode = caution.setDisplayMode;
-    following.tutorialDisplayTiming = cardEntry.timing;
+    following.displayTiming = cardEntry.timing;
     following.play = cardEntry.playCommand;
     following.tutorialCompletion = [&s](bool request) { return s.localNetwork.tutorialCompletion(request); };
     following.bindModeSession(*app.gameData,tables,s.localNetwork,*s.sound,app.stream,

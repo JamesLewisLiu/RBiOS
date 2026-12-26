@@ -373,7 +373,7 @@ void tableBounds() {
     bytes.resize(0x3643f7 - delta);
     rejects([&] { OriginalGameTables::read(bytes); });
 }
-void musicFolders(const char *path = nullptr) {
+void musicFolders(const char *path = nullptr,bool restore = false) {
     auto tables = inputs();
     if (path) {
         const auto original = OriginalGameTables::read(readFile(path));
@@ -417,8 +417,36 @@ void musicFolders(const char *path = nullptr) {
 #ifdef _WIN32
     if (path) _setmode(_fileno(stdout),_O_BINARY);
 #endif
-    for (unsigned mode : {0u,1u,2u,3u}) {
+    struct Case { unsigned mode, sort, category, song, difficulty, plays, stage, favorites; };
+    std::vector<Case> cases;
+    if (!restore) {
+        for (unsigned mode = 0; mode < 4; ++mode) cases.push_back({mode,7,34,0,0,2,0,30});
+    } else if (path) {
+        Case c{};
+        while (std::cin >> c.mode >> c.sort >> c.category >> c.song >> c.difficulty
+                        >> c.plays >> c.stage >> c.favorites) cases.push_back(c);
+    } else {
+        for (unsigned sort = 0; sort < 8; ++sort) cases.push_back({1,sort,35,44,1,2,1,30});
+        cases.push_back({0,0,36,44,1,1,0,1});
+        cases.push_back({1,4,14,44,1,3,0,10});
+    }
+    for (const auto &trial : cases) {
+        const unsigned mode = trial.mode;
         store(config+80,mode);
+        store(config+96,trial.sort);
+        store(config+100,trial.category);
+        store(config+72,trial.song);
+        store(config+76,trial.difficulty);
+        store(get(Kind::account)+32,trial.plays);
+        store(get(Kind::stageResult)+0x29bc,trial.stage);
+        if (restore) {
+            std::memset(get(Kind::myList)+6,0xff,60);
+            CHECK(trial.favorites <= 30);
+            for (unsigned i = 0; i < trial.favorites; ++i) {
+                const auto id = uint16_t(i ? i*31 : trial.song);
+                std::memcpy(get(Kind::myList)+6+2*i,&id,2);
+            }
+        }
         data.beginBattle(tables,false);
         for (unsigned i = 0; i < 945; ++i) {
             store(music+0x1baf84+4*i,(i*17)%53);
@@ -439,6 +467,7 @@ void musicFolders(const char *path = nullptr) {
                     store(r+(side ? 76 : 36),seed%4);
                 }
                 store(r+128,k%6);
+                if (restore) store(r+144,(k*23+7)%119);
             }
         }
         data.prepareMusicSelect();
@@ -462,6 +491,20 @@ void musicFolders(const char *path = nullptr) {
             const auto offset = load(f.data()+477792+i*4);
             CHECK(offset == load(f.data()+492912+i*4));
             CHECK(load(f.data()+offset+32) == i);
+        }
+        if (restore) {
+            auto selected = data.restoreMusicFolder(tables,clock,{c.data(),c.size()},{f.data(),f.size()});
+            CHECK(selected.sort == trial.sort && selected.song == trial.song && selected.difficulty == trial.difficulty);
+            CHECK(selected.columns == load(f.data()+7684) && selected.index == int32_t(load(f.data()+32)));
+            CHECK(selected.category == load(f.data()+629712));
+            CHECK(!std::memcmp(&selected.scroll,f.data()+40,4));
+            CHECK(selected.extent >= 0 && selected.scroll >= 0 && selected.scroll <= selected.extent);
+            if ((trial.plays < 2 && !trial.stage) || !load(c.data()+192804+16*trial.category+12))
+                CHECK(selected.category == 34);
+            if (!path) {
+                rejects([&] { data.restoreMusicFolder(tables,clock,{c.data(),c.size()},{f.data(),f.size()-1}); });
+                CHECK(selected.columns > 0);
+            }
         }
         if (path) {
             std::cout.write(reinterpret_cast<const char *>(c.data()),c.size());
@@ -1255,6 +1298,10 @@ void faults() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 3 && std::string(argv[1]) == "--restore-folders") {
+            musicFolders(argv[2],true);
+            return 0;
+        }
         if (argc == 3 && std::string(argv[1]) == "--music-folders") {
             musicFolders(argv[2]);
             return 0;
@@ -1294,6 +1341,7 @@ int main(int argc, char **argv) {
         modeUnlocks();
         battleData();
         musicFolders();
+        musicFolders(nullptr,true);
         cardSummary();
         rankings();
         faults();

@@ -328,6 +328,140 @@ def choice_trace(image):
     return [" ".join(map(str, row)) for row in outputs]
 
 
+def selection_trace(image, case):
+    """Exercise 100E8050 after the separately tested folder and choice calls."""
+    cpu = Uc(UC_ARCH_X86, UC_MODE_32)
+    cpu.mem_map(0x10000000, 0x3000000)
+    cpu.mem_write(0x10000000, image)
+    scene = 0x20000000
+    cpu.mem_map(scene, 0x200000)
+    info, catalog, folder, bar, jump = (scene+i*4096 for i in (1, 2, 128, 4, 5))
+    table, head, render, menu, frames = (scene+i*4096 for i in (6, 7, 8, 9, 10))
+    stack, end = scene+0x1F0000, scene+0x1FF000
+    song = 0x101B4198+42*556
+    parts = [scene+0x10000+256*i for i in range(15)]
+    numbers = [scene+0x20000+256*i for i in range(4)]
+    controls = [scene+0x30000+256*i for i in range(4)]
+    rows = []
+
+    def put(p, v):
+        cpu.mem_write(p, struct.pack("<I", v & 0xFFFFFFFF))
+
+    def word(p):
+        return int.from_bytes(cpu.mem_read(p, 4), "little")
+
+    def key(p):
+        return bytes(cpu.mem_read(p, 64)).split(b"\0", 1)[0]
+
+    def emit(p, n):
+        rows.append(f"{n} {hashlib.md5(cpu.mem_read(p, n)).hexdigest()}")
+
+    for offset, value in ((72, frames), (80, scene), (88, 0x100E71B0), (184, catalog),
+                          (188, info), (204, jump), (216, bar), (272, parts[0]), (416, 42), (420, 1)):
+        put(scene+offset, value)
+    cpu.mem_write(scene+129, b"\x01")
+    put(frames, 1)
+    put(0x10A57DD8, render)
+    put(0x10A57F58, menu)
+    put(menu+96, menu+256)
+    put(menu+256+28, end+4)
+    put(0x1247C5F0, 6)
+    put(0x1247C5F4, 36 if case == 13 else 14)
+    put(catalog+4, folder)
+    put(folder, 0x1028F640)
+    put(folder+7684, 1)
+    put(folder+629728, 328)
+    put(folder+629748, 0x3F800000)
+    put(folder+8380, 2)
+    cpu.mem_write(folder+9071, b"\x11")
+    put(0x124A3EFC, head)
+    put(head, head)
+    put(head+4, head)
+    put(info+16, 54)
+    put(info+60, table)
+    put(info+64, 9)
+    put(info+100, table+128)
+    for i in range(9):
+        movie = table+256+i*64
+        put(table+4*i, movie)
+        put(movie, 0x1018A294)
+    for i, part in enumerate(parts):
+        if i:
+            put(info+100+i*4, part)
+        put(part, 0x10293C64)
+        cpu.mem_write(part+12, b"\x01")
+    for i in range(4):
+        put(info+196+4*i, numbers[i])
+        put(info+84+4*i, controls[i])
+        put(controls[i]+28, word(table+20+4*i))
+        for offset, v in ((4, -1), (8, -1), (12, 1), (16, 1)):
+            put(numbers[i]+offset, v)
+        put(0x102427C0+42*16+4*i, (7, 42, 0, 0)[i])
+    # Controlled tempo and jacket values live only in the emulated test map.
+    cpu.mem_write(song+456, struct.pack("<hh", 95, 194 if case else 95))
+    cpu.mem_write(song+352, b"sample\0")
+
+    def hook(u, address, size, unused):
+        sp = u.reg_read(SP)
+        ret, a, b, c, d = (word(sp+4*i) for i in range(5))
+        pop = result = 0
+        if address in (0x100E7380, 0x100E3CD0, end+4, 0x1002D990, 0x1002B0D0,
+                       0x100297B0, 0x10029920, 0x10029CB0):
+            pop = 4
+        elif address in (0x10029800, 0x10029840, 0x10128EA0):
+            pop = 8
+        elif address == 0x1008E130:
+            result = u.reg_read(SI)+320+32*u.reg_read(AX)
+        elif address == 0x10020D50:
+            result = head+16
+        elif address == 0x10030866:
+            u.mem_write(a, key(c)+b"\0")
+        elif address == 0x1002F9B6:
+            u.mem_write(a, key(c) % word(d)+b"\0")
+        elif address == 0x101228F4:
+            # Provide the two eligible charts before 10121030 initializes the controls.
+            u.mem_write(info+212, b"\x01\x01\0\0")
+            u.reg_write(IP, 0x10122ABD)
+            return
+        elif address == 0x10096490:
+            if a != 7 or struct.unpack("<d", u.mem_read(sp+8, 8))[0] != 140:
+                raise ValueError("Unexpected display timing")
+        elif address not in (0x100E3160, 0x100238F0, 0x10023770, 0x10096190, 0x100E2870):
+            raise ValueError(hex(address))
+        u.reg_write(AX, result)
+        u.reg_write(SP, sp+4+pop)
+        u.reg_write(IP, ret)
+
+    for pc in (0x100E7380, 0x100E3CD0, 0x100E3160, 0x1008E130, 0x10020D50, 0x100238F0,
+               0x10023770, 0x10030866, 0x1002F9B6, 0x10128EA0, 0x101228F4, 0x10029800,
+               0x100297B0, 0x10029920, 0x10029CB0, 0x10029840, 0x1002D990, 0x1002B0D0,
+               0x10096490, 0x10096190, 0x100E2870, end+4):
+        cpu.hook_add(UC_HOOK_CODE, hook, begin=pc, end=pc)
+    cpu.reg_write(CW, 0x37F)
+    for pc in (0x100E8050, 0x1000DEC0):
+        put(stack, end)
+        cpu.reg_write(SP, stack)
+        cpu.reg_write(CX, scene)
+        cpu.reg_write(SI, scene+80)
+        try:
+            cpu.emu_start(pc, end, count=20000)
+        except Exception as exc:
+            raise ValueError(f"Selection fault at {cpu.reg_read(IP):08x}") from exc
+        if cpu.reg_read(IP) != end or cpu.reg_read(SP) != stack+4:
+            raise ValueError(f"Selection stopped at {cpu.reg_read(IP):08x}")
+    for part in parts:
+        rows.append(f"{word(part+12)&255} {key(part+56).decode()}")
+    bpm = (word(table+128+28)-table-256)//64+493
+    rows.append(f"{word(info+20)} {word(info+24)} {bpm} {word(parts[1]+212)}")
+    for control, number in zip(controls, numbers):
+        rows.append(" ".join(map(str, [word(control+12)&255]+[word(number+j) for j in (4, 8, 12, 16)])))
+    rows.append(f"{word(jump+36)} {word(jump+44)} {word(jump+48)&255} {word(jump+160)} {word(jump+164)}")
+    emit(jump+168, 692)
+    emit(scene+120, 20)
+    emit(render+744, 16)
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("module", type=Path)
@@ -342,9 +476,14 @@ def main():
         raise ValueError("Unexpected game module")
     image = pefile.PE(data=raw, fast_load=True).get_memory_mapped_image()
     for name, executable in (("music-session", args.network), ("music-memory", args.processes),
-                             ("music-choice", args.data)):
+                             ("music-choice", args.data), ("music-selection", args.processes)):
         if name == "music-session":
             expected = session_trace(image)
+            arguments = []
+        elif name == "music-selection":
+            expected = []
+            for case in (0, 1, 13):
+                expected.extend(selection_trace(image, case))
             arguments = []
         elif name == "music-choice":
             expected = choice_trace(image)

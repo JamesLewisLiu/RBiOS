@@ -585,6 +585,26 @@ class OriginalProcesses {
         std::function<MemoryLayers(const MemoryWindow &,unsigned)> bindMusicMemory;
         std::function<void(bool)> beginMusicSession;
         std::function<MusicChoice()> initialMusicChoice;
+        struct SelectedMusic {
+            unsigned song = 0, difficulty = 0, sort = 7, category = 34;
+            int32_t index = -1;
+            uint32_t columns = 0;
+            float scroll = 0, extent = 0;
+            bool levels = true;
+            std::array<bool,4> available{};
+            std::array<int32_t,4> values{};
+        };
+        std::function<SelectedMusic(AvsArenaSpan,AvsArenaSpan)> restoreMusicFolder;
+        struct SongLabels {
+            std::array<std::u16string,2> text;
+            std::string jacket;
+            int32_t low = 0, high = 0;
+            std::array<bool,2> useText{true,true};
+        };
+        static std::string categoryImage(unsigned category);
+        static std::string difficultyImage(unsigned part,unsigned difficulty);
+        static std::string bpmImage(int tempo,unsigned place);
+        std::function<SongLabels(const SelectedMusic &)> bindSelectedMusic;
         std::function<FriendLayout()> bindFriendCards;
         std::function<void(uint8_t *,size_t)> musicPanelRecords;
         std::function<void(AvsArenaSpan,AvsArenaSpan)> buildMusicFolder;
@@ -691,7 +711,7 @@ class OriginalProcesses {
                              std::function<void(std::string_view)>);
         void bindTutorialAudio(OriginalSystemSound &,std::function<void()> cancel = {});
         std::function<bool()> playTutorialStream;
-        std::function<void(unsigned,double)> tutorialDisplayTiming;
+        std::function<void(unsigned,double)> displayTiming;
         std::function<uint32_t()> tutorialStreamMs;
         std::function<void(SessionOptions &,TutorialController &)> bindTutorialSession;
         struct TimelineFrame {

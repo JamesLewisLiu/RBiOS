@@ -165,7 +165,7 @@ struct OriginalBm2d::Impl {
     };
     std::map<std::string,UnlockImage> unlockImages;
     std::vector<BootLabel> unlockLabels;
-    std::unique_ptr<AfpPackage> unlockJacket;
+    std::unique_ptr<AfpPackage> largeJacket;
     std::array<std::unique_ptr<AfpPackage>,15> smallJackets{};
     std::string jacketKey;
     void hideUnlock() {
@@ -243,7 +243,7 @@ struct OriginalBm2d::Impl {
         modeAreas = {};
         hideUnlock();
         unlockLayers.clear();
-        unlockJacket.reset();
+        largeJacket.reset();
         jacketKey.clear();
         tutorialSubmitted = false;
         tutorialPresentation.reset();
@@ -333,6 +333,17 @@ struct OriginalBm2d::Impl {
         }
         if (registry.unmount(target) < 0) throw Error("Title package unmount failed");
         return package;
+    }
+    void loadLargeJacket(AvsNativeFilesystem &files,const std::string &key) {
+        if (key.empty() || key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") !=
+            std::string::npos) throw Error("Invalid large jacket key");
+        if (jacketKey != key) {
+            auto jacket = readTitle(files,104,key+".ifs","/data/graphics_jacket2/");
+            if (!jacket) throw Error("Missing large jacket: "+key);
+            (void)jacket->texture(key);
+            largeJacket = std::move(jacket);
+            jacketKey = key;
+        }
     }
     std::unique_ptr<AfpPackage> logoPackage;
     std::array<LogoLayer,11> logoLayers{};
@@ -655,6 +666,13 @@ struct OriginalBm2d::Impl {
         for (auto &part : parts) {
             auto source = layer.source;
             auto packageId = source ? layer.packageId : card;
+            if (source && packageId == 42 && part.instancePath == "main/mj") {
+                if (!largeJacket) throw Error("Unbound selection jacket");
+                source = largeJacket.get();
+                packageId = 104;
+                part.texture = jacketKey;
+                part.solidColor.reset();
+            }
             if (source && packageId == 90 && part.instancePath == layer.name+"/mjs") {
                 auto found = std::find_if(composerImages.begin(),composerImages.end(),[&](const auto &image) {
                     return image.texture == part.texture;
@@ -1906,6 +1924,67 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         (void)sample(decision);
         return result;
     };
+    services.bindSelectedMusic = [this,&files,&tables](const OriginalProcesses::PostCaution::SelectedMusic &choice) {
+        using Post = OriginalProcesses::PostCaution;
+        auto &s = *impl_;
+        const auto &rule = tables.catalog.at(choice.song);
+        const auto &song = tables.unlockSongs.at(choice.song);
+        Post::SongLabels labels{};
+        labels.jacket = song.jacket.at(choice.difficulty);
+        s.loadLargeJacket(files,labels.jacket);
+        labels.low = rule.minimumBpm;
+        labels.high = rule.maximumBpm;
+        labels.useText = {rule.titleImage == -1,rule.artistImage == -1};
+        if (labels.useText[0]) labels.text[0] = fonts().decode932(song.name);
+        if (labels.useText[1]) labels.text[1] = fonts().decode932(song.artist);
+
+        auto &layers = s.postLayers;
+        auto &main = layers.at(2);
+        auto &filter = layers.at(3);
+        filter.options.textureOverrides["shibori_bt"] = Post::categoryImage(choice.category);
+        constexpr const char *parts[] = {"main_mj_base","main_dif","main_kazari_ball_up","main_kazari_ball_down"};
+        for (unsigned i = 0; i < 4; ++i)
+            main.options.textureOverrides[parts[i]] = Post::difficultyImage(i,choice.difficulty);
+        constexpr auto first = Post::musicInfoFirst-1;
+        auto &single = layers.at(first);
+        auto &range = layers.at(first+1);
+        range.originX = single.originX;
+        range.originY = single.originY;
+        range.placement = single.placement;
+        range.opacity = single.opacity;
+        single.visible = main.visible && labels.low == labels.high;
+        range.visible = main.visible && labels.low != labels.high;
+        auto tempo = [](Impl::LogoLayer &layer,std::string prefix,int bpm) {
+            constexpr const char *digits[] = {"001","010","100"};
+            for (unsigned i = 0; i < 3; ++i) {
+                const auto key = prefix+digits[i];
+                layer.options.textureOverrides[key] = Post::bpmImage(bpm,i);
+                if (i == 2 && bpm/100%10 == 0) layer.options.hiddenObjects.insert(key);
+                else layer.options.hiddenObjects.erase(key);
+            }
+        };
+        if (labels.low == labels.high) tempo(single,"bpm_as_",labels.low);
+        else {
+            tempo(range,"bpma_as_",labels.low);
+            tempo(range,"bpmb_as_",labels.high);
+        }
+        auto &change = layers.at(first+4);
+        change.options.textureOverrides["main_change_bt"] = choice.levels ? "main_change_bt_00" : "main_change_bt_01";
+        for (unsigned i = 0; i < 4; ++i) {
+            auto &layer = layers.at(first+5+i);
+            layer.visible = main.visible && choice.available[i];
+            layer.level = 54+((choice.difficulty == 3) != (i == 3));
+            if (i == choice.difficulty) layer.options.hiddenObjects.erase("main_dif_select");
+            else layer.options.hiddenObjects.insert("main_dif_select");
+            auto &effect = s.musicDifficultyEffects[i];
+            effect.visible = layer.visible && i == choice.difficulty && effect.timeline;
+            if (effect.timeline) effect.level = layer.level;
+        }
+        // Check the real AFP placements while the input gate is still closed.
+        for (const auto *layer : {&main,&filter,&change,labels.low == labels.high ? &single : &range})
+            (void)layer->timeline->sampleExportedFrame(*layer->source,layer->name,layer->tick,layer->options);
+        return labels;
+    };
     services.bindFriendCards = [this,&files] {
         using Post = OriginalProcesses::PostCaution;
         auto &s = *impl_;
@@ -2858,7 +2937,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         result.ended = main.tick+1 == main.frames;
         auto image = [&](const Impl::LogoLayer &layer,const std::string &name,const std::string &key,
                          unsigned id=13) {
-            const auto *source = id == 104 ? s.unlockJacket.get() : id == 103 ? s.smallCharacterPackage.get() :
+            const auto *source = id == 104 ? s.largeJacket.get() : id == 103 ? s.smallCharacterPackage.get() :
                                  &s.stagePackage(id);
             if (!source || key.empty()) throw Error("Missing unlock image: "+name);
             s.unlockImages.emplace(layer.name+"/"+name,Impl::UnlockImage{source,id,key});
@@ -2923,15 +3002,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             const bool covered = frame.movie == 6;
             const auto &song = tables.unlockSongs.at(row.id);
             const auto &key = song.jacket[!covered && row.parameter == 8 ? 3 : 0];
-            if (key.empty() || key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") !=
-                std::string::npos) throw Error("Invalid unlock jacket key");
-            if (s.jacketKey != key) {
-                auto jacket = s.readTitle(files,104,key+".ifs","/data/graphics_jacket2/");
-                if (!jacket) throw Error("Missing unlock jacket: "+key);
-                (void)jacket->texture(key);
-                s.unlockJacket = std::move(jacket);
-                s.jacketKey = key;
-            }
+            s.loadLargeJacket(files,key);
             image(main,"mj",key,104);
             if (covered && frame.revealedAt == UINT32_MAX) {
                 // 1012F85B starts the cover players independently of the

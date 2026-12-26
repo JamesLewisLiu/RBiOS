@@ -534,6 +534,30 @@ void OriginalFrameClock::sample(uint64_t counter) {
     index = (index + 1) % 30;
     ++samples;
 }
+std::string OriginalProcesses::PostCaution::categoryImage(unsigned category) {
+    // 100AC9D0 indexes seven contiguous families in the selection package.
+    if (category == 36) return "shibori_bt_mylist";
+    constexpr unsigned start[] = {0,15,22,29,34,37,43};
+    constexpr const char *names[] = {"level","genre","rank","clear","music","ver"};
+    for (unsigned i = 0; i < std::size(names); ++i) {
+        if (category >= start[i+1]) continue;
+        const auto number = category-start[i];
+        return std::string("shibori_bt_")+names[i]+(number < 10 ? "_0" : "_")+std::to_string(number);
+    }
+    throw Error("Invalid music category");
+}
+std::string OriginalProcesses::PostCaution::difficultyImage(unsigned part,unsigned difficulty) {
+    constexpr const char *prefix[] = {"main_mj_base_","main_dif_","main_kazari_ball_","main_kazari_ball_"};
+    constexpr const char *suffix[] = {"b","m","h","wh"};
+    if (part >= 4 || difficulty >= 4) throw Error("Invalid music difficulty image");
+    return std::string(prefix[part])+suffix[difficulty];
+}
+std::string OriginalProcesses::PostCaution::bpmImage(int tempo,unsigned place) {
+    constexpr int scale[] = {1,10,100};
+    if (tempo < 0 || place >= 3) throw Error("Invalid music tempo digit");
+    return "bpm_as_0"+std::to_string(tempo/scale[place]%10);
+}
+
 struct OriginalProcesses::Impl {
     struct Block {
         std::unique_ptr<uint8_t[]> data;
@@ -4171,6 +4195,15 @@ struct OriginalProcesses::Impl {
             *at(target(clear+28),12) = *at(target(clear+32),12) = 0;
         }
     }
+    void appendMusicNode(uint32_t head,uint32_t item) {
+        const auto node = panelAllocate(12);
+        const auto tail = target(at(head,4));
+        link(node,0,head);
+        link(node,4,tail);
+        link(node,8,item);
+        link(tail,0,node);
+        link(head,4,node);
+    }
     void bindMusicView(unsigned index) {
         // 1011EC40 and its 101237A0 clear-mark child. Movie numbers are
         // one-based across the eleven selection exports and all panel sets.
@@ -4182,17 +4215,8 @@ struct OriginalProcesses::Impl {
             link(owner,base+offset,id);
             return id;
         };
-        auto append = [&](uint32_t head,uint32_t item) {
-            const auto node = panelAllocate(12);
-            const auto tail = target(at(head,4));
-            link(node,0,head);
-            link(node,4,tail);
-            link(node,8,item);
-            link(tail,0,node);
-            link(head,4,node);
-        };
         auto component = [&](uint32_t id) {
-            append(target(p+132),id);
+            appendMusicNode(target(p+132),id);
             put(p+136,word(p+136)+1);
         };
         auto part = [&](uint32_t id,const char *name,const char *key,bool visible) {
@@ -4224,7 +4248,7 @@ struct OriginalProcesses::Impl {
         }
         const auto jacket = target(p+144);
         put(at(jacket,212),1);
-        append(musicPanels.jackets,jacket);
+        appendMusicNode(musicPanels.jackets,jacket);
         for (unsigned i = 0; i < 2; ++i) {
             const char *name = i ? "card_art_name" : "card_music_name";
             const auto caption = attach(176+4*i,180);
@@ -5267,6 +5291,103 @@ struct OriginalProcesses::Impl {
         }
         friends[85] = 1;
     }
+    void bindSelectedSong(uint8_t *scene,uint32_t catalog,uint32_t folder) {
+        if (!following->restoreMusicFolder || !following->bindSelectedMusic || !following->displayTiming)
+            throw Error("Missing selected song services");
+        const auto choice = following->restoreMusicFolder({at(catalog),blocks.at(catalog).size},
+                                                          {at(folder),blocks.at(folder).size});
+        if (choice.song != word(scene+416) || choice.difficulty != word(scene+420) ||
+            choice.sort >= 8 || choice.category >= 43 || choice.levels != bool(scene[513]))
+            throw Error("Inconsistent saved music selection");
+        resetMusicViews();
+        auto image = [&](uint8_t *slot,const std::string &key,bool visible = true) {
+            if (key.empty() || key.size() >= 64) throw Error("Invalid music image key");
+            auto *part = at(target(slot));
+            part[12] = visible;
+            std::memcpy(part+56,key.c_str(),key.size()+1);
+            return part;
+        };
+        image(scene+272,PostCaution::categoryImage(choice.category));
+        auto *scroll = at(target(scene+216));
+        std::memcpy(scroll+228,&choice.extent,sizeof(float));
+
+        // 10122570 attaches the large jacket to the same queue as the card views.
+        const auto labels = following->bindSelectedMusic(choice);
+        auto *info = at(target(scene+188));
+        put(info+20,choice.song);
+        put(info+24,choice.difficulty);
+        put(image(info+104,labels.jacket)+212,3);
+        appendMusicNode(musicPanels.jackets,target(info+104));
+        const bool range = labels.low != labels.high;
+        put(at(target(info+100),28),PostCaution::musicInfoFirst+unsigned(range));
+        auto tempo = [&](unsigned field,int bpm) {
+            for (unsigned i = 0; i < 3; ++i)
+                image(info+field+4*i,PostCaution::bpmImage(bpm,i),i != 2 || bpm/100%10 != 0);
+        };
+        tempo(range ? 136 : 124,labels.low);
+        if (range) tempo(148,labels.high);
+
+        // 10128EA0 and 10128DC0 use one shared color for both caption objects.
+        constexpr unsigned colors[4][3] = {{43,111,7},{218,113,0},{164,0,0},{146,9,124}};
+        for (unsigned i = 0; i < 2; ++i) {
+            auto *caption = at(target(info+160+4*i));
+            put(caption+88,choice.song+1);
+            for (unsigned j = 0; j < 3; ++j) {
+                const float channel = float(colors[choice.difficulty][j])/255.f;
+                std::memcpy(caption+108+4*j,&channel,4);
+            }
+            put(caption+152,UINT32_MAX);
+            put(caption+156,0);
+            auto *text = at(target(caption+92));
+            std::memcpy(text+0x42c,caption+108,16);
+            text[12] = labels.useText[i];
+            if (!text[12]) continue;
+            if (labels.text[i].size() >= 512) throw Error("Music caption too long");
+            std::memcpy(text+28,labels.text[i].c_str(),(labels.text[i].size()+1)*2);
+        }
+        // 10120E60 initializes CScrollNumber before 10121030 shows the controls.
+        for (unsigned i = 0; i < 4; ++i) {
+            info[212+i] = choice.available[i];
+            at(target(info+84+4*i))[12] = choice.available[i];
+            image(info+108+4*i,PostCaution::difficultyImage(i,choice.difficulty));
+            auto *number = at(target(info+196+4*i));
+            if (!choice.available[i]) {
+                put(number+4,UINT32_MAX);
+                put(number+8,UINT32_MAX);
+                continue;
+            }
+            const int initial = choice.levels ? 0 : 1;
+            if (choice.values[i] < 0) throw Error("Invalid available difficulty");
+            const auto distance = unsigned(std::abs(choice.values[i]-initial));
+            put(number+4,initial);
+            put(number+8,choice.values[i]);
+            put(number+12,std::max(1u,distance/10));
+            put(number+16,1);
+        }
+        auto *jump = at(target(scene+204));
+        put(jump+160,choice.sort);
+        put(jump+164,choice.category);
+        std::memcpy(jump+168,at(folder,8380),692);
+        put(jump+36,0x1010ff40);
+        put(jump+44,0);
+        jump[48] = 1;
+        following->displayTiming(7,140.0);
+
+        // 100E2870 disables input until the entry animation hands off control.
+        scroll[240] = scroll[84] = 0;
+        auto disable = [&](uint8_t *slot) { at(target(slot))[12] = 0; };
+        for (unsigned i = 0; i < 4; ++i) disable(scene+256+4*i);
+        at(folder)[10] = 0;
+        auto *friends = at(target(scene+196));
+        friends[84] = 0;
+        for (unsigned i = 0; i < 8; ++i) disable(at(target(friends+28+4*i),148));
+        disable(jump+88);
+        for (unsigned i = 0; i < 15; ++i) disable(jump+96+4*i);
+        auto *options = at(target(scene+220));
+        disable(options+76);
+        disable(options+80);
+        scene[514] = 0;
+    }
     void constructSelectChildren() {
         struct Child { unsigned offset, size, tag; };
         static constexpr Child children[] = {
@@ -6178,8 +6299,8 @@ struct OriginalProcesses::Impl {
             if (!following->playTutorialStream || !following->playTutorialStream())
                 throw Error("Tutorial music playback failed");
             game[0x66] = 1;
-            if (!following->tutorialDisplayTiming) throw Error("Missing music display clock");
-            following->tutorialDisplayTiming(stage.movieSettings[0] ? 13 : 14,double(clock.bpm)*.5);
+            if (!following->displayTiming) throw Error("Missing music display clock");
+            following->displayTiming(stage.movieSettings[0] ? 13 : 14,double(clock.bpm)*.5);
         }
         for (unsigned i = 0; i < tutorialTouch.contacts.size(); ++i) {
             auto &contact = tutorialTouch.contacts[i];
@@ -6570,6 +6691,42 @@ struct OriginalProcesses::Impl {
         put(scene+0x7c,age+1);
         put(scene+0x80,word(scene+0x80)+1);
     }
+    void beginMusicEntry(uint8_t *scene,const AppServices &app) {
+        // First 1000DEC0 dispatch from 100E3640. 100E71B0 queues state 1
+        // for the next frame, leaving the current state untouched.
+        if (!scene[129] || word(scene+88) != 0x100e71b0 || word(scene+120) ||
+            !following->render.data || following->render.size < 760)
+            throw Error("Invalid initial selection callback");
+        if (app.overlays && app.overlays->menu) app.overlays->menu->timerEnabled = false;
+        auto *folder = at(musicPanels.folder);
+        // 10125F80 command zero uses the initial music movie as its payload.
+        std::memset(folder+48,0,16);
+        put(folder+64,word(at(target(scene+72))));
+        folder[76] = 1;
+        auto *scroll = at(target(scene+216));
+        put(scroll+36,0x1011cc60);
+        put(scroll+44,0);
+        scroll[48] = 1;
+        auto *render = following->render.data;
+        put(render+744,1);
+        put(render+748,40);
+        put(render+752,40);
+        put(render+756,0);
+        put(scene+124,1);
+        scene[128] = 1;
+        put(scene+132,word(scene+132)+1);
+        put(scene+136,word(scene+136)+1);
+
+        // 1011CB10 offsets the track marker in original screen coordinates.
+        auto *marker = at(target(scroll+220));
+        float position, extent;
+        std::memcpy(&position,folder+40,4);
+        std::memcpy(&extent,scroll+228,4);
+        const auto x = extent > 0 ? int(double(position/extent)*int32_t(word(scroll+204))) : -3840;
+        put(marker+148,uint32_t(x));
+        put(marker+152,0);
+        marker[180] = 1;
+    }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
         if (followingId == 25) {
@@ -6626,7 +6783,11 @@ struct OriginalProcesses::Impl {
                 bindRivalWait(scene,firstSort+35);
                 bindMusicMemory(scene,firstSort+44);
                 selectInitialSong(scene);
-                throw Error("Music folder selection 100E3160 unavailable");
+                bindSelectedSong(scene,catalog,folder);
+            }
+            if (phase == 3) {
+                beginMusicEntry(scene,app);
+                throw Error("Music session update 100E3540 unavailable");
             }
             stepBaseScene(scene,seq);
             if (word(scene+44) == 1) scene[0x203] = following->finishMusicSelect();

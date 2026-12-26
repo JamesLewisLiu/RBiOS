@@ -2,6 +2,7 @@
 #include "rb/StageScoreInitialization.hpp"
 #include "rb/Judgment.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <cstring>
@@ -1261,7 +1262,6 @@ void populateSelectionRow(Byte *p,const Tables::SongRule &song,unsigned index,un
     // in place of the PE address. The folder owns the 124-byte row itself.
     put(p+20,index+1);
     put(p+24,difficulty);
-    put(p+28,difficulty);
     fields(p+96,{0,0,0,0,0,4});
     if (s.clear) {
         put(p+96,uint32_t(std::clamp(s.count,0,9999)));
@@ -1288,10 +1288,26 @@ void populateSelectionRow(Byte *p,const Tables::SongRule &song,unsigned index,un
         put(p+84,miss <= 2 ? miss : miss <= 9 ? 3 : miss <= 19 ? 4 : 5);
     }
 }
+void refreshSelectionRow(Byte *row,const Tables::SongRule &song,unsigned index,unsigned difficulty,
+                         const Byte *music,const Byte *records,unsigned mode,int limit,uint32_t seconds,uint32_t region) {
+    if (song.id >= songCount || difficulty >= 4) throw Error("Invalid selection row");
+    const auto category = word(music+ruleBase+144*song.id+24);
+    const bool enabled = (category == 5 ? song.category : category) != 0;
+    for (unsigned tries = 0; tries <= 6; ++tries) {
+        const auto level = battleLevel(music,song,difficulty);
+        const auto *record = records+4+recordStride*(song.id+songCount*difficulty);
+        const auto status = word(record+140);
+        if (tries == 6 || (enabled && level >= 0 && level <= limit && (status == 1 || status == 2))) {
+            populateSelectionRow(row,song,index,difficulty,level,record,selectionScore(record,mode),seconds,region);
+            return;
+        }
+        difficulty = difficulty ? difficulty-1 : 3;
+    }
+}
 } // namespace
 
 void OriginalGameData::buildMusicFolder(const Tables &tables,const Clock &clock,
-                                         AvsArenaSpan catalog,AvsArenaSpan folder) const {
+                                         AvsArenaSpan catalog,AvsArenaSpan folder,unsigned selected) const {
     auto &d = *impl_;
     const auto &state = d.battle;
     if (!state.active || !clock || !catalog.data || catalog.size < 0x2f3f4 ||
@@ -1321,6 +1337,8 @@ void OriginalGameData::buildMusicFolder(const Tables &tables,const Clock &clock,
     std::memset(c+192804,0,43*16);
     put(c+192800,43);
     const auto preferred = int32_t(word(f+36));
+    const auto sort = word(f+12);
+    if (sort > 7 || selected >= 43) throw Error("Invalid music folder selector");
     for (unsigned category = 0; category < 43; ++category) {
         const bool multiple = category < 15 || (category >= 22 && category <= 33) || category == 35;
         auto *mask = c+9+4*songCount*category;
@@ -1342,7 +1360,6 @@ void OriginalGameData::buildMusicFolder(const Tables &tables,const Clock &clock,
         fields(c+192804+16*category,{category,0,0,matched});
     }
     // 10120630 initially requests category 34, without rival or play filters.
-    constexpr unsigned selected = 34;
     put(f+629712,selected);
     const auto *mask = c+9+4*songCount*selected;
     const auto seconds = uint32_t(clock()/1000);
@@ -1353,34 +1370,63 @@ void OriginalGameData::buildMusicFolder(const Tables &tables,const Clock &clock,
         for (unsigned j = 0; j < 4; ++j) {
             if (!mask[i*4+j]) continue;
             const auto offset = 9072+124*uint32_t(order.size());
-            const auto category = word(music+ruleBase+144*song.id+24);
-            const bool enabled = (category == 5 ? song.category : category) != 0;
-            unsigned diff = j;
-            for (unsigned tries = 0; tries <= 6; ++tries) {
-                const int level = battleLevel(music,song,diff);
-                const auto *record = getRecord(song.id,diff);
-                const auto status = word(record+140);
-                if (tries == 6 || (enabled && level >= 0 && level <= limit && (status == 1 || status == 2))) {
-                    populateSelectionRow(f+offset,song,i,diff,level,record,selectionScore(record,mode),seconds,d.region);
-                    break;
-                }
-                diff = diff ? diff-1 : 3;
-            }
+            refreshSelectionRow(f+offset,song,i,j,music,records,mode,limit,seconds,d.region);
             put(f+offset+28,j);
             order.push_back(offset);
         }
     }
     put(f+28,uint32_t(order.size()));
-    // The first folder uses comparator 10123E80 followed by 10123DC0.
-    auto songId = [&](uint32_t offset) { return tables.catalog.at(word(f+offset+20)-1).id; };
-    std::sort(order.begin(),order.end(),[&](uint32_t a,uint32_t b) {
-        const auto g = word(f+a+88), h = word(f+b+88);
-        if (g != h) return g < h;
+    // 10125480 selects one of eight comparators. The ID and alias
+    // tie-breaks belong to 10123DC0, not the text-key comparators.
+    auto rule = [&](uint32_t offset) -> const Tables::SongRule & {
+        return tables.catalog.at(word(f+offset+20)-1);
+    };
+    auto songId = [&](uint32_t offset) { return rule(offset).id; };
+    auto rate = [&](uint32_t offset) {
+        return tables.catalog[songId(offset)].skillRates.at(word(f+offset+24));
+    };
+    auto groupKey = [&](uint32_t offset) -> uint32_t {
+        const auto *row = f+offset;
+        switch (sort) {
+        case 0: return word(row+64);
+        case 1: return word(row+68);
+        case 2: return word(row+76);
+        case 3: return word(row+60);
+        case 4: return word(row+72);
+        case 5: return 0;
+        case 6: return uint32_t(rate(offset)/10);
+        default: return word(row+88);
+        }
+    };
+    std::stable_sort(order.begin(),order.end(),[&](uint32_t a,uint32_t b) {
         const auto left = songId(a), right = songId(b);
+        const auto da = word(f+a+24), db = word(f+b+24);
+        if (sort <= 1) {
+            if (sort && rule(a).artistSortKey != rule(b).artistSortKey)
+                return rule(a).artistSortKey < rule(b).artistSortKey;
+            if (rule(a).sortKey != rule(b).sortKey) return rule(a).sortKey < rule(b).sortKey;
+            return da < db;
+        }
+        if (sort == 5) {
+            const auto x = int32_t(word(getRecord(left,da)+144)), y = int32_t(word(getRecord(right,db)+144));
+            if (x != y) return x > y;
+            return left == right ? da < db : left < right;
+        }
+        if (sort == 6) {
+            if (rate(a) != rate(b)) return rate(a) < rate(b);
+        } else {
+            const auto g = groupKey(a), h = groupKey(b);
+            if (g != h) return g < h;
+            if (sort == 4) {
+                const auto x = selectionScore(getRecord(left,da),mode).score;
+                const auto y = selectionScore(getRecord(right,db),mode).score;
+                if (x != y) return x > y;
+            }
+        }
         const auto x = int32_t(word(music+aliasBase+4*left)), y = int32_t(word(music+aliasBase+4*right));
         if (x != y) return x < y;
         if (left != right) return left > right;
-        return word(f+a+24) < word(f+b+24);
+        return da < db;
     });
     unsigned groups = 0;
     const auto columns = unsigned((order.size()+2)/3);
@@ -1392,10 +1438,11 @@ void OriginalGameData::buildMusicFolder(const Tables &tables,const Clock &clock,
         put(f+477792+4*i,offset);
         put(f+492912+4*i,offset);
         put(f+offset+32,i);
-        if (!i || word(f+offset+88) != word(f+order[i-1]+88)) {
+        if (!i || groupKey(offset) != groupKey(order[i-1])) {
+            if (groups == 43) throw Error("Music folder group overflow");
             auto *group = f+7692+16*groups;
             if (groups) put(group-8,i);
-            fields(group,{word(f+offset+88),i,0,(i/3)*word(f+629728)});
+            fields(group,{groupKey(offset),i,0,(i/3)*word(f+629728)});
             ++groups;
         }
         if (word(f+32) == UINT32_MAX && songId(offset) == word(f+20) &&
@@ -1420,6 +1467,102 @@ void OriginalGameData::buildMusicFolder(const Tables &tables,const Clock &clock,
         }
         fields(f+8384+16*i,{word(group),unsigned(grade+1),misses < 0 ? 0u : 4u-std::min(3u,unsigned(misses)),end-start});
     }
+}
+OriginalProcesses::PostCaution::SelectedMusic OriginalGameData::restoreMusicFolder(
+    const Tables &tables,const Clock &clock,AvsArenaSpan catalog,AvsArenaSpan folder) {
+    auto &d = *impl_;
+    if (!d.battle.active || !clock || !catalog.data || catalog.size < 0x2f3f4 ||
+        !folder.data || folder.size < 0x99c24)
+        throw Error("Missing saved music folder owner");
+    auto *c = catalog.data, *f = folder.data, *setup = d.battle.setup.data();
+    OriginalProcesses::PostCaution::SelectedMusic selection{};
+    selection.song = word(setup+8);
+    selection.difficulty = word(setup+12);
+    selection.sort = word(setup+0x70);
+    selection.category = word(setup+0x74);
+    selection.levels = word(setup+0x78) == 0;
+    // 100E3160 overrides the category only for a first visit on stage zero.
+    if (int32_t(word(d.bytes(Kind::account)+32)) < 2 && !word(d.bytes(Kind::stageResult)+0x29bc))
+        selection.category = 34;
+    if (selection.song >= songCount || selection.difficulty > 3 ||
+        selection.category >= 43 || selection.sort >= 8)
+        throw Error("Invalid saved music folder");
+    fields(c+192792,{selection.song,selection.difficulty});
+    const auto *music = d.bytes(Kind::musicInfo), *records = d.bytes(Kind::musicRecord);
+    const auto limit = selectionLevelLimit(tables,records,d.bytes(Kind::account),
+        d.bytes(Kind::stageResult),d.bytes(Kind::cabinet));
+    // 101258B0 applies the preference to the outgoing logical records before
+    // 10120840 resets the folder. Its +28 input difficulty stays intact.
+    if ((selection.category >= 15 && selection.category <= 21) ||
+        selection.category == 34 || selection.category >= 36) {
+        const auto count = word(f+28);
+        if (count > songCount*4) throw Error("Invalid outgoing music folder size");
+        const auto seconds = uint32_t(clock()/1000);
+        for (unsigned i = 0; i < count; ++i) {
+            auto *row = f+9072+124*i;
+            const auto index = word(row+20)-1;
+            if (index >= songCount) throw Error("Invalid outgoing song");
+            refreshSelectionRow(row,tables.catalog[index],index,selection.difficulty,music,records,
+                                word(setup+0x60),limit,seconds,d.region);
+        }
+    }
+    // 10125A60 resets list order, section boundaries and scroll state.
+    // Component pointers and the 3780 logical chart objects remain alive.
+    auto rebuild = [&] {
+        put(setup+0x74,selection.category);
+        f[9] = 0;
+        f[10] = 1;
+        put(f+12,selection.sort);
+        f[16] = 0;
+        fields(f+20,{selection.song,selection.difficulty,0,UINT32_MAX,selection.difficulty});
+        fields(f+40,{0,0x3f800000,0,0,10,0,0,0,0});
+        f[76] = 0;
+        std::memset(f+84,0,3800);
+        std::memset(f+3884,0,3800);
+        // The first table keeps its unused tail. Only the second table is cleared.
+        std::memset(f+7684,0,8);
+        std::memset(f+8380,0,9072-8380);
+        for (unsigned i = 0; i < 3780; ++i) put(f+477792+4*i,9072+124*i);
+        std::memset(f+492912,0,3*0xb220);
+        fields(f+629716,{5,3,768});
+        fields(f+629744,{0,0x3f800000});
+        put(f+629768,0x3f800000);
+        buildMusicFolder(tables,clock,catalog,folder,selection.category);
+    };
+    rebuild();
+    if (!word(f+28)) {
+        selection.category = 34;
+        rebuild();
+    }
+    selection.index = int32_t(word(f+32));
+    selection.columns = word(f+7684);
+    const float step = float(int32_t(word(f+629728)));
+    const float width = step*float(selection.columns);
+    // 101241E0, 10124A70 and 10125790 distinguish circular, bounded
+    // and fixed-width lists. Only a found index triggers positioning.
+    switch (word(f+4)) {
+    case 0: selection.extent = width; break;
+    case 1: selection.extent = width-float(word(f+629724))+20.f; break;
+    default: break;
+    }
+    if (selection.index >= 0) {
+        selection.scroll = float(selection.index/3)*step;
+        if (word(f+4) == 1) selection.scroll = std::min(selection.scroll,selection.extent);
+        if (word(f+4) == 2) selection.scroll = 0;
+        const auto residual = step ? std::fmod(selection.scroll,step) : 0.f;
+        std::memcpy(f+40,&selection.scroll,4);
+        std::memcpy(f+44,&residual,4);
+    }
+    const auto &song = tables.catalog[selection.song];
+    const auto category = word(music+ruleBase+144*(song.id < songCount ? song.id : 0)+24);
+    for (unsigned i = 0; i < 4; ++i) {
+        const auto level = battleLevel(music,song,i);
+        const auto status = song.id < songCount ? word(records+0x90+recordStride*(song.id+songCount*i)) : 0;
+        selection.available[i] = (category == 5 ? song.category : category) && level >= 0 &&
+                                 level <= limit && (status == 1 || status == 2);
+        selection.values[i] = selection.levels ? level : song.skillRates[i];
+    }
+    return selection;
 }
 void OriginalGameData::prepareMode(const Tables &tables) {
     if (impl_->info.initialized != count || tables.itemCounts[6] < 3)

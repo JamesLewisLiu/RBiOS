@@ -89,10 +89,10 @@ Table fixture(uint32_t level = 4) {
 void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables *module) {
     using Post = Dispatch::PostCaution;
     const bool dump = output == "--battle", dumpPanels = output == "--music-panels";
-    const bool dumpInfo = output == "--music-info";
+    const bool dumpInfo = output == "--music-info", dumpSelection = output == "--music-selection";
     const bool dumpWindows = output == "--music-windows", dumpMemory = output == "--music-memory";
     for (unsigned test : {0u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u}) {
-        if (dumpMemory && test != 0 && test != 1 && test != 13) continue;
+        if ((dumpMemory || dumpSelection) && test != 0 && test != 1 && test != 13) continue;
         const auto expectedSort = test >= 13 ? 2u : test == 1 ? 1u : 0u;
         if ((dump || dumpPanels || dumpInfo) && test) break;
         if (dumpWindows && test > 1) break;
@@ -493,6 +493,69 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
             CHECK(networkReady && word(scene+88) == 0x100e71b0 && word(scene+500) == 1);
             return Post::MusicChoice{42,1,310,1234};
         };
+        bool selected = false, timed = false;
+        post.restoreMusicFolder = [&](AvsArenaSpan catalog,AvsArenaSpan folder) {
+            CHECK(networkReady && word(catalog.data) == 42 && folder.size == 0x99c24);
+            CHECK(word(scene+416) == 42 && word(scene+420) == 1);
+            folder.data[8380] = 2;
+            folder.data[9071] = 17;
+            Post::SelectedMusic choice{};
+            choice.song = 42;
+            choice.difficulty = 1;
+            choice.category = test == 13 ? 36 : 14;
+            choice.sort = 6;
+            choice.levels = false;
+            choice.available = {true,true,false,false};
+            choice.values = {7,42,0,0};
+            choice.extent = 328.f;
+            return choice;
+        };
+        post.bindSelectedMusic = [&](const Post::SelectedMusic &choice) {
+            CHECK(!selected && choice.song == 42 && choice.difficulty == 1);
+            selected = true;
+            Post::SongLabels labels{};
+            labels.jacket = "sample";
+            labels.low = 95;
+            labels.high = test ? 194 : 95;
+            labels.text = {u"Title",u"Artist"};
+            labels.useText[1] = test != 13;
+            return labels;
+        };
+        post.displayTiming = [&](unsigned mode,double rate) {
+            CHECK(selected && !timed && mode == 7 && rate == 140);
+            timed = true;
+            const auto base = word(scene+184)>>16;
+            auto child = [&](const uint8_t *slot) { return children.at((word(slot)>>16)-base).first; };
+            const auto *info = child(scene+188), *jump = child(scene+204);
+            CHECK(word(info+20) == 42 && word(info+24) == 1 && info[212] && !info[214]);
+            CHECK(word(child(info+104)+212) == 3 && word(child(info+100)+28) == Post::musicInfoFirst+(test != 0));
+            CHECK(word(child(info+200)+4) == 1 && word(child(info+200)+8) == 42);
+            CHECK(word(child(info+200)+12) == 4 && word(child(info+204)+4) == UINT32_MAX);
+            CHECK(!child(info+(test ? 144 : 132))[12] && (!test || child(info+156)[12]));
+            CHECK(child(child(info+164)+92)[12] == (test != 13));
+            CHECK(!std::strcmp(reinterpret_cast<const char *>(child(scene+272)+56),
+                               test == 13 ? "shibori_bt_mylist" : "shibori_bt_level_14"));
+            CHECK(word(jump+160) == 6 && word(jump+164) == (test == 13 ? 36u : 14u));
+            CHECK(jump[168] == 2 && jump[859] == 17 && word(jump+36) == 0x1010ff40 && jump[48]);
+            if (!dumpSelection) return;
+            auto key = [&](const uint8_t *p) {
+                const auto *image = child(p);
+                std::cout << unsigned(image[12]) << " " << reinterpret_cast<const char *>(image+56) << "\n";
+            };
+            key(scene+272);
+            for (unsigned i = 0; i < 14; ++i) key(info+104+i*4);
+            std::cout << word(info+20) << " " << word(info+24) << " " << word(child(info+100)+28)
+                      << " " << word(child(info+104)+212) << "\n";
+            for (unsigned i = 0; i < 4; ++i) {
+                const auto *number = child(info+196+i*4);
+                std::cout << unsigned(child(info+84+i*4)[12]);
+                for (unsigned j = 4; j <= 16; j += 4) std::cout << " " << word(number+j);
+                std::cout << "\n";
+            }
+            std::cout << word(jump+36) << " " << word(jump+44) << " " << unsigned(jump[48])
+                      << " " << word(jump+160) << " " << word(jump+164) << "\n";
+            emit(jump+168,692);
+        };
         post.release = [&](unsigned sceneId) {
             CHECK(sceneId == 25 && ++releases == 1);
             // The constructor's two proxies and both list/tree sentinels
@@ -539,19 +602,26 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
         const std::string expected = test == 2 ? "Scene package failed: 44" :
             test == 3 ? "Jacket fixture failure" : test == 4 ? "Selection fixture allocation failure" :
             test == 15 ? "Music memory primitive unavailable" : test == 14 ? "Composer allocation failure" :
-            test == 13 ? "Music folder selection 100E3160 unavailable" :
+            test == 13 ? "Music session update 100E3540 unavailable" :
             test == 11 ? "Sort window primitive unavailable" : test >= 10 ? "Window allocation failure" :
             test >= 7 ? "Music controls allocation failure" : test >= 5 ?
-            "Music panel allocation failure" : "Music folder selection 100E3160 unavailable";
+            "Music panel allocation failure" : "Music session update 100E3540 unavailable";
         if (boundary != expected) throw Error("Unexpected selection failure: "+boundary);
         CHECK(prepares == 1 && releases == 1 && tasks.freeCount() == free);
         CHECK(finishes == unsigned(test < 2 || test >= 5) && joined == (test != 4));
         CHECK(records == (test < 2 || test >= 7));
         CHECK(recommendations == (test < 2 || test >= 10));
-        CHECK(networkReady == (test < 2 || test == 13));
+        CHECK(networkReady == (test < 2 || test == 13) && timed == networkReady);
         if (networkReady) {
             CHECK(scene[0x203] == (test != 0) && word(flow+44) == 2);
             CHECK(word(scene+416) == 42 && word(scene+420) == 1);
+            CHECK(!menu.timerEnabled && word(scene+124) == 1 && scene[128]);
+            CHECK(word(scene+132) == 1 && word(scene+136) == 1);
+            CHECK(word(render.data()+744) == 1 && word(render.data()+748) == 40);
+            if (dumpSelection) {
+                emit(scene+120,20);
+                emit(render.data()+744,16);
+            }
         }
         d.stop();
     }
@@ -579,7 +649,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (dump == "--battle" || dump == "--music-panels" || dump == "--music-info" || dump == "--music-windows" || dump == "--music-memory" || (!busy && diagnostic == -1 && !route && dump.empty())) {
+    if (dump == "--battle" || dump == "--music-panels" || dump == "--music-info" || dump == "--music-windows" || dump == "--music-memory" || dump == "--music-selection" || (!busy && diagnostic == -1 && !route && dump.empty())) {
         battleFlow(tasks,dump,module);
         if (!dump.empty()) return;
     }
@@ -1011,7 +1081,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 };
             };
             post.finishTutorial = [&] { ++finishes; };
-            post.tutorialDisplayTiming = [&](unsigned mode,double bpm) {
+            post.displayTiming = [&](unsigned mode,double bpm) {
                 CHECK(mode == (dumpChildren ? 14u : 13u) && bpm == 74.0);
             };
             post.playTutorialStream = [&] {
@@ -3517,7 +3587,7 @@ int main(int argc, char **argv) {
                 return 0;
             }
             for (std::string_view option : {"--opening","--caution","--credit","--tutorial",
-                                            "--resume","--guest","--common-panel","--unlock","--unlock-playback","--battle","--music-panels","--music-info","--music-windows","--mode-entry","--mode-info","--mode-choice","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
+                                            "--resume","--guest","--common-panel","--unlock","--unlock-playback","--battle","--music-panels","--music-info","--music-windows","--music-selection","--mode-entry","--mode-info","--mode-choice","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
                 if (option != argv[1]) continue;
                 scene4(7200,true,-1,0,0,option);
                 return 0;

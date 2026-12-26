@@ -259,7 +259,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     };
     std::vector<unsigned> modes;
     post.displayMode = [&](unsigned mode) { modes.push_back(mode); };
-    post.tutorialDisplayTiming = [&](unsigned mode,double rate) {
+    post.displayTiming = [&](unsigned mode,double rate) {
         CHECK(rate == 74);
         modes.push_back(mode);
     };
@@ -564,6 +564,21 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         ++memoryCount;
         return layers;
     };
+    unsigned selections = 0, clocks = 0;
+    const auto selectSong = post.bindSelectedMusic;
+    post.bindSelectedMusic = [&](const auto &choice) {
+        CHECK(choice.sort < 8 && choice.category < 43 && choice.columns);
+        const auto labels = selectSong(choice);
+        CHECK(labels.jacket == tables.unlockSongs.at(choice.song).jacket.at(choice.difficulty));
+        CHECK(!labels.jacket.empty() && labels.low > 0 && labels.high >= labels.low);
+        CHECK(!labels.useText[0] || !labels.text[0].empty());
+        ++selections;
+        return labels;
+    };
+    post.displayTiming = [&](unsigned mode,double rate) {
+        CHECK(mode == 7 && rate == 140 && selections == clocks+1);
+        ++clocks;
+    };
     for (unsigned id : {8u,7u}) {
         OriginalProcesses flow;
         uint8_t *select = nullptr;
@@ -588,7 +603,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 flow.finishFrame();
             }
         } catch (const Error &e) { boundary = e.what(); }
-        if (boundary != "Music folder selection 100E3160 unavailable")
+        if (boundary != "Music session update 100E3540 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(loaded && tasks.freeCount() == free && menu.current == 2);
         CHECK(!bm.state().primitiveBytes);
@@ -600,6 +615,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(files.registry().mountedCount() == 1);
         flow.stop();
     }
+    CHECK(selections == 2 && clocks == 2);
     CHECK(panelsBound == 2 && foldersBuilt == 2 && infoBound == 2 && friendsBound == 2);
     CHECK(shopBound == 2 && recommendationWindows == 2 && memoryCount == 2);
     network.stop();
