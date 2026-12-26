@@ -419,6 +419,32 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         mode.stop();
     }
     CHECK(events == std::vector<std::string>({"/coin/mode_online","/coin/mode_reflesia","/coin/mode_dojo"}));
+    const auto bindPanels = post.bindMusicPanels;
+    const auto buildFolder = post.buildMusicFolder;
+    unsigned panelsBound = 0, foldersBuilt = 0;
+    post.bindMusicPanels = [&] {
+        auto layout = bindPanels();
+        CHECK(layout.space > 0 && layout.stepX == 328 && layout.stepY == 154);
+        CHECK(layout.left == -4 && layout.top == 774);
+        ++panelsBound;
+        return layout;
+    };
+    post.buildMusicFolder = [&](AvsArenaSpan catalog,AvsArenaSpan folder) {
+        buildFolder(catalog,folder);
+        const auto *f = folder.data;
+        const auto count = word(f+28);
+        CHECK(count && count <= 945 && word(catalog.data+192800) == 43);
+        CHECK(word(catalog.data+192804+34*16+12) == count);
+        CHECK(word(f+7684) == (count+2)/3 && word(f+7688) == word(f+8380));
+        for (unsigned i = 0; i < count; ++i) {
+            const auto offset = word(f+492912+4*i);
+            CHECK(offset >= 9072 && offset+124 <= 477792 && word(f+offset+32) == i);
+            const auto song = word(f+offset+20), difficulty = word(f+offset+24);
+            CHECK(song && song <= 945 && difficulty < 4);
+            CHECK(catalog.data[9+4*(34*945+song-1)+difficulty]);
+        }
+        ++foldersBuilt;
+    };
     for (unsigned id : {8u,7u}) {
         OriginalProcesses flow;
         uint8_t *select = nullptr;
@@ -443,7 +469,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 flow.finishFrame();
             }
         } catch (const Error &e) { boundary = e.what(); }
-        if (boundary != "Music panel pool 10125EF0 unavailable")
+        if (boundary != "Music information binding 10121930 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(loaded && tasks.freeCount() == free && menu.current == 2);
         const auto &battle = data.battle();
@@ -454,6 +480,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(files.registry().mountedCount() == 1);
         flow.stop();
     }
+    CHECK(panelsBound == 2 && foldersBuilt == 2);
     network.stop();
     audio.stop();
 }

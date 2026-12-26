@@ -32,6 +32,10 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
     endLocalBattle = [&network] { network.resetSession(); };
     enterMusicSelect = [&data,&tables,clock] { return data.enterMusicSelect(tables,clock); };
     prepareMusicSelect = [&data] { return data.prepareMusicSelect(); };
+    musicPanelRecords = [&data](uint8_t *p,size_t n) { data.musicPanelRecords(p,n); };
+    buildMusicFolder = [&data,&tables,clock](AvsArenaSpan catalog,AvsArenaSpan folder) {
+        data.buildMusicFolder(tables,clock,catalog,folder);
+    };
     finishMusicSelect = [&data,&tables,&network] { return data.finishMusicSelect(tables,network.modeFlag()); };
     modeInfoSeen = [&data](unsigned id) { return data.modeInfoSeen(id); };
     markModeInfo = [&data](unsigned id) { data.markModeInfo(id); };

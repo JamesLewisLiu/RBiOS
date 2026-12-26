@@ -152,3 +152,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Mode reward playback](ORIGINAL_TEST_FLOW.md#mode-reward-playback) covers scene 23's nonempty list, AFP bindings, equip input, cover reveal, expiry and return to the selection callbacks.
 - [Mode information pages](ORIGINAL_TEST_FLOW.md#mode-information-pages) covers scene 23's information thumbnails, guest seen bits, AFP page change, close and timeout.
 - [Battle flow and music selection loading](ORIGINAL_TEST_FLOW.md#battle-flow-and-music-selection-loading) covers flows 7 and 8, the first scene 25 request, component construction, resource loading, chart eligibility and initial movie bindings.
+- [Music panel pool and initial folder](ORIGINAL_TEST_FLOW.md#music-panel-pool-and-initial-folder) covers the 60 shared views, score and availability masks, 43 categories, initial sort, grid and selection index.

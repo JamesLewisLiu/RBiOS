@@ -86,10 +86,11 @@ void labels(bool output) {
 Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
-void battleFlow(AvsTasks &tasks,bool dump) {
+void battleFlow(AvsTasks &tasks,std::string_view output) {
     using Post = Dispatch::PostCaution;
-    for (unsigned test : {0u,1u,2u,3u,4u}) {
-        if (dump && test) break;
+    const bool dump = output == "--battle", dumpPanels = output == "--music-panels";
+    for (unsigned test : {0u,1u,2u,3u,4u,5u,6u}) {
+        if ((dump || dumpPanels) && test) break;
         const auto free = tasks.freeCount();
         Dispatch d;
         Dispatch::BootServices services{};
@@ -115,7 +116,10 @@ void battleFlow(AvsTasks &tasks,bool dump) {
         };
         post.nextBattleScene = [](unsigned) -> unsigned { throw Error("Unexpected battle resume"); };
         post.endLocalBattle = [] {};
+        size_t attachedBlocks = 0, attachedBytes = 0;
         post.enterMusicSelect = [&] {
+            attachedBlocks = d.state().allocations;
+            attachedBytes = d.state().bytes;
             CHECK(scene && word(scene) == 0x1029090c && word(scene+0x130) == 0x10293f04);
             CHECK(scene[0x81] && word(scene+0x1c8) == UINT32_MAX && scene[0x201]);
             CHECK(word(scene+0x1d4) && word(scene+0x1ec) && word(scene+0x208) == UINT32_MAX);
@@ -169,10 +173,84 @@ void battleFlow(AvsTasks &tasks,bool dump) {
             return true;
         };
         post.bind = [&](unsigned sceneId) { CHECK(sceneId == 25 && finishes == 1); };
-        post.release = [&](unsigned sceneId) { CHECK(sceneId == 25 && ++releases == 1); };
+        std::vector<std::pair<uint8_t *,unsigned>> pool;
+        bool binding = false, records = false;
+        post.bindMusicPanels = [&] {
+            CHECK(!binding && finishes == 1);
+            binding = true;
+            return Post::MusicPanelLayout{1.f,328,154,-4,774};
+        };
+        post.musicPanelRecords = [&](uint8_t *catalog,size_t length) {
+            CHECK(!records && length == 0x2f3f4 && word(catalog) == 42);
+            records = true;
+            CHECK(pool.size() == 1984 && pool[0].second == 12 && pool[1].second == 12244);
+            const auto *array = pool[1].first;
+            CHECK(word(array) == 60);
+            const auto head = (word(array+4+112)>>16)-2;
+            auto block = [&](uint32_t token) {
+                const auto index = (token>>16)-head;
+                CHECK(index < pool.size() && (token&65535) < pool[index].second);
+                return pool[index].first+(token&65535);
+            };
+            const auto *jacket = pool[0].first;
+            for (unsigned i = 0; i < 60; ++i) {
+                const auto *view = array+4+i*204;
+                CHECK(word(view) == 0x1028f7dc && !view[12] && !view[13]);
+                CHECK(word(view+16) == 57 && word(view+136) == 11);
+                if (i == 59) CHECK(!word(view+200));
+                else CHECK(block(word(view+200)) == view+204);
+                const auto *button = block(word(view+28));
+                CHECK(button[104] && !std::memcmp(view+76,button+16,16));
+                CHECK(word(button+16) == 18 && word(button+28) == 140);
+                const auto *layers = block(word(view+100));
+                CHECK(word(view+104) == 6 && word(layers) == 12+8*i);
+                jacket = block(word(jacket));
+                CHECK(word(jacket+8) == word(view+144));
+                CHECK(word(block(word(view+176))+104) == 13);
+            }
+            CHECK(block(word(jacket)) == pool[0].first);
+            const auto *folder = block(word(catalog+4));
+            CHECK(folder == pool[1982].first && word(folder) == 0x1028f640);
+            CHECK(word(folder+629728) == 328 && word(folder+629732) == 154);
+            for (unsigned i = 0; i < 3780; ++i) {
+                const auto offset = word(folder+477792+4*i);
+                CHECK(offset == 9072+i*124 && word(folder+offset) == 0x1028f7a0);
+                CHECK(word(folder+offset+32) == UINT32_MAX && word(folder+offset+116) == UINT32_MAX);
+            }
+            if (dumpPanels) {
+                for (auto &movie : Post::musicPanelMovies)
+                    std::cout << movie.package << ' ' << movie.name << ' ' << movie.level << ' '
+                              << movie.play << ' ' << movie.visible << '\n';
+                for (size_t i = 1; i < pool.size(); ++i) {
+                    auto [p,n] = pool[i];
+                    std::vector<uint8_t> normalized(p,p+n);
+                    for (size_t j = 0; j+4 <= n; j += 4) {
+                        const auto token = word(p+j);
+                        const auto index = (token>>16)-head;
+                        if (index >= pool.size() || (token&65535) >= pool[index].second) continue;
+                        const uint32_t v = index ? (index<<16) | (token&65535) : 0xffff0000u;
+                        std::memcpy(normalized.data()+j,&v,4);
+                    }
+                    emit(normalized.data(),normalized.size());
+                }
+            }
+        };
+        post.buildMusicFolder = [&](AvsArenaSpan catalog,AvsArenaSpan folder) {
+            CHECK(records && catalog.size == 0x2f3f4 && folder.size == 0x99c24);
+            CHECK(word(catalog.data) == 42 && word(folder.data+12) == 7);
+        };
+        post.release = [&](unsigned sceneId) {
+            CHECK(sceneId == 25 && ++releases == 1);
+            // The constructor's two proxies and both list/tree sentinels
+            // are retired with the complete or partial selection graph.
+            CHECK(d.state().allocations+4 == attachedBlocks && d.state().bytes+40 == attachedBytes);
+        };
         test::ProcessRig::startBattle(d,id,[&](size_t n) {
             if (test == 4 && children.size() == 11) throw Error("Selection fixture allocation failure");
+            if (binding && ((test == 5 && pool.size() == 819) || (test == 6 && n == 0x99c24)))
+                throw Error("Music panel allocation failure");
             auto block = memory(n);
+            if (binding) pool.emplace_back(block.get(),unsigned(n));
             if (n == 56 && !flow) flow = block.get();
             if (n == 0x220 && !scene) scene = block.get();
             if (n == 0x2f3f4 || !children.empty()) children.emplace_back(block.get(),unsigned(n));
@@ -193,10 +271,11 @@ void battleFlow(AvsTasks &tasks,bool dump) {
         } catch (const Error &e) { boundary = e.what(); }
         const std::string expected = test == 2 ? "Scene package failed: 44" :
             test == 3 ? "Jacket fixture failure" : test == 4 ? "Selection fixture allocation failure" :
-            "Music panel pool 10125EF0 unavailable";
+            test >= 5 ? "Music panel allocation failure" : "Music information binding 10121930 unavailable";
         if (boundary != expected) throw Error("Unexpected selection failure: "+boundary);
         CHECK(prepares == 1 && releases == 1 && tasks.freeCount() == free);
-        CHECK(finishes == unsigned(test < 2) && joined == (test != 4));
+        CHECK(finishes == unsigned(test < 2 || test >= 5) && joined == (test != 4));
+        CHECK(records == (test < 2));
         if (test < 2) CHECK(scene[0x203] && word(flow+44) == 2);
         d.stop();
     }
@@ -224,8 +303,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (dump == "--battle" || (!busy && diagnostic == -1 && !route && dump.empty())) {
-        battleFlow(tasks,!dump.empty());
+    if (dump == "--battle" || dump == "--music-panels" || (!busy && diagnostic == -1 && !route && dump.empty())) {
+        battleFlow(tasks,dump);
         if (!dump.empty()) return;
     }
     if (busy && !dumpCommon && !dumpGuest && !dumpResume && !dumpTutorial && !dumpCredit) {
@@ -3162,7 +3241,7 @@ int main(int argc, char **argv) {
                 return 0;
             }
             for (std::string_view option : {"--opening","--caution","--credit","--tutorial",
-                                            "--resume","--guest","--common-panel","--unlock","--unlock-playback","--battle","--mode-entry","--mode-info","--mode-choice","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
+                                            "--resume","--guest","--common-panel","--unlock","--unlock-playback","--battle","--music-panels","--mode-entry","--mode-info","--mode-choice","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
                 if (option != argv[1]) continue;
                 scene4(7200,true,-1,0,0,option);
                 return 0;

@@ -208,16 +208,19 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     Reader catalog(pe, table(0x101b4198, 556 * songs));
     for (auto &row : tables.catalog) {
         row.id = catalog.u32();
-        catalog.skip(4);
+        row.series = catalog.u32();
         const auto excluded = catalog.u32();
         row.availability = excluded;
         row.groups = catalog.u8();
         catalog.skip(435);
         row.sortKey = catalog.i32();
-        catalog.skip(8);
+        row.artistSortKey = catalog.i32();
+        catalog.skip(4);
         for (auto &level : row.levels)
             level = catalog.u8();
-        catalog.skip(16);
+        catalog.skip(8);
+        row.releasedAt = catalog.u32();
+        catalog.skip(4);
         row.category = catalog.u32();
         row.fourth = catalog.u8() != 0;
         catalog.skip(32);

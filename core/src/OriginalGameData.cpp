@@ -850,6 +850,20 @@ unsigned battleStageType(unsigned allowance,unsigned round) {
     default: return 3;
     }
 }
+int selectionLevelLimit(const Tables &tables,const Byte *records,const Byte *account,
+                        const Byte *stages,const Byte *cabinet) {
+    const auto round = word(stages+0x29bc), mode = word(stages+0x29c0);
+    const auto allowance = mode < 2 ? word(cabinet+20+mode*4)+unsigned(account[23] != 0) : 2u;
+    const auto type = battleStageType(allowance,round);
+    const bool unrestricted = word(cabinet+4) == 1 || mode == 2 || type == 3 || type == 4;
+    unsigned tier = 0;
+    if (!unrestricted && account[24]) {
+        const float total = recordTotal(records);
+        for (float cutoff : {1000.f,2500.f,4000.f,5500.f,7000.f,8500.f})
+            tier += total >= cutoff;
+    }
+    return unrestricted ? 15 : tables.selectionLimits[tier][std::clamp(int32_t(round),0,2)];
+}
 int battleLevel(const Byte *music,const Tables::SongRule &song,unsigned difficulty) {
     if (difficulty >= 4 || song.levels[difficulty] >= 128) return -1;
     const auto *rule = music+ruleBase+144*(song.id < songCount ? song.id : 0);
@@ -1031,17 +1045,7 @@ bool OriginalGameData::finishMusicSelect(const Tables &tables,bool networkFlag) 
     const auto *account = d.bytes(Kind::account);
     const auto *stages = d.bytes(Kind::stageResult);
     const auto *cabinet = d.bytes(Kind::cabinet);
-    const auto round = word(stages+0x29bc), mode = word(stages+0x29c0);
-    const auto allowance = mode < 2 ? word(cabinet+20+mode*4)+unsigned(account[23] != 0) : 2u;
-    const auto type = battleStageType(allowance,round);
-    const bool unrestricted = word(cabinet+4) == 1 || mode == 2 || type == 3 || type == 4;
-    unsigned tier = 0;
-    if (!unrestricted && account[24]) {
-        const float total = recordTotal(records);
-        for (float cutoff : {1000.f,2500.f,4000.f,5500.f,7000.f,8500.f})
-            tier += total >= cutoff;
-    }
-    const int limit = unrestricted ? 15 : tables.selectionLimits[tier][std::clamp(int32_t(round),0,2)];
+    const int limit = selectionLevelLimit(tables,records,account,stages,cabinet);
     state.songs.fill(0);
     for (unsigned i = 0; i < songCount; ++i) {
         const auto &song = tables.catalog[i];
@@ -1056,6 +1060,246 @@ bool OriginalGameData::finishMusicSelect(const Tables &tables,bool networkFlag) 
         }
     }
     return account[24] && networkFlag && int32_t(word(d.bytes(Kind::phase)+52)) >= 1;
+}
+void OriginalGameData::musicPanelRecords(uint8_t *owner,size_t length) const {
+    // 10120910 and 1011F940. The mask uses song-major indexing, while
+    // 10A71074 stores four consecutive difficulty banks of 945 records.
+    if (!impl_->battle.active || !owner || length < 0x2f3f4)
+        throw Error("Missing music panel record owner");
+    const auto *ranking = impl_->bytes(Kind::rivalRanking);
+    if (word(ranking+16) != word(ranking+20))
+        throw Error("Populated music rival records 10082660 unavailable");
+    const auto *records = impl_->bytes(Kind::musicRecord);
+    constexpr size_t mask = 162549, charts = 4*songCount;
+    std::memset(owner+mask,0,charts*8);
+    put(owner+48373*4,0);
+    for (unsigned song = 0; song < songCount; ++song) {
+        for (unsigned difficulty = 0; difficulty < 4; ++difficulty) {
+            const auto *record = records+4+recordStride*(song+songCount*difficulty);
+            owner[mask+song*4+difficulty] = record[48] || record[49];
+        }
+    }
+}
+namespace {
+struct SelectionScore {
+    int32_t clear = 0, count = 0, miss = 0;
+    uint32_t plays = 0, score = 0, flags = 0;
+};
+// 1008BD40, 1008C070, 1008C170 and 1011F430 read separate
+// score banks. The combined option compares each field independently.
+SelectionScore selectionScore(const Byte *record,unsigned mode) {
+    if (mode > 2) return {};
+    auto read = [&](bool second) {
+        SelectionScore result;
+        result.clear = int32_t(word(record+(second ? 56 : 12)));
+        result.count = int32_t(word(record+(second ? 68 : 24)));
+        result.miss = int32_t(word(record+(second ? 72 : 32)));
+        result.plays = word(record+(second ? 52 : 8));
+        result.score = word(record+(second ? 64 : 20)) & 65535;
+        result.flags = word(record+(second ? 76 : 36));
+        return result;
+    };
+    auto value = read(mode == 1);
+    if (mode == 2) {
+        const auto other = read(true);
+        value.clear = std::max(value.clear,other.clear);
+        value.count = std::max(value.count,other.count);
+        if (value.miss == -1 || (other.miss != -1 && value.miss >= other.miss)) value.miss = other.miss;
+        value.plays += other.plays;
+        value.score = std::max(value.score,other.score);
+        value.flags |= other.flags;
+    }
+    return value;
+}
+unsigned selectionGrade(unsigned score) {
+    if (score > 10000) return 0;
+    return score >= 9800 ? 6 : score >= 9500 ? 5 : score >= 9000 ? 4 :
+           score >= 8000 ? 3 : score >= 6500 ? 2 : score >= 5500 ? 1 : 0;
+}
+bool selectionCategory(unsigned category,const SelectionScore &s) {
+    if (category < 22 || category > 33) return true;
+    if (category <= 28) return s.clear && selectionGrade(s.score) == 28-category;
+    if (category == 29) return s.clear && (s.flags & 1);
+    if (category == 30 || category == 31) return s.clear == int(34-category) && !(s.flags & 1);
+    if (category == 32) return s.clear == 1 || s.clear == 2;
+    return s.clear == 0;
+}
+unsigned selectionGroup(const Tables::SongRule &song) {
+    for (unsigned group = 0; group < 7; ++group)
+        if (song.groups & (1u<<group)) return group;
+    return 2;
+}
+unsigned selectionAge(const Tables::SongRule &song,uint32_t seconds,uint32_t region) {
+    if (!song.releasedAt) return song.series == 5 ? 4 : 5;
+    const auto local = seconds+(region == 1 ? 28800 : 32400);
+    const auto days = local < song.releasedAt ? 0 : (local-song.releasedAt)/86400;
+    return days >= 90 ? 4 : days >= 30 ? 3 : days >= 14 ? 2 : days >= 7 ? 1 : 0;
+}
+void populateSelectionRow(Byte *p,const Tables::SongRule &song,unsigned index,unsigned difficulty,
+                          int level,const Byte *record,const SelectionScore &s,uint32_t seconds,uint32_t region) {
+    // 1011F740 -> 1011F430 -> 1011F620. Store a one-based catalog reference
+    // in place of the PE address. The folder owns the 124-byte row itself.
+    put(p+20,index+1);
+    put(p+24,difficulty);
+    put(p+28,difficulty);
+    fields(p+96,{0,0,0,0,0,4});
+    if (s.clear) {
+        put(p+96,uint32_t(std::clamp(s.count,0,9999)));
+        put(p+100,uint32_t(std::clamp(s.miss,0,9999)));
+        put(p+104,std::min(10000u,s.score));
+        put(p+108,s.plays);
+        put(p+112,word(record+12) ? 2+(word(record+128) == 5) : 1);
+        put(p+116,(s.flags&1) ? 0 : s.clear == 4 ? 1 : s.clear == 3 ? 2 : 3);
+    }
+    auto section = [](int32_t key) { const auto q = unsigned(key/1000); return q <= 8 ? q : 9u; };
+    put(p+60,uint32_t(std::clamp(level,0,14)));
+    put(p+64,section(song.sortKey));
+    put(p+68,section(song.artistSortKey));
+    put(p+88,selectionGroup(song));
+    put(p+92,selectionAge(song,seconds,region));
+    if (int32_t(word(p+108)) <= 0) {
+        put(p+72,7);
+        put(p+76,4);
+        put(p+84,6);
+    } else {
+        put(p+72,6-selectionGrade(word(p+104)));
+        put(p+76,word(p+116));
+        const auto miss = word(p+100);
+        put(p+84,miss <= 2 ? miss : miss <= 9 ? 3 : miss <= 19 ? 4 : 5);
+    }
+}
+} // namespace
+
+void OriginalGameData::buildMusicFolder(const Tables &tables,const Clock &clock,
+                                         AvsArenaSpan catalog,AvsArenaSpan folder) const {
+    auto &d = *impl_;
+    const auto &state = d.battle;
+    if (!state.active || !clock || !catalog.data || catalog.size < 0x2f3f4 ||
+        !folder.data || folder.size < 0x99c24)
+        throw Error("Missing music folder data");
+    auto *c = catalog.data, *f = folder.data;
+    const auto *music = d.bytes(Kind::musicInfo), *records = d.bytes(Kind::musicRecord);
+    const auto *favorites = d.bytes(Kind::myList);
+    const auto mode = word(state.setup.data()+0x60);
+    const auto *stages = d.bytes(Kind::stageResult);
+    const auto limit = selectionLevelLimit(tables,records,d.bytes(Kind::account),stages,d.bytes(Kind::cabinet));
+    auto getRecord = [&](unsigned id,unsigned diff) {
+        return records+4+recordStride*(id+songCount*diff);
+    };
+    auto inSongGroup = [&](const Tables::SongRule &song,unsigned group) {
+        if (group >= 15 && group <= 21) return (song.groups & (1u<<(group-15))) != 0;
+        if (group == 36) {
+            for (unsigned i = 0; i < 30; ++i)
+                if ((favorites[6+i*2] | (unsigned(favorites[7+i*2])<<8)) == song.id) return true;
+            return false;
+        }
+        return group < 37 || song.series == group-37;
+    };
+    // 101200F0 stores category masks by catalog index and tests eligibility
+    // by song ID. Rows 15..21, 34 and 36..42 keep one chart per song.
+    std::memset(c+9,0,43*songCount*4);
+    std::memset(c+192804,0,43*16);
+    put(c+192800,43);
+    const auto preferred = int32_t(word(f+36));
+    for (unsigned category = 0; category < 43; ++category) {
+        const bool multiple = category < 15 || (category >= 22 && category <= 33) || category == 35;
+        auto *mask = c+9+4*songCount*category;
+        unsigned matched = 0;
+        for (unsigned i = 0; i < songCount; ++i) {
+            const auto &song = tables.catalog[i];
+            if (song.id >= songCount || !state.songs[song.id] || !inSongGroup(song,category)) continue;
+            for (unsigned j = 0; j < 4; ++j) {
+                const auto diff = multiple || preferred < int(j) ? j : ((unsigned(preferred)-j)&3);
+                if (!state.charts[song.id][diff]) continue;
+                if (category < 15 && battleLevel(music,song,diff) != int(category)) continue;
+                if (category >= 22 && category <= 33 &&
+                    !selectionCategory(category,selectionScore(getRecord(song.id,diff),mode))) continue;
+                mask[i*4+diff] = 1;
+                ++matched;
+                if (!multiple) break;
+            }
+        }
+        fields(c+192804+16*category,{category,0,0,matched});
+    }
+    // 10120630 initially requests category 34, without rival or play filters.
+    constexpr unsigned selected = 34;
+    put(f+629712,selected);
+    const auto *mask = c+9+4*songCount*selected;
+    const auto seconds = uint32_t(clock()/1000);
+    std::vector<uint32_t> order;
+    order.reserve(songCount);
+    for (unsigned i = 0; i < songCount; ++i) {
+        const auto &song = tables.catalog[i];
+        for (unsigned j = 0; j < 4; ++j) {
+            if (!mask[i*4+j]) continue;
+            const auto offset = 9072+124*uint32_t(order.size());
+            const auto category = word(music+ruleBase+144*song.id+24);
+            const bool enabled = (category == 5 ? song.category : category) != 0;
+            unsigned diff = j;
+            for (unsigned tries = 0; tries <= 6; ++tries) {
+                const int level = battleLevel(music,song,diff);
+                const auto *record = getRecord(song.id,diff);
+                const auto status = word(record+140);
+                if (tries == 6 || (enabled && level >= 0 && level <= limit && (status == 1 || status == 2))) {
+                    populateSelectionRow(f+offset,song,i,diff,level,record,selectionScore(record,mode),seconds,d.region);
+                    break;
+                }
+                diff = diff ? diff-1 : 3;
+            }
+            put(f+offset+28,j);
+            order.push_back(offset);
+        }
+    }
+    put(f+28,uint32_t(order.size()));
+    // The first folder uses comparator 10123E80 followed by 10123DC0.
+    auto songId = [&](uint32_t offset) { return tables.catalog.at(word(f+offset+20)-1).id; };
+    std::sort(order.begin(),order.end(),[&](uint32_t a,uint32_t b) {
+        const auto g = word(f+a+88), h = word(f+b+88);
+        if (g != h) return g < h;
+        const auto left = songId(a), right = songId(b);
+        const auto x = int32_t(word(music+aliasBase+4*left)), y = int32_t(word(music+aliasBase+4*right));
+        if (x != y) return x < y;
+        if (left != right) return left > right;
+        return word(f+a+24) < word(f+b+24);
+    });
+    unsigned groups = 0;
+    const auto columns = unsigned((order.size()+2)/3);
+    put(f+7684,columns);
+    put(f+4,columns >= 5 ? 0 : columns*word(f+629728) <= 768 ? 2 : 1);
+    put(f+32,UINT32_MAX);
+    for (unsigned i = 0; i < order.size(); ++i) {
+        const auto offset = order[i];
+        put(f+477792+4*i,offset);
+        put(f+492912+4*i,offset);
+        put(f+offset+32,i);
+        if (!i || word(f+offset+88) != word(f+order[i-1]+88)) {
+            auto *group = f+7692+16*groups;
+            if (groups) put(group-8,i);
+            fields(group,{word(f+offset+88),i,0,(i/3)*word(f+629728)});
+            ++groups;
+        }
+        if (word(f+32) == UINT32_MAX && songId(offset) == word(f+20) &&
+            (word(f+24) == UINT32_MAX || word(f+24) == word(f+offset+24))) put(f+32,i);
+    }
+    put(f+7688,groups);
+    if (groups) put(f+7692+16*groups-8,uint32_t(order.size()));
+    f[9] = 1;
+    // 10125180 aggregates the weakest grade and worst miss count per group.
+    put(f+8380,groups);
+    for (unsigned i = 0; i < groups; ++i) {
+        const auto *group = f+7692+16*i;
+        const auto start = word(group+4), end = word(group+8);
+        int grade = 6, misses = 0;
+        for (unsigned j = start; j < end; ++j) {
+            const auto *p = f+order[j];
+            if (!word(p+108)) { grade = misses = -1; break; }
+            grade = std::min(grade,int(selectionGrade(word(p+104))));
+            const auto *record = getRecord(songId(order[j]),word(p+24));
+            const auto flags = selectionScore(record,word(d.bytes(Kind::playerConfig)+80)).flags;
+            misses = std::max(misses,(flags&2) ? -2 : int(word(p+100)));
+        }
+        fields(f+8384+16*i,{word(group),unsigned(grade+1),misses < 0 ? 0u : 4u-std::min(3u,unsigned(misses)),end-start});
+    }
 }
 void OriginalGameData::prepareMode(const Tables &tables) {
     if (impl_->info.initialized != count || tables.itemCounts[6] < 3)

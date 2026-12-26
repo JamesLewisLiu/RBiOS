@@ -441,6 +441,27 @@ class OriginalProcesses {
         std::function<MusicSelectEntry()> enterMusicSelect;
         std::function<bool()> prepareMusicSelect, finishMusicSelect;
         std::function<void()> loadSmallJackets;
+        static constexpr unsigned musicPanelCount = 60;
+        struct MusicPanelMovie {
+            unsigned package;
+            const char *name;
+            unsigned level;
+            bool play, visible;
+        };
+        // 1011EC40 uses level 57, 101237A0 uses the next level.
+        static constexpr std::array<MusicPanelMovie,8> musicPanelMovies{{
+            {42,"card",59,true,true},{42,"card_select",62,false,true},
+            {42,"card_base_b",60,false,false},{42,"card_base_m",60,false,false},
+            {42,"card_base_h",60,false,false},{42,"card_base_wh",60,false,false},
+            {44,"match_card_clear_03",58,false,false},{44,"match_card_clear_04",58,false,false}
+        }};
+        struct MusicPanelLayout {
+            float space = 0;
+            int32_t stepX = 0, stepY = 0, left = 0, top = 0;
+        };
+        std::function<MusicPanelLayout()> bindMusicPanels;
+        std::function<void(uint8_t *,size_t)> musicPanelRecords;
+        std::function<void(AvsArenaSpan,AvsArenaSpan)> buildMusicFolder;
         static constexpr std::array<unsigned,21> musicSelect{
             42,43,6,44,45,17,18,64,65,71,72,46,47,68,11,76,77,82,83,90,91
         };

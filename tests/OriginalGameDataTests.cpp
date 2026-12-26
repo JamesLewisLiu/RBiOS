@@ -373,6 +373,102 @@ void tableBounds() {
     bytes.resize(0x3643f7 - delta);
     rejects([&] { OriginalGameTables::read(bytes); });
 }
+void musicFolders(const char *path = nullptr) {
+    auto tables = inputs();
+    if (path) {
+        const auto original = OriginalGameTables::read(readFile(path));
+        tables.catalog = original.catalog;
+        tables.selectionLimits = original.selectionLimits;
+    } else {
+        for (auto &tier : tables.selectionLimits) tier = {9,10,15};
+        for (unsigned i = 0; i < 945; ++i) {
+            auto &song = tables.catalog[i];
+            song.id = i;
+            song.category = 1;
+            song.groups = uint8_t(1u<<(i%7));
+            song.levels = {1,4,10,15};
+            song.series = i%6;
+        }
+    }
+    tables.itemCounts[0] = tables.itemCounts[13] = 945;
+    auto services = offline();
+    std::vector<uint8_t *> blocks;
+    Data data([&](size_t n) {
+        auto block = alloc(n);
+        blocks.push_back(block.get());
+        return block;
+    });
+    auto clock = [] { return uint64_t(1483228800000ull); };
+    data.construct(tables,0,clock);
+    data.initialize(tables,clock,[] { return std::nullopt; },{},&services);
+    auto rng = OriginalRandom::seeded(41);
+    data.finish(tables,rng);
+    auto get = [&](Kind kind) { return blocks.at(data.owner(kind)); };
+    auto store = [](uint8_t *p,uint32_t v) { std::memcpy(p,&v,4); };
+    auto load = [](const uint8_t *p) { uint32_t v; std::memcpy(&v,p,4); return v; };
+    auto *records = get(Kind::musicRecord), *music = get(Kind::musicInfo);
+    auto *cabinet = get(Kind::cabinet), *config = get(Kind::playerConfig);
+    store(cabinet+20,2);
+    store(cabinet+4,0);
+    for (unsigned i = 0; i < 30; ++i) {
+        uint16_t id = uint16_t((i*31)%945);
+        std::memcpy(get(Kind::myList)+6+i*2,&id,2);
+    }
+#ifdef _WIN32
+    if (path) _setmode(_fileno(stdout),_O_BINARY);
+#endif
+    for (unsigned mode : {0u,1u,2u,3u}) {
+        store(config+80,mode);
+        data.beginBattle(tables,false);
+        for (unsigned i = 0; i < 945; ++i) {
+            store(music+0x1baf84+4*i,(i*17)%53);
+            auto *rule = music+0x1ebe18+144*i;
+            store(rule+24,5);
+            for (unsigned j = 0; j < 4; ++j) {
+                const auto k = i+945*j;
+                store(rule+28+4*j,(i+j)%11 == 0 ? 3u : UINT32_MAX);
+                auto *r = records+4+148*k;
+                store(r+140,mode == 3 ? 0 : (k+j)%3);
+                for (unsigned side = 0; side < 2; ++side) {
+                    const auto seed = k+13*side;
+                    store(r+(side ? 52 : 8),seed%15);
+                    store(r+(side ? 56 : 12),seed%5);
+                    store(r+(side ? 64 : 20),(seed*711)%10001);
+                    store(r+(side ? 68 : 24),(seed*23)%13000);
+                    store(r+(side ? 72 : 32),seed%7 ? seed%31 : UINT32_MAX);
+                    store(r+(side ? 76 : 36),seed%4);
+                }
+                store(r+128,k%6);
+            }
+        }
+        data.prepareMusicSelect();
+        data.finishMusicSelect(tables,true);
+        std::vector<uint8_t> c(0x2f3f4), f(0x99c24);
+        store(f.data()+12,7);
+        store(f.data()+36,mode);
+        store(f.data()+629728,328);
+        store(f.data()+629720,3);
+        store(f.data()+629716,5);
+        store(f.data()+629724,768);
+        store(f.data()+629748,0x3f800000);
+        for (unsigned i = 0; i < 3780; ++i) store(f.data()+477792+i*4,9072+124*i);
+        data.buildMusicFolder(tables,clock,{c.data(),c.size()},{f.data(),f.size()});
+        CHECK(load(c.data()+192800) == 43);
+        const auto count = load(f.data()+28);
+        CHECK((count == 0) == (mode == 3));
+        CHECK(count == load(c.data()+192804+16*34+12));
+        CHECK(load(f.data()+7684) == (count+2)/3);
+        for (unsigned i = 0; i < count; ++i) {
+            const auto offset = load(f.data()+477792+i*4);
+            CHECK(offset == load(f.data()+492912+i*4));
+            CHECK(load(f.data()+offset+32) == i);
+        }
+        if (path) {
+            std::cout.write(reinterpret_cast<const char *>(c.data()),c.size());
+            std::cout.write(reinterpret_cast<const char *>(f.data()),f.size());
+        }
+    }
+}
 void battleData(const char *path = nullptr) {
     auto tables = inputs();
     tables.itemCounts[0] = tables.itemCounts[13] = 945;
@@ -454,6 +550,16 @@ void battleData(const char *path = nullptr) {
         output(state.setup);
         CHECK(data.finishMusicSelect(tables,true) == local);
         CHECK(!data.finishMusicSelect(tables,false));
+        if (!path) {
+            std::vector<uint8_t> catalog(0x2f3f4,0xab);
+            rejects([&] { data.musicPanelRecords(catalog.data(),catalog.size()-1); });
+            records[4+148*(42+945*3)+48] = 1;
+            records[4+148*(944+945*3)+49] = 7;
+            data.musicPanelRecords(catalog.data(),catalog.size());
+            CHECK(catalog[162549+42*4+3] && catalog[162549+944*4+3]);
+            CHECK(!catalog[162549+42*4] && !catalog[162549+3780]);
+            CHECK(!catalog[48373*4]);
+        }
         output(state.songs);
         if (path) for (const auto &row : state.charts) output(row);
         if (!path && variant == 2) {
@@ -1020,6 +1126,10 @@ void faults() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 3 && std::string(argv[1]) == "--music-folders") {
+            musicFolders(argv[2]);
+            return 0;
+        }
         if (argc == 3 && std::string(argv[1]) == "--battle-data") {
             battleData(argv[2]);
             return 0;
@@ -1050,6 +1160,7 @@ int main(int argc, char **argv) {
         guestSession(false);
         modeUnlocks();
         battleData();
+        musicFolders();
         cardSummary();
         rankings();
         faults();

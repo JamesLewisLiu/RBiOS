@@ -1649,6 +1649,78 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
                 if (texture.nameCP932 == name) return name;
         return {};
     };
+    services.bindMusicPanels = [this] {
+        auto &s = *impl_;
+        using Post = OriginalProcesses::PostCaution;
+        if (s.postLayers.size() != 11 || s.postLayers[0].name != "music")
+            throw Error("Invalid music panel owner");
+        auto make = [&](const Post::MusicPanelMovie &d) {
+            Impl::LogoLayer layer;
+            layer.source = &s.stagePackage(d.package);
+            layer.packageId = d.package;
+            layer.level = d.level;
+            layer.name = d.name;
+            layer.playing = d.play;
+            layer.visible = d.visible;
+            const auto &p = *layer.source;
+            layer.timeline = std::make_shared<AfpTimeline>(p.movieBytes(d.name),p.bitStreamBytes(d.name));
+            const auto &t = *layer.timeline;
+            for (const auto &tag : t.root->tags)
+                if (tag.sprite && tag.id == t.exports.at(d.name))
+                    layer.frames = uint32_t(tag.sprite->frames.size());
+            if (!layer.frames) throw Error("Empty music panel movie: "+layer.name);
+            return layer;
+        };
+        // 1011EC40 uses the same exports but independent timeline and
+        // visibility state for each view. Only the parsed AFP data is shared.
+        std::array<Impl::LogoLayer,Post::musicPanelMovies.size()> templates;
+        for (unsigned i = 0; i < templates.size(); ++i) {
+            auto &layer = templates[i];
+            layer = make(Post::musicPanelMovies[i]);
+            if (i < 6) layer.alignment = {3,3};
+            if (i == 0) {
+                layer.userParams[0] = 0x80000001u;
+                layer.options.hiddenObjects = {"detail_score","card_select","card_base"};
+            }
+            layer.visible = false;
+        }
+        auto grid = make({42,"card_all",89,true,false});
+        // 10125BB0 queries placement origins before any song is assigned.
+        // Sampling the placeholder bitmaps would require the dynamic bindings.
+        const auto &timeline = *grid.timeline;
+        std::array<AfpPlacement,3> markers;
+        unsigned mask = 0;
+        for (const auto &tag : timeline.root->tags) {
+            if (!tag.sprite || tag.id != timeline.exports.at(grid.name)) continue;
+            const auto &first = tag.sprite->frames.front();
+            for (unsigned j = first.first; j < first.first+first.count; ++j) {
+                const auto &item = tag.sprite->tags.at(j);
+                if (item.kind != 0x7f) continue;
+                auto placement = timeline.placement(item);
+                const auto &name = placement.instanceName;
+                const unsigned i = name == "card_00" ? 0 : name == "card_01" ? 1 : name == "card_03" ? 2 : 3;
+                if (i == 3) continue;
+                mask |= 1u<<i;
+                markers[i] = std::move(placement);
+            }
+        }
+        if (mask != 7) throw Error("Incomplete music grid placements");
+        const auto *space = fonts().lookup(13,u' ');
+        if (!space) throw Error("Missing music caption space glyph");
+        Post::MusicPanelLayout layout{};
+        layout.space = float(space->advance);
+        const auto &origin = markers[0];
+        layout.stepX = int32_t(markers[2].matrix.tx)-int32_t(origin.matrix.tx);
+        layout.stepY = int32_t(markers[1].matrix.ty)-int32_t(origin.matrix.ty);
+        layout.left = int32_t(origin.matrix.tx)-int32_t(origin.originX);
+        layout.top = int32_t(origin.matrix.ty)-int32_t(origin.originY);
+        auto &layers = s.postLayers;
+        layers.reserve(layers.size()+templates.size()*Post::musicPanelCount+1);
+        for (unsigned i = 0; i < Post::musicPanelCount; ++i)
+            layers.insert(layers.end(),templates.begin(),templates.end());
+        layers.push_back(std::move(grid));
+        return layout;
+    };
     services.captionSpace = [this] {
         const auto *space = fonts().lookup(14,u' ');
         if (!space) throw Error("Missing mode caption font metrics");

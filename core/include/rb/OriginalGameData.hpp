@@ -104,6 +104,8 @@ struct OriginalGameTables {
         int32_t sortKey = 0; // +448, signed tie break in both hit chart passes
         std::string licenseStem{};
         uint32_t availability = 0; // Catalog +8, also used by 1008C740.
+        uint32_t series = 0, releasedAt = 0;
+        int32_t artistSortKey = 0;
     };
     struct SelectionRule {
         int32_t month = 0;
@@ -237,6 +239,9 @@ class OriginalGameData {
         const OriginalGameTables &,const Clock &);
     bool prepareMusicSelect();
     bool finishMusicSelect(const OriginalGameTables &,bool networkFlag);
+    void musicPanelRecords(uint8_t *owner,size_t length) const;
+    void buildMusicFolder(const OriginalGameTables &,const Clock &,
+                          AvsArenaSpan catalog,AvsArenaSpan folder) const;
     void equipModeItem(const OriginalGameTables &,unsigned group,unsigned id);
     // 1008B1B0 replaces the auxiliary item_ctrl list only on nonempty input.
     void loadItemControl(const Property &);

@@ -1859,9 +1859,63 @@ with the mounted original data, the existing AVS tasks, guest data and
 a loopback-only driver. Both reach the AFP binding and clean up. These
 roots do not exercise admission from the live cabinet boot.
 
-The next unbound operation is 10125EF0 under 10120910. It initializes
-the shared 60-entry music panel pool. The folder contents, complete
-display-list attachments, scrolling, difficulty input and subsequent
-play scenes remain open. The live ancillary owners at 12477E7C and
+The shared pool under 10120910 and the initial folder are covered
+below. The remaining display-list attachments, scrolling, difficulty
+input and subsequent play scenes remain open. The live ancillary owners at 12477E7C and
 12477DDC are not bound. Neither local mode nor the named online flow
 claims a real server connection or a successful hardware check.
+
+### Music panel pool and initial folder
+
+The scene 25 path under 100E7380 now enters 10120910. In the pinned
+build the shared view pool has 60 entries. The folder owns a separate
+array of 3780 chart records. A view can be recycled without moving the
+chart records.
+
+| Original code | Native state |
+| --- | --- |
+| 10125EF0, 10009160 and 10009240 | Allocate a four-byte count followed by sixty 204-byte CMusicPanelView instances. Construct the lists before attaching the movies. The head points at the first record and +200 links to the next. |
+| 1011EC40 and 1011DA20 | Bind six package 42 exports, eight image parts, two style-13 captions and one button per view. 1036C9B8 supplies the four button rectangle fields. Register the mjs part in the small jacket list. |
+| 101237A0 | Bind two package 44 clear-mark movies, the card_clear composition and a static mark. Each panel has eleven registered child components. |
+| 10125CC0, 10125A60 and 10125BB0 | Construct the 0x99c24-byte folder with 3780 records of 124 bytes at +9072. Bind card_all from package 42 and read the grid from card_00, card_01 and card_03. |
+| 10124650, 1011DE50 and 10125E00 | Rebuild the free list and detach view assignments on reset. Release the pool with the last folder, including partial allocation failures. |
+| 1011F940 and 10120910 | Copy the two played flags from the four banks of 945 music records into song-major order. The guest has an empty rival list. Populated rival data at 10082660 is still unbound. |
+| 101200F0, 1011FAA0 and 1011FCC0 | Fill 43 masks at catalog +9, each with 945 rows of four bytes. The summary beginning at +192804 counts matching entries. Apply group bits, series, My List, level overrides, clear flags and the selected score bank. |
+| 10120630, 1011F740, 1011F430 and 1011F620 | Build the initial category 34 list without a play filter. Resolve chart fallback, clear state, achievement rate, miss count, title and artist sort groups, release age and series. |
+| 10125480, 10123E80 and 10123DC0 | Sort mode 7 uses group, music alias order, descending song ID and then difficulty. Write the sorted position to +32 of each chart record. |
+| 10124720, 10125180 and 10124C10 | Fill the three-row grid and group ranges, aggregate grades and miss counts and find the initial selected index. |
+
+The native button rectangle is copied from the four fields 18, 22, 308,
+140. The mounted AFP placements yield a horizontal step of 328, vertical
+step of 154 and origin (-4,774). The 480 instances share parsed timelines
+and retain independent playback and visibility state. The grid is the
+481st movie. Native folder links use offsets from the start of the
+folder to avoid truncating the original 32-bit references. The song
+field stores the one-based catalog index.
+
+#### Verification and remaining differences
+
+- `python tools/verify_original_music_panels.py <reflecbeat.dll> <rboriginalprocesses>`
+  compares the complete normalized contents of 1983 allocations, including
+  the folder. The original module runs its own constructors, free-list
+  linking and re-entry guard. The fixture supplies memory, movie handles,
+  string helpers, the space advance and three marker positions. The host
+  integration separately reads those positions from the mounted AFP.
+- `python tools/verify_original_music_folders.py <reflecbeat.dll> <rboriginalgamedata>`
+  executes the original category loops, score and level helpers, CRT
+  sort, grouping and index lookup. It supplies a clock and memory clear
+  and isolates the previously tested view reset. The four deterministic
+  cases compare the normalized catalog and folder buffers, including
+  every mask and grid entry. Three cases each have 611 entries and the
+  last has none. The counts belong to the controlled record inputs.
+- The process tests inject allocation failure inside the panel bindings
+  and at folder creation. They check that the task, scene children,
+  proxies and sentinels are released. The guest resource inspection
+  follows both flows 7 and 8 and verifies that the sorted references
+  resolve back to their category masks.
+- The next presentation callback is CMusicInfo +56 at 10121930. Live
+  panel assignment, scrolling, track preview, input and transition
+  into gameplay remain open. No replacement list is shown. The native
+  integration uses a single folder owner for this first visit. Additional
+  concurrent folders, other sorts, rival service data, original display
+  capture and iPad behavior have not been verified.

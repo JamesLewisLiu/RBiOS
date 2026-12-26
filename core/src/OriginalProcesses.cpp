@@ -3916,6 +3916,7 @@ struct OriginalProcesses::Impl {
     }
     void releaseFollowing(unsigned id,uint8_t *p) {
         if (id == 25) {
+            releaseMusicPanels();
             for (auto it = selectBlocks.rbegin(); it != selectBlocks.rend(); ++it) release(*it);
             selectBlocks.clear();
             for (unsigned field : {0x1ec,0x1d4}) {
@@ -4121,6 +4122,244 @@ struct OriginalProcesses::Impl {
             throw Error("Battle child mailbox full");
         if (phase == 1) put(scene+44,2);
         else put(scene+52,0);
+    }
+    // 1036C990..1036C99C. The view array and its free list are shared
+    // across folder resets and live until the last folder is detached.
+    struct MusicPanelPool {
+        std::vector<uint32_t> allocations;
+        uint32_t array = emptyId, jackets = emptyId, folder = emptyId;
+        uint32_t first = 0, used = 0;
+        PostCaution::MusicPanelLayout layout{};
+    } musicPanels;
+    uint32_t panelAllocate(unsigned size) {
+        const auto id = create(size);
+        try { musicPanels.allocations.push_back(id); }
+        catch (...) { release(id); throw; }
+        return id;
+    }
+    void releaseMusicPanels() {
+        // 10126300 -> 10125E00. Reclaim even a partially built graph.
+        for (auto it = musicPanels.allocations.rbegin(); it != musicPanels.allocations.rend(); ++it)
+            release(*it);
+        musicPanels = {};
+    }
+    static constexpr unsigned panelStride = 204;
+    static constexpr unsigned panelOffset(unsigned slot) { return 4+panelStride*slot; }
+    void resetMusicViews() {
+        // 10124650 runs 10009240 again, then dispatches +20 to every view.
+        auto &pool = musicPanels;
+        constexpr auto count = PostCaution::musicPanelCount;
+        pool.first = ((pool.array+1)<<16) | panelOffset(0);
+        pool.used = 0;
+        for (unsigned i = 0; i < count; ++i) {
+            const auto base = panelOffset(i);
+            auto *p = at(pool.array,base);
+            if (i+1 < count) link(pool.array,base+200,pool.array,panelOffset(i+1));
+            else put(p+200,0);
+            p[12] = p[13] = p[93] = 0;
+            p[92] = 1;
+            for (unsigned off : {32,44,48,52,56}) put(p+off,0);
+            put(p+60,UINT32_MAX);
+            auto *clear = at(target(p+184));
+            clear[12] = 0;
+            put(clear+40,UINT32_MAX);
+            *at(target(clear+28),12) = *at(target(clear+32),12) = 0;
+        }
+    }
+    void bindMusicView(unsigned index) {
+        // 1011EC40 and its 101237A0 clear-mark child. Movie numbers are
+        // one-based across the eleven selection exports and all panel sets.
+        const auto owner = musicPanels.array, base = panelOffset(index);
+        const unsigned movie = 12+index*8;
+        auto *p = at(owner,base);
+        auto attach = [&](unsigned offset,unsigned size) {
+            const auto id = panelAllocate(size);
+            link(owner,base+offset,id);
+            return id;
+        };
+        auto append = [&](uint32_t head,uint32_t item) {
+            const auto node = panelAllocate(12);
+            const auto tail = target(at(head,4));
+            link(node,0,head);
+            link(node,4,tail);
+            link(node,8,item);
+            link(tail,0,node);
+            link(head,4,node);
+        };
+        auto component = [&](uint32_t id) {
+            append(target(p+132),id);
+            put(p+136,word(p+136)+1);
+        };
+        auto part = [&](uint32_t id,const char *name,const char *key,bool visible) {
+            auto *q = at(id);
+            put(q,0x10293c64);
+            q[12] = visible;
+            q[13] = 1;
+            put(q+20,movie);
+            std::memcpy(q+24,name,std::strlen(name)+1);
+            if (key) std::memcpy(q+56,key,std::strlen(key)+1);
+            put(q+132,UINT32_MAX);
+            for (unsigned j : {156,160}) put(q+j,0xbf800000);
+            for (unsigned j : {164,168,172,176}) put(q+j,0x3f800000);
+        };
+        put(p+16,57);
+        put(p+36,0x3f800000);
+        put(p+40,0x3f800000);
+        p[92] = p[94] = 1;
+        auto *button = at(attach(28,108));
+        cardButton(button,false);
+        put(button,0x10293f04);
+        button[4] = button[104] = 1;
+        put(button+48,1);
+        // 1036C9B8 is shared by the panel and CUIBaseButton.
+        constexpr int32_t bounds[] = {18,22,308,140};
+        std::memcpy(p+76,bounds,sizeof bounds);
+        std::memcpy(button+16,bounds,sizeof bounds);
+        auto *table = at(attach(100,24));
+        put(p+104,6);
+        for (unsigned i = 0; i < 6; ++i) put(table+4*i,movie+i);
+        const char *parts[] = {"mjs","card_dif_base","main_difas","main_skillas_01",
+                               "main_skillas_10","card_rank","card_rank_base","card_base_sdw"};
+        for (unsigned i = 0; i < 8; ++i) {
+            const auto id = attach(144+i*4,216);
+            part(id,parts[i],i == 6 ? "match_card_rank_base" : i == 7 ? parts[i] : nullptr,i == 2 || i == 7);
+            if (i == 7) { put(at(id,16),61); at(id)[180] = 1; }
+            component(id);
+        }
+        const auto jacket = target(p+144);
+        put(at(jacket,212),1);
+        append(musicPanels.jackets,jacket);
+        for (unsigned i = 0; i < 2; ++i) {
+            const char *name = i ? "card_art_name" : "card_music_name";
+            const auto caption = attach(176+4*i,180);
+            auto *q = at(caption);
+            put(q,0x1028f514);
+            q[12] = q[13] = 1;
+            put(q+20,movie);
+            std::memcpy(q+24,name,std::strlen(name)+1);
+            put(q+96,i);
+            put(q+104,13);
+            // 10184230 and 10184260 initialize separate caption and text colors.
+            constexpr float green[] = {43.f/255,111.f/255,7.f/255,1.f};
+            std::memcpy(q+108,green,sizeof green);
+            put(q+124,56);
+            put(q+152,UINT32_MAX);
+            std::memcpy(q+164,&musicPanels.layout.space,sizeof(float));
+            const auto text = panelAllocate(0x4bc);
+            link(caption,92,text);
+            auto *t = at(text);
+            put(t,0x102939c8);
+            t[12] = t[13] = t[0x4b0] = 1;
+            put(t+16,56);
+            put(t+20,13);
+            for (unsigned off : {0x424,0x428,0x438,0x4ac}) put(t+off,0x3f800000);
+            put(t+0x45c,movie);
+            std::memcpy(t+0x460,name,std::strlen(name)+1);
+            component(caption);
+        }
+        const auto mark = attach(184,44);
+        auto *m = at(mark);
+        put(m,0x1028f6a8);
+        m[13] = 1;
+        put(m+16,58);
+        const auto layers = panelAllocate(8);
+        link(mark,20,layers);
+        put(m+24,2);
+        put(at(layers),movie+6);
+        put(at(layers,4),movie+7);
+        put(m+36,movie);
+        const auto effect = panelAllocate(92);
+        link(mark,28,effect);
+        auto *e = at(effect);
+        put(e,0x10293a5c);
+        e[13] = 1;
+        put(e+20,movie);
+        constexpr char clearName[] = "card_clear";
+        const auto name = panelAllocate(sizeof clearName);
+        link(effect,24,name);
+        std::memcpy(at(name),clearName,sizeof clearName);
+        put(e+72,UINT32_MAX);
+        for (unsigned off : {76,80,84}) put(e+off,0xbf800000);
+        const auto image = panelAllocate(216);
+        link(mark,32,image);
+        part(image,clearName,"match_card_clear_00",false);
+        put(at(image,16),58);
+        at(image)[180] = 1;
+        component(mark);
+    }
+    void createMusicViews() {
+        auto &pool = musicPanels;
+        if (pool.array != emptyId) return;
+        if (!following->bindMusicPanels) throw Error("Missing music panel movies");
+        pool.layout = following->bindMusicPanels();
+        constexpr auto count = PostCaution::musicPanelCount;
+        pool.allocations.reserve(1984);
+        pool.jackets = panelAllocate(12);
+        link(pool.jackets,0,pool.jackets);
+        link(pool.jackets,4,pool.jackets);
+        pool.array = panelAllocate(4+panelStride*count);
+        put(at(pool.array),count);
+        // 10009160 constructs every list before 10125EF0 initializes the movies.
+        for (unsigned i = 0; i < count; ++i) {
+            const auto base = panelOffset(i);
+            put(at(pool.array,base),0x1028f7dc);
+            put(at(pool.array,base+108),0x1028d6b4);
+            const auto proxy = panelAllocate(4);
+            link(pool.array,base+112,proxy);
+            link(proxy,0,pool.array,base+112);
+            const auto head = panelAllocate(12);
+            link(pool.array,base+132,head);
+            link(head,0,head);
+            link(head,4,head);
+        }
+        for (unsigned i = 0; i < count; ++i) bindMusicView(i);
+        resetMusicViews();
+    }
+    void createMusicFolder(uint32_t catalog) {
+        if (!following->musicPanelRecords) throw Error("Missing music record provider");
+        createMusicViews();
+        auto &pool = musicPanels;
+        // 10125CC0 creates 3780 logical records. These are independent
+        // of the sixty reusable 1011EA20 views.
+        pool.folder = panelAllocate(0x99c24);
+        link(catalog,4,pool.folder);
+        auto *folder = at(pool.folder);
+        put(folder,0x1028f640);
+        put(folder+4,2);
+        folder[8] = folder[10] = 1;
+        put(folder+12,7);
+        put(folder+32,UINT32_MAX);
+        put(folder+44,0x3f800000);
+        put(folder+56,10);
+        for (unsigned i = 0; i < 3780; ++i) {
+            const auto offset = 9072+124*i;
+            auto *p = folder+offset;
+            put(p,0x1028f7a0);
+            p[12] = p[13] = p[36] = p[37] = 1;
+            put(p+32,UINT32_MAX);
+            put(p+116,UINT32_MAX);
+            // Folder-relative byte offsets retain all 32 bits for this 615 KiB owner.
+            put(folder+477792+4*i,offset);
+        }
+        resetMusicViews();
+        put(folder+629712,34);
+        put(folder+629716,5);
+        put(folder+629720,3);
+        put(folder+629724,768);
+        put(folder+629728,uint32_t(pool.layout.stepX));
+        put(folder+629732,uint32_t(pool.layout.stepY));
+        put(folder+629736,uint32_t(pool.layout.left));
+        put(folder+629740,uint32_t(pool.layout.top));
+        put(folder+629748,0x3f800000);
+        put(folder+629752,57);
+        const auto movie = panelAllocate(4);
+        link(pool.folder,629756,movie);
+        put(at(movie),12+8*PostCaution::musicPanelCount);
+        put(folder+629760,1);
+        put(folder+629764,0x10293ecc);
+        put(folder+629768,0x3f800000);
+        put(folder+629776,0x3f800000);
+        following->musicPanelRecords(at(catalog),blocks.at(catalog).size);
     }
     void createMusicSelect(uint32_t owner) {
         // 100E3220. The scene, its embedded button and the music data
@@ -5482,8 +5721,19 @@ struct OriginalProcesses::Impl {
                 put(at(matching,4),0x1010c740);
                 at(matching)[29] = 1;
                 // 10120910 assigns the music package before the first panel pool.
-                put(at(target(scene+184)),42);
-                throw Error("Music panel pool 10125EF0 unavailable");
+                const auto catalog = target(scene+184);
+                put(at(catalog),42);
+                createMusicFolder(catalog);
+                if (!following->buildMusicFolder) throw Error("Missing music folder builder");
+                const auto folder = musicPanels.folder;
+                // 101258B0 detaches the previous chart from every recycled view.
+                for (unsigned i = 0; i < PostCaution::musicPanelCount; ++i)
+                    put(at(musicPanels.array,panelOffset(i)+56),UINT32_MAX);
+                following->buildMusicFolder({at(catalog),blocks.at(catalog).size},
+                                            {at(folder),blocks.at(folder).size});
+                // 10124720 clears the view assignments after sorting.
+                resetMusicViews();
+                throw Error("Music information binding 10121930 unavailable");
             }
             stepBaseScene(scene,seq);
             if (word(scene+44) == 1) scene[0x203] = following->finishMusicSelect();
