@@ -493,7 +493,12 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
             CHECK(networkReady && word(scene+88) == 0x100e71b0 && word(scene+500) == 1);
             return Post::MusicChoice{42,1,310,1234};
         };
-        bool selected = false, timed = false;
+        bool selected = false, timed = false, polled = false;
+        post.pollMusicSession = [&](bool cancel) {
+            CHECK(!cancel && timed && !polled && word(scene+132) == 1 && scene[128] && scene[460]);
+            polled = true;
+            return false;
+        };
         post.restoreMusicFolder = [&](AvsArenaSpan catalog,AvsArenaSpan folder) {
             CHECK(networkReady && word(catalog.data) == 42 && folder.size == 0x99c24);
             CHECK(word(scene+416) == 42 && word(scene+420) == 1);
@@ -602,20 +607,20 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
         const std::string expected = test == 2 ? "Scene package failed: 44" :
             test == 3 ? "Jacket fixture failure" : test == 4 ? "Selection fixture allocation failure" :
             test == 15 ? "Music memory primitive unavailable" : test == 14 ? "Composer allocation failure" :
-            test == 13 ? "Music session update 100E3540 unavailable" :
+            test == 13 ? "Music component update 100E3640 unavailable" :
             test == 11 ? "Sort window primitive unavailable" : test >= 10 ? "Window allocation failure" :
             test >= 7 ? "Music controls allocation failure" : test >= 5 ?
-            "Music panel allocation failure" : "Music session update 100E3540 unavailable";
+            "Music panel allocation failure" : "Music component update 100E3640 unavailable";
         if (boundary != expected) throw Error("Unexpected selection failure: "+boundary);
         CHECK(prepares == 1 && releases == 1 && tasks.freeCount() == free);
         CHECK(finishes == unsigned(test < 2 || test >= 5) && joined == (test != 4));
         CHECK(records == (test < 2 || test >= 7));
         CHECK(recommendations == (test < 2 || test >= 10));
-        CHECK(networkReady == (test < 2 || test == 13) && timed == networkReady);
+        CHECK(networkReady == (test < 2 || test == 13) && timed == networkReady && polled == timed);
         if (networkReady) {
             CHECK(scene[0x203] == (test != 0) && word(flow+44) == 2);
             CHECK(word(scene+416) == 42 && word(scene+420) == 1);
-            CHECK(!menu.timerEnabled && word(scene+124) == 1 && scene[128]);
+            CHECK(!menu.timerEnabled && word(scene+124) == 1 && scene[128] && !scene[460]);
             CHECK(word(scene+132) == 1 && word(scene+136) == 1);
             CHECK(word(render.data()+744) == 1 && word(render.data()+748) == 40);
             if (dumpSelection) {

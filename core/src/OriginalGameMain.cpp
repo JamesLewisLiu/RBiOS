@@ -45,6 +45,11 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
         network.beginMusicSession(mode,side,stream);
         data.setMusicLevelDisplay(levels);
     };
+    pollMusicSession = [&data,&network](bool cancel) {
+        const auto account = data.block(data.owner(OriginalGameData::Kind::account));
+        const auto profile = data.block(data.owner(OriginalGameData::Kind::playerInfo));
+        return network.pollMusicSession(cancel,account.bytes,account.size,profile.bytes,profile.size);
+    };
     initialMusicChoice = [&data,&tables] { return data.initialMusicChoice(tables); };
     restoreMusicFolder = [&data,&tables,clock](AvsArenaSpan catalog,AvsArenaSpan folder) {
         return data.restoreMusicFolder(tables,clock,catalog,folder);

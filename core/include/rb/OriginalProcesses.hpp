@@ -584,6 +584,7 @@ class OriginalProcesses {
         std::function<MemoryWindow(bool)> musicMemory;
         std::function<MemoryLayers(const MemoryWindow &,unsigned)> bindMusicMemory;
         std::function<void(bool)> beginMusicSession;
+        std::function<bool(bool)> pollMusicSession;
         std::function<MusicChoice()> initialMusicChoice;
         struct SelectedMusic {
             unsigned song = 0, difficulty = 0, sort = 7, category = 34;

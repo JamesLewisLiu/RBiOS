@@ -56,6 +56,11 @@ class OriginalGameNetwork {
         Facility facility;
         Clock ticks;
     };
+    struct MusicSearch {
+        uint32_t state = 0, elapsed = 0, attempts = 0;
+        uint8_t grade = 0, option = 0;
+        unsigned friends = 0;
+    };
     struct State {
         uint32_t allocations = 0, bytes = 0, receiveLists = 0, connectionSlots = 0;
         uint32_t streamBindings = 0, datagramBindings = 0;
@@ -65,6 +70,7 @@ class OriginalGameNetwork {
         // Return from 1007DC80; not evidence of any connection or login.
         bool attempted = false, initialized = false;
         uint32_t offlineTicks = 0, heartbeatAttempts = 0, serviceState = 0;
+        MusicSearch musicSearch{};
         int32_t heartbeatResult = 0;
         std::array<uint8_t, 10> heartbeat{};
     };
@@ -77,6 +83,8 @@ class OriginalGameNetwork {
     void pollOffline(const Inputs &);
     void resetSession();
     void beginMusicSession(unsigned mode,unsigned side,OriginalRandom &);
+    bool pollMusicSession(bool cancel,const uint8_t *account,size_t accountSize,
+                          const uint8_t *profile,size_t profileSize);
     void stop() noexcept;
     State state() const;
     bool modeFlag() const;

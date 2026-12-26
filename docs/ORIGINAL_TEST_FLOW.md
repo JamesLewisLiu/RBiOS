@@ -2061,9 +2061,9 @@ The following section covers the transition out of setup.
 ### Saved folder and selection entry
 
 The scene 25 initialization path now completes 100E8050 and reaches
-100E3640 in phase 3. The first frame stops at the session update
-100E3540 before the component updates and draw. No select-screen
-interaction or stage handoff is implied by the initial bindings.
+100E3640 in phase 3. The first frame runs 100E3540 before the
+component update boundary described below. The initial bindings do
+not yet provide an interactive song picker or a stage handoff.
 
 | Original code | State and ownership |
 | --- | --- |
@@ -2090,14 +2090,38 @@ image keys, number targets, tempo layout, jump data and initial entry
 counters. Separate mounted runs cover flows 7 and 8 with real packages.
 They verify acquisition and cleanup without capturing a live menu frame.
 
-A separate instruction probe covered 100E3540 for 740 calls in each of
-five cases. With request admission refused at the service boundary,
-1007CC00 and 100A13A0 retried on zero-based frames 0, 362 and 724.
-Cancellation at frame 23 set the result at session +24 to 3. In local
-mode 1007CA30 kept waiting without a peer. A controlled acknowledgement
-at frame 42 latched completion after 43 polls. Mode 2 completed on the
-first call. These are reference observations only. No transport ran.
+### Music session polling and initial match list
 
-Pending work includes the offline and local session updates at 100E3540,
-per-frame panel assignment, caption and image drawing, audio preview,
-live touch and scroll, stage handoff and physical-device validation.
+100E3540 now runs after the scrollbar update and before the scene's
+component list. The scene stores the completion latch at +504 and
+the cancellation request at +505. The first call also consumes the
+forced refresh at +460.
+
+| Original code | Native coverage |
+| --- | --- |
+| 1007CC00, 1007AB60 and 100A0ED0 | In normal mode set session +4 to state 1, clear the result at +24 and capture the grade group and account option. Cancellation uses the 1007AC80 flags and writes result 3. |
+| 100A0F10, 100A13A0 and 1009ABD0 | Count eligible entries across 28 profile rows at +308 with stride 128. The offline service cannot admit a request. Enter state 2 and wait until the counter exceeds 360. No identifiers are retained for a retry. |
+| 1007CA30 and 1007C100 | Increment session +32 and reset the absent connection. Local mode waits while +12904 is zero. Mode 2 takes the immediate completion branch of 100E3540. |
+| 100E26D0 | Clear the count, 128 records of 100 bytes, 128 indices and the 0x3B10 lookup area. The matching window at scene +240 receives the list at +120. The native 0x6F14-byte owner is released with the selection graph. |
+
+tools/verify_original_music_memory.py compares 2,960 poll records across
+four 740-frame runs. The original module executes against a closed
+admission method, empty peer map and controlled memory services. The
+first refresh starts with a dirty table and must clear it. Retry calls
+occurred on zero-based frames 0, 362 and 724. A second normal run
+cancelled at frame 23. The other runs cover a missing local peer and
+mode 2. An additional original-only probe injected a local acknowledgement
+at frame 42 and observed the completion latch after 43 polls.
+
+A separate original-only probe dispatched 1000DEC0 and 100E71B0 for
+41 calls under a controlled transition countdown. On zero-based frame
+40, 100E2580 chose 100E6FA0 at stage zero with no card or at most one
+prior play. An established card at stage zero and the later-stage guest
+both queued 100E5B80. Preview requests were checked with the sound
+manager absent. The probe tests the branch and counters only.
+
+Both mounted battle roots reach the component list in 100E3640.
+The native process stops there before per-frame panel assignment,
+caption and image drawing or touch dispatch. Live peer records, service
+admission, preview, stage handoff and physical-device validation remain
+open. These checks issued no network requests.

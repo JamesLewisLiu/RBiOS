@@ -328,6 +328,92 @@ def choice_trace(image):
     return [" ".join(map(str, row)) for row in outputs]
 
 
+def poll_trace(image, mode, cancel, grade, option):
+    """Run 100E3540 with a closed service and no connected peer."""
+    u = Uc(UC_ARCH_X86, UC_MODE_32)
+    u.mem_map(0x10000000, 0x3000000)
+    u.mem_write(0x10000000, image)
+    scene = 0x20000000
+    u.mem_map(scene, 0x40000)
+    net, account, profile, vector, service, stack, end = (
+        scene+i*4096 for i in (1, 6, 7, 9, 10, 50, 55)
+    )
+
+    def put(p, value):
+        u.mem_write(p, struct.pack("<I", value))
+
+    def word(p):
+        return int.from_bytes(u.mem_read(p, 4), "little")
+
+    # A single service in the native vector. Intercept only its admission
+    # method, the empty peer lookup and memory fills. No socket is created.
+    for p, value in (
+        (0x12477E84, net), (0x10A7105C, account), (0x10A71068, profile),
+        (0x10189724, end+4), (net, mode), (0x1249B6C4, vector-520),
+        (vector, vector+24), (vector+24, vector), (vector+12, vector+28),
+        (vector+16, vector+32), (vector+28, service), (service, service+16),
+        (service+48, end+8), (profile+24, grade), (account+23, option),
+    ):
+        put(p, value)
+    for i in (0, 4, 27):
+        put(profile+312+128*i, 1)
+        put(profile+396+128*i, int(i != 4))
+    u.mem_write(net+12864, b"\x01\x01")
+    matching = scene+0xB000
+    put(scene+240, matching)
+    put(scene+460, 1)
+    put(0x101896F8, end+12)
+    u.mem_write(0x1247C698, b"\x55"*0x6F14)
+    attempts = friends = 0
+
+    def hook(cpu, pc, size, unused):
+        nonlocal attempts, friends
+        sp = cpu.reg_read(SP)
+        ret, a, b, c = (word(sp+4*i) for i in range(4))
+        if pc in (0x10033A90, end+4):
+            if c not in (6, 0x200, 0x3200, 0x320C, 0x3B10):
+                raise ValueError(f"Unexpected music poll fill {c}")
+            cpu.mem_write(a, bytes([b])*c)
+            cpu.reg_write(AX, a)
+        elif pc == end+8:
+            attempts += 1
+            cpu.reg_write(AX, 0)
+        elif pc == end+12:
+            if a != 0x124C8550 or b != net+52 or c:
+                raise ValueError("Expected an empty offline music publication")
+            cpu.reg_write(AX, a)
+        elif pc == 0x1009ABD0:
+            friends = word(sp+16)
+            return
+        elif pc == 0x10059640:
+            if a:
+                raise ValueError("Unexpected peer handle")
+            cpu.reg_write(AX, 0)
+        cpu.reg_write(SP, sp+4)
+        cpu.reg_write(IP, ret)
+
+    for pc in (0x10033A90, end+4, end+8, end+12, 0x10059640, 0x1009ABD0):
+        u.hook_add(UC_HOOK_CODE, hook, begin=pc, end=pc)
+    rows = []
+    for frame in range(740):
+        if frame == cancel:
+            u.mem_write(scene+505, b"\x01")
+        put(stack, end)
+        u.reg_write(SP, stack)
+        u.reg_write(SI, scene)
+        u.emu_start(0x100E3540, end, count=12000)
+        if u.reg_read(IP) != end or u.reg_read(SP) != stack+4:
+            raise ValueError(f"Music poll stopped at {u.reg_read(IP):08x}")
+        if not frame and (word(scene+460) or word(matching+120) != 0x1247C698 or
+                          any(u.mem_read(0x1247C698, 0x6F14))):
+            raise ValueError("Missing initial music list refresh")
+        row = [word(scene+504)&255, word(net+4), word(net+24), word(net+32), word(net+13368)&255,
+               word(0x1249842C), word(0x12498430), attempts, word(0x12498428)&255,
+               word(0x12498429)&255, friends]
+        rows.append(" ".join(map(str, row)))
+    return rows
+
+
 def selection_trace(image, case):
     """Exercise 100E8050 after the separately tested folder and choice calls."""
     cpu = Uc(UC_ARCH_X86, UC_MODE_32)
@@ -476,9 +562,15 @@ def main():
         raise ValueError("Unexpected game module")
     image = pefile.PE(data=raw, fast_load=True).get_memory_mapped_image()
     for name, executable in (("music-session", args.network), ("music-memory", args.processes),
-                             ("music-choice", args.data), ("music-selection", args.processes)):
+                             ("music-choice", args.data), ("music-selection", args.processes),
+                             ("music-polls", args.network)):
         if name == "music-session":
             expected = session_trace(image)
+            arguments = []
+        elif name == "music-polls":
+            expected = []
+            for case in ((0, 740, 0, 0), (0, 23, 55, 1), (1, 740, 48, 0), (2, 740, 61, 1)):
+                expected.extend(poll_trace(image, *case))
             arguments = []
         elif name == "music-selection":
             expected = []

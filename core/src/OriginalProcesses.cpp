@@ -6787,7 +6787,21 @@ struct OriginalProcesses::Impl {
             }
             if (phase == 3) {
                 beginMusicEntry(scene,app);
-                throw Error("Music session update 100E3540 unavailable");
+                // 100E3540 latches completion. 100E26D0 only rebuilds the
+                // matching list for a new publication or a forced refresh.
+                if (!following->pollMusicSession) throw Error("Missing music session service");
+                if (!scene[504]) scene[504] = following->pollMusicSession(scene[505] != 0);
+                if (scene[460]) {
+                    // 100E26D0 publishes the empty offline list even before
+                    // the first response. A live list is rejected by the poll.
+                    const auto matching = target(scene+240);
+                    auto *slot = at(matching,120);
+                    constexpr unsigned size = 4+0x3200+0x200+0x3b10;
+                    const auto list = word(slot) ? target(slot) : selectChild(matching,120,size);
+                    std::memset(at(list),0,size);
+                    scene[460] = 0;
+                }
+                throw Error("Music component update 100E3640 unavailable");
             }
             stepBaseScene(scene,seq);
             if (word(scene+44) == 1) scene[0x203] = following->finishMusicSelect();

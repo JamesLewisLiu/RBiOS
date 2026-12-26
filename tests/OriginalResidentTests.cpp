@@ -603,9 +603,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 flow.finishFrame();
             }
         } catch (const Error &e) { boundary = e.what(); }
-        if (boundary != "Music session update 100E3540 unavailable")
+        if (boundary != "Music component update 100E3640 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(loaded && tasks.freeCount() == free && menu.current == 2);
+        CHECK(!select[504] && network.state().musicSearch.attempts == unsigned(id == 8));
         CHECK(!bm.state().primitiveBytes);
         const auto &battle = data.battle();
         CHECK(battle.active && word(battle.setup.data()) == (id == 7));

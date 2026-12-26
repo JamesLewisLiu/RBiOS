@@ -520,9 +520,69 @@ void OriginalGameNetwork::beginMusicSession(unsigned mode,unsigned side,Original
             if (auto port = s.facility(6,"portfw/globalport")) half(p+13304,uint16_t(*port));
         }
     }
+    s.info.musicSearch = {};
     put(p,mode);
     put(p+13284,random.next()&0x7fffffffu);
     put(p+13280,side == 1 ? 0u : side == 2 ? 1u : unsigned(random.range(0.f,100.f) >= 50.f));
+}
+bool OriginalGameNetwork::pollMusicSession(bool cancel,const uint8_t *account,size_t accountSize,
+                                            const uint8_t *profile,size_t profileSize) {
+    auto &s = *impl_;
+    if (!s.main || s.closed || !modeFlag()) throw Error("Live music session poll unavailable");
+    auto *p = s.data(s.main);
+    if (word(p+12888) || p[12856] || word(p+12852))
+        throw Error("Active music peer list unavailable");
+    switch (word(p)) {
+    case 0: {
+        // 1007CC00 states zero and one, with the offline admission failure
+        // of 1009ABD0. No request is submitted and no peer is synthesized.
+        auto &search = s.info.musicSearch;
+        if (!account || accountSize < 24 || !profile || profileSize < 308+28*128)
+            throw Error("Missing music search profile");
+        if (!word(p+4)) {
+            // 100A0ED0 snapshots the grade group and the account option.
+            const auto grade = int32_t(word(profile+24));
+            search = {};
+            search.grade = uint8_t(grade <= 47 ? grade : grade < 60 ? 48+(grade-48)/3 : 0);
+            search.option = account[23];
+            put(p+24,0);
+            put(p+4,1);
+        }
+        if (word(p+4) != 1) throw Error("Live music search state unavailable");
+        if (cancel) {
+            p[12864] = p[12865] = 1;
+            p[12868] = p[12869] = 0;
+            put(p+24,3);
+            return true;
+        }
+        if (!search.state) {
+            // 100A0F10 collects the eligible rows on each attempt. Keep only
+            // the count after the service declines the request.
+            search.friends = 0;
+            for (unsigned i = 0; i < 28; ++i) {
+                const auto *row = profile+308+128*i;
+                if (word(row+4) && row[88]) ++search.friends;
+            }
+            ++search.attempts;
+            search.elapsed = 0;
+            search.state = 2;
+        } else if (search.state == 2) {
+            // 1036470C and 10364710 are both 360. The comparison is strict
+            // and 100A13A0 waits for another call before retrying.
+            if (++search.elapsed > 360) search.state = 0;
+        } else throw Error("Pending music search request unavailable");
+        return false;
+    }
+    case 1:
+        // 1007CA30 looks up the connection and resets a missing handle.
+        put(p+32,word(p+32)+1);
+        s.resetSession();
+        if (!word(p+12904)) return false;
+        p[13368] = 1;
+        return true;
+    default:
+        return true;
+    }
 }
 void OriginalGameNetwork::stop() noexcept {
     impl_->stop();

@@ -95,6 +95,54 @@ template <class Data> void sparse(std::ostringstream &out, const Data &v) {
         if (v[j])
             out << ',' << j << ':' << unsigned(v[j]);
 }
+void musicPolls(bool dump) {
+    struct Trial { unsigned mode, cancel, grade, option; };
+    for (auto trial : {Trial{0,740,0,0},Trial{0,23,55,1},Trial{1,740,48,0},Trial{2,740,61,1}}) {
+        Fixture fixture(1,0);
+        Net net;
+        CHECK(net.start(fixture.inputs()));
+        auto random = OriginalRandom::seeded(41);
+        net.beginMusicSession(trial.mode,1,random);
+        const auto calls = fixture.calls;
+        const auto bytes = net.state().bytes;
+        std::array<uint8_t,24> account{};
+        std::array<uint8_t,308+28*128> profile{};
+        account[23] = uint8_t(trial.option);
+        profile[24] = uint8_t(trial.grade);
+        for (unsigned i : {0u,4u,27u}) {
+            profile[312+128*i] = 1;
+            profile[396+128*i] = i != 4;
+        }
+        auto read = [&](unsigned off) {
+            uint32_t value;
+            std::memcpy(&value,net.record().data()+off,4);
+            return value;
+        };
+        bool complete = false;
+        for (unsigned frame = 0; frame < 740; ++frame) {
+            if (!complete) complete = net.pollMusicSession(frame >= trial.cancel,account.data(),account.size(),
+                                                          profile.data(),profile.size());
+            const auto search = net.state().musicSearch;
+            CHECK(complete == (trial.mode == 2 || frame >= trial.cancel));
+            CHECK(!net.record()[12856] && !read(12852));
+            if (!trial.mode) {
+                CHECK(search.attempts == 1+std::min(frame,trial.cancel-1)/362);
+                CHECK(search.grade == (trial.grade == 55 ? 50 : 0) && search.option == trial.option);
+                CHECK(search.friends == 2 && read(24) == (complete ? 3u : 0u));
+            } else CHECK(!search.attempts);
+            if (trial.mode == 1) CHECK(read(32) == frame+1 && !read(12904));
+            CHECK(net.state().bytes == bytes && fixture.calls == calls);
+            if (dump) {
+                std::cout << complete << ' ' << read(4) << ' ' << read(24) << ' ' << read(32)
+                          << ' ' << unsigned(net.record()[13368]) << ' ' << search.state << ' ' << search.elapsed
+                          << ' ' << search.attempts << ' ' << unsigned(search.grade) << ' ' << unsigned(search.option)
+                          << ' ' << search.friends << '\n';
+            }
+        }
+        net.stop();
+        CHECK(fixture.owned.empty());
+    }
+}
 void musicSessions(bool dump) {
     for (unsigned mode : {0u,1u,2u})
         for (unsigned side : {0u,1u,2u,3u})
@@ -312,6 +360,10 @@ int main(int argc, char **argv) {
             offline(true);
             return 0;
         }
+        if (argc == 2 && std::string(argv[1]) == "--music-polls") {
+            musicPolls(true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--music-session") {
             musicSessions(true);
             return 0;
@@ -340,6 +392,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         musicSessions(false);
+        musicPolls(false);
         for (int fail = 0; fail <= 8; ++fail)
             for (unsigned n = 0; n < 3; ++n)
                 run(n, 0, 7, fail, 0);
