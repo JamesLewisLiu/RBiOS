@@ -5,6 +5,7 @@
 #include <memory>
 
 namespace rb {
+struct OriginalRandom;
 // Local startup of the game's own network system, distinct from the EA3
 // service client. The offline driver has no transfer or peer-accept API.
 class OriginalGameNetwork {
@@ -75,6 +76,7 @@ class OriginalGameNetwork {
     bool start(Inputs, const Before & = {});
     void pollOffline(const Inputs &);
     void resetSession();
+    void beginMusicSession(unsigned mode,unsigned side,OriginalRandom &);
     void stop() noexcept;
     State state() const;
     bool modeFlag() const;

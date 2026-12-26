@@ -86,12 +86,14 @@ void labels(bool output) {
 Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
-void battleFlow(AvsTasks &tasks,std::string_view output) {
+void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables *module) {
     using Post = Dispatch::PostCaution;
     const bool dump = output == "--battle", dumpPanels = output == "--music-panels";
     const bool dumpInfo = output == "--music-info";
-    const bool dumpWindows = output == "--music-windows";
-    for (unsigned test : {0u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u}) {
+    const bool dumpWindows = output == "--music-windows", dumpMemory = output == "--music-memory";
+    for (unsigned test : {0u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u}) {
+        if (dumpMemory && test != 0 && test != 1 && test != 13) continue;
+        const auto expectedSort = test >= 13 ? 2u : test == 1 ? 1u : 0u;
         if ((dump || dumpPanels || dumpInfo) && test) break;
         if (dumpWindows && test > 1) break;
         const auto free = tasks.freeCount();
@@ -135,10 +137,10 @@ void battleFlow(AvsTasks &tasks,std::string_view output) {
                 }
                 emit(owner.data(),owner.size());
             }
-            return Post::MusicSelectEntry{test != 1,id == 8,test == 1 ? 1u : 0u};
+            return Post::MusicSelectEntry{test != 1,id == 8,expectedSort};
         };
         post.prepareMusicSelect = [&] {
-            CHECK(word(scene+0x204) == (test == 1 ? 1u : 0u) && ++prepares == 1);
+            CHECK(word(scene+0x204) == expectedSort && ++prepares == 1);
             CHECK(menu.ready && menu.current == 2 && menu.timerPending == (test != 1));
             CHECK(menu.countdown == (test == 1 ? -1 : 1200));
             return false;
@@ -173,7 +175,7 @@ void battleFlow(AvsTasks &tasks,std::string_view output) {
                 }
                 for (unsigned row : rows) std::cout << "row " << row << '\n';
             }
-            return true;
+            return test != 0;
         };
         post.bind = [&](unsigned sceneId) { CHECK(sceneId == 25 && finishes == 1); };
         std::vector<std::pair<uint8_t *,unsigned>> pool;
@@ -278,7 +280,7 @@ void battleFlow(AvsTasks &tasks,std::string_view output) {
             CHECK(word(info) == 0x1028f734 && word(info+56) == 10 && word(info+64) == 9);
             CHECK(word(detail) == 0x1028f6e4 && word(detail+48) == 8 && !detail[12]);
             CHECK(word(friends+4) == 289 && word(friends+8) == 57 && friends[85]);
-            CHECK(word(friends+88) == (test == 1 ? 1u : 0u));
+            CHECK(word(friends+88) == expectedSort);
             if (test == 1) {
                 const auto *sorted = children.at(friendStart).first;
                 CHECK(children.at(friendStart).second == 128);
@@ -413,6 +415,84 @@ void battleFlow(AvsTasks &tasks,std::string_view output) {
                 emit(normalized.data(),normalized.size());
             }
         };
+        size_t memoryStart = 0;
+        bool networkReady = false;
+        const bool event = test == 13 || test == 14;
+        post.musicMemory = [&](bool enabled) {
+            CHECK(enabled == (test != 0));
+            Post::MemoryWindow state{};
+            state.local = id == 7;
+            state.enabled = enabled;
+            state.event = event;
+            state.page = event;
+            if (event) {
+                for (unsigned i = 0; i < 21; ++i) {
+                    auto &card = state.cards[i];
+                    card.song = module ? module->composerSongs[i] : 42+i;
+                    card.difficulty = module ? module->composerDifficulties[i] : i%4;
+                    card.level = module ? module->catalog.at(card.song).levels.at(card.difficulty)-1 : 4;
+                    card.jacket = module ? module->unlockSongs.at(card.song).jacket[0]+"s" : "fixture";
+                    card.cleared = i == 0 || i == 2 || i == 13;
+                }
+            }
+            return state;
+        };
+        post.bindMusicMemory = [&](const Post::MemoryWindow &state,unsigned sort) {
+            CHECK(sort == expectedSort && state.event == event && !memoryStart);
+            memoryStart = children.size();
+            Post::MemoryLayers layers{};
+            layers.list = 0x10000009;
+            layers.plate = test == 15 ? 0 : 0x1000000a;
+            return layers;
+        };
+        post.beginMusicSession = [&](bool levels) {
+            CHECK(!networkReady && !levels && memoryStart);
+            networkReady = true;
+            const auto base = word(scene+184)>>16;
+            auto index = [&](unsigned field) { return (word(scene+field)>>16)-base; };
+            CHECK(word(scene+180) == (event ? 14u : 13u));
+            CHECK(word(scene+352) == 1 && word(scene+324) == 795 && word(scene+332) == 450);
+            for (unsigned i = 0; i < 4; ++i) {
+                const auto *button = children.at(index(256+4*i)).first;
+                CHECK(!button[12] && button[44] == (i < 2 || (i == 2 ? test != 0 : event)));
+                CHECK(!std::strcmp(reinterpret_cast<const char *>(button+229),"touch"));
+            }
+            const auto *switchImage = children.at(index(276)).first;
+            CHECK(!std::strcmp(reinterpret_cast<const char *>(switchImage+56),Post::friendSwitchImage(expectedSort)));
+            CHECK(bool(word(scene+300)) == event);
+            if (!dumpMemory) return;
+            // Match the PE constructor order, normalizing just the enclosing
+            // scene list endpoints and the one-based component references.
+            std::vector<size_t> order{index(220),index(292),index(296),index(296)+1,index(296)+2};
+            for (auto i = memoryStart; i < children.size(); ++i) order.push_back(i);
+            std::vector<uint32_t> ids(children.size());
+            for (unsigned i = 0; i < order.size(); ++i) ids.at(order[i]) = i+1;
+            auto normalize = [&](const uint8_t *p,unsigned n) {
+                std::vector<uint8_t> bytes(p,p+n);
+                for (unsigned j = 0; j+4 <= n; j += 4) {
+                    const auto token = word(p+j);
+                    const auto ref = (token>>16)-base;
+                    if (ref >= ids.size() || !ids[ref] || (token&65535) >= children[ref].second) continue;
+                    const auto value = (ids[ref]<<16) | (token&65535);
+                    std::memcpy(bytes.data()+j,&value,4);
+                }
+                return bytes;
+            };
+            const auto parent = normalize(scene+252,40);
+            emit(parent.data(),parent.size());
+            emit(scene+304,109);
+            for (const auto i : order) {
+                auto [p,n] = children.at(i);
+                auto bytes = normalize(p,n);
+                if (i == memoryStart+2) std::fill_n(bytes.data()+4,4,0);
+                if (i == children.size()-4) std::fill_n(bytes.data(),4,0);
+                emit(bytes.data(),bytes.size());
+            }
+        };
+        post.initialMusicChoice = [&] {
+            CHECK(networkReady && word(scene+88) == 0x100e71b0 && word(scene+500) == 1);
+            return Post::MusicChoice{42,1,310,1234};
+        };
         post.release = [&](unsigned sceneId) {
             CHECK(sceneId == 25 && ++releases == 1);
             // The constructor's two proxies and both list/tree sentinels
@@ -420,6 +500,8 @@ void battleFlow(AvsTasks &tasks,std::string_view output) {
             CHECK(d.state().allocations+4 == attachedBlocks && d.state().bytes+40 == attachedBytes);
         };
         test::ProcessRig::startBattle(d,id,[&](size_t n) {
+            if (test == 14 && memoryStart && children.size() == memoryStart+105)
+                throw Error("Composer allocation failure");
             if (test == 4 && children.size() == 11) throw Error("Selection fixture allocation failure");
             if (binding && ((test == 5 && pool.size() == 819) || (test == 6 && n == 0x99c24)))
                 throw Error("Music panel allocation failure");
@@ -456,20 +538,26 @@ void battleFlow(AvsTasks &tasks,std::string_view output) {
         } catch (const Error &e) { boundary = e.what(); }
         const std::string expected = test == 2 ? "Scene package failed: 44" :
             test == 3 ? "Jacket fixture failure" : test == 4 ? "Selection fixture allocation failure" :
+            test == 15 ? "Music memory primitive unavailable" : test == 14 ? "Composer allocation failure" :
+            test == 13 ? "Music folder selection 100E3160 unavailable" :
             test == 11 ? "Sort window primitive unavailable" : test >= 10 ? "Window allocation failure" :
             test >= 7 ? "Music controls allocation failure" : test >= 5 ?
-            "Music panel allocation failure" : "Music memory composition 100E7944 unavailable";
+            "Music panel allocation failure" : "Music folder selection 100E3160 unavailable";
         if (boundary != expected) throw Error("Unexpected selection failure: "+boundary);
         CHECK(prepares == 1 && releases == 1 && tasks.freeCount() == free);
         CHECK(finishes == unsigned(test < 2 || test >= 5) && joined == (test != 4));
         CHECK(records == (test < 2 || test >= 7));
         CHECK(recommendations == (test < 2 || test >= 10));
-        if (test < 2) CHECK(scene[0x203] && word(flow+44) == 2);
+        CHECK(networkReady == (test < 2 || test == 13));
+        if (networkReady) {
+            CHECK(scene[0x203] == (test != 0) && word(flow+44) == 2);
+            CHECK(word(scene+416) == 42 && word(scene+420) == 1);
+        }
         d.stop();
     }
 }
 void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0, unsigned batch = 0,
-            std::string_view dump = {}) {
+            std::string_view dump = {},const OriginalGameTables *module = nullptr) {
     const bool dumpCommon = dump == "--common-panel", dumpGuest = dump == "--guest",
                dumpResume = dump == "--resume", dumpTutorial = dump == "--tutorial",
                dumpCredit = dump == "--credit", dumpCaution = dump == "--caution",
@@ -491,8 +579,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (dump == "--battle" || dump == "--music-panels" || dump == "--music-info" || dump == "--music-windows" || (!busy && diagnostic == -1 && !route && dump.empty())) {
-        battleFlow(tasks,dump);
+    if (dump == "--battle" || dump == "--music-panels" || dump == "--music-info" || dump == "--music-windows" || dump == "--music-memory" || (!busy && diagnostic == -1 && !route && dump.empty())) {
+        battleFlow(tasks,dump,module);
         if (!dump.empty()) return;
     }
     if (busy && !dumpCommon && !dumpGuest && !dumpResume && !dumpTutorial && !dumpCredit) {
@@ -3434,6 +3522,11 @@ int main(int argc, char **argv) {
                 scene4(7200,true,-1,0,0,option);
                 return 0;
             }
+        }
+        if (argc == 3 && std::string(argv[1]) == "--music-memory") {
+            const auto module = OriginalGameTables::read(readFile(argv[2]));
+            scene4(7200,true,-1,0,0,"--music-memory",&module);
+            return 0;
         }
         if (argc == 3 && std::string(argv[1]) == "--inspect") {
             labels(true);

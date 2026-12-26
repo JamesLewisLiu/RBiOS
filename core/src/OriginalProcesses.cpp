@@ -3916,6 +3916,7 @@ struct OriginalProcesses::Impl {
     }
     void releaseFollowing(unsigned id,uint8_t *p) {
         if (id == 25) {
+            memoryLayers = {};
             recommendations = {};
             recommendationLayout = {};
             musicFriends.clear();
@@ -5042,6 +5043,229 @@ struct OriginalProcesses::Impl {
             put(at(touchBlocks[0],0x424),0);
         }
         put(at(target(scene+244),16),20);
+    }
+    void selectList(uint32_t owner,unsigned offset) {
+        put(at(owner,offset),0x1028d6b4);
+        const auto proxy = selectChild(owner,offset+4,4);
+        link(proxy,0,owner,offset+4);
+        const auto head = selectChild(owner,offset+24,12);
+        link(head,0,head);
+        link(head,4,head);
+    }
+    void selectPrimitive(uint32_t owner,unsigned field,unsigned handle,unsigned capacity) {
+        if (!handle) throw Error("Music memory primitive unavailable");
+        auto *p = at(selectChild(owner,field,32));
+        put(p,0x1018a0ec);
+        put(p+4,handle);
+        put(p+12,capacity);
+    }
+    void bindComposerMemory(uint32_t owner,unsigned first,const PostCaution::MemoryWindow &state) {
+        // 101054F0. The two pages use different column counts and share
+        // the main window. Each chart has its own movie, parts and button.
+        auto *p = at(owner);
+        put(p,0x102900ec);
+        p[12] = p[49] = 1;
+        link(owner,20,owner);
+        put(p+24,0x100050e0);
+        selectList(owner,68);
+        selectMovieTable(owner,100,9,first);
+        put(p+232,state.page);
+        for (unsigned field : {236,240,244,248}) put(p+field,UINT32_MAX);
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto binding = selectComposition(i ? first+4+i : first,
+                i ? first+6+i : first+1+state.page,true,false);
+            link(owner,108+4*i,binding);
+            selectCompositionName(binding,i ? "hunt_bt_cmp" : "com_base");
+            selectAppend(owner,68,binding);
+        }
+        const char *actions[] = {"com_bt_00","com_bt_01","hunt_bt_01","hunt_bt_00"};
+        for (unsigned i = 0; i < 4; ++i) {
+            auto *button = at(selectChild(owner,120+4*i,496));
+            selectButton(button,first,actions[i],first+3+i);
+            if (i < 2) {
+                button[228] = 0;
+                std::memset(button+229,0,6);
+            }
+        }
+        for (unsigned i = 0; i < state.cards.size(); ++i) {
+            const auto &card = state.cards[i];
+            if (card.song >= 945 || card.difficulty >= 4 || card.level >= 15 ||
+                card.jacket.size() >= 64) throw Error("Invalid composer panel data");
+            const auto index = i%12, columns = i < 12 ? 4u : 3u;
+            const auto x = index%columns*135, y = index/columns*130;
+            const auto base = first+1+i/12, movie = first+9+2*i;
+            const auto id = selectChild(owner,136+i*4,96);
+            auto *item = at(id);
+            put(item,0x102900ac);
+            item[12] = item[13] = 1;
+            selectList(id,20);
+            selectMovieTable(id,52,2,movie);
+            put(item+88,card.song);
+            item[93] = card.cleared;
+            for (unsigned j = 0; j < 2; ++j) {
+                const auto binding = selectComposition(base,movie+j,j != 0,false);
+                link(id,60+4*j,binding);
+                selectCompositionName(binding,j ? "hunt_dif" : "mjs_sel");
+                put(at(binding,64),x);
+                put(at(binding,68),y);
+                selectAppend(id,20,binding);
+            }
+            constexpr const char *markers[] = {"mjs","toubatsu","hunt_dif_base","hunt_difas"};
+            constexpr const char *suffix[] = {"b","m","h","wh"};
+            const std::string keys[] = {
+                card.jacket,"toubatsu_00",std::string("dif_base_")+suffix[card.difficulty],
+                std::string("difas_")+suffix[card.difficulty]+"_"+(card.level < 10 ? "0" : "")+
+                    std::to_string(card.level)
+            };
+            for (unsigned j = 0; j < 4; ++j) {
+                const auto image = selectChild(id,68+4*j,216);
+                auto *q = at(image);
+                selectImage(q,j < 2 ? base : movie+1,markers[j],keys[j].c_str(),
+                            !j || (j == 1 ? card.cleared : !card.cleared));
+                if (j < 2) {
+                    put(q+16,40-j);
+                    put(q+148,x);
+                    put(q+152,y);
+                    q[180] = 1;
+                }
+                selectAppend(id,20,image);
+            }
+            auto *button = at(selectChild(id,84,196));
+            selectButton(button,base,"mjs");
+            button[12] = !card.cleared;
+            put(button+188,x);
+            put(button+192,y);
+            selectAppend(owner,68,id);
+        }
+    }
+    PostCaution::MemoryLayers memoryLayers{};
+    void bindMusicMemory(uint8_t *scene,unsigned first) {
+        if (!following->musicMemory || !following->bindMusicMemory || !following->beginMusicSession)
+            throw Error("Missing music memory services");
+        const auto state = following->musicMemory(scene[515] != 0);
+        if (state.event && (!state.enabled || state.page > 1)) throw Error("Invalid composer page");
+        const auto sort = word(scene+516);
+        memoryLayers = following->bindMusicMemory(state,sort);
+        // 100E7944. Disable all four buttons until their original callbacks
+        // enable them. The memory feature gate controls a separate flag.
+        const auto stone = selectComposition(1,7,state.enabled,false);
+        link(followingOwner,252,stone);
+        selectCompositionName(stone,"music_memory_stone");
+        appendPanelObject(followingOwner,0x98,stone);
+        constexpr const char *names[] = {"shibori_bt","friend_switch_bt","music_memory_bt","music_memory_bt_event"};
+        constexpr unsigned movies[] = {4,5,6,8};
+        for (unsigned i = 0; i < 4; ++i) {
+            auto *button = at(selectChild(followingOwner,256+4*i,496));
+            selectButton(button,1,names[i],movies[i]);
+            button[12] = 0;
+            if (i >= 2 && (!state.enabled || (i == 3 && !state.event))) button[44] = 0;
+        }
+        const char *markers[] = {"shibori_bt","friend_switch_text","info_text"};
+        const char *keys[] = {"shibori_bt_music_00",PostCaution::friendSwitchImage(sort),"info_text_00"};
+        for (unsigned i = 0; i < 3; ++i)
+            selectImage(at(selectChild(followingOwner,272+i*4,216)),i ? 1 : 4,markers[i],keys[i],true);
+        scene[308] = scene[408] = 1;
+        put(scene+324,795);
+        put(scene+328,768);
+        put(scene+332,450);
+        put(scene+352,1);
+        selectPrimitive(followingOwner,288,memoryLayers.list,1024);
+        // 10115150 -> 10114410 creates the dormant customization window.
+        const auto customize = selectChild(followingOwner,284,236);
+        auto *custom = at(customize);
+        put(custom,0x1028fc7c);
+        custom[12] = custom[13] = custom[161] = custom[218] = 1;
+        put(custom+16,33);
+        selectList(customize,28);
+        for (unsigned field : {60,84,108}) {
+            const auto proxy = selectChild(customize,field,4);
+            link(proxy,0,customize,field);
+        }
+        link(customize,132,customize);
+        put(custom+136,0x100050e0);
+        put(custom+232,UINT32_MAX);
+        appendPanelObject(followingOwner,0x98,customize);
+        const auto memory = target(scene+296);
+        auto *ghost = at(memory);
+        ghost[13] = 0;
+        link(memory,20,memory);
+        put(ghost+24,0x100050e0);
+        selectMovieTable(memory,100,6,first);
+        const auto close = selectComposition(first+4,first+5,true,false);
+        link(memory,108,close);
+        selectCompositionName(close,"friend_close_bt_cmp");
+        selectAppend(memory,68,close);
+        for (unsigned i = 0; i < 4; ++i) {
+            auto *button = at(selectChild(memory,112+4*i,496));
+            selectButton(button,first,PostCaution::memoryMovies[i+1].name,first+1+i);
+            if (i != 3) {
+                button[228] = 0;
+                std::memset(button+229,0,6);
+            }
+        }
+        appendPanelObject(followingOwner,0x98,memory);
+        first += 6;
+        if (state.event) {
+            const auto event = selectChild(followingOwner,300,256);
+            bindComposerMemory(event,first,state);
+            appendPanelObject(followingOwner,0x98,event);
+            first += 9+2*unsigned(state.cards.size());
+        }
+        const auto plate = target(scene+292);
+        auto *shade = at(plate);
+        shade[12] = 0;
+        put(shade+16,28);
+        put(shade+64,0x3f800000);
+        selectPrimitive(plate,68,memoryLayers.plate,1);
+        appendPanelObject(followingOwner,0x98,plate);
+        const auto options = target(scene+220);
+        auto *tab = at(options);
+        put(tab+16,18);
+        link(options,20,options);
+        put(tab+24,0x1011c3c0);
+        selectMovieTable(options,68,3,first);
+        for (unsigned i = 0; i < 2; ++i) {
+            auto *button = at(selectChild(options,76+4*i,496));
+            selectButton(button,first,PostCaution::optionMovies[i+1].name,first+1+i);
+            if (i && state.local) button[44] = 0;
+        }
+        // 100E35B0 binds the session owner and clears scratch state.
+        following->beginMusicSession(scene[513] != 0);
+        put(scene+500,1); // One session service per application.
+        scene[504] = scene[505] = 0;
+        at(target(scene+188))[220] = scene[513];
+        for (unsigned i = 0; i < PostCaution::musicPanelCount; ++i)
+            *at(musicPanels.array,panelOffset(i)+94) = scene[513];
+        at(target(scene+240))[125] = scene[513];
+        link(followingOwner,80,followingOwner);
+        put(scene+88,0x100e71b0);
+        scene[129] = 1;
+    }
+    void selectInitialSong(uint8_t *scene) {
+        if (!following->initialMusicChoice) throw Error("Missing initial song service");
+        const auto choice = following->initialMusicChoice();
+        if (choice.song >= 945 || choice.difficulty >= 4) throw Error("Invalid initial song");
+        put(scene+416,choice.song);
+        put(scene+420,choice.difficulty);
+        auto *friends = at(target(scene+196));
+        const auto count = (word(friends+76)-word(friends+72))/32;
+        if (count != musicFriends.size()) throw Error("Changed music friend range");
+        auto *rows = at(target(friends+72));
+        for (unsigned i = 0; i < count; ++i) {
+            auto *row = rows+32*i;
+            put(row+24,word(row) ? 0 : choice.score);
+            put(row+28,word(row) ? 0 : choice.stamp);
+        }
+        if (word(friends+88) == 2) {
+            std::array<std::array<uint8_t,32>,8> sorted{};
+            std::memcpy(sorted.data(),rows,32*count);
+            std::stable_sort(sorted.begin(),sorted.begin()+count,[](const auto &a,const auto &b) {
+                const auto x = int32_t(word(a.data()+24)), y = int32_t(word(b.data()+24));
+                return x != y ? x > y : word(a.data()+28) < word(b.data()+28);
+            });
+            std::memcpy(rows,sorted.data(),32*count);
+        }
+        friends[85] = 1;
     }
     void constructSelectChildren() {
         struct Child { unsigned offset, size, tag; };
@@ -6400,7 +6624,9 @@ struct OriginalProcesses::Impl {
                 bindMusicGenre(target(scene+228),firstSort+18);
                 bindShopDifficulty(target(scene+232),firstSort+25);
                 bindRivalWait(scene,firstSort+35);
-                throw Error("Music memory composition 100E7944 unavailable");
+                bindMusicMemory(scene,firstSort+44);
+                selectInitialSong(scene);
+                throw Error("Music folder selection 100E3160 unavailable");
             }
             stepBaseScene(scene,seq);
             if (word(scene+44) == 1) scene[0x203] = following->finishMusicSelect();

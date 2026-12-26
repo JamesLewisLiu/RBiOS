@@ -1,4 +1,5 @@
 #include "rb/OriginalGameNetwork.hpp"
+#include "rb/CPU.hpp"
 #include "rb/AvsChecksum.hpp"
 #include "rb/AvsOfflineDatagram.hpp"
 #include "rb/Ea3CachePeers.hpp"
@@ -119,6 +120,7 @@ struct OriginalGameNetwork::Impl {
     std::array<uint8_t, 4> broadcastAddress{};
     std::unique_ptr<Driver> driver;
     uint32_t global = 0, main = 0, manager = 0, forward = 0, forwardProxy = 0;
+    Facility facility;
     uint32_t modeChoice = 0; // 12477E80 +0
     bool closed = false;
     uint32_t create(uint32_t bytes) {
@@ -367,6 +369,7 @@ struct OriginalGameNetwork::Impl {
     bool start(Inputs in, const Before &before) {
         if (!in.driver || !in.interfaces || !in.facility || !in.ticks)
             throw Error("Missing game network service");
+        facility = in.facility;
         driver = std::move(in.driver);
         info.attempted = true;
         if (before)
@@ -462,6 +465,64 @@ void OriginalGameNetwork::pollOffline(const Inputs &in) {
 }
 void OriginalGameNetwork::resetSession() {
     impl_->resetSession();
+}
+void OriginalGameNetwork::beginMusicSession(unsigned mode,unsigned side,OriginalRandom &random) {
+    // 100E35B0 dispatches 1007DBC0 with the live battle mode. The
+    // receive manager and queue sentinels are reused on the offline path.
+    auto &s = *impl_;
+    if (!s.main || s.closed || !modeFlag()) throw Error("Live music selection network unavailable");
+    auto *p = s.data(s.main);
+    if (mode > 2) mode = 0;
+    if (mode == 1) {
+        // 1007B9D0 draws both provisional values before 1007DBC0
+        // overwrites them. The state of the application's RNG is observable.
+        put(p+32,0);
+        put(p+12904,0);
+        put(p+13284,random.next()&0x7fffffffu);
+        put(p+13280,random.range(0.f,100.f) >= 50.f);
+    } else {
+        s.resetSession();
+        put(p,0);
+        std::memset(p+24,0,12);
+        std::memset(p+52,0,12800);
+        put(p+12852,0);
+        p[12856] = 0;
+        p[12857] = 1;
+        put(p+12860,0);
+        p[12864] = p[12865] = 1;
+        std::memset(p+12866,0,7);
+        std::memset(p+12876,0,23);
+        put(p+12900,0);
+        std::memset(p+12908,0,34);
+        auto *head = s.data(s.sessionMap.head);
+        for (unsigned i = 0; i < 3; ++i) put(head+4*i,s.sessionMap.head);
+        put(p+12972,0);
+        std::memset(p+12976,0,271);
+        std::memset(p+13248,0,16);
+        for (auto &receiver : s.receives) {
+            std::lock_guard<std::recursive_mutex> guard(receiver->mutex);
+            auto *list = s.data(receiver->queue.head);
+            put(list,receiver->queue.head);
+            put(list+4,receiver->queue.head);
+            put(s.data(receiver->record)+28,0);
+        }
+        put(p+13280,0);
+        std::memset(p+13306,0,16);
+        p[13360] = 'E';
+        put(p+13364,UINT32_MAX);
+        p[13368] = 0;
+        put(p+13372,0);
+        if (mode == 0) {
+            put(p+4,0);
+            // 100A25F0 leaves a missing field unchanged. These queries
+            // read the existing EA3 facility cache and never open a socket.
+            if (auto ip = s.facility(9,"portfw/globalip")) put(p+13300,*ip);
+            if (auto port = s.facility(6,"portfw/globalport")) half(p+13304,uint16_t(*port));
+        }
+    }
+    put(p,mode);
+    put(p+13284,random.next()&0x7fffffffu);
+    put(p+13280,side == 1 ? 0u : side == 2 ? 1u : unsigned(random.range(0.f,100.f) >= 50.f));
 }
 void OriginalGameNetwork::stop() noexcept {
     impl_->stop();

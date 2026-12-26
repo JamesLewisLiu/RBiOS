@@ -155,3 +155,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Music panel pool and initial folder](ORIGINAL_TEST_FLOW.md#music-panel-pool-and-initial-folder) covers the 60 shared views, score and availability masks, 43 categories, initial sort, grid and selection index.
 - [Music information, detail score and friends](ORIGINAL_TEST_FLOW.md#music-information-detail-score-and-friends) covers the BPM and difficulty layers, seven initial hit regions, score components, friend list and recommendation inputs.
 - [Selection window setup](ORIGINAL_TEST_FLOW.md#recommendation-sorting-and-shop-window-setup) covers the two recommendation lists, sort and genre bindings, shop difficulty layout, rival wait movies and scrollbar.
+- [Music memory windows and initial song choice](ORIGINAL_TEST_FLOW.md#music-memory-windows-and-initial-song-choice) covers both memory branches, the option controls, offline selection session and chart fallback.

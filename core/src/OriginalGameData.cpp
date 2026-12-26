@@ -1061,6 +1061,78 @@ bool OriginalGameData::finishMusicSelect(const Tables &tables,bool networkFlag) 
     }
     return account[24] && networkFlag && int32_t(word(d.bytes(Kind::phase)+52)) >= 1;
 }
+OriginalProcesses::PostCaution::MemoryWindow
+OriginalGameData::musicMemory(const Tables &tables,bool enabled) {
+    auto &d = *impl_;
+    if (!d.battle.active) throw Error("Missing battle memory context");
+    OriginalProcesses::PostCaution::MemoryWindow result;
+    result.local = word(d.bytes(Kind::stageResult)+0x29c0) == 1;
+    result.enabled = enabled;
+    const auto phase = int32_t(word(d.bytes(Kind::phase)+20));
+    if (!enabled || phase < 19 || phase >= 22) return result;
+    // 10105DE0 checks all twelve bits of the first page, then nine on
+    // the second. 101054F0 corrects the saved page only on event entry.
+    if (word(d.bytes(Kind::playerParam)+32)) throw Error("Missing memory parameter map");
+    const auto *flags = d.guestParameters.data()+58;
+    if ((flags[0]&0xfff) == 0xfff && (flags[1]&0x1ff) == 0x1ff) return result;
+    result.event = true;
+    auto &page = d.guestParameters[57];
+    if (page >= 2) page = 0;
+    result.page = page;
+    for (unsigned i = 0; i < result.cards.size(); ++i) {
+        auto &card = result.cards[i];
+        card.song = tables.composerSongs[i];
+        card.difficulty = tables.composerDifficulties[i];
+        if (card.song >= songCount || card.difficulty >= 4 || card.song >= tables.unlockSongs.size())
+            throw Error("Invalid composer chart");
+        const auto level = battleLevel(d.bytes(Kind::musicInfo),tables.catalog[card.song],card.difficulty);
+        if (level < 0) throw Error("Unavailable composer difficulty");
+        card.level = unsigned(level);
+        card.jacket = tables.unlockSongs[card.song].jacket[0]+"s";
+        card.cleared = (flags[i/12]&(1u<<(i%12))) != 0;
+    }
+    return result;
+}
+void OriginalGameData::setMusicLevelDisplay(bool levels) {
+    if (!impl_->battle.active) throw Error("Missing music level owner");
+    put(impl_->battle.setup.data()+0x78,!levels);
+}
+OriginalProcesses::PostCaution::MusicChoice
+OriginalGameData::initialMusicChoice(const Tables &tables) {
+    auto &d = *impl_;
+    if (!d.battle.active) throw Error("No song selection context");
+    auto *setup = d.battle.setup.data();
+    auto *music = d.bytes(Kind::musicInfo);
+    auto *records = d.bytes(Kind::musicRecord);
+    const auto &charts = d.battle.charts;
+    auto song = word(setup+8), difficulty = word(setup+12);
+    // 100E3CD0 preserves a valid preference. On an unavailable song
+    // it tests the common default, 852 and 111 in this exact order.
+    if (song >= songCount || !d.battle.songs[song]) {
+        for (unsigned candidate : {word(d.bytes(Kind::common)+8),852u,111u}) {
+            song = candidate;
+            if (song < songCount && d.battle.songs[song]) break;
+        }
+    }
+    if (difficulty >= 4 || !charts[song][difficulty]) {
+        difficulty = 0;
+        while (difficulty < 4 && !charts[song][difficulty]) ++difficulty;
+        if (difficulty == 4) {
+            song = 111;
+            difficulty = 0;
+            // The final fallback rechecks the live rule and retains state 2.
+            const auto *rule = music+ruleBase+144*song;
+            const auto level = word(rule+28);
+            auto *status = records+0x90+recordStride*song;
+            if (word(rule+24) && (level == UINT32_MAX || level <= 14) && word(status) != 2)
+                put(status,1);
+        }
+    }
+    fields(setup+8,{song,difficulty});
+    const auto *record = records+4+recordStride*(song+songCount*difficulty);
+    if (song >= tables.catalog.size()) throw Error("Invalid music choice");
+    return {song,difficulty,word(record+24),word(record+100)};
+}
 OriginalProcesses::PostCaution::Recommendations OriginalGameData::friendRecommendations() const {
     // 10111800 consumes only rows already present in the two five-record
     // ranges. Names and IDs are never written out by the window.

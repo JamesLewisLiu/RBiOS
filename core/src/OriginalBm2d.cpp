@@ -142,6 +142,9 @@ struct OriginalBm2d::Impl {
     std::array<LogoLayer,8> musicDifficultyEffects{};
     std::array<LogoLayer,8> sortEffects{};
     std::array<LogoLayer,2> rivalEffects{};
+    std::array<AfpSpriteCommand,21> composerImages{}, composerMarks{};
+    std::array<unsigned,21> composerBanks{};
+    unsigned composerPage = 0;
     static AfpMatrix composePlacement(const AfpMatrix &outer,const AfpMatrix &local) {
         auto result = local;
         result.a = outer.a*local.a+outer.c*local.b;
@@ -228,6 +231,10 @@ struct OriginalBm2d::Impl {
         musicDifficultyEffects = {};
         sortEffects = {};
         rivalEffects = {};
+        composerImages = {};
+        composerMarks = {};
+        composerBanks = {};
+        composerPage = 0;
         modeLayers.clear();
         modeSubmitted = false;
         modeCharacter.clear();
@@ -435,6 +442,14 @@ struct OriginalBm2d::Impl {
         }
         if (layer.source) index = layer.tick;
         auto parts = t.sampleExportedFrame(*package,layer.name,index,layer.options);
+        if (layer.packageId == 90 && (layer.name == "com_base_00" || layer.name == "com_base_01")) {
+            const unsigned page = layer.name == "com_base_01";
+            if (page != composerPage) return;
+            for (unsigned i = page*12; i < (page ? 21u : 12u); ++i) {
+                parts.push_back(composerImages[i]);
+                if (composerMarks[i].multiply[3] > 0) parts.push_back(composerMarks[i]);
+            }
+        }
         if (layer.source) {
             const float x = layer.originX-(layer.centered ? float(t.location[1]+t.location[0])/2 : 0);
             const float y = layer.originY-(layer.centered ? float(t.location[3]+t.location[2])/2 : 0);
@@ -640,6 +655,15 @@ struct OriginalBm2d::Impl {
         for (auto &part : parts) {
             auto source = layer.source;
             auto packageId = source ? layer.packageId : card;
+            if (source && packageId == 90 && part.instancePath == layer.name+"/mjs") {
+                auto found = std::find_if(composerImages.begin(),composerImages.end(),[&](const auto &image) {
+                    return image.texture == part.texture;
+                });
+                if (found == composerImages.end()) throw Error("Missing event image binding");
+                const auto bank = composerBanks[size_t(found-composerImages.begin())];
+                source = smallJackets.at(bank).get();
+                packageId = 105+bank;
+            }
             if (source && packageId == 76 && !layer.portrait.empty() && part.instancePath == "fcard/characard_s") {
                 source = smallCharacterPackage.get();
                 packageId = 103;
@@ -768,7 +792,7 @@ struct OriginalBm2d::Impl {
         Bm2dMemory::Block vertices;
     };
     std::array<UserLayer, 2> progress{};
-    UserLayer background;
+    UserLayer background, memoryList, memoryPlate;
     uint32_t createUserLayer(UserLayer &layer,uint32_t i,uint32_t n,uint32_t kind,uint32_t priority) {
         auto &s = *this;
         layer.vertices = s.memory->allocate(n);
@@ -808,6 +832,19 @@ struct OriginalBm2d::Impl {
         put(p + 100, 1487872781);
         put(p + 164, layer.helper);
         return handle;
+    }
+    void releaseMemoryLayers() noexcept {
+        auto release = [&](UserLayer &layer,unsigned slot,unsigned bytes) {
+            if (layer.record) {
+                put(afp->view(layerTable).data+slot*4,0);
+                if (layer.helper) afp->release(layer.helper);
+                afp->release(layer.record);
+            }
+            if (layer.vertices) info.primitiveBytes -= bytes;
+            layer = {};
+        };
+        release(memoryPlate,10,120);
+        release(memoryList,9,120*1024);
     }
     void releaseBackground() noexcept {
         if (background.record) {
@@ -1149,6 +1186,7 @@ struct OriginalBm2d::Impl {
         if (closed)
             return;
         closed = true;
+        releaseMemoryLayers();
         releaseBackground();
         for (auto t = temporary.rbegin(); t != temporary.rend(); ++t)
             for (auto offset : {t->bitmap, t->helper, t->record})
@@ -1332,7 +1370,8 @@ void OriginalBm2d::releaseLayers() {
         s.afp->release(layer.record);
         layer = {};
     }
-    s.info.primitiveBytes = s.background.vertices ? 120 : 0;
+    s.info.primitiveBytes = (s.background.vertices ? 120 : 0) +
+        (s.memoryList.vertices ? 120*1024 : 0) + (s.memoryPlate.vertices ? 120 : 0);
     s.info.progressLayers = {};
     s.info.afp = s.afp->stats();
     s.info.counters = s.memory->counters();
@@ -2132,6 +2171,152 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         music.options.hiddenObjects.insert("position_range_l");
         music.options.hiddenObjects.insert("position_range_r");
         return bounds;
+    };
+    services.bindMusicMemory = [this](const OriginalProcesses::PostCaution::MemoryWindow &state,unsigned sort) {
+        using Post = OriginalProcesses::PostCaution;
+        auto &s = *impl_;
+        if (!s.background.record || s.memoryList.record || s.memoryPlate.record || s.postLayers.size() < 8)
+            throw Error("Invalid music memory layer owner");
+        Post::MemoryLayers result{};
+        auto &layers = s.postLayers;
+        layers.reserve(layers.size()+60);
+        auto sample = [](const Impl::LogoLayer &layer,unsigned frame) {
+            return layer.timeline->sampleExportedFrame(*layer.source,layer.name,frame,layer.options);
+        };
+        auto find = [](const auto &parts,const std::string &key) -> const AfpSpriteCommand & {
+            const auto found = std::find_if(parts.begin(),parts.end(),[&](const auto &part) {
+                return part.instancePath == key;
+            });
+            if (found == parts.end()) throw Error("Missing music memory marker: "+key);
+            return *found;
+        };
+        auto attach = [&](Impl::LogoLayer &parent,Impl::LogoLayer &child,const auto &parts,const char *key) {
+            const auto &part = find(parts,parent.name+"/"+key);
+            child.placement = Impl::composePlacement(parent.placement,part.matrix);
+            child.opacity = parent.opacity*part.multiply[3];
+            child.originX = parent.originX;
+            child.originY = parent.originY;
+            parent.options.hiddenObjects.insert(key);
+        };
+        auto &root = layers[0];
+        auto initial = sample(root,root.tick);
+        constexpr const char *markers[] = {"shibori_bt","friend_switch_bt","music_memory_bt","music_memory_bt_event"};
+        constexpr unsigned indexes[] = {3,4,5,7};
+        for (unsigned i = 0; i < 4; ++i) {
+            auto &child = layers[indexes[i]];
+            attach(root,child,initial,markers[i]);
+            const auto &m = child.placement;
+            result.buttons[i] = {m.a,m.b,m.c,m.d,m.tx,m.ty,find(initial,root.name+"/"+markers[i]).bounds};
+            child.visible = i < 2 || (i == 2 ? state.enabled : state.event);
+        }
+        result.swipe = {1,0,0,1,0,795,{0,768,0,450}};
+        attach(root,layers[6],initial,"music_memory_stone");
+        layers[6].visible = state.enabled;
+        if (!state.enabled || state.event) root.options.hiddenObjects.insert("music_memory_base");
+        if (!state.event) root.options.hiddenObjects.insert("music_memory_base_event");
+        root.options.textureOverrides["friend_switch_text"] = Post::friendSwitchImage(sort);
+        root.options.textureOverrides["info_text"] = "info_text_00";
+        layers[3].options.textureOverrides["shibori_bt"] = "shibori_bt_music_00";
+        (void)sample(root,root.tick);
+        (void)sample(layers[3],0);
+        const auto memory = layers.size();
+        for (const auto &d : Post::memoryMovies) layers.push_back(s.makeMusicLayer(d));
+        auto &ghost = layers[memory];
+        const auto open = sample(ghost,ghost.timeline->resolveMovieClipFrame(ghost.name,"normal",20));
+        for (unsigned i = 1; i <= 4; ++i)
+            attach(ghost,layers[memory+i],open,Post::memoryMovies[i].name);
+        auto &close = layers[memory+4];
+        auto &label = layers[memory+5];
+        label.userParams[0] = 0x80000001u;
+        attach(close,label,sample(close,0),"friend_close_bt_cmp");
+        if (state.event) {
+            const auto start = layers.size();
+            for (const auto &d : Post::composerMovies) layers.push_back(s.makeMusicLayer(d));
+            auto &hunt = layers[start];
+            const auto parts = sample(hunt,hunt.timeline->resolveMovieClipFrame(hunt.name,"normal",20));
+            for (unsigned page = 0; page < 2; ++page) {
+                attach(hunt,layers[start+1+page],parts,"com_base");
+                const auto pageName = page ? "com_bt_01" : "com_bt_00";
+                attach(hunt,layers[start+3+page],parts,pageName);
+                auto &action = layers[start+5+page];
+                attach(hunt,action,parts,page ? "hunt_bt_00" : "hunt_bt_01");
+                auto &child = layers[start+7+page];
+                child.userParams[0] = 0x80000001u;
+                attach(action,child,sample(action,0),"hunt_bt_cmp");
+            }
+            const auto select = s.makeMusicLayer({90,"mjs_sel",41,false,false});
+            const auto difficulty = s.makeMusicLayer({90,"hunt_dif",39,false,false});
+            for (unsigned page = 0; page < 2; ++page) {
+                auto &base = layers[start+1+page];
+                const auto markers = sample(base,0);
+                const auto &cover = find(markers,base.name+"/mjs");
+                const auto &cleared = find(markers,base.name+"/toubatsu");
+                const unsigned columns = page ? 3 : 4;
+                for (unsigned j = 0; j < 3*columns; ++j) {
+                    const auto index = page*12+j;
+                    const auto &card = state.cards[index];
+                    const auto x = int(j%columns*135), y = int(j/columns*130);
+                    const auto bank = std::find_if(s.smallJackets.begin(),s.smallJackets.end(),[&](const auto &pkg) {
+                        if (!pkg) return false;
+                        const auto &names = pkg->textures();
+                        return std::any_of(names.begin(),names.end(),[&](const auto &it) {
+                            return it.nameCP932 == card.jacket;
+                        });
+                    });
+                    if (bank == s.smallJackets.end()) throw Error("Missing event jacket: "+card.jacket);
+                    auto &image = s.composerImages[index];
+                    image = cover;
+                    image.matrix.tx += x;
+                    image.matrix.ty += y;
+                    image.texture = card.jacket;
+                    image.solidColor.reset();
+                    s.composerBanks[index] = unsigned(bank-s.smallJackets.begin());
+                    auto &mark = s.composerMarks[index];
+                    mark = cleared;
+                    mark.matrix.tx += x;
+                    mark.matrix.ty += y;
+                    mark.texture = "toubatsu_00";
+                    mark.solidColor.reset();
+                    mark.multiply[3] = card.cleared ? mark.multiply[3] : 0;
+                    const auto m = Impl::composePlacement(base.placement,image.matrix);
+                    if (!card.cleared)
+                        result.cards[index] = {m.a,m.b,m.c,m.d,m.tx,m.ty,image.bounds};
+                    auto &sel = layers.emplace_back(select);
+                    attach(base,sel,markers,"mjs_sel");
+                    sel.originX += x;
+                    sel.originY += y;
+                    auto &dif = layers.emplace_back(difficulty);
+                    attach(base,dif,markers,"hunt_dif");
+                    dif.originX += x;
+                    dif.originY += y;
+                    const char *names[] = {"b","m","h","wh"};
+                    if (card.difficulty >= 4 || card.level >= 15) throw Error("Invalid event difficulty");
+                    const std::string suffix = names[card.difficulty];
+                    dif.options.textureOverrides["hunt_dif_base"] = "dif_base_"+suffix;
+                    dif.options.textureOverrides["hunt_difas"] = "difas_"+suffix+"_"+
+                        (card.level < 10 ? "0" : "")+std::to_string(card.level);
+                    if (card.cleared) {
+                        dif.options.hiddenObjects.insert("hunt_dif_base");
+                        dif.options.hiddenObjects.insert("hunt_difas");
+                    }
+                    (void)sample(dif,0);
+                }
+                base.options.hiddenObjects.insert("mjs");
+                base.options.hiddenObjects.insert("toubatsu");
+            }
+            s.composerPage = state.page;
+        }
+        for (const auto &d : Post::optionMovies) layers.push_back(s.makeMusicLayer(d));
+        try {
+            result.list = s.createUserLayer(s.memoryList,9,120*1024,3,32);
+            result.plate = s.createUserLayer(s.memoryPlate,10,120,3,28);
+            s.info.afp = s.afp->stats();
+            s.info.counters = s.memory->counters();
+        } catch (...) {
+            s.releaseMemoryLayers();
+            throw;
+        }
+        return result;
     };
     services.captionSpace = [this] {
         const auto *space = fonts().lookup(14,u' ');
@@ -2954,6 +3139,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         impl_->postLayers.at(0).tick = 0;
     };
     services.release = [this](unsigned id) {
+        if (id == 25) impl_->releaseMemoryLayers();
         if (id == 27 || id == 23 || id == 25) impl_->releaseBackground();
         impl_->releasePost();
     };

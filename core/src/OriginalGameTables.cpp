@@ -200,6 +200,11 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     Reader limits(pe,table(0x102924e0,84));
     for (auto &tier : tables.selectionLimits)
         for (auto &limit : tier) limit = limits.i32();
+    // 101054F0 consumes twelve entries and then nine before the sentinel.
+    for (unsigned i = 0; i < tables.composerSongs.size(); ++i) {
+        tables.composerSongs[i] = Reader(pe,table(0x10275448+i*4,4)).u32();
+        tables.composerDifficulties[i] = Reader(pe,table(0x102754a8+i*4,4)).u32();
+    }
     Reader selection(pe,table(0x10365074,20*tables.selectionRules.size()));
     for (auto &rule : tables.selectionRules) {
         rule.month = selection.i32();

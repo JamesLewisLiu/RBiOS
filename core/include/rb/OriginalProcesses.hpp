@@ -541,6 +541,50 @@ class OriginalProcesses {
             {44,"match_info_02",26,false,false}
         }};
         std::function<std::array<int32_t,4>()> bindRivalWait;
+        struct ComposerCard {
+            uint32_t song = 0, difficulty = 0, level = 0;
+            std::string jacket;
+            bool cleared = false;
+        };
+        struct MemoryWindow {
+            bool enabled = false, event = false, local = false;
+            unsigned page = 0;
+            std::array<ComposerCard,21> cards{};
+        };
+        struct MemoryLayers {
+            uint32_t list = 0, plate = 0;
+            StartArea swipe{};
+            std::array<StartArea,4> buttons{};
+            std::array<StartArea,21> cards{};
+        };
+        static constexpr std::array<MusicPanelMovie,6> memoryMovies{{
+            {82,"goast",41,true,false},{82,"goast_bt_00",40,true,false},
+            {82,"goast_bt_01",40,true,false},{82,"goast_bt_02",40,true,false},
+            {82,"goast_close_bt",40,true,false},{82,"goast_close_bt_cmp",39,false,false}
+        }};
+        static constexpr std::array<MusicPanelMovie,9> composerMovies{{
+            {90,"hunt",43,true,false},{90,"com_base_00",42,true,false},
+            {90,"com_base_01",42,true,false},{90,"com_bt_00",40,true,false},
+            {90,"com_bt_01",40,true,false},{90,"hunt_bt",40,true,false},
+            {90,"hunt_bt",40,true,false},{90,"hunt_close_bt_cmp",39,false,false},
+            {90,"hunt_deside_bt_cmp",39,false,false}
+        }};
+        static constexpr std::array<MusicPanelMovie,3> optionMovies{{
+            {42,"under",18,true,false},{42,"under_bt_00",18,false,false},
+            {42,"under_bt_01",18,false,false}
+        }};
+        static const char *friendSwitchImage(unsigned sort) {
+            return sort == 1 ? "friend_switch_text_skill" :
+                   sort == 2 ? "friend_switch_text_music" : "friend_switch_text_totalscore";
+        }
+        struct MusicChoice {
+            unsigned song = 0, difficulty = 0;
+            uint32_t score = 0, stamp = 0;
+        };
+        std::function<MemoryWindow(bool)> musicMemory;
+        std::function<MemoryLayers(const MemoryWindow &,unsigned)> bindMusicMemory;
+        std::function<void(bool)> beginMusicSession;
+        std::function<MusicChoice()> initialMusicChoice;
         std::function<FriendLayout()> bindFriendCards;
         std::function<void(uint8_t *,size_t)> musicPanelRecords;
         std::function<void(AvsArenaSpan,AvsArenaSpan)> buildMusicFolder;
@@ -643,7 +687,7 @@ class OriginalProcesses {
         OriginalRandom *tutorialRandom = nullptr;
         std::function<void()> stopTutorialStream;
         void bindModeSession(OriginalGameData &,const OriginalGameTables &,OriginalGameNetwork &,
-                             OriginalSystemSound &,std::function<uint64_t()>,
+                             OriginalSystemSound &,OriginalRandom &,std::function<uint64_t()>,
                              std::function<void(std::string_view)>);
         void bindTutorialAudio(OriginalSystemSound &,std::function<void()> cancel = {});
         std::function<bool()> playTutorialStream;

@@ -1,4 +1,5 @@
 #include "rb/AvsConfigImport.hpp"
+#include "rb/CPU.hpp"
 #include "rb/AvsThreadLocal.hpp"
 #include "rb/OriginalGameNetwork.hpp"
 #include <algorithm>
@@ -93,6 +94,42 @@ template <class Data> void sparse(std::ostringstream &out, const Data &v) {
     for (size_t j = 0; j < v.size(); ++j)
         if (v[j])
             out << ',' << j << ':' << unsigned(v[j]);
+}
+void musicSessions(bool dump) {
+    for (unsigned mode : {0u,1u,2u})
+        for (unsigned side : {0u,1u,2u,3u})
+            for (unsigned seed : {1u,41u,713u,0xc013acbdu}) {
+                Fixture fixture(1,0);
+                fixture.facility = 7;
+                Net net;
+                CHECK(net.start(fixture.inputs()));
+                const auto calls = fixture.calls;
+                const auto bytes = net.state().bytes;
+                const auto count = net.state().allocations;
+                auto random = OriginalRandom::seeded(seed);
+                auto read = [&](unsigned field) {
+                    uint32_t v;
+                    std::memcpy(&v,net.record().data()+field,4);
+                    return v;
+                };
+                for (unsigned pass = 0; pass < 2; ++pass) {
+                    CHECK(net.tutorialCompletion(true));
+                    net.beginMusicSession(mode,side,random);
+                    CHECK(read(0) == mode && read(13280) < 2 && read(13284) < 0x80000000);
+                    if (side == 1 || side == 2) CHECK(read(13280) == side-1);
+                    CHECK(net.tutorialCompletion(false) == (mode == 1));
+                    CHECK(fixture.calls == calls && net.state().bytes == bytes && net.state().allocations == count);
+                    if (dump) {
+                        std::cout << mode << ' ' << side << ' ' << seed << ' ' << pass;
+                        for (unsigned field : {0,4,24,32,12904,13280,13284,13300,13304,13364})
+                            std::cout << ' ' << read(field);
+                        for (auto value : random.words) std::cout << ' ' << value;
+                        std::cout << '\n';
+                    }
+                }
+                net.stop();
+                CHECK(fixture.owned.empty());
+            }
 }
 std::string run(unsigned number, unsigned mode, unsigned facility, int fail, unsigned miss) {
     Fixture f(number, mode);
@@ -275,6 +312,10 @@ int main(int argc, char **argv) {
             offline(true);
             return 0;
         }
+        if (argc == 2 && std::string(argv[1]) == "--music-session") {
+            musicSessions(true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--selectors") {
             unsigned n, selector, cap;
             while (std::cin >> n >> selector >> cap) {
@@ -298,6 +339,7 @@ int main(int argc, char **argv) {
                 std::cout << run(n, mode, mask, int(fail), miss) << '\n';
             return 0;
         }
+        musicSessions(false);
         for (int fail = 0; fail <= 8; ++fail)
             for (unsigned n = 0; n < 3; ++n)
                 run(n, 0, 7, fail, 0);

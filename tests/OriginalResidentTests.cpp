@@ -378,7 +378,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     net.ticks = [] { return 41000u; };
     CHECK(network.start(std::move(net)) && network.modeFlag());
     std::vector<std::string> events;
-    post.bindModeSession(data,tables,network,audio,[] { return 41000u; },
+    post.bindModeSession(data,tables,network,audio,random,[] { return 41000u; },
         [&](std::string_view path) { events.emplace_back(path); });
     OriginalProcesses::SceneOverlays::Menu menu{};
     OriginalProcesses::SceneOverlays overlays{};
@@ -530,6 +530,40 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(layer && bm.state().primitiveBytes == 120);
         return layer;
     };
+    const auto readMemory = post.musicMemory;
+    unsigned memoryCount = 0;
+    post.musicMemory = [&](bool enabled) {
+        auto state = readMemory(enabled);
+        CHECK(!enabled && !state.event);
+        if (memoryCount) {
+            // Exercise the event assets in an isolated second load, with no login.
+            state.enabled = state.event = true;
+            state.page = 1;
+            for (unsigned i = 0; i < state.cards.size(); ++i) {
+                auto &card = state.cards[i];
+                card.song = tables.composerSongs[i];
+                card.difficulty = tables.composerDifficulties[i];
+                card.level = tables.catalog.at(card.song).levels.at(card.difficulty)-1;
+                card.jacket = tables.unlockSongs.at(card.song).jacket[0]+"s";
+                card.cleared = i == 0 || i == 13;
+            }
+        }
+        return state;
+    };
+    const auto bindMemory = post.bindMusicMemory;
+    post.bindMusicMemory = [&](const auto &state,unsigned sort) {
+        const auto layers = bindMemory(state,sort);
+        CHECK(layers.list && layers.plate && bm.state().primitiveBytes == 120*(1024+2));
+        CHECK(layers.swipe.ty == 795 && layers.swipe.bounds[1] == 768 && layers.swipe.bounds[3] == 450);
+        CHECK(layers.buttons[0].tx == 2 && layers.buttons[0].ty == 671);
+        CHECK(layers.buttons[2].tx == 33 && layers.buttons[3].tx == 185);
+        if (state.event) {
+            CHECK(!layers.cards[0].bounds[1] && !layers.cards[13].bounds[1]);
+            CHECK(layers.cards[1].bounds[1] == 120 && layers.cards[20].bounds[1] == 120);
+        }
+        ++memoryCount;
+        return layers;
+    };
     for (unsigned id : {8u,7u}) {
         OriginalProcesses flow;
         uint8_t *select = nullptr;
@@ -554,7 +588,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 flow.finishFrame();
             }
         } catch (const Error &e) { boundary = e.what(); }
-        if (boundary != "Music memory composition 100E7944 unavailable")
+        if (boundary != "Music folder selection 100E3160 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(loaded && tasks.freeCount() == free && menu.current == 2);
         CHECK(!bm.state().primitiveBytes);
@@ -567,7 +601,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         flow.stop();
     }
     CHECK(panelsBound == 2 && foldersBuilt == 2 && infoBound == 2 && friendsBound == 2);
-    CHECK(shopBound == 2 && recommendationWindows == 2);
+    CHECK(shopBound == 2 && recommendationWindows == 2 && memoryCount == 2);
     network.stop();
     audio.stop();
 }

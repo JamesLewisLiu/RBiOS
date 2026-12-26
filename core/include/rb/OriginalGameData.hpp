@@ -113,6 +113,7 @@ struct OriginalGameTables {
         uint32_t type = 0;
     };
     std::array<SelectionRule,348> selectionRules{};
+    std::array<uint32_t,21> composerSongs{}, composerDifficulties{};
     std::array<std::array<int32_t,3>,7> selectionLimits{};
     struct Shop {
         std::array<uint32_t, 9> fields{};
@@ -242,6 +243,9 @@ class OriginalGameData {
     bool finishMusicSelect(const OriginalGameTables &,bool networkFlag);
     void musicPanelRecords(uint8_t *owner,size_t length) const;
     OriginalProcesses::PostCaution::Recommendations friendRecommendations() const;
+    OriginalProcesses::PostCaution::MemoryWindow musicMemory(const OriginalGameTables &,bool enabled);
+    OriginalProcesses::PostCaution::MusicChoice initialMusicChoice(const OriginalGameTables &);
+    void setMusicLevelDisplay(bool);
     std::vector<OriginalProcesses::PostCaution::FriendRow> musicFriends(
         const OriginalGameTables &,const Clock &) const;
     void buildMusicFolder(const OriginalGameTables &,const Clock &,

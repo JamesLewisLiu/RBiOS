@@ -469,7 +469,7 @@ void musicFolders(const char *path = nullptr) {
         }
     }
 }
-void battleData(const char *path = nullptr) {
+void battleData(const char *path = nullptr,bool dumpChoice = false) {
     auto tables = inputs();
     tables.itemCounts[0] = tables.itemCounts[13] = 945;
     tables.itemCounts[6] = 86;
@@ -512,6 +512,36 @@ void battleData(const char *path = nullptr) {
     data.collectModeUnlocks(tables,clock);
     CHECK(data.modeTitleLimit() == 8);
     if (path) tables = OriginalGameTables::read(readFile(path));
+    if (dumpChoice) {
+        store(cabinet+4,1);
+        data.beginBattle(tables,false);
+        for (unsigned i = 0; i < 945; ++i) {
+            auto *rule = music+0x1ebe18+144*i;
+            store(rule+24,i == 44 ? 1 : 5);
+            for (unsigned j = 0; j < 4; ++j) {
+                store(rule+28+4*j,UINT32_MAX);
+                store(records+0x90+148*(i+945*j),0);
+            }
+        }
+        store(music+0x1ebe34+144*44+8,2);
+        store(records+0x90+148*(44+945*2),2);
+        constexpr unsigned cases[][5] = {
+            {44,2,44,0,0},{44,0,44,0,0},{946,3,44,0,0},
+            {946,0,946,1,0},{946,4,946,0,0},{111,0,946,0,2}
+        };
+        for (const auto &row : cases) {
+            store(config+72,row[0]);
+            store(config+76,row[1]);
+            store(common+8,row[2]);
+            store(records+0x90+148*852,row[3]);
+            store(records+0x90+148*111,row[4]);
+            data.prepareMusicSelect();
+            data.finishMusicSelect(tables,true);
+            const auto selected = data.initialMusicChoice(tables);
+            std::cout << selected.song << ' ' << selected.difficulty << ' ' << data.chartState(111,0) << '\n';
+        }
+        return;
+    }
     for (unsigned i = 0; i < 220; ++i) config[8+i] = uint8_t(17*i+3);
     store(config+0x48,44);
     store(config+0x4c,2);
@@ -572,6 +602,63 @@ void battleData(const char *path = nullptr) {
     common[4] = account[24] = 0;
     profile[0xd4] = 0;
     data.beginBattle(tables,false);
+    if (!path) {
+        auto setSelection = [&](unsigned song,unsigned diff) {
+            store(config+72,song);
+            store(config+76,diff);
+            data.prepareMusicSelect();
+        };
+        store(cabinet+4,1);
+        for (unsigned j = 0; j < 4; ++j)
+            for (unsigned i = 0; i < 945; ++i)
+                store(records+0x90+148*(i+945*j),0);
+        store(music+0x1ebe18+144*44+24,5);
+        store(music+0x1ebe18+144*44+28+8,2);
+        store(records+0x90+148*(44+945*2),2);
+        store(records+4+148*(44+945*2)+24,799);
+        store(records+4+148*(44+945*2)+100,123);
+        data.finishMusicSelect(tables,true);
+        setSelection(44,0);
+        auto choice = data.initialMusicChoice(tables);
+        CHECK(choice.song == 44 && choice.difficulty == 2 && choice.score == 799 && choice.stamp == 123);
+        store(common+8,44);
+        setSelection(946,3);
+        CHECK(data.initialMusicChoice(tables).song == 44);
+        store(common+8,946);
+        tables.catalog[852] = {852,1,{1,2,3,4},true};
+        store(music+0x1ebe18+144*852+24,5);
+        store(music+0x1ebe18+144*852+28,0);
+        store(records+0x90+148*852,1);
+        data.finishMusicSelect(tables,true);
+        setSelection(946,0);
+        CHECK(data.initialMusicChoice(tables).song == 852);
+        store(records+0x90+148*852,0);
+        store(music+0x1ebe18+144*111+24,5);
+        store(music+0x1ebe18+144*111+28,UINT32_MAX);
+        data.finishMusicSelect(tables,true);
+        setSelection(946,4);
+        choice = data.initialMusicChoice(tables);
+        CHECK(choice.song == 111 && !choice.difficulty && data.chartState(111,0) == 1);
+        store(records+0x90+148*111,2);
+        data.initialMusicChoice(tables);
+        CHECK(data.chartState(111,0) == 2);
+        tables.unlockSongs.resize(945);
+        tables.unlockSongs[44].jacket[0] = "fixture";
+        tables.composerSongs.fill(44);
+        tables.composerDifficulties.fill(2);
+        for (auto phaseNumber : {18u,19u,21u,22u}) {
+            store(phase+20,phaseNumber);
+            CHECK(!data.musicMemory(tables,false).event);
+            const auto state = data.musicMemory(tables,true);
+            CHECK(state.enabled && state.event == (phaseNumber == 19 || phaseNumber == 21));
+            if (state.event) CHECK(state.cards[20].jacket == "fixtures" && state.cards[20].difficulty == 2);
+        }
+        store(phase+20,0);
+        data.setMusicLevelDisplay(false);
+        CHECK(data.battle().setup[0x78] == 1);
+        data.setMusicLevelDisplay(true);
+        CHECK(!data.battle().setup[0x78]);
+    }
     if (!path) {
         tables.friendPlayerName = "PLAYER";
         store(config+8,86);
@@ -1170,6 +1257,10 @@ int main(int argc, char **argv) {
     try {
         if (argc == 3 && std::string(argv[1]) == "--music-folders") {
             musicFolders(argv[2]);
+            return 0;
+        }
+        if (argc == 3 && std::string(argv[1]) == "--music-choice") {
+            battleData(argv[2],true);
             return 0;
         }
         if (argc == 3 && std::string(argv[1]) == "--battle-data") {

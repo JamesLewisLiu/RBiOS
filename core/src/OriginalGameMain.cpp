@@ -15,6 +15,7 @@
 namespace rb {
 void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,const OriginalGameTables &tables,
                                                      OriginalGameNetwork &network,OriginalSystemSound &audio,
+                                                     OriginalRandom &stream,
                                                      std::function<uint64_t()> clock,
                                                      std::function<void(std::string_view)> event) {
     if (!clock || !event) throw Error("Missing mode services");
@@ -35,6 +36,16 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
     musicPanelRecords = [&data](uint8_t *p,size_t n) { data.musicPanelRecords(p,n); };
     musicFriends = [&data,&tables,clock] { return data.musicFriends(tables,clock); };
     friendRecommendations = [&data] { return data.friendRecommendations(); };
+    musicMemory = [&data,&tables](bool enabled) { return data.musicMemory(tables,enabled); };
+    beginMusicSession = [&data,&network,&stream](bool levels) {
+        const auto &setup = data.battle().setup;
+        uint32_t mode, side;
+        std::memcpy(&mode,setup.data(),4);
+        std::memcpy(&side,setup.data()+0xd8,4);
+        network.beginMusicSession(mode,side,stream);
+        data.setMusicLevelDisplay(levels);
+    };
+    initialMusicChoice = [&data,&tables] { return data.initialMusicChoice(tables); };
     buildMusicFolder = [&data,&tables,clock](AvsArenaSpan catalog,AvsArenaSpan folder) {
         data.buildMusicFolder(tables,clock,catalog,folder);
     };
@@ -767,7 +778,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     following.tutorialDisplayTiming = cardEntry.timing;
     following.play = cardEntry.playCommand;
     following.tutorialCompletion = [&s](bool request) { return s.localNetwork.tutorialCompletion(request); };
-    following.bindModeSession(*app.gameData,tables,s.localNetwork,*s.sound,
+    following.bindModeSession(*app.gameData,tables,s.localNetwork,*s.sound,app.stream,
         [&] { return avsClock.milliseconds(1); },[&pos](std::string_view path) { pos.postLocal(path); });
     following.tutorialTiming = tables.tutorialTiming;
     following.tutorialTicks = [&] { return uint32_t(avsClock.milliseconds(1)); };

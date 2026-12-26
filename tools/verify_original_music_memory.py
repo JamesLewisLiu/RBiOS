@@ -1,0 +1,369 @@
+"""Compare the scene 25 memory controls and offline session setup.
+
+The original functions run against isolated guest memory with controlled
+allocators, graphics, facility values and empty receive queues. No socket
+or account operations are issued.
+"""
+import argparse
+import bisect
+import hashlib
+from pathlib import Path
+import struct
+import subprocess
+
+import pefile
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
+from unicorn.x86_const import (
+    UC_X86_REG_EAX as AX,
+    UC_X86_REG_ECX as CX,
+    UC_X86_REG_EDI as DI,
+    UC_X86_REG_ESI as SI,
+    UC_X86_REG_ESP as SP,
+    UC_X86_REG_EIP as IP,
+    UC_X86_REG_FPCW as CW,
+)
+from verify_original_guest import DIGEST
+
+
+def session_trace(image):
+    u = Uc(UC_ARCH_X86, UC_MODE_32)
+    u.mem_map(0, 4096)
+    u.mem_map(0x10000000, 0x3000000)
+    u.mem_write(0x10000000, image)
+    main, head, stack, end = 0x20000000, 0x20010000, 0x20030000, 0x20038000
+    u.mem_map(main, 0x40000)
+
+    def put(p, v):
+        u.mem_write(p, struct.pack("<I", v & 0xFFFFFFFF))
+
+    def word(p):
+        return int.from_bytes(u.mem_read(p, 4), "little")
+
+    put(0x12477E84, main)
+    put(0x10189724, end+16)
+    put(0x10189528, end+32)
+    u.reg_write(CW, 0x37F)
+
+    def hook(cpu, address, size, unused):
+        sp = cpu.reg_read(SP)
+        ret, a, b, c, d = (word(sp+i*4) for i in range(5))
+        pop = result = 0
+        if address == end+16:
+            cpu.mem_write(a, bytes([b & 255])*c)
+            result = a
+        elif address == end+32:
+            key = bytes(cpu.mem_read(b, 32)).split(b"\0", 1)[0]
+            if (a, key, d) == (9, b"portfw/globalip", 4):
+                put(c, 0x630200C0)
+            elif (a, key, d) == (6, b"portfw/globalport", 2):
+                cpu.mem_write(c, struct.pack("<H", 4221))
+            else:
+                raise ValueError("Unexpected facility request")
+        elif address == 0x1001B840:
+            if a != head:
+                raise ValueError("Non-empty session tree")
+            pop = 4
+        elif address == 0x1002F35D:
+            if a != 20:
+                raise ValueError("Unexpected receive allocation")
+            result = head+64
+        elif address == 0x10079D70:
+            # The manager is external to the fields compared here.
+            put(main+13276, 0)
+        else:
+            raise ValueError(hex(address))
+        cpu.reg_write(AX, result)
+        cpu.reg_write(SP, sp+4+pop)
+        cpu.reg_write(IP, ret)
+
+    for address in (end+16, end+32, 0x1001B840, 0x1002F35D, 0x10079D70):
+        u.hook_add(UC_HOOK_CODE, hook, begin=address, end=address)
+    result = []
+    for mode in range(3):
+        for side in range(4):
+            for seed in (1, 41, 713, 0xC013ACBD):
+                u.mem_write(main, bytes(0x3440))
+                put(main+12968, head)
+                for field in (0, 4, 8):
+                    put(head+field, head)
+                put(main+13364, -1)
+                put(0x1247C658, side)
+                value = seed
+                for i in range(4):
+                    value = (1812433253*(value ^ (value >> 30))+i) & 0xFFFFFFFF
+                    put(0x10371FD0+4*i, value)
+                for iteration in range(2):
+                    put(stack, end)
+                    u.reg_write(SP, stack)
+                    u.reg_write(DI, mode)
+                    u.emu_start(0x1007DBC0, end, count=10000)
+                    if u.reg_read(IP) != end or u.reg_read(SP) != stack+4:
+                        raise ValueError(f"Incomplete session callback at {u.reg_read(IP):08x}")
+                    row = [mode, side, seed, iteration]
+                    row.extend(word(main+off) for off in (0, 4, 24, 32, 12904, 13280, 13284, 13300, 13304, 13364))
+                    row.extend(word(0x10371FD0+4*i) for i in range(4))
+                    result.append(" ".join(map(str, row)))
+    return result
+
+
+def memory_trace(image, sort, phase):
+    u = Uc(UC_ARCH_X86, UC_MODE_32)
+    u.mem_map(0, 4096)
+    u.mem_map(0x10000000, 0x3000000)
+    u.mem_write(0x10000000, image)
+    heap, stack, end = 0x20000000, 0x20700000, 0x207F0000
+    u.mem_map(heap, 0x800000)
+    blocks, movies = [], {}
+
+    def put(p, value):
+        u.mem_write(p, struct.pack("<I", value & 0xFFFFFFFF))
+
+    def word(p):
+        return int.from_bytes(u.mem_read(p, 4), "little")
+
+    def string(p):
+        return bytes(u.mem_read(p, 128)).split(b"\0", 1)[0]
+
+    def alloc(size):
+        nonlocal heap
+        p = heap
+        heap += (size + 15) & ~15
+        if heap >= 0x20100000:
+            raise RuntimeError("Memory window heap exceeded")
+        blocks.append((p, size))
+        return p
+
+    def hook(u, address, size, _):
+        sp, owner = u.reg_read(SP), u.reg_read(CX)
+        ret, a, b, c, d = (word(sp + 4*i) for i in range(5))
+        result = pop = 0
+        if address == 0x10084D10:
+            result = end+0xD000
+        elif address == 0x100685C0:
+            result, pop = a, 4
+        elif address in (0x1002F218, 0x1002F35D, 0x10024520):
+            result = alloc(a)
+        elif address == 0x100290F0:
+            if (a, b) not in ((32, 1024), (28, 1)):
+                raise ValueError("Unexpected primitive")
+            put(owner+4, 0x10000009 if a == 32 else 0x1000000A)
+            put(owner+12, b)
+            pop = 8
+        elif address == 0x10066D20:
+            table = alloc(4*c)
+            put(a, table)
+            put(a+4, c)
+            for i in range(c):
+                handle = end+0x1000+len(movies)*16
+                put(handle, 0x1018A294)
+                put(table+4*i, handle)
+                movies[handle] = len(movies)+579+7*(sort != 0)
+            result, pop = 1, 16
+        elif address == 0x10033A90:
+            u.mem_write(a, bytes([b & 255])*c)
+            result = a
+        elif address == end+16:
+            src = string(b)
+            if len(src) >= c:
+                raise ValueError("Unexpected string length")
+            u.mem_write(a, src+b"\0")
+            result = a
+        elif address in (0x10030866, 0x100307FE, 0x1002F9B6, 0x1002F823):
+            src = string(c)
+            if src == b"%s%02d" and address == 0x1002F9B6:
+                src = string(word(d))+b"%02d" % word(d+4)
+            elif src == b"%ss" and address == 0x1002F823:
+                src = string(d)+b"s"
+            if len(src) >= b or b > 256 or b"%" in src:
+                raise ValueError("Unexpected format")
+            u.mem_write(a, src+b"\0")
+            result = len(src) if address in (0x1002F9B6, 0x1002F823) else 0
+        elif address in (0x1002B0D0, 0x10029810, 0x10029920, 0x1002B580):
+            pop = 4
+        elif address in (0x100297E0, 0x100297F0):
+            pop = 12
+        else:
+            raise ValueError(hex(address))
+        u.reg_write(AX, result)
+        u.reg_write(SP, sp+4+pop)
+        u.reg_write(IP, ret)
+
+    put(0x10189720, end+16)
+    u.reg_write(CW, 0x37F)
+    for addr in (0x10084D10, 0x100685C0, 0x1002F218, 0x1002F35D, 0x10024520, 0x100290F0,
+                 0x10066D20, 0x10033A90, end+16, 0x10030866, 0x100307FE, 0x1002F9B6,
+                 0x1002F823, 0x1002B0D0, 0x10029810, 0x10029920, 0x1002B580,
+                 0x100297E0, 0x100297F0):
+        u.hook_add(UC_HOOK_CODE, hook, begin=addr, end=addr)
+
+    def run(pc, owner=0, *args):
+        put(stack, end)
+        u.reg_write(SP, stack)
+        u.reg_write(AX, owner)
+        u.reg_write(SI, owner)
+        u.reg_write(CX, owner)
+        for index, arg in enumerate(args):
+            put(stack+4+index*4, arg)
+        u.emu_start(pc, end, count=500000)
+        if u.reg_read(IP) != end or u.reg_read(SP) != stack+4+4*len(args):
+            raise RuntimeError("Constructor failed")
+
+    scene = alloc(544)
+    run(0x100E3220, 0, scene)
+    table = alloc(40)
+    put(scene+72, table)
+    put(scene+76, 10)
+    put(scene+516, sort)
+    for i in range(10):
+        ptr = end+0x1000+16*i
+        put(table+4*i, ptr)
+        put(ptr, 0x1018A294)
+        movies[ptr] = i+1
+    run(0x10184FB0)
+    option = alloc(92)
+    run(0x1011C560, option)
+    put(scene+220, option)
+    plate = alloc(72)
+    run(0x1012D6A0, 0, plate)
+    put(scene+292, plate)
+    ghost = alloc(132)
+    run(0x10106760, 0, ghost)
+    put(scene+296, ghost)
+    put(0x10A71070, 0x20100000)
+    u.mem_write(0x202EBE18, bytes([255])*(144*945))
+    put(0x10A71058, 0x20500000)
+    put(0x205029C0, int(sort == 1))
+    put(0x10A71054, end+0xB000)
+    put(end+0xB000+20, phase)
+    put(end+0xD000+240, 1)
+    put(end+0xD000+244, 5)
+    put(end+0xD000+248, 2)
+    if phase:
+        u.mem_write(scene+515, bytes([1]))
+    put(stack+0x18, word(table))
+    put(stack+0x1C, scene+72)
+    put(stack+0x20, scene+156)
+    u.reg_write(SP, stack)
+    u.reg_write(DI, scene)
+    u.reg_write(SI, 0)
+    u.emu_start(0x100E790F, 0x100E7F42, count=200000)
+    if u.reg_read(IP) != 0x100E7F42:
+        raise RuntimeError(f"Binding failed at {u.reg_read(IP):08x}")
+
+    # Skip prior owners. Normalize the enclosing sentinel and all internal
+    # pointers to the same one-based references used by the native test.
+    live = blocks[6:]
+    starts = [base for base, _ in live]
+    def normalized(address, length):
+        data = u.mem_read(address, length)
+        for j in range(0, length-3, 4):
+            v = struct.unpack_from("<I", data, j)[0]
+            if v in movies:
+                token = movies[v]
+            elif starts[0] <= v < heap:
+                index = bisect.bisect_right(starts, v)-1
+                delta = v-starts[index]
+                if delta >= live[index][1]:
+                    raise ValueError("Bad memory reference")
+                token = ((index+1)<<16) | delta
+            elif v == blocks[2][0]:
+                token = 0
+            else:
+                continue
+            struct.pack_into("<I", data, j, token)
+        return f"{length} {hashlib.md5(data).hexdigest()}"
+    return [normalized(scene+252,40),normalized(scene+304,109)]+[normalized(a,n) for a,n in live]
+
+
+def choice_trace(image):
+    cpu = Uc(UC_ARCH_X86, UC_MODE_32)
+    cpu.mem_map(0x10000000, 0x3000000)
+    cpu.mem_write(0x10000000, image)
+    music, records, scene, stack, end = 0x20000000, 0x20300000, 0x20400000, 0x204F0000, 0x204FF000
+    cpu.mem_map(music, 0x500000)
+    common, cabinet = scene+0x8000, scene+0x9000
+
+    def put(p, value):
+        cpu.mem_write(p, struct.pack("<I", value))
+
+    def word(p):
+        return int.from_bytes(cpu.mem_read(p, 4), "little")
+
+    for addr, value in ((0x10A71070, music), (0x10A71074, records), (0x10A71050, common),
+                        (0x10A71078, cabinet), (0x10A71058, scene+0x1000), (cabinet+4, 1)):
+        put(addr, value)
+    cpu.mem_write(music+0x1EBE18, bytes([255])*(144*945))
+    for song in range(945):
+        put(music+0x1EBE30+144*song, 5)
+    put(music+0x1EBE30+144*44, 1)
+    put(music+0x1EBE34+144*44+8, 2)
+    outputs = []
+
+    def capture(u, address, size, _):
+        sp = u.reg_read(SP)
+        choice = word(sp+4), word(sp+8)
+        if choice != (word(scene+416), word(scene+420)) or choice != (word(0x1247C588), word(0x1247C58C)):
+            raise ValueError("Selected chart does not match friend dispatch")
+        outputs.append((*choice, word(records+0x40BC)))
+        u.reg_write(SP, sp+12)
+        u.reg_write(IP, word(sp))
+
+    cpu.hook_add(UC_HOOK_CODE, capture, begin=0x10113330, end=0x10113330)
+    for song, diff, default, second, last in (
+        (44, 2, 44, 0, 0), (44, 0, 44, 0, 0), (946, 3, 44, 0, 0),
+        (946, 0, 946, 1, 0), (946, 4, 946, 0, 0), (111, 0, 946, 0, 2),
+    ):
+        put(0x1247C588, song)
+        put(0x1247C58C, diff)
+        put(common+8, default)
+        put(records+0x90+148*(44+945*2), 2)
+        put(records+0x90+148*852, second)
+        put(records+0x40BC, last)
+        put(stack, end)
+        put(stack+4, scene)
+        cpu.reg_write(SP, stack)
+        cpu.emu_start(0x100E3CD0, end, count=30000)
+        if cpu.reg_read(IP) != end or cpu.reg_read(SP) != stack+8:
+            raise ValueError(f"Selection stopped at {cpu.reg_read(IP):08x}")
+    return [" ".join(map(str, row)) for row in outputs]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("module", type=Path)
+    parser.add_argument("processes", type=Path)
+    parser.add_argument("network", type=Path)
+    parser.add_argument("data", type=Path, nargs="?")
+    args = parser.parse_args()
+    if args.data is None:
+        args.data = args.processes.with_name("rboriginalgamedata"+args.processes.suffix)
+    raw = args.module.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != DIGEST:
+        raise ValueError("Unexpected game module")
+    image = pefile.PE(data=raw, fast_load=True).get_memory_mapped_image()
+    for name, executable in (("music-session", args.network), ("music-memory", args.processes),
+                             ("music-choice", args.data)):
+        if name == "music-session":
+            expected = session_trace(image)
+            arguments = []
+        elif name == "music-choice":
+            expected = choice_trace(image)
+            arguments = [str(args.module)]
+        else:
+            expected = []
+            for sort, phase in ((0, 0), (1, 22), (2, 19)):
+                expected.extend(memory_trace(image, sort, phase))
+            arguments = [str(args.module)]
+        actual = subprocess.check_output(
+            [str(executable.resolve()), "--"+name, *arguments], text=True
+        ).splitlines()
+        if len(actual) != len(expected):
+            raise ValueError((name, len(actual), len(expected)))
+        for i, (left, right) in enumerate(zip(actual, expected)):
+            if left != right:
+                raise ValueError(f"{name} row {i}: native {left} vs original {right}")
+        print("PASS", name, len(actual), "records")
+
+
+if __name__ == "__main__":
+    main()

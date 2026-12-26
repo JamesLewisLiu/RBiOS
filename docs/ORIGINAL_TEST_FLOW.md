@@ -2006,6 +2006,57 @@ does not yet enter the live selection loop.
 - The native recommendation vectors reserve their final capacities
   directly. The initial touch areas use the opened window pose. Timing
   of live list scrolling, transitions and network-backed data remains
-  unverified. The next native boundary is the music_memory_stone
-  composition at 100E7944. The playable menu, preview and complete
+  unverified. The following section covers the memory composition
+  at 100E7944 and initial song choice. The playable menu, preview and
   downstream gameplay sequence still require integration.
+
+### Music memory windows and initial song choice
+
+The scene 25 setup path now continues from 100E790F through the end of
+100E7380. The first operation in 100E8050 after binding is 100E3CD0.
+It resolves the initial chart and updates the friend entries. The next
+unbound call is 100E3160, which reapplies the saved category, sort order
+and difficulty to the prepared folder.
+
+| Original code | Recovered behavior |
+| --- | --- |
+| 100E7944 through 100E7C29 | Attach music_memory_stone and the four filter, friend and memory controls. Each starts with its input flag cleared. The friend label reflects the saved sort. The embedded list hit rectangle starts at (0,795) and spans 768 by 450. |
+| 100E7C6E, 10115150 and 10114410 | Allocate the 1024-entry user primitive layer at priority 32 and attach the customization owner at 33 with an empty list and three vectors. |
+| 10106A30 and 10105DE0 | Bind the six package 82 exports, including goast_close_bt_cmp. Memory availability comes from the live account, service and phase gate. Phases 19 through 21 use the event window only while either page has a remaining chart. |
+| 101054F0 and 101060B0 | Read the page and two completion masks from parameters 57 through 59. The two tables at 10275448 and 102754A8 supply the song and difficulty. Twelve cards use four columns and nine use three columns. Card offsets use 135 by 130 steps. Cleared cards show the completion image and disable their hit targets. |
+| 1012D560 and 1011C7B0 | Attach the priority-28 plate and the three option movies. Local battle mode disables the second option through the independent control flag. |
+| 100E35B0 and 1007DBC0 | Dispatch the game network session by mode. The offline branch clears session and receive state and queries cached EA3 forwarding fields. The local branch consumes its two provisional random draws. All paths use the application random stream for the seed and the side decision. |
+| 10120E60 and 10124E60 | Synchronize the level display flag across the current information owner and the 60 views before publishing the initial 100E71B0 callback. |
+| 100E3CD0 and 10113330 | Preserve a valid song and difficulty. On a missing song, try the common default, 852 and 111. If necessary scan the four charts or fall back to 111 at difficulty zero. Preserve state 2 when applying the final record override. Write both session and scene choices, then refresh the local entry in the friend ordering. |
+
+#### Verification
+
+Run `python tools/verify_original_music_memory.py <reflecbeat.dll> <rboriginalprocesses> <rboriginalgamenetwork> <rboriginalgamedata>`
+on the local comparison host. All pointers in compared graphs use
+one-based block references and relative offsets. The probe reads only
+the pinned game module and runs the following isolated checks.
+
+- 555 records cover memory disabled, normal memory in local mode and
+  event memory with partially completed pages. The comparison includes
+  control records, numeric difficulty keys, display-list links and the
+  conditional graph. The fixture substitutes common attachment, heap,
+  string operations, AFP handles, parameter storage and primitive creation.
+- 96 session records cover three modes, four side settings, four seeds
+  and two entries per case. Each comparison includes the four random
+  stream words. Facility reads, empty container teardown and receive
+  manager allocation are isolated. No network traffic is generated.
+- Six initial song cases compare both choice fields and the final
+  fallback record. The original friend-update call is intercepted to
+  check the arguments against the scene and session owners.
+- The mounted --tutorial inspection includes the normal guest path and
+  an injected event binding on the second isolated battle root. It
+  checks original small-jacket lookup, the 21 chart bindings, disabled
+  controls, hit areas, primitive byte counts and cleanup. Event activation
+  on a real authenticated session has not been exercised.
+
+The native offline receive manager retains its preallocated empty
+queue owners and mutexes across a reset. Live peer state is unsupported.
+The fixture supplies the event gate and performs no login or payment.
+The song picker is still short of interactive playback. Reapplying the
+saved folder, preview audio, live scrolling, stage handoff and physical
+device validation remain open.
