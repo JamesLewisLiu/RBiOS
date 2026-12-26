@@ -241,6 +241,7 @@ class OriginalGameData {
     bool prepareMusicSelect();
     bool finishMusicSelect(const OriginalGameTables &,bool networkFlag);
     void musicPanelRecords(uint8_t *owner,size_t length) const;
+    OriginalProcesses::PostCaution::Recommendations friendRecommendations() const;
     std::vector<OriginalProcesses::PostCaution::FriendRow> musicFriends(
         const OriginalGameTables &,const Clock &) const;
     void buildMusicFolder(const OriginalGameTables &,const Clock &,

@@ -1061,6 +1061,32 @@ bool OriginalGameData::finishMusicSelect(const Tables &tables,bool networkFlag) 
     }
     return account[24] && networkFlag && int32_t(word(d.bytes(Kind::phase)+52)) >= 1;
 }
+OriginalProcesses::PostCaution::Recommendations OriginalGameData::friendRecommendations() const {
+    // 10111800 consumes only rows already present in the two five-record
+    // ranges. Names and IDs are never written out by the window.
+    if (!impl_->battle.active) throw Error("Missing friend recommendation session");
+    const auto *player = impl_->bytes(Kind::playerInfo);
+    const auto *pick = impl_->bytes(Kind::pickUpFriend);
+    OriginalProcesses::PostCaution::Recommendations groups;
+    for (unsigned i = 0; i < 10; ++i) {
+        const auto offset = 4+36*i;
+        const auto *p = pick+offset;
+        const auto id = word(p);
+        if (!id) continue;
+        const auto *end = std::find(p+4,p+24,0);
+        if (end == p+24) throw Error("Unterminated recommendation name");
+        bool linked = false;
+        if (int32_t(id) > 0) {
+            for (unsigned j = 0; j < 28; ++j)
+                if (word(player+312+128*j) == id) { linked = true; break; }
+        }
+        const auto character = word(p+24);
+        groups[i/5].push_back({offset,id,character < 86 ? character : 0,word(p+28),int32_t(word(p+32)),
+                              linked,std::string(reinterpret_cast<const char *>(p+4),size_t(end-p-4))});
+    }
+    return groups;
+}
+
 std::vector<OriginalProcesses::PostCaution::FriendRow>
 OriginalGameData::musicFriends(const Tables &tables,const Clock &clock) const {
     // 10113130 always inserts the current player before eligible friends.

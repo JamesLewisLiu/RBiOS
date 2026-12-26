@@ -134,11 +134,14 @@ struct OriginalBm2d::Impl {
         AfpMatrix placement{};
         unsigned level = 0, mcParam1006 = 0, priority = 0, afpBlend = 0;
         std::optional<std::array<int,4>> layerMask;
+        std::string portrait;
     };
     std::map<unsigned,std::unique_ptr<AfpPackage>> postPackages;
     std::unique_ptr<AfpPackage> characterPackage, smallCharacterPackage;
     std::vector<LogoLayer> postLayers, modeLayers, unlockLayers, tutorialLayers;
-    std::array<LogoLayer,4> musicDifficultyEffects{};
+    std::array<LogoLayer,8> musicDifficultyEffects{};
+    std::array<LogoLayer,8> sortEffects{};
+    std::array<LogoLayer,2> rivalEffects{};
     static AfpMatrix composePlacement(const AfpMatrix &outer,const AfpMatrix &local) {
         auto result = local;
         result.a = outer.a*local.a+outer.c*local.b;
@@ -223,6 +226,8 @@ struct OriginalBm2d::Impl {
         postTextures.clear();
         postLayers.clear();
         musicDifficultyEffects = {};
+        sortEffects = {};
+        rivalEffects = {};
         modeLayers.clear();
         modeSubmitted = false;
         modeCharacter.clear();
@@ -635,6 +640,12 @@ struct OriginalBm2d::Impl {
         for (auto &part : parts) {
             auto source = layer.source;
             auto packageId = source ? layer.packageId : card;
+            if (source && packageId == 76 && !layer.portrait.empty() && part.instancePath == "fcard/characard_s") {
+                source = smallCharacterPackage.get();
+                packageId = 103;
+                part.texture = layer.portrait;
+                part.solidColor.reset();
+            }
             if (source && packageId == 13 && !unlockImages.empty()) {
                 auto image = unlockImages.find(part.instancePath);
                 if (image != unlockImages.end()) {
@@ -647,6 +658,13 @@ struct OriginalBm2d::Impl {
             if (part.blend != 0 && part.blend != 8)
                 throw Error("Unsupported movie blend");
             int left = 0, top = 0, right = 768, bottom = 1360;
+            if (layer.source && layer.layerMask) {
+                const auto &mask = *layer.layerMask;
+                left = std::max(left,mask[0]);
+                top = std::max(top,mask[1]);
+                right = std::min(right,mask[0]+mask[2]);
+                bottom = std::min(bottom,mask[1]+mask[3]);
+            }
             bool rotated = false;
             for (const auto &q : part.clips) {
                 if (q[0][0] != q[2][0] || q[1][0] != q[3][0] ||
@@ -1738,16 +1756,20 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         layers.push_back(std::move(grid));
         return layout;
     };
-    services.bindMusicInfo = [this] {
+    services.bindMusicInfo = [this](bool shop) {
         auto &s = *impl_;
         using Post = OriginalProcesses::PostCaution;
-        constexpr auto first = Post::musicInfoFirst;
         auto &layers = s.postLayers;
-        if (layers.size()+1 != first || layers.at(2).name != "main")
+        if (shop) layers.push_back(s.makeMusicLayer({42,"shop_decide",31,true,false}));
+        const unsigned first = shop ? unsigned(layers.size()+1) : Post::musicInfoFirst;
+        const unsigned parentIndex = shop ? first-2 : 2;
+        if (layers.size()+1 != first || layers.at(parentIndex).name != (shop ? "shop_decide" : "main"))
             throw Error("Missing music information parent");
-        layers.reserve(layers.size()+Post::musicInfoMovies.size());
-        for (unsigned slot = 0; slot < Post::musicInfoMovies.size(); ++slot) {
-            const auto &d = Post::musicInfoMovies[slot];
+        const auto slots = Post::musicInfoMovies.size()-unsigned(shop);
+        layers.reserve(layers.size()+slots);
+        for (unsigned slot = 0; slot < slots; ++slot) {
+            auto d = Post::musicInfoMovies[slot];
+            if (shop) d.level -= 25;
             if (slot >= 6 && slot <= 8) {
                 // Share the main_dif timeline but keep independent overrides.
                 auto copy = layers[first-1+5];
@@ -1755,7 +1777,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
                 layers.push_back(std::move(copy));
             } else layers.push_back(s.makeMusicLayer(d));
         }
-        auto &parent = layers[2];
+        auto &parent = layers[parentIndex];
         auto &decision = layers.at(first+2);
         decision.userParams[0] = 0x80000001u;
         decision.options.textureOverrides["main_decide_bt_text"] = "main_decide_bt_text_00";
@@ -1771,7 +1793,10 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         auto sample = [](const Impl::LogoLayer &layer) {
             return layer.timeline->sampleExportedFrame(*layer.source,layer.name,layer.tick,layer.options);
         };
-        const auto parts = sample(parent);
+        // shop_decide is hidden when attached. Its initial frame is empty.
+        // Inspect the loop pose without seeking the live parent.
+        const auto pose = shop ? parent.timeline->resolveMovieClipFrame(parent.name,"loop",0) : parent.tick;
+        const auto parts = parent.timeline->sampleExportedFrame(*parent.source,parent.name,pose,parent.options);
         auto find = [](const std::vector<AfpSpriteCommand> &commands,const std::string &path) -> const AfpSpriteCommand & {
             const auto it = std::find_if(commands.begin(),commands.end(),[&](const auto &p) {
                 return p.instancePath == path;
@@ -1783,18 +1808,19 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             const auto &m = part.matrix;
             result.controls[slot] = {m.a,m.b,m.c,m.d,m.tx+parent.originX,m.ty+parent.originY,part.bounds};
         };
-        area(0,find(parts,"main/main_decide_bt"));
-        area(1,find(parts,"main/main_change_bt"));
-        area(2,find(parts,"main/mj"));
+        area(0,find(parts,parent.name+"/main_decide_bt"));
+        area(1,find(parts,parent.name+"/main_change_bt"));
+        area(2,find(parts,parent.name+"/mj"));
         for (unsigned i = 0; i < Post::musicAttachments.size(); ++i) {
             const auto &attachment = Post::musicAttachments[i];
-            auto &source = layers.at(attachment.parent-1);
-            auto &child = layers.at(attachment.movie-1);
+            const auto delta = first-Post::musicInfoFirst;
+            auto &source = layers.at(attachment.parent == 3 ? parentIndex : attachment.parent+delta-1);
+            auto &child = layers.at(attachment.movie+delta-1);
             const auto &t = *source.timeline;
             for (const auto &tag : t.root->tags) {
                 if (!tag.sprite || tag.id != t.exports.at(source.name)) continue;
-                const auto frame = tag.sprite->frames.at(source.tick);
-                for (unsigned j = frame.first; j < frame.first+frame.count; ++j) {
+                const auto frame = tag.sprite->frames.at(&source == &parent ? pose : source.tick);
+                for (unsigned j = 0; j < frame.first+frame.count; ++j) {
                     const auto &item = tag.sprite->tags.at(j);
                     if (item.kind != 0x7f) continue;
                     const auto place = t.placement(item);
@@ -1811,7 +1837,8 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
                     source.options.hiddenObjects.insert(attachment.marker);
                 }
             }
-            if (!result.attached[i]) throw Error("Missing information attachment: "+std::string(attachment.marker));
+            if (!source.options.hiddenObjects.count(attachment.marker))
+                throw Error("Missing information attachment: "+std::string(attachment.marker));
         }
         for (unsigned i = 0; i < 4; ++i) {
             auto &layer = layers.at(first+4+i);
@@ -1827,7 +1854,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
                 return cmd.instancePath == "main_dif/main_dif_select_eff";
             });
             if (effect == commands.end()) continue;
-            auto &child = s.musicDifficultyEffects[i];
+            auto &child = s.musicDifficultyEffects[i+(shop ? 4 : 0)];
             if (i && s.musicDifficultyEffects[0].timeline) child = s.musicDifficultyEffects[0];
             else child = s.makeMusicLayer({42,"main_dif_select_eff",layer.level,true,true});
             child.level = layer.level;
@@ -1885,6 +1912,226 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             x += 165;
         }
         return layout;
+    };
+    services.bindRecommendations = [this](const OriginalProcesses::PostCaution::Recommendations &rows) {
+        using Post = OriginalProcesses::PostCaution;
+        auto &s = *impl_;
+        auto &layers = s.postLayers;
+        if (layers.size()+1 != Post::recommendationFirst || !s.smallCharacterPackage)
+            throw Error("Invalid recommendation owner");
+        Post::RecommendationLayout layout;
+        constexpr auto clip = Post::recommendationClip;
+        constexpr unsigned start = Post::recommendationFirst-1;
+        layers.reserve(start+28);
+        for (const auto &d : Post::recommendationMovies) layers.push_back(s.makeMusicLayer(d));
+        auto &window = layers[start];
+        layers[start+2].userParams[0] = layers[start+4].userParams[0] = 0x80000001u;
+        // Preserve the hidden attachment state. Read open geometry from the
+        // normal label without advancing the running movie.
+        const auto normal = window.timeline->resolveMovieClipFrame(window.name,"normal",20);
+        const auto parts = window.timeline->sampleExportedFrame(*window.source,window.name,normal);
+        auto marker = [](const std::vector<AfpSpriteCommand> &commands,const std::string &path)
+            -> const AfpSpriteCommand & {
+            const auto it = std::find_if(commands.begin(),commands.end(),[&](const auto &cmd) {
+                return cmd.instancePath == path;
+            });
+            if (it == commands.end()) throw Error("Missing recommendation marker: "+path);
+            return *it;
+        };
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto key = std::string(i ? "friend_change_bt" : "friend_close_bt");
+            const auto &part = marker(parts,"friend_select/"+key);
+            const auto &m = part.matrix;
+            layout.actions[i] = {m.a,m.b,m.c,m.d,m.tx,m.ty,part.bounds};
+            window.options.hiddenObjects.insert(key);
+            auto &button = layers[start+1+2*i];
+            button.placement = m;
+            button.options.hiddenObjects.insert(key+"_cmp");
+            layers[start+2+2*i].placement = m;
+        }
+        const auto &cardOrigin = marker(parts,"friend_select/fcard").matrix;
+        window.options.hiddenObjects.insert("fcard");
+        if (!rows[0].empty()) window.options.hiddenObjects.insert("no_player");
+        window.options.textureOverrides["title"] = "title_osusume";
+        const auto action = s.makeMusicLayer({76,"friend_bt",29,true,false});
+        for (unsigned i = 0; i < 10; ++i) {
+            auto &layer = layers.emplace_back(action);
+            layer.layerMask = clip;
+            layer.options.textureOverrides["friend_bt"] = "friend_bt_00";
+        }
+        const auto point = s.makeMusicLayer({76,"position_point",32,true,false});
+        layers.push_back(point);
+        layers.push_back(point);
+        if (rows[0].empty() && rows[1].empty()) return layout;
+        const auto card = s.makeMusicLayer({76,"fcard",31,true,false});
+        for (unsigned group = 0; group < 2; ++group) {
+            const auto count = unsigned(rows[group].size());
+            if (count > 5) throw Error("Invalid recommendation group size");
+            for (unsigned i = 0; i < count; ++i) {
+                const auto &row = rows[group][i];
+                auto &layer = layers.emplace_back(card);
+                layer.layerMask = clip;
+                layer.placement = cardOrigin;
+                layer.placement.tx += Post::recommendationX(count,i);
+                const auto index = 5*group+i;
+                auto &options = layer.options;
+                auto texture = [&](const std::string &name,const std::string &prefix,unsigned number) {
+                    const auto key = prefix+(number < 10 ? "0" : "")+std::to_string(number);
+                    (void)layer.source->texture(key);
+                    options.textureOverrides[name] = key;
+                };
+                texture("fcard","fcard_",group);
+                if (row.grade == -1) options.hiddenObjects.insert("fclass");
+                else texture("fclass","fclass_",unsigned(row.grade));
+                texture("fsp_01","fskill_as_small_",row.skill%10);
+                texture("fsp_00","fskill_as_big_",row.skill/10%10);
+                unsigned divisor = 100;
+                for (const char *key : {"fsp_10","fsp_100","fsp_1000"}) {
+                    if (row.skill < divisor) options.hiddenObjects.insert(key);
+                    else texture(key,"fskill_as_big_",row.skill/divisor%10);
+                    divisor *= 10;
+                }
+                const auto character = row.character < 86 ? row.character : 0;
+                layer.portrait = "characard_s_"+std::to_string(1000+character).substr(1);
+                (void)s.smallCharacterPackage->texture(layer.portrait);
+                const auto commands = layer.timeline->sampleExportedFrame(*layer.source,layer.name,0,options);
+                const auto &area = marker(commands,"fcard/friend_bt");
+                const auto transform = Impl::composePlacement(layer.placement,area.matrix);
+                auto &button = layers[start+6+index];
+                button.placement = transform;
+                if (row.linked) button.options.textureOverrides["friend_bt"] = "friend_bt_01";
+                else {
+                    auto bounds = area.bounds;
+                    bounds[0] = std::max(bounds[0],float(clip[0])-transform.tx);
+                    bounds[1] = std::min(bounds[1],float(clip[0]+clip[2])-transform.tx);
+                    bounds[2] = std::max(bounds[2],float(clip[1])-transform.ty);
+                    bounds[3] = std::min(bounds[3],float(clip[1]+clip[3])-transform.ty);
+                    if (bounds[1] > bounds[0] && bounds[3] > bounds[2])
+                        layout.buttons[index] = {transform.a,transform.b,transform.c,transform.d,
+                                                 transform.tx,transform.ty,bounds};
+                }
+                options.hiddenObjects.insert("friend_name");
+                options.hiddenObjects.insert("friend_bt");
+                layout.labels[index] = u"[f:2][sz:16][ol:1][olc:3E2710][c:FFFFFF]";
+                if (!row.name.empty()) layout.labels[index] += fonts().decode932(row.name);
+            }
+        }
+        return layout;
+    };
+    services.bindSortJump = [this] {
+        auto &s = *impl_;
+        using Post = OriginalProcesses::PostCaution;
+        auto &layers = s.postLayers;
+        layers[0].options.hiddenObjects.insert("jump");
+        auto button = s.makeMusicLayer({42,"sort_bt",47,false,false});
+        button.options.hiddenObjects.insert("shibori_bt_select_00");
+        layers.push_back(std::move(button));
+        for (const auto *name : Post::jumpMovies)
+            layers.push_back(s.makeMusicLayer({42,name,47,false,false}));
+    };
+    services.bindSortWindow = [this] {
+        auto &s = *impl_;
+        using Post = OriginalProcesses::PostCaution;
+        if (!s.afp || !s.info.reset || s.background.record) throw Error("Invalid sort layer owner");
+        auto &layers = s.postLayers;
+        layers[0].options.hiddenObjects.insert("sort_select");
+        layers[0].options.hiddenObjects.insert("shibori_select");
+        auto base = s.makeMusicLayer({42,"sort_select_base",40,true,false});
+        const auto markers = base.timeline->sampleExportedFrame(*base.source,base.name,40);
+        const auto &parent = layers[0];
+        const auto music = parent.timeline->sampleExportedFrame(*parent.source,parent.name,0);
+        for (const auto &part : music)
+            if (part.instancePath == "music/sort_select") base.placement = part.matrix;
+        const unsigned root = unsigned(layers.size());
+        layers.push_back(std::move(base));
+        const auto button = s.makeMusicLayer({42,"sort_bt",39,false,false});
+        const auto effect = s.makeMusicLayer({42,"shibori_bt_select_00",39,true,true});
+        for (unsigned i = 0; i < Post::sortTitles.size(); ++i) {
+            auto &child = layers.emplace_back(button);
+            auto &window = layers[root];
+            const auto key = "sort_bt_0"+std::to_string(i);
+            const auto it = std::find_if(markers.begin(),markers.end(),[&](const auto &part) {
+                return part.instancePath == window.name+"/"+key;
+            });
+            if (it == markers.end()) throw Error("Missing sort marker: "+key);
+            window.options.hiddenObjects.insert(key);
+            child.placement = Impl::composePlacement(window.placement,it->matrix);
+            child.options.textureOverrides["sort_bt"] = Post::sortTitles[i];
+            const auto parts = child.timeline->sampleExportedFrame(*child.source,child.name,0,child.options);
+            for (const auto &part : parts)
+                if (part.instancePath == "sort_bt/shibori_bt_select_00") {
+                    auto &slot = s.sortEffects[i];
+                    slot = effect;
+                    slot.placement = Impl::composePlacement(child.placement,part.matrix);
+                    child.options.hiddenObjects.insert("shibori_bt_select_00");
+                }
+        }
+        try {
+            const auto handle = s.createUserLayer(s.background,8,120,3,41);
+            s.info.afp = s.afp->stats();
+            s.info.counters = s.memory->counters();
+            return handle;
+        } catch (...) {
+            s.releaseBackground();
+            throw;
+        }
+    };
+    services.bindGenreWindow = [this] {
+        auto &s = *impl_;
+        using Post = OriginalProcesses::PostCaution;
+        s.postLayers.push_back(s.makeMusicLayer({42,"genre_select",30,true,false}));
+        const auto button = s.makeMusicLayer({42,"genre_select_bt",0,true,false});
+        for (auto image : Post::genreImages) {
+            auto &layer = s.postLayers.emplace_back(button);
+            layer.options.textureOverrides["genre_select_bt"] = "genre_select_bt_0"+std::to_string(image);
+            (void)layer.timeline->sampleExportedFrame(*layer.source,layer.name,0,layer.options);
+        }
+    };
+    services.bindRivalWait = [this] {
+        using Post = OriginalProcesses::PostCaution;
+        auto &s = *impl_;
+        auto &layers = s.postLayers;
+        const auto start = layers.size();
+        for (const auto &d : Post::rivalWaitMovies) layers.push_back(s.makeMusicLayer(d));
+        for (unsigned i : {0u,2u}) {
+            auto &target = layers[start+6+i];
+            const auto marker = "x_match_info_0"+std::to_string(i);
+            const auto parts = target.timeline->sampleExportedFrame(*target.source,target.name,0);
+            for (const auto &part : parts) {
+                if (part.instancePath != target.name+"/"+marker) continue;
+                auto &effect = s.rivalEffects[i/2];
+                effect = s.makeMusicLayer({44,marker.c_str(),target.level,true,false});
+                effect.placement = part.matrix;
+                target.options.hiddenObjects.insert(marker);
+                break;
+            }
+        }
+        auto &music = layers[0];
+        std::array<int32_t,4> bounds{};
+        unsigned found = 0;
+        for (const auto &tag : music.timeline->root->tags) {
+            if (!tag.sprite || tag.id != music.timeline->exports.at("music")) continue;
+            const auto frame = tag.sprite->frames.at(0);
+            for (unsigned j = frame.first; j < frame.first+frame.count; ++j) {
+                const auto &item = tag.sprite->tags.at(j);
+                if (item.kind != 0x7f) continue;
+                const auto marker = music.timeline->placement(item);
+                if (marker.instanceName == "position_range_l") {
+                    bounds[0] = int32_t(marker.matrix.tx);
+                    bounds[1] = int32_t(marker.matrix.ty)-10;
+                    found |= 1;
+                } else if (marker.instanceName == "position_range_r") {
+                    bounds[2] = int32_t(marker.matrix.tx);
+                    found |= 2;
+                }
+            }
+        }
+        if (found != 3 || bounds[2] <= bounds[0]) throw Error("Invalid music scroll markers");
+        bounds[2] -= bounds[0];
+        bounds[3] = 20;
+        music.options.hiddenObjects.insert("position_range_l");
+        music.options.hiddenObjects.insert("position_range_r");
+        return bounds;
     };
     services.captionSpace = [this] {
         const auto *space = fonts().lookup(14,u' ');
@@ -2707,7 +2954,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         impl_->postLayers.at(0).tick = 0;
     };
     services.release = [this](unsigned id) {
-        if (id == 27 || id == 23) impl_->releaseBackground();
+        if (id == 27 || id == 23 || id == 25) impl_->releaseBackground();
         impl_->releasePost();
     };
 }

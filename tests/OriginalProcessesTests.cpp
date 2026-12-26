@@ -90,8 +90,10 @@ void battleFlow(AvsTasks &tasks,std::string_view output) {
     using Post = Dispatch::PostCaution;
     const bool dump = output == "--battle", dumpPanels = output == "--music-panels";
     const bool dumpInfo = output == "--music-info";
-    for (unsigned test : {0u,1u,2u,3u,4u,5u,6u,7u,8u,9u}) {
+    const bool dumpWindows = output == "--music-windows";
+    for (unsigned test : {0u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u}) {
         if ((dump || dumpPanels || dumpInfo) && test) break;
+        if (dumpWindows && test > 1) break;
         const auto free = tasks.freeCount();
         Dispatch d;
         Dispatch::BootServices services{};
@@ -243,7 +245,13 @@ void battleFlow(AvsTasks &tasks,std::string_view output) {
         post.captionSpace = [] { return 1.f; };
         size_t infoStart = 0, friendStart = 0;
         bool recommendations = false;
-        post.bindMusicInfo = [&] {
+        size_t recStart = 0, jumpStart = 0, sortStart = 0, genreStart = 0, shopStart = 0;
+        post.bindMusicInfo = [&](bool shop) {
+            if (shop) {
+                CHECK(genreStart && !shopStart && children.size() == genreStart+13);
+                shopStart = children.size();
+                return Post::MusicInfoLayout{};
+            }
             CHECK(records && !infoStart);
             infoStart = children.size();
             return Post::MusicInfoLayout{};
@@ -308,7 +316,102 @@ void battleFlow(AvsTasks &tasks,std::string_view output) {
                     emit(normalized.data(),normalized.size());
                 }
             }
-            return std::array<uint8_t,2>{31,5};
+            recStart = children.size();
+            Post::Recommendations groups;
+            if (test) {
+                constexpr unsigned skills[] = {0,9,120,1450,10928,0,0,9764};
+                for (unsigned i : {0,1,2,3,4,5,7})
+                    groups[i/5].push_back({4+36*i,11+i,1+i,skills[i],int(i)-1,i == 1,{}});
+            }
+            return groups;
+        };
+        post.bindRecommendations = [&](const Post::Recommendations &groups) {
+            CHECK(groups[0].size() == (test ? 5 : 0));
+            CHECK(groups[1].size() == (test ? 2 : 0));
+            return Post::RecommendationLayout{};
+        };
+        post.bindSortJump = [&] {
+            jumpStart = children.size();
+            CHECK(jumpStart == recStart+(test ? 80u : 57u));
+        };
+        post.bindSortWindow = [&] {
+            sortStart = children.size();
+            CHECK(sortStart == jumpStart+18);
+            return test == 11 ? 0u : 0x10000008u;
+        };
+        post.bindGenreWindow = [&] {
+            genreStart = children.size();
+            CHECK(genreStart == sortStart+19);
+        };
+        post.bindRivalWait = [&] {
+            CHECK(shopStart && children.size() == shopStart+57);
+            return std::array<int32_t,4>{19,764,730,20};
+        };
+        auto emitWindows = [&] {
+            const auto first = word(scene+184)>>16;
+            auto owner = [&](unsigned field) { return (word(scene+field)>>16)-first; };
+            auto atToken = [&](uint32_t token) {
+                const auto &block = children.at((token>>16)-first);
+                CHECK((token&65535) < block.second);
+                return block.first+(token&65535);
+            };
+            const auto *rec = children.at(owner(248)).first;
+            CHECK(word(rec+104) == 6 && word(rec+112) == 10 && word(rec+96) == (test ? 24u : 17u));
+            for (unsigned i = 0; i < 2; ++i) {
+                const unsigned n = test ? (i ? 2 : 5) : 0;
+                const auto *list = atToken(word(rec+224+i*4));
+                CHECK(word(list+24) == 5 && word(list+28) == n && list[92] == (n > 3));
+                const auto *scroll = atToken(word(list+104));
+                float range;
+                std::memcpy(&range,scroll+1372,sizeof range);
+                CHECK(range == (n == 5 ? 228.f : 0.f));
+            }
+            CHECK(word(scene+180) == 8);
+            CHECK(word(children.at(owner(236)).first+24) == 9);
+            const auto *bar = children.at(owner(216)).first;
+            CHECK(word(bar+204) == 730 && !bar[84]);
+            for (unsigned i = 0; i < 30; ++i) CHECK(scene[425+i]);
+            CHECK(word(children.at(owner(204)).first+80) == 8);
+            CHECK(word(children.at(owner(208)).first+24) == 9);
+            CHECK(word(children.at(owner(228)).first+40) == 6);
+            CHECK(word(children.at(owner(232)).first+44) == 1);
+            if (!dumpWindows) return;
+            for (const auto &m : Post::recommendationMovies)
+                std::cout << m.package << ' ' << m.name << ' ' << m.level << ' ' << m.play << ' ' << m.visible << '\n';
+            // Place the existing constructor blocks immediately before each
+            // corresponding binding. The oracle uses isolated component roots.
+            std::vector<size_t> sequence;
+            auto append = [&](size_t start,size_t count) {
+                for (size_t i = 0; i < count; ++i) sequence.push_back(start+i);
+            };
+            append(owner(248),5);
+            append(recStart,jumpStart-recStart-1);
+            append(owner(204),1);
+            append(jumpStart,sortStart-jumpStart);
+            append(owner(208),6);
+            append(sortStart,genreStart-sortStart-2);
+            append(owner(228),1);
+            append(genreStart,8);
+            append(owner(232),1);
+            append(genreStart+9,shopStart+56-genreStart-9);
+            append(owner(236),1);
+            append(shopStart+57,5);
+            append(owner(216),1);
+            append(shopStart+62,1);
+            std::vector<uint32_t> ids(children.size());
+            for (unsigned i = 0; i < sequence.size(); ++i) ids.at(sequence[i]) = i+1;
+            for (auto index : sequence) {
+                const auto [p,n] = children.at(index);
+                std::vector<uint8_t> normalized(p,p+n);
+                for (unsigned field = 0; field+4 <= n; field += 4) {
+                    const auto token = word(p+field);
+                    const auto ref = (token>>16)-first;
+                    if (ref >= ids.size() || !ids[ref] || (token&65535) > children[ref].second) continue;
+                    const uint32_t value = (ids[ref]<<16) | (token&65535);
+                    std::memcpy(normalized.data()+field,&value,4);
+                }
+                emit(normalized.data(),normalized.size());
+            }
         };
         post.release = [&](unsigned sceneId) {
             CHECK(sceneId == 25 && ++releases == 1);
@@ -324,6 +427,13 @@ void battleFlow(AvsTasks &tasks,std::string_view output) {
                 (test == 8 && infoStart && children.size() == infoStart+80) ||
                 (test == 9 && friendStart && children.size() == friendStart+130))
                 throw Error("Music controls allocation failure");
+            if ((test == 10 && recStart && children.size() == recStart+60) ||
+                (test == 12 && shopStart && children.size() == shopStart+32))
+                throw Error("Window allocation failure");
+            if (shopStart && children.size() == shopStart+63) {
+                CHECK(n == 12);
+                emitWindows();
+            }
             auto block = memory(n);
             if (binding) pool.emplace_back(block.get(),unsigned(n));
             if (n == 56 && !flow) flow = block.get();
@@ -346,13 +456,14 @@ void battleFlow(AvsTasks &tasks,std::string_view output) {
         } catch (const Error &e) { boundary = e.what(); }
         const std::string expected = test == 2 ? "Scene package failed: 44" :
             test == 3 ? "Jacket fixture failure" : test == 4 ? "Selection fixture allocation failure" :
+            test == 11 ? "Sort window primitive unavailable" : test >= 10 ? "Window allocation failure" :
             test >= 7 ? "Music controls allocation failure" : test >= 5 ?
-            "Music panel allocation failure" : "Friend recommendation movies 1011199D unavailable";
+            "Music panel allocation failure" : "Music memory composition 100E7944 unavailable";
         if (boundary != expected) throw Error("Unexpected selection failure: "+boundary);
         CHECK(prepares == 1 && releases == 1 && tasks.freeCount() == free);
         CHECK(finishes == unsigned(test < 2 || test >= 5) && joined == (test != 4));
         CHECK(records == (test < 2 || test >= 7));
-        CHECK(recommendations == (test < 2));
+        CHECK(recommendations == (test < 2 || test >= 10));
         if (test < 2) CHECK(scene[0x203] && word(flow+44) == 2);
         d.stop();
     }
@@ -380,7 +491,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (dump == "--battle" || dump == "--music-panels" || dump == "--music-info" || (!busy && diagnostic == -1 && !route && dump.empty())) {
+    if (dump == "--battle" || dump == "--music-panels" || dump == "--music-info" || dump == "--music-windows" || (!busy && diagnostic == -1 && !route && dump.empty())) {
         battleFlow(tasks,dump);
         if (!dump.empty()) return;
     }
@@ -3318,7 +3429,7 @@ int main(int argc, char **argv) {
                 return 0;
             }
             for (std::string_view option : {"--opening","--caution","--credit","--tutorial",
-                                            "--resume","--guest","--common-panel","--unlock","--unlock-playback","--battle","--music-panels","--music-info","--mode-entry","--mode-info","--mode-choice","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
+                                            "--resume","--guest","--common-panel","--unlock","--unlock-playback","--battle","--music-panels","--music-info","--music-windows","--mode-entry","--mode-info","--mode-choice","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
                 if (option != argv[1]) continue;
                 scene4(7200,true,-1,0,0,option);
                 return 0;

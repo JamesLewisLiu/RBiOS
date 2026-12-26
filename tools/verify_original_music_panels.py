@@ -23,14 +23,16 @@ from unicorn.x86_const import (
 from verify_original_guest import DIGEST
 
 
-def trace(image, information=False):
+def trace(image, information=False, recommendations=None):
+    windows = recommendations is not None
+    first_movie = 527 if windows else 493 if information else 12
     u = Uc(UC_ARCH_X86, UC_MODE_32)
     u.mem_map(0, 4096)
     u.mem_map(0x10000000, 0x3000000)
     u.mem_write(0x10000000, image)
     heap, stack, end = 0x20000000, 0x20700000, 0x207F0000
     u.mem_map(heap, 0x800000)
-    overrides = []
+    overrides, clips, retired = [], [], set()
     blocks, movies, descriptions = [], {}, []
 
     def put(p, v):
@@ -55,6 +57,7 @@ def trace(image, information=False):
         put(field, end + 16 + 4*i)
     put(0x10189708, end+28)
     put(0x10189730, end+32)
+    put(0x10A710C8, end+0xC000)
     put(0x10A71068, end+0x9000)
     put(0x10A7106C, end+0xA000)
     put(0x124A3EE8, end + 0x200)
@@ -65,12 +68,56 @@ def trace(image, information=False):
     u.mem_write(end + 64, b"\xD9\xE8\xC2\x08\x00")  # fld1, ret 8
     u.reg_write(CW, 0x37F)
 
+    def movie(destination, descriptor):
+        handle = end + 0x1000 + len(movies)*16
+        put(handle, 0x1018A294)
+        put(destination, handle)
+        movies[handle] = len(movies)+first_movie
+        descriptions.append(descriptor)
+        return 1
+
     def hook(u, address, size, _):
         sp = u.reg_read(SP)
         owner = u.reg_read(CX)
         ret, a, b, c, d = (word(sp + 4*i) for i in range(5))
         result = pop = 0
-        if address in (0x1002F218, 0x1002F35D):
+        if address in (0x100A28C0, 0x1002A810, 0x1002A910):
+            result = 1
+            pop = 4 if address == 0x1002A910 else 0
+        elif address == 0x10066C30:
+            result = movie(u.reg_read(SI), (42, string(u.reg_read(AX)).decode(), a, 1, 0))
+        elif address == 0x10024520:
+            result = alloc(a)
+        elif address == 0x100290F0:
+            if (a, b) != (41, 1):
+                raise ValueError("Unexpected sort primitive")
+            put(owner+4, 0x10000008)
+            pop = 8
+        elif address == 0x10067090:
+            row = u.reg_read(AX)
+            result = movie(a, (word(row), string(word(row+4)).decode(), word(row+8),
+                               word(row+12), word(row+16)&255))
+        elif address == 0x1002B330:
+            clips.append((a, b, c, d))
+            pop = 16
+        elif address == 0x1002B3F0:
+            pop = 16
+        elif address in (0x10029810, 0x1002D8C0):
+            pop = 4
+        elif address in (0x1002B660, 0x1002B620, 0x10029960):
+            x, y = (160, 418) if address == 0x10029960 else (0, 0)
+            put(a, x)
+            put(b, y)
+            pop = 8
+        elif address == 0x100755F0:
+            # The controlled rows have empty names. Check the request,
+            # leaving formatted string output to the mounted host test.
+            if not string(b).endswith(b"%s") or string(c):
+                raise ValueError("Unexpected recommendation label")
+        elif address == 0x1002F337:
+            if a:
+                retired.add(a)
+        elif address in (0x1002F218, 0x1002F35D):
             result = alloc(a)
         elif address == 0x10066D20:
             table = alloc(4*c)
@@ -79,11 +126,7 @@ def trace(image, information=False):
             for i in range(c):
                 row = b + i*20
                 key = string(word(row+4)).decode("ascii")
-                handle = end + 0x1000 + len(movies)*16
-                put(handle, 0x1018A294)
-                put(table+4*i, handle)
-                movies[handle] = len(movies) + (493 if information else 12)
-                descriptions.append((word(row), key, d+word(row+8), word(row+12), word(row+16)&255))
+                movie(table+4*i, (word(row), key, d+word(row+8), word(row+12), word(row+16)&255))
             result, pop = 1, 16
         elif address == 0x10033A90:
             u.mem_write(a, bytes([b & 255])*c)
@@ -112,7 +155,7 @@ def trace(image, information=False):
             if a:
                 raise ValueError("Unexpected deallocation")
         elif address == 0x10075D70:
-            if a != (14 if information else 13):
+            if a != (14 if information or windows else 13):
                 raise ValueError(f"Unexpected caption style {a}")
             u.reg_write(IP, end + 64)
             return
@@ -130,7 +173,7 @@ def trace(image, information=False):
             result = 41000
         elif address == end + 32:
             fmt = string(c)
-            if b != 32 or fmt.count(b"%02d") != 1:
+            if b not in (16, 32) or fmt.count(b"%02d") != 1:
                 raise ValueError(f"Bad friend format {fmt}")
             output = fmt % d
             u.mem_write(a, output+b"\0")
@@ -154,7 +197,8 @@ def trace(image, information=False):
         elif address == 0x100297E0:
             pop = 12
         elif address == 0x10029920:
-            if string(a) in (b"friend_card", b"card_00", b"card_01", b"card_03"):
+            if string(a) in (b"friend_card", b"card_00", b"card_01", b"card_03",
+                             b"position_range_l", b"position_range_r"):
                 result = a
             pop = 4
         elif address == 0x10029E70:
@@ -164,7 +208,12 @@ def trace(image, information=False):
             put(b, 864)
             pop = 8
         elif address in (0x10029EE0, 0x10029F20, 0x1002A030, 0x1002A070):
-            if information:
+            if windows:
+                marker, result = {
+                    0x10029EE0: (string(owner), 19 if string(owner).endswith(b"l") else 749),
+                    0x10029F20: (b"position_range_l", 774),
+                }[address]
+            elif information:
                 marker = b"friend_card"
                 result = {0x10029EE0:384, 0x10029F20:212, 0x1002A030:95, 0x1002A070:155}[address]
             else:
@@ -180,6 +229,11 @@ def trace(image, information=False):
         u.reg_write(SP, sp+4+pop)
         u.reg_write(IP, ret)
 
+    if windows:
+        for addr in (0x100A28C0, 0x1002A810, 0x1002A910, 0x10066C30, 0x10024520, 0x100290F0,
+                     0x10067090, 0x1002B330, 0x1002B3F0, 0x10029810, 0x1002D8C0, 0x1002B660,
+                     0x1002B620, 0x10029960, 0x100755F0, 0x1002F337):
+            u.hook_add(UC_HOOK_CODE, hook, begin=addr, end=addr)
     for addr in (0x1002F218, 0x1002F35D, 0x10066D20, 0x10033A90, end + 16,
                  end + 20, end + 24, 0x10030866, 0x100307FE, 0x1002F9B6,
                  0x100316CB, 0x1002F427, 0x10075D70, 0x1002B0D0, 0x1002B640, 0x1002B250, 0x1002B580,
@@ -190,7 +244,8 @@ def trace(image, information=False):
     def run(pc, owner=0, *args):
         put(stack, end)
         u.reg_write(SP, stack)
-        u.reg_write(AX, 0 if pc == 0x10112ED0 else 42)
+        eax = owner if pc in (0x10123A30, 0x10119FE0, 0x1010D410) else 42
+        u.reg_write(AX, 0 if pc == 0x10112ED0 else eax)
         u.reg_write(SI, owner)
         u.reg_write(CX, owner)
         for index, arg in enumerate(args):
@@ -207,8 +262,49 @@ def trace(image, information=False):
     run(0x10184510)
     run(0x10184230)
     run(0x10184260)
-    friends = folder = None
-    if information:
+    friends = folder = recommendation = None
+    if windows:
+        recommendation = alloc(284)
+        run(0x10111690, 0, recommendation)
+        run(0x10184540)
+        run(0x101845A0)
+        if recommendations:
+            # Two sparse in-memory recommendation banks, with one existing friend.
+            for j in (0, 1, 2, 3, 4, 5, 7):
+                row = end+0xC004+36*j
+                put(row, 11+j)
+                put(row+24, j+1)
+                put(row+28, [0, 9, 120, 1450, 10928, 0, 0, 9764][j])
+                put(row+32, j-1)
+            put(end+0x9000+312, 12)
+        run(0x10111800, recommendation, 29)
+        music = end+0x580
+        put(music, 0x1018A294)
+        jump = alloc(0x360)
+        run(0x1010FE90, jump)
+        run(0x101101A0, jump, music, 47)
+        sort = alloc(224)
+        run(0x1010F450, sort)
+        run(0x1010F500, sort, music, 39)
+        genre = alloc(80)
+        run(0x10123A30, genre)
+        run(0x10123B60, genre, 29)
+        shop = alloc(100)
+        run(0x10119FE0, shop)
+        run(0x1011A060, shop, 29)
+        rival = alloc(120)
+        run(0x1010D410, rival)
+        run(0x1010D690, rival, 25, 57)
+        bar = alloc(244)
+        run(0x1011CF30, bar)
+        run(0x1011CD20, bar, music, 53)
+        movies[music] = 1
+        blocks = [block for block in blocks if block[0] not in retired]
+        if len(blocks) != (204 if recommendations else 181):
+            raise ValueError("Unexpected recommendation allocation count")
+        if len(clips) < 10 or any(clip != (48, 456, 672, 418) for clip in clips):
+            raise ValueError("Incorrect clipping rectangle")
+    elif information:
         main = end+0x500
         put(main, 0x1018a294)
         owner = alloc(0x110)
@@ -259,7 +355,8 @@ def trace(image, information=False):
             raise ValueError("Unexpected free list")
         if word(0x124A3F00) != 60 or word(0x12476A40) != 1:
             raise ValueError("Unexpected jacket list or owner count")
-    result = [" ".join(map(str, row)) for row in descriptions[:10 if information else 8]]
+    descriptors = 6 if windows else 10 if information else 8
+    result = [" ".join(map(str, row)) for row in descriptions[:descriptors]]
     starts = [addr for addr, _ in blocks]
     for addr, length in blocks:
         data = u.mem_read(addr, length)
@@ -267,6 +364,8 @@ def trace(image, information=False):
             value = struct.unpack_from("<I", data, offset)[0]
             if value in movies:
                 token = movies[value]
+            elif windows and end+0xC004 <= value < end+0xC000+364:
+                token = value-(end+0xC000)
             elif value == end+0x100:
                 token = 0xFFFF0000
             elif starts[0] <= value < heap:
@@ -275,8 +374,10 @@ def trace(image, information=False):
                     # One-past-the-end of the single guest row coincides
                     # with the allocation immediately following the vector.
                     index = 105
+                if addr == recommendation and offset in (252, 256, 276, 280):
+                    index = starts.index(word(recommendation+(248 if offset <= 256 else 272)))
                 delta = value-starts[index]
-                if delta > blocks[index][1] or (delta == blocks[index][1] and not information):
+                if delta > blocks[index][1] or (delta == blocks[index][1] and not information and not windows):
                     raise ValueError("Unexpected guest pointer")
                 if addr == folder and 477792 <= offset < 492912:
                     if starts[index] != folder:
@@ -302,8 +403,11 @@ def main():
     if hashlib.sha256(raw).hexdigest() != DIGEST:
         raise ValueError("Unexpected game module")
     image = pefile.PE(data=raw, fast_load=True).get_memory_mapped_image()
-    for option in ("--music-panels", "--music-info"):
-        expected = trace(image, option == "--music-info")
+    for option in ("--music-panels", "--music-info", "--music-windows"):
+        if option == "--music-windows":
+            expected = trace(image, recommendations=False) + trace(image, recommendations=True)
+        else:
+            expected = trace(image, option == "--music-info")
         actual = subprocess.check_output(
             [str(args.executable.resolve()), option], text=True
         ).splitlines()
@@ -314,6 +418,7 @@ def main():
                 raise ValueError(f"{option} row {i}: original {left}, native {right}")
     print("PASS 60 music views, 481 movies, 3780 folder records and 1983 normalized blocks")
     print("PASS music information, score detail and eight friend cards, 347 normalized blocks")
+    print("PASS empty and populated recommendation, sort, genre, shop, rival and scroll bindings, 385 live blocks")
 
 
 if __name__ == "__main__":

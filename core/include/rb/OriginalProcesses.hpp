@@ -485,7 +485,7 @@ class OriginalProcesses {
             std::array<StartArea,7> controls{};
             std::array<bool,8> attached{};
         };
-        std::function<MusicInfoLayout()> bindMusicInfo;
+        std::function<MusicInfoLayout(bool)> bindMusicInfo;
         struct FriendRow {
             uint32_t source = 0, character = 0, rank = 0, points = 0, stamp = 0;
             std::string name;
@@ -494,7 +494,53 @@ class OriginalProcesses {
             int32_t x = 0, y = 0, height = 0;
         };
         std::function<std::vector<FriendRow>()> musicFriends;
-        std::function<std::array<uint8_t,2>()> friendRecommendations;
+        // 10084700 and 10084660 keep source offsets when a range has gaps.
+        struct Recommendation {
+            uint32_t source = 0, id = 0, character = 0, skill = 0;
+            int32_t grade = -1;
+            bool linked = false;
+            std::string name;
+        };
+        using Recommendations = std::array<std::vector<Recommendation>,2>;
+        static constexpr unsigned recommendationFirst = musicInfoFirst+musicInfoMovies.size()+8*3;
+        static constexpr std::array<int,4> recommendationClip{48,456,672,418};
+        static constexpr std::array<MusicPanelMovie,6> recommendationMovies{{
+            {76,"friend_select",32,true,false},{76,"friend_close_bt",30,true,false},
+            {76,"friend_close_bt_cmp",29,false,false},{76,"friend_change_bt",30,true,false},
+            {76,"friend_change_bt_cmp",29,false,false},{76,"no_friend",29,true,false}
+        }};
+        static int recommendationX(unsigned count,unsigned slot) {
+            return int(slot)*176+(count <= 3 ? 246+(1-int(count))*88 : 10);
+        }
+        static int recommendationRange(unsigned count) {
+            return count <= 3 ? 0 : int(count)*176-recommendationClip[2]+20;
+        }
+        struct RecommendationLayout {
+            std::array<StartArea,2> actions{};
+            std::array<StartArea,10> buttons{};
+            std::array<std::u16string,10> labels{};
+        };
+        std::function<Recommendations()> friendRecommendations;
+        std::function<RecommendationLayout(const Recommendations &)> bindRecommendations;
+        static constexpr std::array<const char *,8> jumpMovies{
+            "jump_name","jump_name","jump_clear","jump_level","jump_rank","jump_skillpoint",
+            "jump_name","jump_genre"
+        };
+        static constexpr std::array<const char *,8> sortTitles{
+            "sort_bt_title_musicname","sort_bt_title_artistname","sort_bt_title_clear","sort_bt_title_level",
+            "sort_bt_title_rank","sort_bt_title_skillpoint","sort_bt_title_skillrate","sort_bt_title_genre"
+        };
+        static constexpr std::array<unsigned,6> genreImages{0,2,3,4,5,6};
+        std::function<void()> bindSortJump, bindGenreWindow;
+        std::function<uint32_t()> bindSortWindow;
+        static constexpr std::array<MusicPanelMovie,9> rivalWaitMovies{{
+            {44,"match_info_go",27,true,false},{44,"match_info_go_00",25,true,false},
+            {44,"match_info_go_01",25,true,false},{44,"match_info_go_03",25,true,false},
+            {0,"wait",25,true,false},{44,"match_info",27,false,false},
+            {44,"match_info_00",26,false,false},{44,"match_info_01",26,false,false},
+            {44,"match_info_02",26,false,false}
+        }};
+        std::function<std::array<int32_t,4>()> bindRivalWait;
         std::function<FriendLayout()> bindFriendCards;
         std::function<void(uint8_t *,size_t)> musicPanelRecords;
         std::function<void(AvsArenaSpan,AvsArenaSpan)> buildMusicFolder;

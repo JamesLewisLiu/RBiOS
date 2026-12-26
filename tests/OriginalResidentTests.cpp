@@ -429,8 +429,15 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     };
     const auto bindInfo = post.bindMusicInfo;
     unsigned infoBound = 0;
-    post.bindMusicInfo = [&] {
-        auto info = bindInfo();
+    unsigned shopBound = 0;
+    post.bindMusicInfo = [&](bool shop) {
+        auto info = bindInfo(shop);
+        if (shop) {
+            for (bool attached : info.attached) CHECK(!attached);
+            CHECK(info.controls[2].tx == 47 && info.controls[2].ty == 591);
+            ++shopBound;
+            return info;
+        }
         for (bool attached : info.attached) CHECK(attached);
         for (unsigned i = 0; i < info.controls.size(); ++i) {
             const auto &area = info.controls[i];
@@ -478,6 +485,51 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         }
         ++foldersBuilt;
     };
+    const auto loadRecommendations = post.friendRecommendations;
+    const auto bindRecommendations = post.bindRecommendations;
+    unsigned recommendationWindows = 0;
+    post.friendRecommendations = [&] {
+        auto groups = loadRecommendations();
+        CHECK(groups[0].empty() && groups[1].empty());
+        if (recommendationWindows) {
+            // Synthetic display rows only. No network or account operations.
+            constexpr unsigned skills[] = {0,9,120,1450,10928,0,0,9764};
+            for (unsigned i : {0,1,2,3,4,5,7})
+                groups[i/5].push_back({4+36*i,11+i,1+i,skills[i],int(i)-1,i == 1,"TEST"});
+        }
+        return groups;
+    };
+    post.bindRecommendations = [&](const OriginalProcesses::PostCaution::Recommendations &groups) {
+        auto geometry = bindRecommendations(groups);
+        CHECK(geometry.actions[0].tx == 125 && geometry.actions[1].tx == 404);
+        CHECK(geometry.actions[0].ty == 916 && geometry.actions[1].ty == 916);
+        if (!recommendationWindows++) {
+            for (const auto &button : geometry.buttons) CHECK(!button.bounds[1]);
+        } else {
+            CHECK(geometry.buttons[0].tx == 74 && geometry.buttons[0].ty == 809);
+            CHECK(!geometry.buttons[1].bounds[1] && !geometry.buttons[4].bounds[1]);
+            CHECK(geometry.buttons[5].tx == 222 && geometry.buttons[6].tx == 398);
+            CHECK(geometry.labels[6] == u"[f:2][sz:16][ol:1][olc:3E2710][c:FFFFFF]TEST");
+            CabinetControls::Contacts touch{};
+            touch[0] = {99,true,true,false,718,830,false};
+            CHECK(geometry.buttons[3].press(touch) == 99u);
+            touch[0].x = 722;
+            CHECK(!geometry.buttons[3].press(touch));
+        }
+        return geometry;
+    };
+    const auto bindWait = post.bindRivalWait;
+    post.bindRivalWait = [&] {
+        auto bounds = bindWait();
+        CHECK(bounds[0] == 19 && bounds[1] == 764 && bounds[2] == 730 && bounds[3] == 20);
+        return bounds;
+    };
+    const auto sortWindow = post.bindSortWindow;
+    post.bindSortWindow = [&] {
+        const auto layer = sortWindow();
+        CHECK(layer && bm.state().primitiveBytes == 120);
+        return layer;
+    };
     for (unsigned id : {8u,7u}) {
         OriginalProcesses flow;
         uint8_t *select = nullptr;
@@ -502,9 +554,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 flow.finishFrame();
             }
         } catch (const Error &e) { boundary = e.what(); }
-        if (boundary != "Friend recommendation movies 1011199D unavailable")
+        if (boundary != "Music memory composition 100E7944 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(loaded && tasks.freeCount() == free && menu.current == 2);
+        CHECK(!bm.state().primitiveBytes);
         const auto &battle = data.battle();
         CHECK(battle.active && word(battle.setup.data()) == (id == 7));
         CHECK(std::count(battle.songs.begin(),battle.songs.end(),1) > 0);
@@ -514,6 +567,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         flow.stop();
     }
     CHECK(panelsBound == 2 && foldersBuilt == 2 && infoBound == 2 && friendsBound == 2);
+    CHECK(shopBound == 2 && recommendationWindows == 2);
     network.stop();
     audio.stop();
 }

@@ -1960,8 +1960,52 @@ recommendation owner is at +248.
   score and friend graphs. It checks cleanup, AVS task return and tied
   friend ordering. The data fixture checks fallback, row filtering,
   the eight-entry cap and malformed names.
-- The next request is the first recommendation movie table at 1011199D
-  within 10111800. The recommendation window, the later sort and filter
-  controls, live song choice, difficulty changes, preview and stage
-  handoff remain open. Static hit testing precedes the live callbacks.
+- The following section covers the recommendation and sort window
+  setup. Static hit testing precedes the live selection callbacks.
   The normal Release device gate and online verification are separate.
+
+### Recommendation, sorting and shop window setup
+
+The scene 25 binding callback at 100E7380 continues through the
+recommendation, sort, genre and shop owners. It then initializes the
+rival wait panel and the horizontal music scrollbar. All routing
+remains inside the original process dispatcher. Building these owners
+does not yet enter the live selection loop.
+
+| Entry | Recovered behavior |
+| --- | --- |
+| 10084700, 10084660 and 10111800 | Snapshot the two ranges of five 36-byte records. Skip empty entries without changing offsets or source order. Reconcile existing friends against the 28 player rows, keep data in memory and reject unterminated names. |
+| 1011199D and 10111A2F | Bind six base movies and ten friend_bt movies from package 76. Create the two nested button compositions, base, title, empty-state images and individual button records. |
+| 1012BD60, 1012C410 and 1012C630 | Construct two five-slot lists and their scroll indicators. The shared clipping rectangle is (48,456,672,418). Cards are spaced 176 units apart. Groups with at most three entries are centered. Groups of four or five use scroll extents of 52 and 228 respectively. |
+| 10112323 through 10112836 | Select card backgrounds, class images, skill digits and small portraits. Attach CP932 name captions. A linked candidate changes to the linked-state button texture and cannot claim the touch. |
+| 101101A0 and 1010F500 | Create the eight sort jump instances, fifteen initially disabled hit targets and eight sort choices. Bind the level-41 dimming primitive and full-screen touch mask. |
+| 10110690 and 10123B60 | Initialize the dormant narrow-down callback and the six genre button owners. The PE order at 10279464 is 0, 2, 3, 4, 5, 6. |
+| 1011A060 and 10121930 | Reuse the music information binder with the shop_decide parent at level 29. This parent is initially hidden, with no markers on frame zero. The mounted test reads geometry at the loop label without advancing live playback. |
+| 1010D690, 1011CD20 and 1011CA00 | Create the nine hidden match/wait instances and two compositions. Resolve the range using the registration points from music, bind the 730 by 20 scrollbar at (19,764), then disable its initial press target. |
+| 100E78EB and 1010B030 | Restore the normal menu touch mode when the touch owner is present and set the chat owner level to 20. |
+
+#### Validation and differences
+
+- `python tools/verify_original_music_panels.py <reflecbeat.dll> <rboriginalprocesses>`
+  compares two isolated windows traces. The empty case checks 181
+  live allocations. The second checks 204 with five and two entries,
+  a gap in the second source range and one existing friend. The
+  comparison normalizes references and excludes retired temporary
+  buffers. It exercises the original allocation, list, scroll, sort,
+  genre, shop, rival wait and scrollbar callbacks. The fixture provides
+  isolated AFP handles, marker geometry, primitive services, memory,
+  time and font metrics. It intercepts formatted text output.
+- The mounted --tutorial inspection tests empty guest records and
+  synthetic display rows without login or account writes. It checks
+  the linked button, clip edges, name formatting, the two shop and
+  normal control layouts, layer ownership and cleanup. No service
+  success is simulated.
+- Failure cases exercise partial recommendation construction, a refused
+  sort primitive and shop child allocation. The host checks verify
+  task and allocation counts after unwind.
+- The native recommendation vectors reserve their final capacities
+  directly. The initial touch areas use the opened window pose. Timing
+  of live list scrolling, transitions and network-backed data remains
+  unverified. The next native boundary is the music_memory_stone
+  composition at 100E7944. The playable menu, preview and complete
+  downstream gameplay sequence still require integration.
