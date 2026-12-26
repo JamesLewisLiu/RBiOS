@@ -606,6 +606,38 @@ class OriginalProcesses {
         static std::string difficultyImage(unsigned part,unsigned difficulty);
         static std::string bpmImage(int tempo,unsigned place);
         std::function<SongLabels(const SelectedMusic &)> bindSelectedMusic;
+        struct MusicEntry {
+            uint32_t style = 0;
+            bool preview = false, guide = false;
+        };
+        struct MusicCard {
+            unsigned view = 0, song = 0, difficulty = 0, level = 0;
+            int32_t x = 0, y = 0;
+            uint32_t rank = 7, clear = 4;
+            bool selected = false, enabled = false, touched = false;
+        };
+        struct MusicFriend {
+            FriendRow player;
+            uint32_t score = 0;
+            int32_t x = 0, y = 0;
+        };
+        struct MusicFrame {
+            unsigned age = 0, effectFrame = 0, gridFrame = 0, sort = 0, friendsBy = 0;
+            int32_t scrollX = 0;
+            bool gridMoving = false, levels = false;
+            std::array<bool,15> groups{};
+            std::array<int32_t,4> numbers{};
+            std::vector<MusicFriend> friends;
+            std::vector<MusicCard> cards;
+        };
+        struct MusicGrid {
+            unsigned frame = 0, change = 0;
+            std::array<bool,9> markers{};
+        };
+        std::function<MusicEntry()> musicEntry;
+        std::function<MusicGrid(unsigned)> musicGrid;
+        std::function<std::array<StartArea,15>(unsigned)> musicJumpAreas;
+        std::function<void(const MusicFrame &,std::vector<BootLabel> &)> drawMusic;
         std::function<FriendLayout()> bindFriendCards;
         std::function<void(uint8_t *,size_t)> musicPanelRecords;
         std::function<void(AvsArenaSpan,AvsArenaSpan)> buildMusicFolder;

@@ -146,7 +146,7 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         if (ptr < 0x10000000) throw Error("Invalid mode info texture pointer");
         tables.modeInfoNames[i] = cstring(pe,table(ptr,64),64);
     }
-    for (size_t i = 0; i < tables.cpuLevels.size(); ++i)
+    for (unsigned i = 0; i < tables.cpuLevels.size(); ++i)
         tables.cpuLevels[i] = Reader(pe,table(0x10284fd0+24*i+20,4)).u32();
     for (unsigned i = 0; i < tables.portraitCenters.size(); ++i) {
         Reader center(pe,table(0x101ae930+36*i,8));

@@ -90,9 +90,10 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
     using Post = Dispatch::PostCaution;
     const bool dump = output == "--battle", dumpPanels = output == "--music-panels";
     const bool dumpInfo = output == "--music-info", dumpSelection = output == "--music-selection";
+    const bool dumpEntry = output == "--music-entry";
     const bool dumpWindows = output == "--music-windows", dumpMemory = output == "--music-memory";
     for (unsigned test : {0u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u}) {
-        if ((dumpMemory || dumpSelection) && test != 0 && test != 1 && test != 13) continue;
+        if ((dumpMemory || dumpSelection || dumpEntry) && test != 0 && test != 1 && test != 13) continue;
         const auto expectedSort = test >= 13 ? 2u : test == 1 ? 1u : 0u;
         if ((dump || dumpPanels || dumpInfo) && test) break;
         if (dumpWindows && test > 1) break;
@@ -495,13 +496,84 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
         };
         bool selected = false, timed = false, polled = false;
         post.pollMusicSession = [&](bool cancel) {
-            CHECK(!cancel && timed && !polled && word(scene+132) == 1 && scene[128] && scene[460]);
+            CHECK(!cancel && timed && scene[460] == !polled);
+            if (!polled) CHECK(word(scene+132) == 1 && scene[128]);
             polled = true;
             return false;
+        };
+        unsigned musicTicks = 0, musicCues = 0;
+        uint8_t *activeFolder = nullptr;
+        post.musicEntry = [&] { return Post::MusicEntry{3,false,test != 1}; };
+        post.play = [&](int32_t cue) {
+            CHECK(cue == (musicCues == 0 ? 23318 : 0x2000+94*80));
+            ++musicCues;
+        };
+        post.musicGrid = [&](unsigned age) {
+            CHECK(age <= 4 && age == musicTicks);
+            Post::MusicGrid grid{age == 4 ? 1u : 8u+age,8,{}};
+            grid.markers.fill(true);
+            return grid;
+        };
+        post.musicJumpAreas = [](unsigned sort) {
+            CHECK(sort == 6);
+            std::array<Dispatch::StartArea,15> areas{};
+            areas[0] = {1,0,0,1,120,676,{0,45,0,30}};
+            return areas;
+        };
+        post.drawMusic = [&](const Post::MusicFrame &current,std::vector<BootLabel> &) {
+            CHECK(current.age == musicTicks && current.effectFrame == musicTicks+1);
+            CHECK(current.sort == 6 && current.gridMoving == (musicTicks < 4) && current.groups[0]);
+            CHECK(current.numbers[0] == int(std::min(7u,musicTicks+2)));
+            CHECK(current.numbers[1] == int(std::min(42u,5+4*musicTicks)));
+            CHECK(!current.friends.empty() && current.friendsBy == expectedSort);
+            CHECK(current.cards.size() == (test == 13 ? 0u : 15u));
+            if (!current.cards.empty() && (test != 1 || musicTicks < 3)) {
+                CHECK(current.cards[0].song == 15 && current.cards[0].x == -332 && current.cards[0].y == 774);
+                CHECK(current.cards[3].selected && current.cards[3].x == -4);
+            }
+            CHECK(word(render.data()+748) == 40-musicTicks);
+            if (!musicTicks && dumpSelection) {
+                emit(scene+120,20);
+                emit(render.data()+744,16);
+            }
+            if (dumpEntry) {
+                std::cout << test << ' ' << current.age << ' ' << word(scene+120) << ' ' << word(scene+124)
+                          << ' ' << unsigned(scene[128]) << ' ' << word(scene+132) << ' ' << word(scene+136)
+                          << ' ' << word(render.data()+748) << ' ' << word(scene+112)
+                          << ' ' << word(activeFolder+56) << ' ' << word(activeFolder+60)
+                          << ' ' << unsigned(activeFolder[76]) << ' ' << word(activeFolder+40)
+                          << ' ' << word(activeFolder+52) << ' ' << current.cards.size();
+                for (const auto &card : current.cards)
+                    std::cout << ' ' << card.view << ' ' << card.song << ' ' << card.difficulty
+                              << ' ' << card.x << ' ' << card.y << ' ' << card.selected;
+                std::cout << '\n';
+            }
+            if (test == 1 && (musicTicks == 2 || musicTicks == 13 || musicTicks == 29)) {
+                const float impulse = musicTicks == 2 ? -160.f : 90.f;
+                std::memcpy(activeFolder+48,&impulse,4);
+            }
+            ++musicTicks;
         };
         post.restoreMusicFolder = [&](AvsArenaSpan catalog,AvsArenaSpan folder) {
             CHECK(networkReady && word(catalog.data) == 42 && folder.size == 0x99c24);
             CHECK(word(scene+416) == 42 && word(scene+420) == 1);
+            activeFolder = folder.data;
+            folder.data[9] = 1;
+            if (test != 13) {
+                auto set = [&](unsigned offset,uint32_t value) { std::memcpy(folder.data+offset,&value,4); };
+                set(4,0);
+                set(20,42);
+                set(24,1);
+                set(28,18);
+                set(32,0);
+                set(7684,6);
+                for (unsigned i = 0; i < 18; ++i) {
+                    set(492912+4*i,9072+124*i);
+                    set(9072+124*i+20,i ? i+1 : 43);
+                    set(9072+124*i+24,i ? 0 : 1);
+                    set(9072+124*i+32,i);
+                }
+            }
             folder.data[8380] = 2;
             folder.data[9071] = 17;
             Post::SelectedMusic choice{};
@@ -594,23 +666,26 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
         std::string boundary;
         bool joined = false;
         try {
-            for (unsigned tick = 0; tick < 12; ++tick) {
+            for (unsigned tick = 0; tick < 60; ++tick) {
                 CHECK(d.update(services,{}));
                 if (scene && scene[66] && !joined) {
                     CHECK(tasks.wait(word(scene+68)) == 0);
                     joined = true;
                 }
                 d.draw({},{});
+                BootFrame frame;
+                frame.advanceTransition(post.render);
                 d.finishFrame();
             }
         } catch (const Error &e) { boundary = e.what(); }
         const std::string expected = test == 2 ? "Scene package failed: 44" :
             test == 3 ? "Jacket fixture failure" : test == 4 ? "Selection fixture allocation failure" :
             test == 15 ? "Music memory primitive unavailable" : test == 14 ? "Composer allocation failure" :
-            test == 13 ? "Music component update 100E3640 unavailable" :
+            test == 13 ? "Music guide 100E6FA0 unavailable" :
             test == 11 ? "Sort window primitive unavailable" : test >= 10 ? "Window allocation failure" :
             test >= 7 ? "Music controls allocation failure" : test >= 5 ?
-            "Music panel allocation failure" : "Music component update 100E3640 unavailable";
+            "Music panel allocation failure" : test == 1 ? "Music selection input 100E5B80 unavailable" :
+            "Music guide 100E6FA0 unavailable";
         if (boundary != expected) throw Error("Unexpected selection failure: "+boundary);
         CHECK(prepares == 1 && releases == 1 && tasks.freeCount() == free);
         CHECK(finishes == unsigned(test < 2 || test >= 5) && joined == (test != 4));
@@ -620,13 +695,8 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
         if (networkReady) {
             CHECK(scene[0x203] == (test != 0) && word(flow+44) == 2);
             CHECK(word(scene+416) == 42 && word(scene+420) == 1);
-            CHECK(!menu.timerEnabled && word(scene+124) == 1 && scene[128] && !scene[460]);
-            CHECK(word(scene+132) == 1 && word(scene+136) == 1);
-            CHECK(word(render.data()+744) == 1 && word(render.data()+748) == 40);
-            if (dumpSelection) {
-                emit(scene+120,20);
-                emit(render.data()+744,16);
-            }
+            CHECK(musicTicks == 41 && musicCues == (test == 1 ? 2u : 1u));
+            CHECK(!scene[460] && word(scene+456) == 3 && !word(render.data()+748));
         }
         d.stop();
     }
@@ -654,7 +724,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (dump == "--battle" || dump == "--music-panels" || dump == "--music-info" || dump == "--music-windows" || dump == "--music-memory" || dump == "--music-selection" || (!busy && diagnostic == -1 && !route && dump.empty())) {
+    if (dump == "--battle" || dump == "--music-panels" || dump == "--music-info" || dump == "--music-windows" || dump == "--music-memory" || dump == "--music-selection" || dump == "--music-entry" || (!busy && diagnostic == -1 && !route && dump.empty())) {
         battleFlow(tasks,dump,module);
         if (!dump.empty()) return;
     }
@@ -3592,7 +3662,7 @@ int main(int argc, char **argv) {
                 return 0;
             }
             for (std::string_view option : {"--opening","--caution","--credit","--tutorial",
-                                            "--resume","--guest","--common-panel","--unlock","--unlock-playback","--battle","--music-panels","--music-info","--music-windows","--music-selection","--mode-entry","--mode-info","--mode-choice","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
+                                            "--resume","--guest","--common-panel","--unlock","--unlock-playback","--battle","--music-panels","--music-info","--music-windows","--music-selection","--music-entry","--mode-entry","--mode-info","--mode-choice","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
                 if (option != argv[1]) continue;
                 scene4(7200,true,-1,0,0,option);
                 return 0;

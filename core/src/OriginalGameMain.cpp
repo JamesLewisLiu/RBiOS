@@ -50,6 +50,18 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
         const auto profile = data.block(data.owner(OriginalGameData::Kind::playerInfo));
         return network.pollMusicSession(cancel,account.bytes,account.size,profile.bytes,profile.size);
     };
+    musicEntry = [&data] {
+        const auto *setup = data.battle().setup.data();
+        const auto *account = data.block(data.owner(OriginalGameData::Kind::account)).bytes;
+        const auto *stage = data.block(data.owner(OriginalGameData::Kind::stageResult)).bytes;
+        auto read = [](const uint8_t *p) {
+            uint32_t value;
+            std::memcpy(&value,p,4);
+            return value;
+        };
+        return MusicEntry{read(setup+0x64),setup[16] != 0,
+                          !read(stage+10684) && (!account[24] || int32_t(read(account+32)) <= 1)};
+    };
     initialMusicChoice = [&data,&tables] { return data.initialMusicChoice(tables); };
     restoreMusicFolder = [&data,&tables,clock](AvsArenaSpan catalog,AvsArenaSpan folder) {
         return data.restoreMusicFolder(tables,clock,catalog,folder);
@@ -912,6 +924,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             s.graphics.appendCaution(frame);
             s.graphics.appendOpening(frame);
             s.graphics.appendMode(frame);
+            s.graphics.appendMusic(frame);
             s.graphics.appendTutorial(frame);
             s.graphics.appendTouchEffects(frame, commands);
             std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);

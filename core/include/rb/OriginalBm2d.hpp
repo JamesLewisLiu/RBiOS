@@ -126,6 +126,7 @@ class OriginalBm2d {
     void bindPostCautionGraphics(OriginalProcesses::PostCaution &,const OriginalGameTables &,AvsNativeFilesystem &);
     void appendOpening(BootFrame &);
     void appendMode(BootFrame &);
+    void appendMusic(BootFrame &);
     void appendTutorial(BootFrame &);
     void bindTitleGraphics(OriginalProcesses::Title &, const OriginalGameTables &, AvsNativeFilesystem &,
                            uint32_t language);

@@ -579,7 +579,16 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(mode == 7 && rate == 140 && selections == clocks+1);
         ++clocks;
     };
+    const auto submitSelection = post.drawMusic;
+    unsigned selectionTicks = 0;
+    post.drawMusic = [&](const auto &current,std::vector<BootLabel> &labels) {
+        CHECK(current.age == selectionTicks && current.gridMoving == (selectionTicks < 4));
+        CHECK(!current.cards.empty() && current.cards.size() <= 15 && !current.friends.empty());
+        submitSelection(current,labels);
+        ++selectionTicks;
+    };
     for (unsigned id : {8u,7u}) {
+        selectionTicks = 0;
         OriginalProcesses flow;
         uint8_t *select = nullptr;
         menu = {};
@@ -593,19 +602,27 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         std::string boundary;
         bool loaded = false;
         try {
-            for (unsigned tick = 0; tick < 10; ++tick) {
+            for (unsigned tick = 0; tick < 60; ++tick) {
+                // The boundary call below never submits a frame.
+                if (selectionTicks < 41) bm.advanceBootFrame(1.f/60.f);
                 CHECK(flow.update(services,{}));
                 if (select && select[66] && !loaded) {
                     CHECK(word(select) == 0x1029090c && tasks.wait(word(select+68)) == 0);
                     loaded = true;
                 }
-                flow.draw({},{});
+                const auto commands = flow.draw({},{});
+                auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
+                bm.appendMusic(frame);
+                if (selectionTicks) CHECK(!frame.glyphs.empty() && frame.sprites.size() > 50);
+                frame.advanceTransition(post.render);
+                sink->source->render(left.data(),right.data(),735);
                 flow.finishFrame();
             }
         } catch (const Error &e) { boundary = e.what(); }
-        if (boundary != "Music component update 100E3640 unavailable")
+        if (boundary != "Music guide 100E6FA0 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
-        CHECK(loaded && tasks.freeCount() == free && menu.current == 2);
+        std::cerr << "music entry flow=" << id << " rendered=" << selectionTicks << " callback=100E6FA0\n";
+        CHECK(selectionTicks == 41 && loaded && tasks.freeCount() == free && menu.current == 2);
         CHECK(!select[504] && network.state().musicSearch.attempts == unsigned(id == 8));
         CHECK(!bm.state().primitiveBytes);
         const auto &battle = data.battle();

@@ -2120,8 +2120,43 @@ prior play. An established card at stage zero and the later-stage guest
 both queued 100E5B80. Preview requests were checked with the sound
 manager absent. The probe tests the branch and counters only.
 
-Both mounted battle roots reach the component list in 100E3640.
-The native process stops there before per-frame panel assignment,
-caption and image drawing or touch dispatch. Live peer records, service
-admission, preview, stage handoff and physical-device validation remain
-open. These checks issued no network requests.
+The following section covers the component list in 100E3640 and the
+draw pass. These checks issued no network requests.
+
+### Music entry update and draw
+
+A native phase 3 frame now reaches 100E46D0 through the scene draw
+gate. The mounted regression starts at battle roots 7 and 8 and sends
+the resulting labels and sprites through the same BM2D frame composer
+as the Release dispatcher. The default application root remains boot.
+
+| Original code | Native behavior |
+| --- | --- |
+| 1000DEC0 and 100E71B0 | Commit pending method and state separately, reset the corresponding clocks, queue the next state and start the 40-frame transition. In state 2 snapshot the style, issue cue 23318 and check the preview request. When the countdown expires, 100E2580 selects the guide or the main input callback. |
+| 100E3640, 10166A40 and 10008D60 | Visit the registered owners in link order. Advance the active entry methods and number controllers. Preserve the dormant windows and close the card input gate during entry. |
+| 10113030, 10113B10, 101139B0 and 10112DD0 | Refresh the sorted friend records, portrait and score or skill digits. Integrate the position and wrap the eight slots on a 1,320-unit track. |
+| 1011CC60, 1011CBF0, 1010FF40 and 1010FAB0 | Queue the scrollbar input method. Resolve AFP jump markers using the current sort, populate the group buttons and apply the active section mask. |
+| 10125A30, 10126400 and 10125980 | Read the card_all change label and playback sequence. Hide the nine template markers. At the return to normal, clear the 0xB220 motion table and retire command zero. Apply the clamped impulse, 0.95 damping, unit dead zone and original folder bounds. |
+| 10125170, 10124FE0 and 101242B0 | Traverse columns -1 to 3 with three rows each. Use a minimum modulus of five. Read the sorted byte offsets at +492912, assign views at +538512 and record the current visibility map at +3884. |
+| 10124480, 10124EE0, 1011E1C0 and 10124B60 | Bind a view once per new column, set the selected marker from both song and difficulty, derive its button rectangle, then retire departed columns and publish the map at +84. A released view returns to the front of the free list. |
+| 100E46D0, 1011E6C0 and 1011DF70 | Submit the original music, card, friend, main, number and jump layers in priority order. Resolve the original large and small jacket banks, dynamic number textures, text markers and selection effects. |
+
+The isolated comparison in tools/verify_original_music_entry.py drives
+the real original method dispatcher, movement, inertia and column
+allocator at 41 ticks each for a stationary grid, directional impulses
+and an empty list. It checks 123 frame records including the method and
+state clocks, transition time, exact float bits, view slot order, song,
+difficulty, position and selection. View virtual calls, the countdown
+and the observed AFP frame sequence are controlled in the reference.
+The impulse case supplies folder deltas directly. It does not model a
+finger gesture.
+
+The mounted --tutorial runs independently require nonempty text and
+more than 50 submitted sprites for each of the 41 entry frames per
+battle root, then check reference and primitive cleanup. The mounted
+guest reaches 100E6FA0. The alternate fixture reaches 100E5B80.
+These limits are explicit in the dispatcher. Full genre and picker
+input, preview playback, long-caption scrolling, image captions, all
+rank and clear effects, active windows, peer data, stage handoff and
+physical-device validation remain open. Sprite submission alone does
+not establish visual or audio equivalence.

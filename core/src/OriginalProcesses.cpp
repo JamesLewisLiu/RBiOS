@@ -4159,6 +4159,11 @@ struct OriginalProcesses::Impl {
         uint32_t array = emptyId, jackets = emptyId, folder = emptyId;
         uint32_t first = 0, used = 0;
         PostCaution::MusicPanelLayout layout{};
+        PostCaution::MusicFrame frame{};
+        std::array<Title::StartButton,PostCaution::musicPanelCount> cards{};
+        std::array<StartArea,15> jumps{};
+        std::array<Title::StartButton,15> jumpButtons{};
+        Title::StartButton bar;
     } musicPanels;
     uint32_t panelAllocate(unsigned size) {
         const auto id = create(size);
@@ -6691,41 +6696,476 @@ struct OriginalProcesses::Impl {
         put(scene+0x7c,age+1);
         put(scene+0x80,word(scene+0x80)+1);
     }
-    void beginMusicEntry(uint8_t *scene,const AppServices &app) {
-        // First 1000DEC0 dispatch from 100E3640. 100E71B0 queues state 1
-        // for the next frame, leaving the current state untouched.
-        if (!scene[129] || word(scene+88) != 0x100e71b0 || word(scene+120) ||
+    // 10008D60 applies a queued method before resetting its local state.
+    static void stepMusicMethod(uint8_t *callback) {
+        if (word(callback+16)) {
+            put(callback+8,word(callback+4));
+            put(callback+4,word(callback+16));
+            put(callback+16,0);
+            put(callback+32,0);
+            put(callback+40,0);
+        }
+        if (callback[28]) {
+            put(callback+20,word(callback+24));
+            callback[28] = 0;
+            put(callback+36,0);
+            put(callback+44,0);
+        }
+        if (!word(callback) || !word(callback+4) || !callback[29]) return;
+        switch (word(callback+4)) {
+        // The entry methods of the closed windows have no side effects.
+        case 0x100050e0: case 0x1011af70: case 0x1011c3c0: case 0x10119e70:
+        case 0x1010d300: case 0x1010c740: case 0x10120cf0: case 0x1011ca70:
+        case 0x1010fb30: break;
+        case 0x1011cc60:
+            if (!word(callback+36)) callback[204] = 1;
+            put(callback+16,0x1011cbf0);
+            put(callback+24,0);
+            callback[28] = 1;
+            break;
+        case 0x1011cbf0: {
+            // The touch test reads the preceding frame's button state.
+            const auto left = int32_t(word(callback+176)), width = int32_t(word(callback+184));
+            if (!word(callback+32)) {
+                callback[220] = 1;
+                callback[64] = word(callback+208) != 0;
+            }
+            const auto state = word(callback+92);
+            callback[212] = (state == 5 || state == 6) && width;
+            if (callback[212]) {
+                const float position = float(int32_t(word(callback+128))-left)/float(width);
+                std::memcpy(callback+216,&position,4);
+            }
+            break;
+        }
+        case 0x1010ff40:
+            if (word(callback+36) >= 5) {
+                put(callback+16,0x1010fab0);
+                put(callback+24,0);
+                callback[28] = 1;
+            }
+            break;
+        case 0x1010fab0: break;
+        default: throw Error("Unbound music component callback");
+        }
+        put(callback+32,word(callback+32)+1);
+        put(callback+36,word(callback+36)+1);
+    }
+    static float musicFloat(const uint8_t *p) {
+        float value;
+        std::memcpy(&value,p,4);
+        return value;
+    }
+    static void musicFloat(uint8_t *p,float value) {
+        std::memcpy(p,&value,4);
+    }
+    static float musicVelocity(float force,float velocity) {
+        const auto next = std::clamp((velocity+std::clamp(force,-100.f,100.f))*.95f,-100.f,100.f);
+        return std::abs(next) < 1 ? 0.f : next;
+    }
+    void stepFriendCards(uint8_t *p) {
+        auto &frame = musicPanels.frame;
+        // 10113030 refreshes the names and numbers only when the list is dirty.
+        if (p[85]) {
+            auto *rows = at(target(p+72));
+            frame.friends.clear();
+            frame.friendsBy = word(p+88);
+            for (unsigned i = 0; i < musicFriends.size(); ++i) {
+                const auto *row = rows+i*32;
+                const auto &player = musicFriends.at(word(row+4)-1);
+                auto *card = at(target(p+28+4*i));
+                const auto skill = frame.friendsBy == 1;
+                auto *binding = at(target(at(target(card+96))));
+                binding[12] = 1;
+                const auto movie = PostCaution::musicInfoFirst+10+i*3;
+                put(binding+28,movie+(skill ? 2 : 1));
+                const auto points = frame.friendsBy == 0 ? word(row+16) :
+                                    frame.friendsBy == 2 ? word(row+24) : 0u;
+                const auto score = int32_t(skill ? word(row+12) : points);
+                auto number = [&](unsigned field,int value) {
+                    const auto id = target(card+field);
+                    auto *q = at(id);
+                    value = std::max(0,value);
+                    if (!skill) {
+                        const unsigned width = unsigned(std::to_string(value).size());
+                        if (width != word(q+24) && width <= 9) {
+                            // 10072210 rebuilds the digit sprites with the new width.
+                            for (unsigned j = 0; j < word(q+24); ++j) {
+                                const auto old = target(q+712+4*j);
+                                const auto it = std::find(selectBlocks.begin(),selectBlocks.end(),old);
+                                if (it == selectBlocks.end()) throw Error("Missing friend digit");
+                                selectBlocks.erase(it);
+                                release(old);
+                            }
+                            std::memset(q,0,900);
+                            initCommonNumber(id,movie+1,width,18,70,"friend_card_as_big",
+                                             "friend_card_as_big_%02d",false,0,1,0,true);
+                        }
+                    }
+                    int limit = 1;
+                    for (unsigned j = 0; j < word(q+24); ++j) limit *= 10;
+                    put(q+768,std::min(value,limit-1));
+                    put(q+772,word(q+768));
+                    q[792] = 1;
+                };
+                if (skill) {
+                    number(140,score/10);
+                    number(144,score%10);
+                } else number(136,score);
+                const auto key = "characard_s_"+std::to_string(1000+player.character).substr(1);
+                std::memcpy(at(target(at(target(card+72))),56),key.c_str(),key.size()+1);
+                frame.friends.push_back({player,uint32_t(std::max(0,score))});
+            }
+            p[85] = 0;
+        }
+        // 10119CF0 and 10112DD0 wrap the eight cards independently of the song grid.
+        auto *list = at(target(p+24));
+        const float speed = musicVelocity(musicFloat(list+120),musicFloat(list+124));
+        musicFloat(list+120,0);
+        musicFloat(list+124,speed);
+        musicFloat(list+112,musicFloat(list+112)+speed);
+        int x = int32_t(word(p+4))-int(musicFloat(list+112))%1320;
+        if (x+1320 < 768) x += 1320;
+        for (unsigned i = 0; i < 8; ++i) {
+            if (x > 768) x -= 1320;
+            auto *card = at(target(p+28+i*4));
+            put(card+4,x);
+            put(card+8,word(p+8));
+            if (i < frame.friends.size()) {
+                frame.friends[i].x = x;
+                frame.friends[i].y = int32_t(word(p+8));
+            }
+            x += 165;
+        }
+    }
+    void stepMusicInfo(uint8_t *p,bool shop) {
+        stepMusicMethod(p+224);
+        for (unsigned i = 0; i < 4; ++i) {
+            auto *q = at(target(p+196+4*i));
+            int current = int32_t(word(q+4)), goal = int32_t(word(q+8));
+            if (q[24]) {
+                put(q+20,word(q+20)+1);
+                if (word(q+20) >= word(q+16)) {
+                    put(q+20,0);
+                    const int step = int32_t(word(q+12));
+                    if (current < goal) current = std::min(goal,current+step);
+                    else if (current > goal) current = std::max(goal,current-step);
+                    put(q+4,current);
+                }
+            }
+            if (!shop) musicPanels.frame.numbers[i] = p[212+i] ? current : -1;
+        }
+    }
+    void stepMusicComponents(uint8_t *scene) {
+        auto &pool = musicPanels;
+        auto &frame = pool.frame;
+        // 10166A40 dispatches component +12 in list order. Closed windows
+        // keep their own callback clocks and do not accept grid touches.
+        const auto head = target(scene+176);
+        auto node = target(at(head));
+        for (unsigned i = 0; i < word(scene+180); ++i) {
+            if (node == head) throw Error("Short music component list");
+            auto *item = at(target(at(node,8)));
+            switch (word(item)) {
+            case 0x1028fd0c: stepFriendCards(item); break;
+            case 0x1028f99c: case 0x1028fe14: case 0x1028fd8c:
+                stepMusicMethod(item+132);
+                break;
+            case 0x1028fa5c:
+                stepMusicMethod(item+52);
+                stepMusicInfo(at(target(item+36)),true);
+                break;
+            case 0x1028f904: {
+                stepMusicMethod(item+20);
+                auto *button = item+72;
+                StartArea area{};
+                if (button[12]) {
+                    area.tx = float(int32_t(word(button+16)));
+                    area.ty = float(int32_t(word(button+20)));
+                    area.bounds = {0,float(int32_t(word(button+24))),0,float(int32_t(word(button+28)))};
+                }
+                pool.bar.update(area,lastInput.contacts);
+                put(button+40,uint32_t(pool.bar.state));
+                put(button+76,pool.bar.x);
+                put(button+80,pool.bar.y);
+                break;
+            }
+            case 0x1028fc7c: if (item[216]) stepMusicMethod(item+132); break;
+            case 0x1029006c: if (item[13]) stepMusicMethod(item+20); break;
+            case 0x1028fd4c: if (item[13]) stepMusicMethod(item+20); break;
+            case 0x1028f6e4: case 0x1028f66c: case 0x10293a5c: case 0x1028f1bc: break;
+            default: if (!word(scene+300) || item != at(target(scene+300)))
+                throw Error("Unknown selection component");
+            }
+            node = target(at(node));
+        }
+        if (node != head) throw Error("Long music component list");
+        auto *options = at(target(scene+220));
+        stepMusicMethod(options+20);
+        put(options+84,UINT32_MAX);
+        auto *folder = at(pool.folder);
+        if (folder[9]) {
+            if (folder[76]) {
+                if (word(folder+56) != 0 || !following->musicGrid)
+                    throw Error("Missing music movement service");
+                const auto motion = following->musicGrid(word(folder+60));
+                frame.gridFrame = motion.frame;
+                frame.gridMoving = motion.frame >= motion.change;
+                for (unsigned i = 0; i < motion.markers.size(); ++i)
+                    put(folder+584112+4*i,motion.markers[i] ? i+1 : 0);
+                if (!frame.gridMoving) {
+                    folder[76] = 0;
+                    put(folder+56,10);
+                    std::memset(folder+584112,0,0xb220);
+                }
+                put(folder+60,word(folder+60)+1);
+            }
+            const float speed = musicVelocity(musicFloat(folder+48),musicFloat(folder+52));
+            musicFloat(folder+48,0);
+            musicFloat(folder+52,speed);
+            auto x = musicFloat(folder+40)+speed;
+            const float scale = musicFloat(folder+629748)*int32_t(word(folder+629728));
+            if (word(folder+4) == 2) x = 0;
+            else if (word(folder+4) == 1) x = std::clamp(x,0.f,musicFloat(at(target(scene+216),228)));
+            else if (const float extent = scale*word(folder+7684); extent > 0) {
+                for (unsigned i = 0; i < 10; ++i) x += extent;
+                x = std::fmod(x,extent);
+            }
+            musicFloat(folder+40,x);
+            musicFloat(folder+44,scale > 0 ? std::fmod(x,scale) : 0);
+        }
+        stepMusicInfo(at(target(scene+188)),false);
+        auto *jump = at(target(scene+204));
+        stepMusicMethod(jump+20);
+        if (word(jump+24) == 0x1010ff40 && word(jump+56) == 1) {
+            if (!following->musicJumpAreas) throw Error("Missing jump placement service");
+            jump[12] = jump[860] = 1;
+            frame.sort = word(jump+160);
+            pool.jumps = following->musicJumpAreas(frame.sort);
+            if (word(jump+168) > 43) throw Error("Invalid jump group count");
+            for (unsigned i = 0; i < 15; ++i) {
+                const auto &area = pool.jumps[i];
+                bool found = false;
+                for (unsigned j = 0; j < word(jump+168); ++j)
+                    if (word(jump+172+16*j) == i) found = true;
+                auto *button = at(target(jump+96+4*i));
+                frame.groups[i] = found && area.bounds[1] > area.bounds[0];
+                button[12] = frame.groups[i];
+                if (button[12]) {
+                    put(button+16,int32_t(area.tx+area.bounds[0]));
+                    put(button+20,int32_t(area.ty+area.bounds[2]));
+                    put(button+24,int32_t(area.bounds[1]-area.bounds[0]));
+                    put(button+28,int32_t(area.bounds[3]-area.bounds[2]));
+                }
+            }
+        }
+        if (word(jump+24) == 0x1010fab0) {
+            put(jump+156,UINT32_MAX);
+            jump[92] = 0;
+            for (unsigned i = 0; i < 15; ++i)
+                if (pool.jumpButtons[i].ready()) { put(jump+156,i); break; }
+        }
+        for (unsigned i = 0; i < 15; ++i) {
+            auto *button = at(target(jump+96+4*i));
+            pool.jumpButtons[i].update(button[12] ? pool.jumps[i] : StartArea{},lastInput.contacts);
+            put(button+40,uint32_t(pool.jumpButtons[i].state));
+        }
+        stepMusicMethod(at(target(scene+236),28));
+        stepMusicMethod(at(target(scene+240)));
+        // 100E23C0 keeps the first info caption opaque throughout entry.
+        put(scene+532,word(scene+532)+1);
+    }
+    void drawMusicGrid(uint8_t *scene,std::vector<BootLabel> &labels) {
+        auto &pool = musicPanels;
+        auto &frame = pool.frame;
+        auto *folder = at(pool.folder);
+        auto *previous = folder+84, *visible = folder+3884;
+        std::memset(visible,0,3800);
+        frame.cards.clear();
+        auto slot = [&](uint32_t token) {
+            const unsigned offset = token&65535;
+            if ((token>>16) != pool.array+1 || offset < 4 || (offset-4)%panelStride ||
+                (offset-4)/panelStride >= PostCaution::musicPanelCount)
+                throw Error("Invalid music panel slot");
+            return (offset-4)/panelStride;
+        };
+        // 10124FE0 visits five columns, including the column entering from
+        // the left. A short list wraps through the unassigned columns.
+        if (folder[9] && word(folder+28) && musicFloat(folder+629768) != 0) {
+            const auto &grid = pool.layout;
+            const auto columns = int32_t(word(folder+7684));
+            const int width = std::max(5,columns);
+            if (columns <= 0 || columns > 1260 || grid.stepX <= 0 || word(folder+629720) != 3 ||
+                word(folder+629716) != 5 || !(musicFloat(folder+629748) > 0))
+                throw Error("Invalid music display grid");
+            const float x = musicFloat(folder+40);
+            const int start = int(x/(double(grid.stepX)*musicFloat(folder+629748)));
+            for (int j = -1; j < 4; ++j) {
+                const int column = ((start+j)%width+width)%width;
+                for (unsigned i = 0; i < 3; ++i) {
+                    const unsigned index = column*3+i;
+                    const auto record = word(folder+492912+4*index);
+                    if (!record) continue;
+                    if (record < 9072 || record >= 477792 || (record-9072)%124)
+                        throw Error("Invalid visible music record");
+                    auto *row = folder+record;
+                    auto *ref = folder+538512+4*index;
+                    if (!previous[column]) {
+                        if (!pool.first) throw Error("Music view pool exhausted");
+                        auto *view = at(pool.array,pool.first&65535);
+                        put(ref,pool.first);
+                        pool.first = word(view+200);
+                        ++pool.used;
+                        put(view+200,0);
+                        view[12] = view[13] = 1;
+                        put(view+32,word(row+32));
+                        put(view+44,record);
+                        put(view+48,word(row+20));
+                        put(view+52,word(row+24));
+                        put(view+56,word(row+20)-1);
+                        const auto group = word(row+72);
+                        put(view+60,group <= 6 ? 6-group : UINT32_MAX);
+                        put(view+64,word(row+104)&65535);
+                        put(view+68,word(row+112));
+                        put(view+40,word(folder+629748));
+                    }
+                    const auto viewId = slot(word(ref));
+                    auto *view = at(pool.array,panelOffset(viewId));
+                    if (word(view+44) != record || word(view+56) >= 945 || word(view+52) >= 4)
+                        throw Error("Stale music panel assignment");
+                    auto *button = at(target(view+28));
+                    view[92] = row[36];
+                    button[12] = folder[10];
+                    view[93] = word(view+56) == word(folder+20) && word(view+52) == word(folder+24);
+                    put(view+36,word(folder+629768));
+                    const int px = grid.left+j*grid.stepX-int(x)%grid.stepX;
+                    const int py = grid.top+int(i)*grid.stepY;
+                    put(view+4,px);
+                    put(view+8,py);
+                    put(view+76,px+18);
+                    put(view+80,py+22);
+                    std::memcpy(button+16,view+76,16);
+                    auto &control = pool.cards[viewId];
+                    StartArea hit{1,0,0,1,float(px+18),float(py+22),{0,308,0,140}};
+                    control.update(button[12] ? hit : StartArea{},lastInput.contacts);
+                    put(button+40,uint32_t(control.state));
+                    // 1011EAF0 distinguishes an ordinary touch from a held card.
+                    if (control.state == Title::StartButton::State::held) {
+                        put(view+96,word(view+96)+1);
+                        if (word(view+96) >= 20) view[95] = 1;
+                    } else {
+                        put(view+96,0);
+                        view[95] = 0;
+                    }
+                    frame.cards.push_back({viewId,word(view+56),word(view+52),word(row+60),px,py,
+                                           word(view+60),word(row+116),view[93] != 0,view[92] != 0,control.ready()});
+                }
+                visible[column] = 1;
+            }
+        }
+        // 10124B60 retires the previous columns after binding new ones.
+        for (unsigned column = 0; column < 3800; ++column) {
+            if (!previous[column] || visible[column]) continue;
+            for (unsigned i = 0; i < 3; ++i) {
+                auto *ref = folder+538512+12*column+4*i;
+                const auto token = word(ref);
+                if (!token) continue;
+                const auto viewId = slot(token);
+                auto *view = at(pool.array,panelOffset(viewId));
+                view[12] = view[13] = view[93] = 0;
+                put(view+200,pool.first);
+                pool.cards[viewId] = {};
+                pool.first = token;
+                --pool.used;
+                put(ref,0);
+            }
+        }
+        std::memcpy(previous,visible,3800);
+        if (frame.cards.size() != pool.used || pool.used > PostCaution::musicPanelCount)
+            throw Error("Unbalanced music panel pool");
+        frame.levels = scene[513] != 0;
+        if (!following->drawMusic) throw Error("Missing music draw service");
+        following->drawMusic(frame,labels);
+    }
+    void stepMusicEntry(uint8_t *scene,const AppServices &app) {
+        auto &frame = musicPanels.frame;
+        if (word(scene+112)) {
+            put(scene+96,word(scene+88));
+            put(scene+100,word(scene+92));
+            put(scene+88,word(scene+112));
+            put(scene+92,word(scene+116));
+            put(scene+112,0);
+            put(scene+116,0);
+            put(scene+132,0);
+            put(scene+140,0);
+        }
+        if (scene[128]) {
+            put(scene+120,word(scene+124));
+            scene[128] = 0;
+            put(scene+136,0);
+            put(scene+144,0);
+        }
+        if (word(scene+88) == 0x100e6fa0) throw Error("Music guide 100E6FA0 unavailable");
+        if (word(scene+88) == 0x100e5b80) throw Error("Music selection input 100E5B80 unavailable");
+        if (!scene[129] || word(scene+88) != 0x100e71b0 ||
             !following->render.data || following->render.size < 760)
-            throw Error("Invalid initial selection callback");
-        if (app.overlays && app.overlays->menu) app.overlays->menu->timerEnabled = false;
+            throw Error("Invalid selection entry callback");
         auto *folder = at(musicPanels.folder);
-        // 10125F80 command zero uses the initial music movie as its payload.
-        std::memset(folder+48,0,16);
-        put(folder+64,word(at(target(scene+72))));
-        folder[76] = 1;
         auto *scroll = at(target(scene+216));
-        put(scroll+36,0x1011cc60);
-        put(scroll+44,0);
-        scroll[48] = 1;
         auto *render = following->render.data;
-        put(render+744,1);
-        put(render+748,40);
-        put(render+752,40);
-        put(render+756,0);
-        put(scene+124,1);
-        scene[128] = 1;
+        frame.age = word(scene+132);
+        if (!word(scene+120)) {
+            if (app.overlays && app.overlays->menu) app.overlays->menu->timerEnabled = false;
+            std::memset(folder+48,0,16);
+            put(folder+64,word(at(target(scene+72))));
+            folder[76] = 1;
+            put(scroll+36,0x1011cc60);
+            put(scroll+44,0);
+            scroll[48] = 1;
+            put(render+744,1);
+            put(render+748,40);
+            put(render+752,40);
+            put(render+756,0);
+            put(scene+124,1);
+            scene[128] = 1;
+        } else if (word(scene+120) == 1) {
+            put(scene+124,2);
+            scene[128] = 1;
+        } else if (word(scene+120) == 2) {
+            if (!following->musicEntry || !following->play) throw Error("Missing music entry services");
+            if (!word(scene+136)) {
+                const auto entry = following->musicEntry();
+                put(scene+456,entry.style);
+                following->play(23318);
+                if (entry.preview) {
+                    auto *preview = at(target(scene+224));
+                    if (word(preview+4) != word(scene+416)) {
+                        put(preview,word(scene+416)+1);
+                        put(preview+8,1);
+                    }
+                }
+            }
+            if (!word(render+748)) {
+                const auto entry = following->musicEntry();
+                if (app.overlays && app.overlays->menu)
+                    app.overlays->menu->timerEnabled = app.overlays->menu->timerPending;
+                if (!entry.guide) following->play(0x2000+94*80);
+                put(scene+112,entry.guide ? 0x100e6fa0 : 0x100e5b80);
+                put(scene+116,0);
+                put(scene+124,0);
+                scene[128] = 1;
+            }
+        }
         put(scene+132,word(scene+132)+1);
         put(scene+136,word(scene+136)+1);
-
-        // 1011CB10 offsets the track marker in original screen coordinates.
+        frame.effectFrame = (frame.effectFrame+1)%80;
         auto *marker = at(target(scroll+220));
-        float position, extent;
-        std::memcpy(&position,folder+40,4);
-        std::memcpy(&extent,scroll+228,4);
+        const float position = musicFloat(folder+40), extent = musicFloat(scroll+228);
         const auto x = extent > 0 ? int(double(position/extent)*int32_t(word(scroll+204))) : -3840;
         put(marker+148,uint32_t(x));
         put(marker+152,0);
         marker[180] = 1;
+        frame.scrollX = x;
     }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
@@ -6786,7 +7226,7 @@ struct OriginalProcesses::Impl {
                 bindSelectedSong(scene,catalog,folder);
             }
             if (phase == 3) {
-                beginMusicEntry(scene,app);
+                stepMusicEntry(scene,app);
                 // 100E3540 latches completion. 100E26D0 only rebuilds the
                 // matching list for a new publication or a forced refresh.
                 if (!following->pollMusicSession) throw Error("Missing music session service");
@@ -6801,7 +7241,7 @@ struct OriginalProcesses::Impl {
                     std::memset(at(list),0,size);
                     scene[460] = 0;
                 }
-                throw Error("Music component update 100E3640 unavailable");
+                stepMusicComponents(scene);
             }
             stepBaseScene(scene,seq);
             if (word(scene+44) == 1) scene[0x203] = following->finishMusicSelect();
@@ -8604,6 +9044,9 @@ struct OriginalProcesses::Impl {
                     const auto &page = licensePages.at(word(scene+148));
                     out.labels.insert(out.labels.end(), page.begin(), page.end());
                 }
+                break;
+            case 25:
+                drawMusicGrid(scene,out.labels);
                 break;
             case 27:
                 if (following && following->drawTutorialLabels)
