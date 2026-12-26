@@ -419,6 +419,41 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         mode.stop();
     }
     CHECK(events == std::vector<std::string>({"/coin/mode_online","/coin/mode_reflesia","/coin/mode_dojo"}));
+    for (unsigned id : {8u,7u}) {
+        OriginalProcesses flow;
+        uint8_t *select = nullptr;
+        menu = {};
+        menu.apply = [](unsigned row) { CHECK(row == 2); };
+        const auto free = tasks.freeCount();
+        test::ProcessRig::startBattle(flow,id,[&](size_t n) {
+            auto block = std::make_unique<uint8_t[]>(n);
+            if (n == 0x220 && !select) select = block.get();
+            return block;
+        });
+        std::string boundary;
+        bool loaded = false;
+        try {
+            for (unsigned tick = 0; tick < 10; ++tick) {
+                CHECK(flow.update(services,{}));
+                if (select && select[66] && !loaded) {
+                    CHECK(word(select) == 0x1029090c && tasks.wait(word(select+68)) == 0);
+                    loaded = true;
+                }
+                flow.draw({},{});
+                flow.finishFrame();
+            }
+        } catch (const Error &e) { boundary = e.what(); }
+        if (boundary != "Music panel pool 10125EF0 unavailable")
+            throw Error("Unexpected music selection boundary: "+boundary);
+        CHECK(loaded && tasks.freeCount() == free && menu.current == 2);
+        const auto &battle = data.battle();
+        CHECK(battle.active && word(battle.setup.data()) == (id == 7));
+        CHECK(std::count(battle.songs.begin(),battle.songs.end(),1) > 0);
+        for (unsigned i = 0; i < battle.songs.size(); ++i)
+            CHECK(bool(battle.songs[i]) == (std::count(battle.charts[i].begin(),battle.charts[i].end(),1) != 0));
+        CHECK(files.registry().mountedCount() == 1);
+        flow.stop();
+    }
     network.stop();
     audio.stop();
 }

@@ -196,11 +196,21 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         for (unsigned j = 0; j < 4; ++j)
             entry.jacket[j] = cstring(pe,table(address+320+32*j,32),32);
     }
+    Reader limits(pe,table(0x102924e0,84));
+    for (auto &tier : tables.selectionLimits)
+        for (auto &limit : tier) limit = limits.i32();
+    Reader selection(pe,table(0x10365074,20*tables.selectionRules.size()));
+    for (auto &rule : tables.selectionRules) {
+        rule.month = selection.i32();
+        rule.type = selection.u32();
+        selection.skip(12);
+    }
     Reader catalog(pe, table(0x101b4198, 556 * songs));
     for (auto &row : tables.catalog) {
         row.id = catalog.u32();
         catalog.skip(4);
         const auto excluded = catalog.u32();
+        row.availability = excluded;
         row.groups = catalog.u8();
         catalog.skip(435);
         row.sortKey = catalog.i32();

@@ -148,6 +148,7 @@ struct OriginalBm2d::Impl {
     std::map<std::string,UnlockImage> unlockImages;
     std::vector<BootLabel> unlockLabels;
     std::unique_ptr<AfpPackage> unlockJacket;
+    std::array<std::unique_ptr<AfpPackage>,15> smallJackets{};
     std::string jacketKey;
     void hideUnlock() {
         for (auto &layer : unlockLayers) layer.visible = false;
@@ -1112,6 +1113,7 @@ struct OriginalBm2d::Impl {
             afp->release(layerTable);
         fonts.reset();
         releasePost();
+        smallJackets = {};
         releaseCaution();
         releaseCardTextures();
         cardIntro = {};
@@ -1535,12 +1537,29 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         if (s.postPackages.count(row)) return true;
         auto package = s.readTitle(files,row,entry.name);
         if (!package) return false;
-        if (row == 14 || row == 18 || row == 30 || row == 39 || row == 54 || row == 70) {
+        if (row == 14 || row == 18 || row == 30 || row == 39 || row == 43 || row == 45 ||
+            row == 47 || row == 54 || row == 65 || row == 70 || row == 72 || row == 77 ||
+            row == 83 || row == 91) {
             if (!s.postPackages.count(row-1)) return false;
             s.postPackages.at(row-1)->addTextureFallback(*package);
         }
         s.postPackages.emplace(row,std::move(package));
         return true;
+    };
+    services.loadSmallJackets = [this,&files] {
+        // 100B2880 retains fifteen small jacket banks across visits.
+        if (impl_->smallJackets.back()) return;
+        decltype(impl_->smallJackets) pending{};
+        unsigned i = 0;
+        for (char prefix : std::string("kltmz")) {
+            for (auto suffix : {"00s","01s","90s"}) {
+                const auto file = std::string("mj_")+prefix+suffix+".ifs";
+                pending[i] = impl_->readTitle(files,105+i,file);
+                if (!pending[i]) throw Error("Missing small jacket package: "+file);
+                ++i;
+            }
+        }
+        impl_->smallJackets = std::move(pending);
     };
     services.loadCharacter = [this,&files](unsigned id) {
         if (id >= 86) return false;
@@ -1559,20 +1578,27 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             {"mode_info_s_icon",19,false},{"mode_info_s_icon",19,false},{"bt_close",19,false}
         } : id == 24 ? std::vector<Desc>{
             {"opening",21,true},{"characard_select",21,true},{"characard_select_00",18,false},{"deside_bt",19,false}
+        } : id == 25 ? std::vector<Desc>{
+            {"music",58,true},{"music_matching",58,true},{"main",57,true},
+            {"shibori_bt",47,false},{"friend_switch_bt",47,false},{"music_memory_bt",47,false},
+            {"music_memory_stone",47,false},{"music_memory_bt_event",47,false},
+            {"matching_00",40,true},{"match_close_bt",33,true},{"matching_01",40,true}
         } : std::vector<Desc>{{"tutorial",29,true},{"tutorial_info",18,false},{"tutorial_end_bt",19,false}};
-        if (id != 23 && id != 24 && id != 27) throw Error("Invalid scene package binding");
-        const auto &package = *impl_->postPackages.at(id == 23 ? 17 : id == 24 ? 69 : 53);
+        if (id != 23 && id != 24 && id != 25 && id != 27) throw Error("Invalid scene package binding");
         std::vector<Impl::LogoLayer> layers(desc.size());
         for (unsigned i = 0; i < desc.size(); ++i) {
+            const unsigned row = id == 25 ? (i < 8 ? 42 : 44) : id == 23 ? 17 : id == 24 ? 69 : 53;
+            const auto &package = *impl_->postPackages.at(row);
             auto &layer = layers[i];
             layer.name = desc[i].name;
             layer.level = desc[i].level;
             layer.playing = desc[i].play;
             layer.visible = id == 24 && i == 0;
-            if (id == 23) {
+            if (id == 23 || id == 25 || id == 27) {
                 layer.source = &package;
-                layer.packageId = 17;
+                layer.packageId = row;
             }
+            if (id == 25) layer.visible = i < 8 && i != 1;
             layer.timeline = std::make_unique<AfpTimeline>(package.movieBytes(layer.name),
                                                            package.bitStreamBytes(layer.name));
             auto &t = *layer.timeline;
@@ -1581,11 +1607,22 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
                 if (tag.sprite && tag.id == symbol) layer.frames = uint32_t(tag.sprite->frames.size());
             if (!layer.frames) throw Error("Empty post-caution export: " + layer.name);
         }
+        if (id == 25) {
+            // 10066610 reads the parent instance transform before hiding it.
+            auto &parent = layers[0];
+            auto &main = layers[2];
+            const auto parts = parent.timeline->sampleExportedFrame(*parent.source,parent.name,0);
+            auto marker = std::find_if(parts.begin(),parts.end(),[](const auto &part) {
+                return part.instancePath == "music/main";
+            });
+            if (marker == parts.end()) throw Error("Music select main placement unavailable");
+            main.originX = int(marker->matrix.tx);
+            main.originY = int(marker->matrix.ty);
+            main.opacity = marker->multiply[3];
+            parent.options.hiddenObjects.insert("main");
+            layers[3].options.hiddenObjects.insert("shibori_bt_select_00");
+        }
         if (id == 27) {
-            for (auto &movie : layers) {
-                movie.source = &package;
-                movie.packageId = 53;
-            }
             const auto &tl = *layers[0].timeline;
             for (const auto &tag : tl.root->tags)
                 if (tag.sprite && tag.id == tl.exports.at("tutorial"))

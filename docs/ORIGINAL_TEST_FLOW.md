@@ -1792,3 +1792,76 @@ apart. Seen markers disappear in both the child and the main layer.
   parameters and pixel parity need further comparison. These checks
   exercise isolated scene 23. They do not bypass the normal device
   check or establish entry into the destination scenes.
+
+### Battle flow and music selection loading
+
+The normal path returns 8 and the shop path returns 7 from scene 23.
+Both are level-4 owners with 56-byte records. The initial zero argument
+does not mean that the application should dispatch scene 25 directly.
+
+| Flow | Factory | Tag | Attach | Exit |
+| --- | --- | --- | --- | --- |
+| 7 CLocalBattleModeFlow | 10001600 | 1028CFB4 | 10178970 | 10178990 resets the existing offline session |
+| 8 COnlineBattleModeFlow | 10001680 | 1028D01C | 10170620 | 101705A0 returns without a network call |
+
+100ED0E0 reassigns session levels through 1008D5E0, clears the round
+and six opponent slots and copies 70 words to 1247C580. The new layout
+includes the embedded configuration at +0x18, second block at +0x98 and
+three filter groups at +0xf8. The mode is mirrored at stageResult
++0x29c0. Unassigned padding is zero in the native owner.
+
+1006ABF0 advances +44 on the first update. The next update invokes
+1006AC90, stores the first selection at +48, calls the preparation
+method and posts the child request. 100ED060 returns 25 in both modes.
+On resume, a nonzero argument overrides 100ECFC0. The ordinary sequence
+is 25, 35, 37 and 26. The continuation byte at stage +297 controls
+the next round. 100ECF40 increments the round modulo five and the stage
+cursor modulo six. The local and online continuation decisions differ
+at 10178930 and 101705B0. Only the first child is admitted in this
+increment. The special battle setup at 100ED1C9 remains open.
+
+#### CMusicSelect2Scene
+
+| Entry | Recovered behavior |
+| --- | --- |
+| 100019E0 and 100E3220 | Allocate 544 bytes with tag 1029090C. Initialize the callback state, component list, embedded button, 30 filter bytes and empty tree with an independent sentinel. |
+| 100E5680 and 100AA4D0 | Request menu 2, select background package 3 and set the first-play timer to 1200 ticks when applicable. Evaluate the 348 records at 10365074 with the AVS UTC month, account seed and parameter 38. The shuffle uses its own generator. |
+| 100E41E0 | Snapshot the two player configuration blocks, decode the filter bits, read the live song and difficulty and derive the stage type at 100AF850. Allocate 19 child owners and their list, vector and button dependencies. |
+| 100E4655 and 100B2880 | Request 21 registered packages in order. Reuse the resident menu and mount the fifteen small jacket banks once per graphics lifetime. Scene packages and the jacket cache have separate lifetimes. |
+| 10120390 and 100ADEB0 | Build 945 song flags and 3780 difficulty flags using the catalog ID, category and level overrides, record state, stage restrictions and the 7 by 3 limits at 102924E0. |
+| 100E7380 and 1010CE60 | Bind the first eight song-list and three matching exports from packages 42 and 44. Resolve the main marker and attach the match close button. |
+
+The dispatcher allocates the child graph before starting the AVS task
+so the host allocation registry stays on one thread. The task loads
+mounted images. The dispatcher publishes chart eligibility after the
+task completes. The original worker performs these operations together.
+A missing package is reported at the failed row. The original row loop
+breaks and continues into jacket handling. The native reader uses its
+existing synchronous mount inside the task for the jacket banks.
+
+#### Evidence and limits
+
+Run `python tools/verify_original_battle_flow.py <reflecbeat.dll> <rboriginalgamedata> <rboriginalprocesses>`
+with the original PE and portable test executables. The oracle runs the
+pinned callbacks in isolated memory. Three controlled entries cover
+normal, local and alternate cabinet state, different months and rounds.
+It compares the selection constructor after the common 44-byte prefix,
+the 280-byte setup before and after applying configuration, selection
+flags, chart availability, 54 worker allocations including normalized
+pointer targets and offsets, and the 21 image requests in order. It
+substitutes common process attachment, AVS calls, heap, player parameter
+access, vector reservation and image providers. The session level call
+is checked separately by verify_original_guest_session.py.
+
+The portable process tests include allocation, row-load and jacket-load
+failure. The optional --tutorial test starts separate roots for 7 and 8
+with the mounted original data, the existing AVS tasks, guest data and
+a loopback-only driver. Both reach the AFP binding and clean up. These
+roots do not exercise admission from the live cabinet boot.
+
+The next unbound operation is 10125EF0 under 10120910. It initializes
+the shared 60-entry music panel pool. The folder contents, complete
+display-list attachments, scrolling, difficulty input and subsequent
+play scenes remain open. The live ancillary owners at 12477E7C and
+12477DDC are not bound. Neither local mode nor the named online flow
+claims a real server connection or a successful hardware check.

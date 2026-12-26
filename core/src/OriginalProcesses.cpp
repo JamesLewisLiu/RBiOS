@@ -3915,7 +3915,15 @@ struct OriginalProcesses::Impl {
         put(p+0x18,0x100050e0);
     }
     void releaseFollowing(unsigned id,uint8_t *p) {
-        if (id == 23) {
+        if (id == 25) {
+            for (auto it = selectBlocks.rbegin(); it != selectBlocks.rend(); ++it) release(*it);
+            selectBlocks.clear();
+            for (unsigned field : {0x1ec,0x1d4}) {
+                if (word(p+field)) release(target(p+field));
+                put(p+field,0);
+            }
+            dropPanelList(p,0x98);
+        } else if (id == 23) {
             if (word(p+0x11c)) {
                 const auto child = target(p+0x11c);
                 auto *panel = at(child);
@@ -4094,6 +4102,207 @@ struct OriginalProcesses::Impl {
         tutorialMultiTouch = false;
         followingOwner = emptyId;
     }
+    PostCaution *battleServices = nullptr;
+    void stepBattle(unsigned id,uint8_t *scene,uint8_t *seq,unsigned argument) {
+        // 1006ABF0 -> 1006AC90. A nonzero resume argument overrides +88.
+        const auto phase = word(scene+44);
+        if (!phase) { put(scene+44,1); return; }
+        if (phase > 3) return;
+        if (!battleServices) throw Error("Missing battle flow owner");
+        const auto child = phase == 1 ? 25u : phase == 3 ? emptyId :
+                           argument ? argument : battleServices->nextBattleScene(word(scene+48));
+        if (phase != 3) put(scene+48,child);
+        if (child == emptyId) {
+            if (!router->pop(id,seq,0)) throw Error("Battle return mailbox full");
+            return;
+        }
+        battleServices->beforeBattleScene(child);
+        if (!router->push(id,seq,child,phase == 1 ? 0 : word(scene+52),false))
+            throw Error("Battle child mailbox full");
+        if (phase == 1) put(scene+44,2);
+        else put(scene+52,0);
+    }
+    void createMusicSelect(uint32_t owner) {
+        // 100E3220. The scene, its embedded button and the music data
+        // owner have separate lifetimes. The selection tree starts empty.
+        auto *p = at(owner);
+        p[0x81] = 1;
+        initPanelList(owner,0x98);
+        cardButton(p+0x130,false);
+        put(p+0x130,0x10293f04);
+        std::memset(p+0x1a9,1,30);
+        put(p+0x1c8,UINT32_MAX);
+        p[0x1cc] = p[0x201] = 1;
+        const auto proxy = create(4);
+        link(owner,0x1d4,proxy);
+        link(proxy,0,owner,0x1d4);
+        const auto head = create(20);
+        link(owner,0x1ec,head);
+        for (unsigned field : {0u,4u,8u}) link(head,field,head);
+        at(head)[16] = at(head)[17] = 1;
+        for (unsigned field : {0x208,0x20c,0x210}) put(p+field,UINT32_MAX);
+    }
+    // The dispatcher owns these blocks. Allocate them on its thread
+    // before submitting the image loads, preserving 100E41E0 ordering.
+    std::vector<uint32_t> selectBlocks;
+    void constructSelectChildren() {
+        struct Child { unsigned offset, size, tag; };
+        static constexpr Child children[] = {
+            {184,0x2f3f4,0},{188,0x110,0x1028f734},{192,0x6c,0x1028f6e4},
+            {196,0x5c,0x1028fd0c},{200,0xdc,0x1028f99c},{204,0x360,0x1028fdd4},
+            {208,0xe0,0x1028fe14},{228,0x50,0x1028f66c},{212,0x4cc,0x1028fd8c},
+            {216,0xf4,0x1028f904},{220,0x5c,0x1028f94c},{232,0x64,0x1028fa5c},
+            {236,0x78,0x1028feac},{240,0x84,0},{224,0x18,0},{244,0x488,0x1028ff34},
+            {248,0x11c,0x1028fd4c},{292,0x48,0x1028f1bc},{296,0x84,0x1029006c}
+        };
+        selectBlocks.reserve(64);
+        auto allocateChild = [&](unsigned size) {
+            const auto block = create(size);
+            selectBlocks.push_back(block);
+            return block;
+        };
+        auto fader = [](uint8_t *p) {
+            put(p,0x10293ecc);
+            put(p+4,0x3f800000);
+            put(p+12,0x3f800000);
+        };
+        auto component = [](uint8_t *p,uint32_t tag) {
+            put(p,tag);
+            p[12] = p[13] = 1;
+        };
+        for (const auto &desc : children) {
+            const auto id = allocateChild(desc.size);
+            link(followingOwner,desc.offset,id);
+            auto *p = at(id);
+            if (desc.tag) component(p,desc.tag);
+            auto proxy = [&](unsigned offset) {
+                const auto block = allocateChild(4);
+                link(id,offset,block);
+                link(block,0,id,offset);
+            };
+            auto list = [&](unsigned offset,unsigned nodeSize = 12) {
+                proxy(offset);
+                const auto head = allocateChild(nodeSize);
+                link(id,offset+20,head);
+                link(head,0,head);
+                link(head,4,head);
+            };
+            auto panel = [&](unsigned offset) {
+                put(p+offset,0x1028d6b4);
+                list(offset+4);
+            };
+            switch (desc.offset) {
+            case 184: break; // 1011FA50 and 1011F940 clear the catalog buffers.
+            case 188: // CMusicInfo
+                put(p+20,UINT32_MAX);
+                put(p+24,UINT32_MAX);
+                panel(28);
+                p[220] = p[253] = 1;
+                break;
+            case 192:
+                panel(20);
+                put(p+100,UINT32_MAX);
+                put(p+104,UINT32_MAX);
+                break;
+            case 196:
+                proxy(60);
+                put(p+88,UINT32_MAX);
+                break;
+            case 200: case 208: case 212:
+                // 10166E50 initializes the inherited list and three vectors.
+                panel(28);
+                for (unsigned field : {60,84,108}) proxy(field);
+                p[161] = 1;
+                if (desc.offset == 200) put(p+212,UINT32_MAX);
+                break;
+            case 204:
+                p[49] = 1;
+                put(p+156,UINT32_MAX);
+                put(p+164,34);
+                break;
+            case 228:
+                put(p+28,0x10293eac);
+                put(p+76,UINT32_MAX);
+                break;
+            case 216:
+                p[49] = 1;
+                cardButton(p+72,false);
+                put(p+72,0x10294294);
+                break;
+            case 220:
+                p[49] = 1;
+                put(p+84,UINT32_MAX);
+                break;
+            case 232: p[81] = 1; break;
+            case 236:
+                p[57] = 1;
+                fader(p+76);
+                put(p+104,UINT32_MAX);
+                break;
+            case 240: p[29] = p[125] = 1; break;
+            case 224: put(p+4,UINT32_MAX); p[20] = 1; break;
+            case 244: // CChatWindow owns CChatLogTab and CCommentWordSelectWindow.
+                component(p+20,0x1028feec);
+                put(p+48,0x1028ff2c);
+                proxy(68);
+                for (unsigned i = 0; i < 3; ++i) list(92+28*i,92);
+                put(p+184,69);
+                put(p+188,574);
+                fader(p+196);
+                p[257] = 1;
+                component(p+276,0x10290030);
+                panel(296);
+                // 10107700 embeds the comment input box (1010A680).
+                component(p+664,0x1028ff74);
+                p[713] = 1;
+                std::memset(p+736,0xff,80);
+                fader(p+968);
+                fader(p+1000);
+                p[1057] = p[1129] = 1;
+                break;
+            case 248:
+                p[49] = 1;
+                panel(68);
+                proxy(236);
+                proxy(260);
+                break;
+            case 292: fader(p+20); break;
+            case 296:
+                p[49] = 1;
+                panel(68);
+                put(p+128,UINT32_MAX);
+                break;
+            }
+        }
+    }
+    void enterMusicSelect(uint8_t *scene,const AppServices &app) {
+        if (!following->enterMusicSelect || !following->prepareMusicSelect ||
+            !following->loadSmallJackets || !following->finishMusicSelect)
+            throw Error("Missing music selection services");
+        // 100E5680 requests menu 2, then applies the first-play timer.
+        auto *menu = app.overlays ? app.overlays->menu : nullptr;
+        if (menu) {
+            menu->requested = 2;
+            menu->ready = menu->timerEnabled = menu->timerPending = false;
+            menu->countdown = -1;
+            menu->ticks = 0;
+            menu->callback = menu->current ? 0x10167d80 : 0x101676b0;
+            if (!menu->current) {
+                if (!menu->apply) throw Error("Music selection menu unavailable");
+                menu->apply(2);
+                menu->current = 2;
+                menu->ready = true;
+            }
+        }
+        if (app.overlays) app.overlays->selectBackground();
+        const auto state = following->enterMusicSelect();
+        if (menu && state.firstTimer) {
+            menu->countdown = 1200;
+            menu->timerPending = true;
+        }
+        scene[0x1cc] = 1;
+        put(scene+0x204,state.parameter);
+    }
     void startFollowing(unsigned id,uint8_t *scene,uint8_t *seq,const AppServices &app) {
         auto *s = app.postCaution;
         if (sceneTask || following || !s || !s->tasks || !s->load || !s->bind || !s->release ||
@@ -4111,7 +4320,9 @@ struct OriginalProcesses::Impl {
         sceneTasks = s->tasks;
         sceneLoadFailure = nullptr;
         seq[4] = 0;
-        if (id == 23) {
+        if (id == 25) {
+            enterMusicSelect(scene,app);
+        } else if (id == 23) {
             if (!s->character || !s->loadCharacter || !s->displayMode)
                 throw Error("Mode selection inputs unavailable");
             if (app.overlays) {
@@ -4148,6 +4359,9 @@ struct OriginalProcesses::Impl {
             selectedCharacter = id;
             load(PostCaution::mode);
             if (!following->loadCharacter(id)) throw Error("Mode character archive unavailable");
+        } else if (followingId == 25) {
+            load(PostCaution::musicSelect);
+            following->loadSmallJackets();
         } else if (followingId == 24) load(PostCaution::opening);
         else load(PostCaution::tutorial);
     }
@@ -5240,6 +5454,41 @@ struct OriginalProcesses::Impl {
     }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
+        if (followingId == 25) {
+            if (!phase && selectBlocks.empty()) {
+                scene[0x201] = following->prepareMusicSelect();
+                constructSelectChildren();
+            }
+            if (phase == 1) {
+                // 100E7380 and 1010CE60 use two separate movie tables.
+                following->bind(25);
+                auto table = [&](uint32_t owner,unsigned field,unsigned count,unsigned first) {
+                    const auto block = create(4*count);
+                    selectBlocks.push_back(block);
+                    link(owner,field,block);
+                    put(at(owner,field+4),count);
+                    for (unsigned i = 0; i < count; ++i) put(at(block,4*i),first+i);
+                };
+                table(followingOwner,72,8,1);
+                const auto matching = target(scene+240);
+                put(at(matching,100),33);
+                table(matching,112,3,9);
+                const auto close = create(0x1f0);
+                selectBlocks.push_back(close);
+                link(matching,128,close);
+                cardButton(at(close),true);
+                attachCardButton(at(close),9,"match_close_bt",10);
+                link(matching,0,matching);
+                put(at(matching,4),0x1010c740);
+                at(matching)[29] = 1;
+                // 10120910 assigns the music package before the first panel pool.
+                put(at(target(scene+184)),42);
+                throw Error("Music panel pool 10125EF0 unavailable");
+            }
+            stepBaseScene(scene,seq);
+            if (word(scene+44) == 1) scene[0x203] = following->finishMusicSelect();
+            return;
+        }
         if (phase == 1) bindFollowing(scene,app);
         if (followingId == 23 && phase == 3) stepModeEntry(scene,seq,app);
         if (followingId == 27 && phase == 3) {
@@ -6162,6 +6411,12 @@ struct OriginalProcesses::Impl {
                 before(Part::bootScene);
             createBoot();
             scene = boot;
+        } else if (level == 4 && ((id == 7 && row->factory == 0x10001600) ||
+                   (id == 8 && row->factory == 0x10001680))) {
+            scene = createScene(56,id == 7 ? 0x1028cfb4 : 0x1028d01c);
+        } else if (level == 4 && id == 25 && row->factory == 0x100019e0) {
+            scene = createScene(0x220,0x1029090c);
+            createMusicSelect(scene);
         } else if (level == 4 && ((id == 23 && row->factory == 0x10001900) ||
                    (id == 24 && row->factory == 0x10001970))) {
             scene = createScene(id == 23 ? 0x138 : 0xd8,id == 23 ? 0x102922a4 : 0x10292424);
@@ -6532,7 +6787,17 @@ struct OriginalProcesses::Impl {
         case 0:
             initializeBoot(services);
             break;
-        case 23: case 24: case 27:
+        case 7: case 8: {
+            auto *s = services.app.postCaution;
+            if (!s || battleServices || !s->beginBattle || !s->beforeBattleScene ||
+                !s->nextBattleScene || (id == 7 && !s->endLocalBattle))
+                throw Error("Missing battle flow services");
+            s->beginBattle(id == 7);
+            battleServices = s;
+            put(scene+44,0);
+            break;
+        }
+        case 23: case 24: case 25: case 27:
             startFollowing(id,scene,seq,services.app);
             break;
         case 22:
@@ -6700,7 +6965,10 @@ struct OriginalProcesses::Impl {
             if (!stepBoot(services))
                 return false;
             break;
-        case 23: case 24: case 27:
+        case 7: case 8:
+            stepBattle(id,scene,seq,argument);
+            break;
+        case 23: case 24: case 25: case 27:
             try { stepFollowing(scene,seq,services.app); }
             catch (...) {
                 joinBaseScene();
@@ -7029,6 +7297,7 @@ struct OriginalProcesses::Impl {
             case 24:
             case 22: // 100BE460. AFP layer submission is independent.
             case 14: // 100C6BE0 submits no immediate geometry.
+            case 7: case 8:
             case 4: // 1006ABE0
             case 2: // 100ED4E0
             case OriginalTestFlow::id:
@@ -7077,7 +7346,10 @@ struct OriginalProcesses::Impl {
             callback = 0;
             info.admitted = info.callbackBound = info.waitingForInput = false;
             info.bootFlags = 0;
-        } else if ((id == 23 || id == 24 || id == 27) && following) {
+        } else if ((id == 7 || id == 8) && battleServices) {
+            if (id == 7) battleServices->endLocalBattle();
+            battleServices = nullptr;
+        } else if ((id == 23 || id == 24 || id == 25 || id == 27) && following) {
             joinBaseScene();
             releaseFollowing(id,at(owner));
         } else if (id == 22 && caution) {

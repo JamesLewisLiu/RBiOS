@@ -26,6 +26,13 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
         data.equipModeItem(tables,group,id);
     };
     prepareMode = [&data,&tables] { data.prepareMode(tables); };
+    beginBattle = [&data,&tables](bool local) { data.beginBattle(tables,local); };
+    beforeBattleScene = [&data,&tables](unsigned id) { data.beforeBattleScene(tables,id); };
+    nextBattleScene = [&data](unsigned id) { return data.nextBattleScene(id); };
+    endLocalBattle = [&network] { network.resetSession(); };
+    enterMusicSelect = [&data,&tables,clock] { return data.enterMusicSelect(tables,clock); };
+    prepareMusicSelect = [&data] { return data.prepareMusicSelect(); };
+    finishMusicSelect = [&data,&tables,&network] { return data.finishMusicSelect(tables,network.modeFlag()); };
     modeInfoSeen = [&data](unsigned id) { return data.modeInfoSeen(id); };
     markModeInfo = [&data](unsigned id) { data.markModeInfo(id); };
     resetModeSession = [&network] { network.resetSceneCompletion(); };

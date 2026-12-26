@@ -86,6 +86,121 @@ void labels(bool output) {
 Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
+void battleFlow(AvsTasks &tasks,bool dump) {
+    using Post = Dispatch::PostCaution;
+    for (unsigned test : {0u,1u,2u,3u,4u}) {
+        if (dump && test) break;
+        const auto free = tasks.freeCount();
+        Dispatch d;
+        Dispatch::BootServices services{};
+        Dispatch::SceneOverlays::Menu menu{};
+        Dispatch::SceneOverlays overlays{};
+        overlays.menu = &menu;
+        services.app.overlays = &overlays;
+        menu.apply = [](unsigned id) { CHECK(id == 2); };
+        Post post;
+        services.app.postCaution = &post;
+        std::array<uint8_t,760> render{};
+        post.render = {render.data(),render.size()};
+        post.tasks = &tasks;
+        const auto id = test == 1 ? 7u : 8u;
+        unsigned starts = 0, prepares = 0, jackets = 0, finishes = 0, releases = 0;
+        uint8_t *flow = nullptr, *scene = nullptr;
+        std::vector<unsigned> rows;
+        std::vector<std::pair<uint8_t *,unsigned>> children;
+        post.beginBattle = [&](bool local) { CHECK(local == (id == 7) && ++starts == 1); };
+        post.beforeBattleScene = [&](unsigned child) {
+            CHECK(child == 25 && word(flow+44) == 1 && word(flow+48) == 25);
+            CHECK(starts == 1 && !scene);
+        };
+        post.nextBattleScene = [](unsigned) -> unsigned { throw Error("Unexpected battle resume"); };
+        post.endLocalBattle = [] {};
+        post.enterMusicSelect = [&] {
+            CHECK(scene && word(scene) == 0x1029090c && word(scene+0x130) == 0x10293f04);
+            CHECK(scene[0x81] && word(scene+0x1c8) == UINT32_MAX && scene[0x201]);
+            CHECK(word(scene+0x1d4) && word(scene+0x1ec) && word(scene+0x208) == UINT32_MAX);
+            for (unsigned i = 1; i <= 30; ++i) CHECK(scene[0x1a8+i] == 1);
+            if (dump) {
+                std::vector<uint8_t> owner(scene+44,scene+0x220);
+                for (unsigned field : {0x9c,0xb0,0x1d4,0x1ec}) {
+                    CHECK(word(scene+field));
+                    std::fill_n(owner.data()+field-44,4,0);
+                }
+                emit(owner.data(),owner.size());
+            }
+            return Post::MusicSelectEntry{test != 1,id == 8,73};
+        };
+        post.prepareMusicSelect = [&] {
+            CHECK(word(scene+0x204) == 73 && ++prepares == 1);
+            CHECK(menu.ready && menu.current == 2 && menu.timerPending == (test != 1));
+            CHECK(menu.countdown == (test == 1 ? -1 : 1200));
+            return false;
+        };
+        post.load = [&](unsigned row) {
+            CHECK(!children.empty() && children.front().second == 0x2f3f4);
+            CHECK(row == Post::musicSelect.at(rows.size()));
+            rows.push_back(row);
+            return test != 2 || row != 44;
+        };
+        post.loadSmallJackets = [&] {
+            CHECK(rows.size() == 21 && ++jackets == 1);
+            if (test == 3) throw Error("Jacket fixture failure");
+        };
+        post.finishMusicSelect = [&] {
+            CHECK(jackets == 1 && ++finishes == 1);
+            CHECK(!scene[0x201] && word(scene+44) == 1);
+            if (dump) {
+                for (const auto &[p,n] : children) {
+                    std::vector<uint8_t> block(p,p+n);
+                    // Normalize native references. No image or song bytes are dumped.
+                    for (unsigned i = 0; i+4 <= n; i += 4) {
+                        const auto token = word(p+i);
+                        const auto first = word(scene+184)>>16;
+                        const auto index = (token>>16)-first;
+                        if (index < children.size() && (token&0xffff) < children[index].second) {
+                            const uint32_t normalized = ((index+1)<<16) | (token&0xffff);
+                            std::memcpy(block.data()+i,&normalized,4);
+                        }
+                    }
+                    emit(block.data(),block.size());
+                }
+                for (unsigned row : rows) std::cout << "row " << row << '\n';
+            }
+            return true;
+        };
+        post.bind = [&](unsigned sceneId) { CHECK(sceneId == 25 && finishes == 1); };
+        post.release = [&](unsigned sceneId) { CHECK(sceneId == 25 && ++releases == 1); };
+        test::ProcessRig::startBattle(d,id,[&](size_t n) {
+            if (test == 4 && children.size() == 11) throw Error("Selection fixture allocation failure");
+            auto block = memory(n);
+            if (n == 56 && !flow) flow = block.get();
+            if (n == 0x220 && !scene) scene = block.get();
+            if (n == 0x2f3f4 || !children.empty()) children.emplace_back(block.get(),unsigned(n));
+            return block;
+        });
+        std::string boundary;
+        bool joined = false;
+        try {
+            for (unsigned tick = 0; tick < 12; ++tick) {
+                CHECK(d.update(services,{}));
+                if (scene && scene[66] && !joined) {
+                    CHECK(tasks.wait(word(scene+68)) == 0);
+                    joined = true;
+                }
+                d.draw({},{});
+                d.finishFrame();
+            }
+        } catch (const Error &e) { boundary = e.what(); }
+        const std::string expected = test == 2 ? "Scene package failed: 44" :
+            test == 3 ? "Jacket fixture failure" : test == 4 ? "Selection fixture allocation failure" :
+            "Music panel pool 10125EF0 unavailable";
+        if (boundary != expected) throw Error("Unexpected selection failure: "+boundary);
+        CHECK(prepares == 1 && releases == 1 && tasks.freeCount() == free);
+        CHECK(finishes == unsigned(test < 2) && joined == (test != 4));
+        if (test < 2) CHECK(scene[0x203] && word(flow+44) == 2);
+        d.stop();
+    }
+}
 void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0, unsigned batch = 0,
             std::string_view dump = {}) {
     const bool dumpCommon = dump == "--common-panel", dumpGuest = dump == "--guest",
@@ -109,6 +224,10 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
+    if (dump == "--battle" || (!busy && diagnostic == -1 && !route && dump.empty())) {
+        battleFlow(tasks,!dump.empty());
+        if (!dump.empty()) return;
+    }
     if (busy && !dumpCommon && !dumpGuest && !dumpResume && !dumpTutorial && !dumpCredit) {
         for (unsigned failure : {0u,1u,2u,3u,4u,5u}) {
             if (dumpCaution && failure) break;
@@ -3043,7 +3162,7 @@ int main(int argc, char **argv) {
                 return 0;
             }
             for (std::string_view option : {"--opening","--caution","--credit","--tutorial",
-                                            "--resume","--guest","--common-panel","--unlock","--unlock-playback","--mode-entry","--mode-info","--mode-choice","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
+                                            "--resume","--guest","--common-panel","--unlock","--unlock-playback","--battle","--mode-entry","--mode-info","--mode-choice","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
                 if (option != argv[1]) continue;
                 scene4(7200,true,-1,0,0,option);
                 return 0;

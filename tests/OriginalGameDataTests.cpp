@@ -373,6 +373,122 @@ void tableBounds() {
     bytes.resize(0x3643f7 - delta);
     rejects([&] { OriginalGameTables::read(bytes); });
 }
+void battleData(const char *path = nullptr) {
+    auto tables = inputs();
+    tables.itemCounts[0] = tables.itemCounts[13] = 945;
+    tables.itemCounts[6] = 86;
+    tables.itemCounts[7] = 112;
+    tables.modeTitleCount = 16;
+    for (auto &tier : tables.selectionLimits) tier = {9,10,15};
+    for (unsigned i = 0; i < tables.selectionRules.size(); ++i)
+        tables.selectionRules[i] = {int(i%12+1),i%3};
+    auto services = offline();
+    std::vector<uint8_t *> blocks;
+    Data data([&](size_t n) {
+        auto block = alloc(n);
+        blocks.push_back(block.get());
+        return block;
+    });
+    auto clock = [] { return uint64_t(1672531200000ull); };
+    rejects([&] { data.beginBattle(tables,false); });
+    data.construct(tables,0,clock);
+    data.initialize(tables,clock,[] { return std::nullopt; },{},&services);
+    auto rng = OriginalRandom::seeded(41);
+    data.finish(tables,rng);
+    auto get = [&](Kind kind) { return blocks.at(data.owner(kind)); };
+    auto store = [](uint8_t *p,uint32_t v) { std::memcpy(p,&v,4); };
+    auto *account = get(Kind::account), *config = get(Kind::playerConfig);
+    auto *records = get(Kind::musicRecord), *stages = get(Kind::stageResult);
+    auto *music = get(Kind::musicInfo), *cabinet = get(Kind::cabinet);
+    auto *common = get(Kind::common);
+    auto *profile = get(Kind::playerInfo);
+    auto *phase = get(Kind::phase);
+    auto output = [&](const auto &bytes) {
+        if (!path) return;
+        constexpr char hex[] = "0123456789abcdef";
+        for (const auto v : bytes) std::cout << hex[v>>4] << hex[v&15];
+        std::cout << '\n';
+    };
+    CHECK(!data.battle().active);
+    rejects([&] { data.prepareMusicSelect(); });
+    store(account+32,5);
+    store(account+8,0x11223344);
+    data.collectModeUnlocks(tables,clock);
+    CHECK(data.modeTitleLimit() == 8);
+    if (path) tables = OriginalGameTables::read(readFile(path));
+    for (unsigned i = 0; i < 220; ++i) config[8+i] = uint8_t(17*i+3);
+    store(config+0x48,44);
+    store(config+0x4c,2);
+    store(cabinet+4,0);
+    store(cabinet+20,2);
+    store(cabinet+24,1);
+    store(phase+52,1);
+    for (unsigned variant = 0; variant < 3; ++variant) {
+        const bool local = variant == 1;
+        common[4] = variant == 2;
+        account[23] = 0;
+        account[24] = local;
+        store(stages+0x29bc,variant);
+        for (unsigned i = 0; i < 945; ++i) {
+            auto *rule = music+0x1ebe18+144*i;
+            store(rule+24,5);
+            for (unsigned j = 0; j < 4; ++j) {
+                store(rule+28+4*j,UINT32_MAX);
+                store(records+0x90+148*(i+945*j),(i+j)%3);
+            }
+        }
+        data.beginBattle(tables,local);
+        const auto &state = data.battle();
+        CHECK(state.active && !state.opponentCount && !state.round);
+        CHECK(field(data,Kind::stageResult,0x29c0) == local);
+        output(state.setup);
+        for (unsigned i = 0; i < 945; ++i) {
+            auto *rule = music+0x1ebe18+144*i;
+            for (unsigned j = 0; j < 4; ++j) store(rule+28+4*j,(i+j)%7 ? UINT32_MAX : 3);
+        }
+        data.beforeBattleScene(tables,25);
+        auto entry = data.enterMusicSelect(tables,[&] { return clock()+uint64_t(variant)*40*86400000; });
+        CHECK(entry.firstTimer == !variant && entry.online != local && !entry.parameter);
+        output(state.selectionFlags);
+        CHECK(!data.prepareMusicSelect());
+        output(state.setup);
+        CHECK(data.finishMusicSelect(tables,true) == local);
+        CHECK(!data.finishMusicSelect(tables,false));
+        output(state.songs);
+        if (path) for (const auto &row : state.charts) output(row);
+        if (!path && variant == 2) {
+            CHECK(data.chartState(44,0) == 0);
+            CHECK(data.chartState(43,0) == 1);
+        }
+        CHECK(data.nextBattleScene(25) == 35 && data.nextBattleScene(35) == 37);
+        CHECK(data.nextBattleScene(37) == 26);
+    }
+    common[4] = account[24] = 0;
+    profile[0xd4] = 0;
+    data.beginBattle(tables,false);
+    for (unsigned i = 0; i < 7; ++i) {
+        const auto current = i%6;
+        store(stages+0x29bc,current);
+        auto *row = stages+4+current*1780;
+        store(row+1140,100+i);
+        store(row+0x5e8,i == 0 ? 1 : 2);
+        data.beforeBattleScene(tables,26);
+        CHECK(data.battle().opponentCount == std::min(6u,i+1));
+        CHECK(data.battle().opponents[std::min(i,5u)] == 100+i);
+        if (!i) CHECK(data.nextBattleScene(26) == OriginalProcessTable::end);
+        row[297] = 1;
+        CHECK(data.nextBattleScene(26) == 25);
+        CHECK(field(data,Kind::stageResult,0x29bc) == (current+1)%6);
+        CHECK(data.battle().round == (i+1)%5);
+    }
+    data.beginBattle(tables,true);
+    CHECK(!data.battle().opponentCount && !data.battle().round);
+    store(stages+0x29bc,0);
+    data.beforeBattleScene(tables,26);
+    CHECK(stages[301] == 1 && data.nextBattleScene(26) == 25);
+    data.beforeBattleScene(tables,26);
+    CHECK(data.nextBattleScene(26) == OriginalProcessTable::end);
+}
 void modeUnlocks(bool dump = false) {
     auto tables = inputs();
     tables.itemCounts[0] = tables.itemCounts[13] = 945;
@@ -904,6 +1020,10 @@ void faults() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 3 && std::string(argv[1]) == "--battle-data") {
+            battleData(argv[2]);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--mode-unlocks") {
             modeUnlocks(true);
             return 0;
@@ -929,6 +1049,7 @@ int main(int argc, char **argv) {
         tableBounds();
         guestSession(false);
         modeUnlocks();
+        battleData();
         cardSummary();
         rankings();
         faults();

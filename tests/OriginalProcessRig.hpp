@@ -5,6 +5,11 @@ namespace rb::test {
 // A lower-level dispatcher fixture, not linked to any app entry point. Start
 // with process 3 as an isolated root, just like the instruction oracle.
 struct ProcessRig {
+    static void startBattle(OriginalProcesses &d,unsigned id,OriginalProcesses::Allocate allocate) {
+        d.prepare({{{0,4,OriginalProcessTable::bootFactory},{7,4,0x10001600},
+                    {8,4,0x10001680},{25,4,0x100019e0}}},std::move(allocate),{});
+        if (!d.admit(id,{})) throw Error("Missing battle flow");
+    }
     static void startFollowing(OriginalProcesses &d,unsigned id,OriginalProcesses::Allocate allocate) {
         d.prepare({{{0,4,OriginalProcessTable::bootFactory},{23,4,0x10001900},
                     {24,4,0x10001970},{27,4,0x10001c40}}},std::move(allocate),{});

@@ -429,6 +429,21 @@ class OriginalProcesses {
         std::function<void(unsigned)> markModeInfo;
         std::function<void()> hideModeInfo;
         std::function<void()> prepareMode, resetModeSession;
+        // 1006ABF0 owns the mode flow. Its child 25 has a separate lifetime.
+        std::function<void(bool)> beginBattle;
+        std::function<void(unsigned)> beforeBattleScene;
+        std::function<unsigned(unsigned)> nextBattleScene;
+        std::function<void()> endLocalBattle;
+        struct MusicSelectEntry {
+            bool firstTimer = false, online = false;
+            uint32_t parameter = 0;
+        };
+        std::function<MusicSelectEntry()> enterMusicSelect;
+        std::function<bool()> prepareMusicSelect, finishMusicSelect;
+        std::function<void()> loadSmallJackets;
+        static constexpr std::array<unsigned,21> musicSelect{
+            42,43,6,44,45,17,18,64,65,71,72,46,47,68,11,76,77,82,83,90,91
+        };
         struct Unlock {
             uint32_t group, id, parameter, extra, flags;
         };

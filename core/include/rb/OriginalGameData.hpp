@@ -103,7 +103,14 @@ struct OriginalGameTables {
         uint8_t groups = 0;
         int32_t sortKey = 0; // +448, signed tie break in both hit chart passes
         std::string licenseStem{};
+        uint32_t availability = 0; // Catalog +8, also used by 1008C740.
     };
+    struct SelectionRule {
+        int32_t month = 0;
+        uint32_t type = 0;
+    };
+    std::array<SelectionRule,348> selectionRules{};
+    std::array<std::array<int32_t,3>,7> selectionLimits{};
     struct Shop {
         std::array<uint32_t, 9> fields{};
         std::string label;
@@ -212,6 +219,24 @@ class OriginalGameData {
                       const Before & = {});
     void prepareCardSummary();
     void prepareMode(const OriginalGameTables &);
+    struct Battle {
+        // 1247C580 is copied as seventy words, including the filter at +0xf8.
+        std::array<uint8_t,0x118> setup{};
+        std::array<uint32_t,6> opponents{};
+        uint32_t opponentCount = 0, round = 0;
+        std::array<uint8_t,348> selectionFlags{};
+        std::array<uint8_t,OriginalGameTables::songs> songs{};
+        std::array<std::array<uint8_t,4>,OriginalGameTables::songs> charts{};
+        bool active = false;
+    };
+    const Battle &battle() const;
+    void beginBattle(const OriginalGameTables &,bool local);
+    void beforeBattleScene(const OriginalGameTables &,unsigned scene);
+    unsigned nextBattleScene(unsigned previous);
+    OriginalProcesses::PostCaution::MusicSelectEntry enterMusicSelect(
+        const OriginalGameTables &,const Clock &);
+    bool prepareMusicSelect();
+    bool finishMusicSelect(const OriginalGameTables &,bool networkFlag);
     void equipModeItem(const OriginalGameTables &,unsigned group,unsigned id);
     // 1008B1B0 replaces the auxiliary item_ctrl list only on nonempty input.
     void loadItemControl(const Property &);

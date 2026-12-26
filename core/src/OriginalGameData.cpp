@@ -3,6 +3,7 @@
 #include "rb/Judgment.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <ctime>
 #include <cstring>
 #include <deque>
 #include <utility>
@@ -91,6 +92,7 @@ struct OriginalGameData::Impl {
     };
     std::vector<Grant> itemControl;
     std::array<uint32_t,256> guestParameters{};
+    Battle battle{};
     bool started = false, dispatching = false;
     explicit Impl(Allocate alloc) : allocate(std::move(alloc)) {
         if (!allocate)
@@ -647,6 +649,7 @@ void OriginalGameData::resetSession(const Tables &t, const Clock &clock, const L
         throw Error("Session reset requires initialized game data");
     if (d.bytes(Kind::account)[24] || d.bytes(Kind::common)[4])
         throw Error("Active account or alternate music state is not bound for TEST");
+    d.battle = {};
     // 10090650 intentionally excludes cabinet, play log, rankings and
     // continuation. The music record reset reads the previous music rules.
     constexpr Kind order[] = {
@@ -822,6 +825,237 @@ void OriginalGameData::equipModeItem(const Tables &tables,unsigned group,unsigne
     if (impl_->info.initialized != count) throw Error("Mode equipment owner unavailable");
     if (group < 1 || group > 5 || id >= tables.itemCounts[group]) return;
     put(impl_->bytes(Kind::playerConfig)+offsets[group-1],id);
+}
+namespace {
+float recordTotal(const Byte *records) {
+    // 100AD0E0 rounds the accumulator to float after each of 50 additions.
+    float total = 0;
+    for (unsigned i = 0; i < 50; ++i) {
+        float value;
+        std::memcpy(&value,records+0x8895c+12*i,4);
+        total += value;
+    }
+    return total;
+}
+unsigned battleStageType(unsigned allowance,unsigned round) {
+    // 100AF850 uses the configured count minus one. The premium flag
+    // raises it by one before the original switch.
+    switch (round) {
+    case 0: return allowance ? 0 : 3;
+    case 1: return allowance == 1 ? 3 : allowance ? 1 : 4;
+    case 2: return allowance == 2 ? 3 : allowance == 1 ? 4 : 2;
+    case 3: return 3+(allowance == 2);
+    case 4: return 3+(allowance == 3);
+    case 5: return 4;
+    default: return 3;
+    }
+}
+int battleLevel(const Byte *music,const Tables::SongRule &song,unsigned difficulty) {
+    if (difficulty >= 4 || song.levels[difficulty] >= 128) return -1;
+    const auto *rule = music+ruleBase+144*(song.id < songCount ? song.id : 0);
+    auto level = word(rule+28+4*difficulty);
+    if (level == UINT32_MAX) level = unsigned(song.levels[difficulty])-1;
+    return level <= 14 ? int(level) : -1;
+}
+void setSongFilters(Byte *dst,uint32_t low,uint32_t high) {
+    // 10079570 and 10079660 unpack three independent 16-bit groups.
+    const uint64_t mask = uint64_t(low) | uint64_t(high)<<32;
+    unsigned next = 1;
+    constexpr unsigned counts[] = {15,8,7};
+    for (unsigned group = 0; group < 3; ++group)
+        for (unsigned i = 0; i < counts[group]; ++i)
+            dst[next++] = uint8_t((mask>>(16*group+i))&1);
+}
+} // namespace
+
+const OriginalGameData::Battle &OriginalGameData::battle() const { return impl_->battle; }
+
+void OriginalGameData::beginBattle(const Tables &tables,bool local) {
+    auto &d = *impl_;
+    if (d.info.initialized != count) throw Error("Battle data unavailable");
+    // 10170620 / 10178970 -> 100ED0E0. Re-evaluate the current records
+    // even when the entry session already assigned the same levels.
+    assignSessionLevels(d.bytes(Kind::musicInfo),d.bytes(Kind::musicRecord),
+                        int32_t(word(d.bytes(Kind::playerInfo)+24)),tables);
+    d.battle = {};
+    auto *p = d.battle.setup.data();
+    fields(p,{unsigned(local),0,852,0});
+    // 100797B0 embeds the 10089100 defaults at +0x18.
+    auto *config = p+0x18;
+    put(config+8,1);
+    config[12] = config[13] = 1;
+    std::memset(config+16,0xff,40);
+    fields(config+56,{852,0,852,0,2});
+    fields(config+88,{7,34,0,0,UINT32_MAX,UINT32_MAX});
+    fields(p+168,{100,100,3});
+    setSongFilters(p+0xf8,0,0);
+    put(d.bytes(Kind::stageResult)+0x29c0,local);
+    d.battle.active = true;
+}
+
+void OriginalGameData::beforeBattleScene(const Tables &tables,unsigned scene) {
+    auto &d = *impl_;
+    auto &battle = d.battle;
+    if (!battle.active) throw Error("Missing battle flow");
+    const auto *music = d.bytes(Kind::musicInfo);
+    auto *records = d.bytes(Kind::musicRecord);
+    if (scene == 25) {
+        // 100ED4BD -> 1008C740 -> 1008C4C0 clears playable records in
+        // the alternate cabinet branch. Other catalog entries are retained.
+        if (!d.bytes(Kind::common)[4]) return;
+        for (unsigned i = 0; i < songCount; ++i) {
+            const auto &song = tables.catalog[i];
+            if (song.availability > 1) continue;
+            const auto category = word(music+ruleBase+144*(song.id < songCount ? song.id : 0)+24);
+            if (!(category == 5 ? song.category : category)) continue;
+            for (unsigned j = 0; j < 4; ++j)
+                if (battleLevel(music,song,j) >= 0)
+                    put(records+0x90+recordStride*(i+songCount*j),0);
+        }
+        return;
+    }
+    auto *info = d.bytes(Kind::playerInfo);
+    if (scene == 35 && info[0xd4]) throw Error("Special battle preparation 100ED1C9 unavailable");
+    if (scene != 26) return;
+    // 100ED331 prepares the result scene and writes the continuation flag.
+    auto *stages = d.bytes(Kind::stageResult);
+    const auto current = word(stages+0x29bc);
+    auto *row = stages+4+stageStride*(current < 6 ? current : 0);
+    const auto id = word(row+8), difficulty = word(row+12);
+    const auto premium = d.bytes(Kind::account)[23] != 0;
+    bool owned = false;
+    for (unsigned chart = 0; chart < 4; ++chart)
+        owned |= word(records+0x90+recordStride*(864+songCount*chart)) == 2;
+    if (!owned && (premium || d.region == 2) && !word(row) && word(row+4) == 3 && id < songCount) {
+        const auto level = battleLevel(music,tables.catalog[id],difficulty);
+        if (int32_t(word(d.bytes(Kind::phase)+20)) < 3) {
+            if (difficulty == 3 && level >= 12 && word(row+1460) == word(row+1480)+word(row+1492))
+                info[0xd4] = 1;
+        } else {
+            const auto score = word(row+0x5e4)&0xffff, grade = word(row+1516);
+            if (level >= 11 && score >= 9800 && score <= 10000 && word(row+1504) == word(row+1460) &&
+                (grade == 3 || grade == 4)) info[0xd4] = 1;
+        }
+    }
+    const bool local = word(battle.setup.data()) == 1;
+    const auto allowance = word(d.bytes(Kind::cabinet)+(local ? 24 : 20))+premium;
+    const auto type = battleStageType(allowance,battle.round);
+    const auto outcome = word(row+0x5e8);
+    row[297] = local ? type != 3 && type != 4 :
+               type == 3 ? info[0xd4] : type != 4 && (!outcome || outcome == 2);
+    if (const auto opponent = word(row+1140)) {
+        const auto slot = std::min(5u,battle.opponentCount);
+        battle.opponents[slot] = opponent;
+        battle.opponentCount = slot+1;
+    }
+}
+
+unsigned OriginalGameData::nextBattleScene(unsigned previous) {
+    auto &d = *impl_;
+    if (!d.battle.active) throw Error("Missing battle continuation");
+    // 100ECFC0 -> 100ECF40. The five-value round and six-entry stage
+    // cursor advance independently and only after a continuing result.
+    switch (previous) {
+    case 25: return 35;
+    case 35: return 37;
+    case 37: return 26;
+    case 26: {
+        auto *stages = d.bytes(Kind::stageResult);
+        const auto index = word(stages+0x29bc);
+        if (!stages[301+stageStride*(index < 6 ? index : 0)]) break;
+        d.battle.round = d.battle.round < 4 ? d.battle.round+1 : 0;
+        put(stages+0x29bc,index < 5 ? index+1 : 0);
+        return d.bytes(Kind::playerInfo)[0xd4] ? 35 : 25;
+    }
+    }
+    return OriginalProcessTable::end;
+}
+
+OriginalProcesses::PostCaution::MusicSelectEntry OriginalGameData::enterMusicSelect(
+    const Tables &tables,const Clock &clock) {
+    auto &d = *impl_;
+    if (!d.battle.active || !clock || word(d.bytes(Kind::playerParam)+32))
+        throw Error("Music selection session unavailable");
+    const auto *account = d.bytes(Kind::account);
+    // 10065110 divides AVS clock 1 by 1000. AVS ordinal 255 returns the
+    // zero-based UTC month at byte 12, independently of the host time zone.
+    const auto now = std::time_t(uint32_t(clock()/1000));
+    std::tm calendar{};
+#ifdef _WIN32
+    if (gmtime_s(&calendar,&now)) throw Error("Music selection clock unavailable");
+#else
+    if (!gmtime_r(&now,&calendar)) throw Error("Music selection clock unavailable");
+#endif
+    auto &flags = d.battle.selectionFlags;
+    std::vector<unsigned> randomRows;
+    for (unsigned i = 0; i < flags.size(); ++i) {
+        const auto &rule = tables.selectionRules[i];
+        flags[i] = !rule.type || (rule.type == 2 && rule.month == calendar.tm_mon+1);
+        if (rule.type == 1) randomRows.push_back(i);
+    }
+    auto rng = OriginalRandom::seeded(12345u*word(account+8));
+    for (unsigned i = 1; i < randomRows.size(); ++i)
+        std::swap(randomRows[i],randomRows[(rng.next()&0x7fffffff)%(i+1)]);
+    // Player parameter values begin at +12, so +164 and +176 are 38 and 41.
+    for (unsigned i = 0; i < std::min<size_t>(randomRows.size(),d.guestParameters[38]); ++i)
+        flags[randomRows[i]] = 1;
+    const bool first = !word(d.bytes(Kind::stageResult)+0x29bc) &&
+                       (!account[24] || int32_t(word(account+32)) <= 1);
+    return {first,!word(d.battle.setup.data()),d.guestParameters[41]};
+}
+
+bool OriginalGameData::prepareMusicSelect() {
+    auto &d = *impl_;
+    if (!d.battle.active) throw Error("Missing music selection context");
+    // 100E41E0 snapshots both live configuration blocks before construction.
+    auto *p = d.battle.setup.data();
+    const auto *config = d.bytes(Kind::playerConfig);
+    std::memcpy(p+0x18,config+8,128);
+    std::memcpy(p+0x98,config+136,92);
+    setSongFilters(p+0xf8,word(p+0x88),word(p+0x8c));
+    put(p+0xe4,0);
+    fields(p+8,{word(config+0x48),word(config+0x4c)});
+    const auto allowance = word(d.bytes(Kind::cabinet)+(word(p) ? 24 : 20))+
+                           unsigned(d.bytes(Kind::account)[23] != 0);
+    put(p+4,battleStageType(allowance,word(d.bytes(Kind::stageResult)+0x29bc)));
+    return !word(p+0x78);
+}
+bool OriginalGameData::finishMusicSelect(const Tables &tables,bool networkFlag) {
+    // 10120390 walks all 945 records, using each catalog ID for the
+    // ownership check even when it differs from the loop index.
+    auto &d = *impl_;
+    if (!d.battle.active) throw Error("No music selection owner");
+    auto &state = d.battle;
+    const auto *music = d.bytes(Kind::musicInfo);
+    const auto *records = d.bytes(Kind::musicRecord);
+    const auto *account = d.bytes(Kind::account);
+    const auto *stages = d.bytes(Kind::stageResult);
+    const auto *cabinet = d.bytes(Kind::cabinet);
+    const auto round = word(stages+0x29bc), mode = word(stages+0x29c0);
+    const auto allowance = mode < 2 ? word(cabinet+20+mode*4)+unsigned(account[23] != 0) : 2u;
+    const auto type = battleStageType(allowance,round);
+    const bool unrestricted = word(cabinet+4) == 1 || mode == 2 || type == 3 || type == 4;
+    unsigned tier = 0;
+    if (!unrestricted && account[24]) {
+        const float total = recordTotal(records);
+        for (float cutoff : {1000.f,2500.f,4000.f,5500.f,7000.f,8500.f})
+            tier += total >= cutoff;
+    }
+    const int limit = unrestricted ? 15 : tables.selectionLimits[tier][std::clamp(int32_t(round),0,2)];
+    state.songs.fill(0);
+    for (unsigned i = 0; i < songCount; ++i) {
+        const auto &song = tables.catalog[i];
+        const auto category = word(music+ruleBase+144*(song.id < songCount ? song.id : 0)+24);
+        const bool enabled = (category == 5 ? song.category : category) != 0;
+        for (unsigned j = 0; j < 4; ++j) {
+            const auto level = battleLevel(music,song,j);
+            const auto status = song.id < songCount ? word(records+0x90+recordStride*(song.id+songCount*j)) : 0;
+            const bool visible = enabled && level >= 0 && level <= limit && (status == 1 || status == 2);
+            state.charts[i][j] = visible;
+            state.songs[i] |= visible;
+        }
+    }
+    return account[24] && networkFlag && int32_t(word(d.bytes(Kind::phase)+52)) >= 1;
 }
 void OriginalGameData::prepareMode(const Tables &tables) {
     if (impl_->info.initialized != count || tables.itemCounts[6] < 3)
@@ -1222,14 +1456,8 @@ uint32_t OriginalGameData::prepareTutorialStage(const Tables &tables,const Clock
 void OriginalGameData::prepareCardSummary() {
     auto &d = *impl_;
     if (d.info.initialized != count) throw Error("Card summary requires initialized game data");
-    // 100AD0E0 rounds the accumulator to float after each of 50 additions.
     const auto *records = d.bytes(Kind::musicRecord);
-    float total = 0;
-    for (unsigned i = 0; i < 50; ++i) {
-        float value;
-        std::memcpy(&value,records+0x8895c+12*i,4);
-        total += value;
-    }
+    const float total = recordTotal(records);
     const double scaled = double(total)*10;
     const auto score = scaled >= -2147483648. && scaled < 2147483648. ?
                        uint32_t(int32_t(scaled)) : 0x80000000u;
