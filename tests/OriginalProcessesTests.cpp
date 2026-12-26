@@ -186,9 +186,9 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             CHECK(tasks.freeCount() == freeTasks);
         }
         if (dumpCaution) return;
-        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,327u,427u,527u,627u,727u,827u,927u,1027u,1127u,1227u,1327u,1427u,1527u,1627u,1727u,1827u,1927u,2027u,2127u,2227u,2327u,2427u,2527u,2627u,2727u}) {
+        for (unsigned routeId : {23u,24u,27u,124u,223u,224u,227u,323u,423u,327u,427u,527u,627u,727u,827u,927u,1027u,1127u,1227u,1327u,1427u,1527u,1627u,1727u,1827u,1927u,2027u,2127u,2227u,2327u,2427u,2527u,2627u,2727u}) {
             if ((dumpChildren || dumpGauges || dumpNotes) && routeId != 27) continue;
-            if (dumpUnlock && routeId != 23) continue;
+            if ((dumpUnlock || dump == "--mode-entry") && routeId != 23) continue;
             if (dumpOpening && routeId != 24 && routeId != 124) continue;
             const auto sceneId = routeId%100;
             Dispatch d;
@@ -229,6 +229,33 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 return 8.f;
             };
             post.bindMode = [](bool normal) { CHECK(normal); };
+            uint8_t *record = nullptr, *shade = nullptr;
+            std::array<const uint8_t *,7> modeControls{};
+            unsigned modeTicks = 0, modeResets = 0, modeCues = 0;
+            bool preparedMode = false;
+            post.bindModeOverlay = [&](const Dispatch::PostCaution::ModeIcons &icons) {
+                CHECK(icons.count == 2 && icons.extraButtons && icons.labels[0] == "fixture");
+                CHECK(icons.labels[1] == "fixture" && !icons.seen[0] && icons.seen[1]);
+                return routeId == 423 ? 0u : 0x10000008u;
+            };
+            post.modeInfoSeen = [](unsigned id) { return id == 82; };
+            post.prepareMode = [&] { preparedMode = true; };
+            post.resetModeSession = [&] { CHECK(preparedMode); ++modeResets; };
+            post.updateMode = [&](unsigned tick) {
+                CHECK(modeResets == 1 && tick == modeTicks && word(render.data()+748) == 40-tick);
+                CHECK(shade && !shade[12] && word(shade+0x10) == 22 && word(shade+0x40) == 0x3f800000);
+                for (const auto *button : modeControls) CHECK(button && !button[12]);
+                if (dump == "--mode-entry") {
+                    std::cout << tick << ' ' << word(record+0x68) << ' ' << word(record+0x84)
+                              << ' ' << unsigned(record[0x78]) << ' ' << word(render.data()+744)
+                              << ' ' << word(render.data()+748) << ' ' << word(render.data()+752)
+                              << ' ' << word(render.data()+756) << ' ' << modeCues;
+                    for (const auto *button : modeControls) std::cout << ' ' << unsigned(button[12]);
+                    for (unsigned off = 0x10; off < 0x44; off += 4) std::cout << ' ' << word(shade+off);
+                    std::cout << ' ' << unsigned(shade[12]) << '\n';
+                }
+                ++modeTicks;
+            };
             post.loadCharacter = [](unsigned id) { return id == 0; };
             post.displayMode = [&](unsigned mode) { CHECK(sceneId == 27 ? mode == 12 || mode == 13 || mode == 14 : mode == 6); };
             post.bind = [&](unsigned id) { bound = id; };
@@ -598,6 +625,11 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 return Dispatch::PostCaution::ReadyFrame{age,131};
             };
             post.play = [&](int32_t cmd) {
+                if (cmd == 0x2000+92*80) {
+                    CHECK(modeTicks == 40);
+                    ++modeCues;
+                    return;
+                }
                 if (cmd == 0x2000+131*80) {
                     CHECK(readyTicks == 11);
                     ++readySounds;
@@ -612,7 +644,6 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             };
             post.highlight = [&](unsigned i) { mark = i; };
             post.choose = [&](unsigned i) { chosen = i; };
-            uint8_t *record = nullptr;
             std::vector<const uint8_t *> controls, parts;
             bool modeChecked = false, unlockChecked = false;
             const uint8_t *unlock = nullptr;
@@ -756,6 +787,8 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 if (unlock && n == 0xb4) captions.push_back(block.get());
                 if (unlock && n == 0x4bc) texts.push_back(block.get());
                 if (sceneId == 23 && n == 0x48 && unlock) {
+                    shade = block.get();
+                    std::copy_n(controls.begin()+5,7,modeControls.begin());
                     CHECK(word(unlock+0x68) == 11 && word(unlock+0x70) == 9);
                     CHECK(word(unlock+0x60) == 34 && word(unlock+0x18) == 0x100050e0);
                     CHECK(parts.size() == 46 && controls.size() == 13);
@@ -827,6 +860,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(requestedEnd && polls == 6 && controller.expired());
             } else if (routeId >= 300) {
                 CHECK(boundary == (routeId == 323 ? "Caption metric failure" :
+                                   routeId == 423 ? "Mode overlay creation failed" :
                                    routeId == 327 ? "Tutorial music bank unavailable" :
                                    routeId == 527 ? "Tutorial panel failure" :
                                    routeId == 627 ? "Game process allocation failed" :
@@ -848,9 +882,10 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(rows.size() == 2 && boundary == "Scene package failed: "+std::to_string(rows.back()));
                 CHECK(!bound && !selected);
             } else if (sceneId == 23) {
-                CHECK(boundary == "Mode overlay 1012D560 unavailable");
+                if (boundary != "Mode unlock collection 100BA880 unavailable") throw Error(boundary);
+                CHECK(modeTicks == 41 && modeCues == 1 && modeResets == 1);
                 CHECK(modeChecked && unlockChecked && thumbnails == 2 && word(record+0x12c) == 2 && word(record+0x94) == 10);
-                CHECK(bound == 23 && word(record+0x124) == 0 && word(record+0x50) == 0x100bb240);
+                CHECK(bound == 23 && word(record+0x124) == 0 && word(record+0x50) == 0x100bb1a0);
                 CHECK(std::equal(rows.begin(),rows.end(),post.mode.begin(),post.mode.end()));
             } else if (sceneId == 27) {
                 CHECK(skipChecked && panelBound && readyBound && selections == 1);
@@ -881,7 +916,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
             d.stop();
         }
     }
-    if (dumpOpening || dumpUnlock || dumpChildren || dumpGauges || dumpNotes) return;
+    if (dumpOpening || dumpUnlock || dumpChildren || dumpGauges || dumpNotes || dump == "--mode-entry") return;
     if (busy) for (unsigned trial : {0u,908u,909u,910u,911u,912u,913u,914u,915u,916u,917u,918u,919u,55u,1u,2u,3u,4u,5u,6u,7u,8u,9u,10u,11u,12u,13u,14u,15u,16u,17u,18u,19u,20u,21u,22u,23u,32u,41u,42u,43u,44u,46u,47u,48u,66u,67u,68u,69u,70u,71u,72u,73u,87u,92u,181u,271u,272u,273u,274u,275u,282u,285u,286u,288u,294u,296u,297u,298u,299u,300u,301u,302u,313u,343u,359u,360u,361u,363u,364u,410u,517u,521u,522u,523u,528u,529u,630u,904u,905u,906u,907u}) {
         const bool resume = trial == 908 || (trial >= 911 && trial <= 913);
         if (dumpCredit && (trial < 914 || trial > 918)) continue;
@@ -2855,7 +2890,7 @@ int main(int argc, char **argv) {
                 return 0;
             }
             for (std::string_view option : {"--opening","--caution","--credit","--tutorial",
-                                            "--resume","--guest","--common-panel","--unlock","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
+                                            "--resume","--guest","--common-panel","--unlock","--mode-entry","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
                 if (option != argv[1]) continue;
                 scene4(7200,true,-1,0,0,option);
                 return 0;

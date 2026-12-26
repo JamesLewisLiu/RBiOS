@@ -1630,3 +1630,30 @@ This is a host integration result. Pixel parity, evolving gauge masks,
 all original special effects, physical audio latency, frame pacing and
 device touch accuracy remain unverified. Full Release entry, the mode
 overlay at 1012D560, later stages and online validation remain open.
+
+### Mode overlay and entry after the tutorial
+
+1012D560 receives layer 22 and the CRT color at 12484424 (opaque
+black), allocates one 120-byte primitive, and calls 1012D4C0 to hide
+the overlay. Mode and tutorial ownership are mutually exclusive.
+100B9AA0 resolves the information icons and new marks. For a guest,
+the parameter map is empty. Reading nonempty player parameters 9 and
+68 is still outstanding. 100BA82E only clears a provisional default
+character when starter one or two has already been acquired.
+
+100B9590 dispatches 100BB240. The first update disables seven buttons,
+clears the completion latch and starts the 40-tick transition. At zero,
+sound slot 92 is requested once and 100BB1A0 is queued. BM2D uses
+the original mode, button, information and character packages. The
+normal and shop variants both submit the entry sequence. The subsequent
+unlock collection at 100BA880, interactive mode selection and transition
+to the song list remain open.
+
+verify_original_mode_entry.py takes the pinned DLL and the host process
+test executable. The isolated trace runs 1000DEC0, 100BB240, the overlay
+constructor and its initial visibility method. It compares 41 callback
+states, seven button flags, transition counters, the cue count and
+overlay fields. The allocator, audio call and user layer factory are
+intercepted. The native resource fixture runs 41 draws for each variant,
+checks uploaded texture handles and verifies teardown. These checks are
+separate from scene 27 and do not demonstrate Release boot or pixel parity.

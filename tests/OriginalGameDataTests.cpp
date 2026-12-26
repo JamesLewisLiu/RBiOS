@@ -484,6 +484,13 @@ void cardSummary(bool dump = false,bool tutorial = false) {
     data.chooseOpeningCharacter(tables,1);
     CHECK(field(data,Kind::playerConfig,8) == 1 && items[24+12] == 2 && items[24+20]);
     rejects([&]{data.chooseOpeningCharacter(tables,3);});
+    CHECK(!data.modeInfoSeen(2) && !data.modeInfoSeen(82));
+    items[12] = 1;
+    data.prepareMode(tables);
+    CHECK(!items[12] && items[36] == 2);
+    items[12] = 2;
+    data.prepareMode(tables);
+    CHECK(items[12] == 2);
     tables.tutorialText = {"CPU","Title","Variant"};
     tables.tutorialCharacter = 8;
     if (tutorial) {

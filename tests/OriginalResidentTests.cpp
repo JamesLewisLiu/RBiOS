@@ -460,11 +460,32 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
             for (auto row : OriginalProcesses::PostCaution::mode) CHECK(post.load(row));
             CHECK(post.loadCharacter(0) && !post.loadCharacter(86));
             post.bind(23);
-            post.bindMode(true);
             post.bindUnlocks();
-            post.bindMode(false);
-            CHECK(post.hasModeInfo(1) && post.smallModeInfo(1) == "mode_info_s_00");
-            post.release(23);
+            for (bool normal : {true,false}) {
+                post.bindMode(normal);
+                CHECK(post.hasModeInfo(1) && post.smallModeInfo(1) == "mode_info_s_00");
+                OriginalProcesses::PostCaution::ModeIcons icons;
+                icons.count = 1;
+                icons.extraButtons = normal;
+                icons.labels[0] = post.smallModeInfo(1);
+                const auto beforeMode = gpu.sheets.size();
+                CHECK(post.bindModeOverlay(icons));
+                CHECK(bm.state().modeLayer && !bm.state().tutorialLayer && bm.state().primitiveBytes == 120);
+                for (unsigned tick = 0; tick <= 40; ++tick) {
+                    post.updateMode(tick);
+                    BootFrame display;
+                    bm.appendMode(display);
+                    CHECK(!display.sprites.empty());
+                    for (const auto &sprite : display.sprites) CHECK(gpu.sheets.count(sprite.sheet));
+                }
+                post.release(23);
+                CHECK(!bm.state().modeLayer && !bm.state().primitiveBytes && gpu.sheets.size() == beforeMode);
+                if (normal) {
+                    for (auto row : OriginalProcesses::PostCaution::mode) CHECK(post.load(row));
+                    CHECK(post.loadCharacter(0));
+                    post.bind(23);
+                }
+            }
             for (auto row : OriginalProcesses::PostCaution::tutorial) CHECK(post.load(row));
             post.bind(27);
             auto tutorial = OriginalProcesses::PostCaution::readTutorial(files.registry(),41000);

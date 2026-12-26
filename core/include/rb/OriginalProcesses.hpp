@@ -406,6 +406,16 @@ class OriginalProcesses {
         std::function<std::string(unsigned)> smallModeInfo;
         std::function<bool()> networkMode, alternate;
         std::function<void(bool)> bindMode;
+        struct ModeIcons {
+            std::array<std::string,4> labels{};
+            std::array<bool,4> seen{};
+            unsigned count = 0;
+            bool extraButtons = true;
+        };
+        std::function<uint32_t(const ModeIcons &)> bindModeOverlay;
+        std::function<void()> prepareMode, resetModeSession;
+        std::function<bool(unsigned)> modeInfoSeen;
+        std::function<void(unsigned)> updateMode;
         static constexpr std::array<CardEntry::IntroMovie,20> unlockMovies{{
             {"open_00",21,true},{"open_01",21,true},{"reflesia_open_03",21,true},
             {"open_02",21,true},{"open_03",21,true},{"reflesia_open_00",21,true},

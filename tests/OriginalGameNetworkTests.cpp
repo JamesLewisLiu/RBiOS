@@ -214,7 +214,7 @@ void offline(bool output = false) {
           f.calls == calls);
     CHECK(!net.tutorialCompletion(false));
     CHECK(net.tutorialCompletion(true) && net.tutorialCompletion(false));
-    net.beginTutorial();
+    net.resetSceneCompletion();
     CHECK(!net.tutorialCompletion(false));
     const auto prior = net.record();
     net.resetSession();

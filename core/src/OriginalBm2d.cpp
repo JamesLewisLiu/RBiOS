@@ -138,7 +138,9 @@ struct OriginalBm2d::Impl {
     std::unique_ptr<AfpPackage> characterPackage, smallCharacterPackage;
     std::vector<LogoLayer> postLayers, modeLayers, unlockLayers, tutorialLayers;
     std::map<std::string,uint32_t> postTextures;
-    bool tutorialSubmitted = false;
+    bool tutorialSubmitted = false, modeSubmitted = false;
+    std::string modeCharacter;
+    OriginalProcesses::PostCaution::ModeIcons modeIcons;
     std::unique_ptr<GamePresentation> tutorialPresentation;
     PresentationFrame tutorialDraws;
     unsigned tutorialAutoOff = 0;
@@ -176,6 +178,9 @@ struct OriginalBm2d::Impl {
         postTextures.clear();
         postLayers.clear();
         modeLayers.clear();
+        modeSubmitted = false;
+        modeCharacter.clear();
+        modeIcons = {};
         unlockLayers.clear();
         tutorialSubmitted = false;
         tutorialPresentation.reset();
@@ -386,6 +391,27 @@ struct OriginalBm2d::Impl {
                     for (auto &point : clip) { point[0] += x; point[1] += y; }
             }
         }
+        if (layer.source && layer.name == "mode_info_s_icon" && layer.packageId == 17) {
+            for (unsigned i = 0; i < modeIcons.count; ++i) {
+                if (&layer != &modeLayers.at(6+i) || modeIcons.labels[i].empty()) continue;
+                for (auto &part : parts) {
+                    if (part.instancePath != "mode_info_s_icon/mode_info_s") continue;
+                    part.texture = modeIcons.labels[i];
+                    part.solidColor.reset();
+                }
+            }
+        }
+        if (layer.source && layer.name == "mode") {
+            for (auto &part : parts) {
+                if (part.instancePath == "mode/characard_b" || part.instancePath == "mode/characard_b_sdw") {
+                    part.texture = modeCharacter;
+                    part.solidColor.reset();
+                    if (part.instancePath == "mode/characard_b_sdw") {
+                        part.multiply = {0,0,0,.5f};
+                    }
+                }
+            }
+        }
         if (card == 69) {
             openingAreas = {};
             std::vector<AfpSpriteCommand> expanded;
@@ -573,7 +599,18 @@ struct OriginalBm2d::Impl {
                 const auto point = m.project(x,y);
                 return FontVertex{point[0]-0.5f,point[1]-0.5f,0,point[2],color,float(u),float(v)};
             };
-            const auto texture = movieTexture(part.texture,title,layer.source ? layer.packageId : card,layer.source);
+            auto source = layer.source;
+            auto packageId = source ? layer.packageId : card;
+            if (source && layer.name == "mode" && part.texture == modeCharacter && !modeCharacter.empty()) {
+                source = characterPackage.get();
+                packageId = 7;
+            }
+            if (source && layer.name == "mode_info_s_icon" && !part.texture.empty() &&
+                part.instancePath == "mode_info_s_icon/mode_info_s") {
+                source = &stagePackage(15);
+                packageId = 15;
+            }
+            const auto texture = movieTexture(part.texture,title,packageId,source);
             if (rotated) {
                 std::vector<FontVertex> polygon{vertex(0,0),vertex(1,0),vertex(1,1),vertex(0,1)};
                 for (const auto &clip : part.clips) clipMovie(polygon,clip);
@@ -686,7 +723,7 @@ struct OriginalBm2d::Impl {
         }
         if (background.vertices) info.primitiveBytes -= 120;
         background = {};
-        info.tutorialLayer = 0;
+        info.tutorialLayer = info.modeLayer = 0;
         if (afp) info.afp = afp->stats();
         if (memory) info.counters = memory->counters();
     }
@@ -1470,6 +1507,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         auto package = impl_->readTitle(files,7,name+".ifs","/data/graphics_characard/");
         if (!package) return false;
         (void)package->texture(name); // 10079B00 uses afpu_get_image_info.
+        impl_->modeCharacter = name;
         impl_->characterPackage = std::move(package);
         return true;
     };
@@ -2060,6 +2098,8 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             layer.name = desc.name;
             layer.level = desc.level;
             layer.playing = desc.play;
+            layer.source = &package;
+            layer.packageId = desc.row;
             layer.visible = i == 0 || i == 5;
             if (i >= 1 && i <= 3) layer.userParams[0] = 0x80000001u;
             layer.timeline = std::make_unique<AfpTimeline>(package.movieBytes(layer.name),
@@ -2072,6 +2112,38 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         }
         impl_->modeLayers = std::move(layers);
     };
+    services.bindModeOverlay = [this](const Post::ModeIcons &icons) {
+        auto &s = *impl_;
+        if (!s.afp || !s.info.reset || s.background.record || !s.characterPackage ||
+            s.modeLayers.size() != 10 || icons.count > 4) throw Error("Invalid mode overlay owner");
+        s.modeIcons = icons;
+        for (unsigned i = 0; i < 4; ++i) {
+            auto &icon = s.modeLayers[6+i];
+            if (icons.seen[i]) icon.options.hiddenObjects.insert("new_mark");
+            if (i < icons.count && icons.labels[i].empty()) icon.options.hiddenObjects.insert("mode_info_s");
+            if (i < icons.count && !icons.labels[i].empty())
+                (void)s.stagePackage(15).texture(icons.labels[i]);
+        }
+        try {
+            s.info.modeLayer = s.createUserLayer(s.background,8,120,3,22);
+            s.info.afp = s.afp->stats();
+            s.info.counters = s.memory->counters();
+            return s.info.modeLayer;
+        } catch (...) {
+            s.releaseBackground();
+            throw;
+        }
+    };
+    services.updateMode = [this](unsigned age) {
+        auto &s = *impl_;
+        if (!s.info.modeLayer) throw Error("Mode overlay was not initialized");
+        for (unsigned i : {0u,5u}) {
+            auto &panel = s.modeLayers[i];
+            panel.options.playbackTicks = age;
+            panel.tick = panel.timeline->playFromIndex(panel.name,0,age);
+        }
+        s.modeSubmitted = true;
+    };
     services.openingArea = [this](unsigned i) { return impl_->openingAreas.at(i); };
     services.highlight = [this](unsigned i) {
         if (i >= 3) throw Error("Invalid character highlight");
@@ -2082,9 +2154,40 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         impl_->postLayers.at(0).tick = 0;
     };
     services.release = [this](unsigned id) {
-        if (id == 27) impl_->releaseBackground();
+        if (id == 27 || id == 23) impl_->releaseBackground();
         impl_->releasePost();
     };
+}
+void OriginalBm2d::appendMode(BootFrame &frame) {
+    auto &s = *impl_;
+    if (!s.modeSubmitted) return;
+    s.modeSubmitted = false;
+    auto &layers = s.modeLayers;
+    for (unsigned slot : {1u,2u,3u,6u,7u,8u,9u}) layers[slot].visible = false;
+    for (unsigned index : {0u,5u}) {
+        auto &parent = layers.at(index);
+        const auto parts = parent.timeline->sampleExportedFrame(*parent.source,parent.name,parent.tick);
+        for (const auto &part : parts) {
+            const auto name = part.instancePath.substr(part.instancePath.rfind('/')+1);
+            auto attach = [&](unsigned slot,int offset) {
+                auto &button = layers.at(slot);
+                button.originX = int(part.matrix.tx);
+                button.originY = int(part.matrix.ty)+offset;
+                button.visible = part.multiply[3] > 0;
+                button.opacity = part.multiply[3];
+                button.tick = button.timeline->playFromIndex(button.name,0,parent.tick);
+                button.options.playbackTicks = parent.options.playbackTicks;
+            };
+            if (index == 0 && name == "bt_normal") attach(1,0);
+            if (index == 0 && s.modeIcons.extraButtons && name == "bt_new") attach(2,0);
+            if (index == 0 && s.modeIcons.extraButtons && name == "bt_class") attach(3,0);
+            if (index == 5 && name == "mode_info_s_icon")
+                for (unsigned i = 0; i < s.modeIcons.count; ++i) attach(6+i,60*int(i));
+        }
+    }
+    for (const char *name : {"bt_normal","bt_new","bt_class"}) layers[0].options.hiddenObjects.insert(name);
+    layers[5].options.hiddenObjects.insert("mode_info_s_icon");
+    for (unsigned index : {0u,5u,1u,2u,3u,6u,7u,8u,9u,4u}) s.appendMovie(frame,layers[index],false);
 }
 void OriginalBm2d::appendTutorial(BootFrame &frame) {
     auto &s = *impl_;

@@ -95,7 +95,7 @@ class OriginalBm2d {
         uint32_t sprites = 0, layers = 0, names = 0, drawBuffers = 0;
         uint32_t advances = 0, submissions = 0, primitiveBytes = 0;
         std::array<uint32_t, 2> progressLayers{};
-        uint32_t tutorialLayer = 0;
+        uint32_t tutorialLayer = 0, modeLayer = 0;
         uint32_t dialogLayer = 0, dialogImage = 0, dialogSheet = 0, dialogWidth = 0,
                  dialogHeight = 0;
         float elapsed = 0;
@@ -125,6 +125,7 @@ class OriginalBm2d {
     void appendCaution(BootFrame &);
     void bindPostCautionGraphics(OriginalProcesses::PostCaution &,const OriginalGameTables &,AvsNativeFilesystem &);
     void appendOpening(BootFrame &);
+    void appendMode(BootFrame &);
     void appendTutorial(BootFrame &);
     void bindTitleGraphics(OriginalProcesses::Title &, const OriginalGameTables &, AvsNativeFilesystem &,
                            uint32_t language);

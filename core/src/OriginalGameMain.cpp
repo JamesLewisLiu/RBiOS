@@ -713,6 +713,9 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     following.alternate = [&app] {
         return app.gameData->block(app.gameData->owner(OriginalGameData::Kind::common)).bytes[4] != 0;
     };
+    following.prepareMode = [&] { app.gameData->prepareMode(tables); };
+    following.modeInfoSeen = [&app](unsigned id) { return app.gameData->modeInfoSeen(id); };
+    following.resetModeSession = [&s] { s.localNetwork.resetSceneCompletion(); };
     following.modePhases = [&app] {
         auto *p = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::phase)).bytes;
         std::array<unsigned,4> values{};
@@ -733,7 +736,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
         return OriginalProcesses::PostCaution::selectSounds(stages.bytes,stages.size);
     };
     following.prepareTutorial = [&] {
-        s.localNetwork.beginTutorial();
+        s.localNetwork.resetSceneCompletion();
         if (cardEntry.followingScene == 23 || cardEntry.followingScene == 24)
             following.tutorialDestination = cardEntry.followingScene;
         const auto stamp = app.gameData->prepareTutorialStage(
@@ -848,6 +851,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             s.graphics.appendCardIntro(frame);
             s.graphics.appendCaution(frame);
             s.graphics.appendOpening(frame);
+            s.graphics.appendMode(frame);
             s.graphics.appendTutorial(frame);
             s.graphics.appendTouchEffects(frame, commands);
             std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);

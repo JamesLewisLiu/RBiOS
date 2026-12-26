@@ -201,6 +201,8 @@ class OriginalGameData {
     void resetSession(const OriginalGameTables &, const Clock &, const Location &,
                       const Before & = {});
     void prepareCardSummary();
+    void prepareMode(const OriginalGameTables &);
+    bool modeInfoSeen(unsigned) const;
     void chooseOpeningCharacter(const OriginalGameTables &,unsigned);
     std::shared_ptr<TutorialController> startTutorialController(
         const OriginalGameTables &,const MusicSheet &,OriginalRandom &) const;

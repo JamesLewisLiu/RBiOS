@@ -809,6 +809,21 @@ void OriginalGameData::prepareGuestStart(const Tables &t, uint32_t result) {
         }
     }
 }
+void OriginalGameData::prepareMode(const Tables &tables) {
+    if (impl_->info.initialized != count || tables.itemCounts[6] < 3)
+        throw Error("Mode character data unavailable");
+    // 100BA82E: remove only the provisional default once another starter is owned.
+    auto *characters = impl_->itemArray(Kind::item,6,tables);
+    if (word(characters+12) == 1 && (word(characters+36) == 2 || word(characters+60) == 2))
+        put(characters+12,0);
+}
+bool OriginalGameData::modeInfoSeen(unsigned id) const {
+    // 100AB110 reads bits in parameters 9 and 68. A fresh guest has no entries.
+    if (id > 82) return false;
+    if (impl_->info.initialized != count || word(impl_->bytes(Kind::playerParam)+32))
+        throw Error("Mode information parameter map unavailable");
+    return false;
+}
 void OriginalGameData::chooseOpeningCharacter(const Tables &tables,unsigned id) {
     if (impl_->info.initialized != count || tables.itemCounts[6] < 3 || id >= 3)
         throw Error("Invalid opening character");

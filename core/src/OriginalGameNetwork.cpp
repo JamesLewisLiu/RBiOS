@@ -465,7 +465,7 @@ void OriginalGameNetwork::resetSession() {
 void OriginalGameNetwork::stop() noexcept {
     impl_->stop();
 }
-void OriginalGameNetwork::beginTutorial() {
+void OriginalGameNetwork::resetSceneCompletion() {
     if (!impl_->main) throw Error("Missing tutorial network owner");
     auto *p = impl_->data(impl_->main);
     p[0x3274] = 0;

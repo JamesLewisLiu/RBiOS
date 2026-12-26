@@ -3914,7 +3914,9 @@ struct OriginalProcesses::Impl {
                 put(p+0x11c,0);
             }
             if (word(p+0x118)) {
-                release(target(p+0x118));
+                const auto overlay = target(p+0x118);
+                if (word(at(overlay,0x44))) release(target(at(overlay,0x44)));
+                release(overlay);
                 put(p+0x118,0);
             }
             if (word(p+0x120)) {
@@ -4480,7 +4482,30 @@ struct OriginalProcesses::Impl {
             put(shade+0x18,0x3f800000);
             put(shade+0x20,0x3f800000);
             appendPanelObject(owner,0x98,overlay);
-            throw Error("Mode overlay 1012D560 unavailable");
+            // 1012D560(22, opaque black), then 1012D4C0 hides the overlay.
+            if (!following->bindModeOverlay || !following->modeInfoSeen || !following->prepareMode)
+                throw Error("Missing mode overlay services");
+            put(shade+0x10,22);
+            put(shade+0x40,0x3f800000);
+            const auto primitive = create(0x20);
+            link(overlay,0x44,primitive);
+            put(at(primitive),0x1018a0ec);
+            put(at(primitive,12),1);
+            PostCaution::ModeIcons icons;
+            icons.count = visible;
+            icons.extraButtons = scene[0x130] && !scene[0x131];
+            for (unsigned i = 0; i < visible; ++i) {
+                const auto *name = at(target(scene+0xdc+4*i),0x38);
+                icons.labels[i] = reinterpret_cast<const char *>(name);
+                icons.seen[i] = following->modeInfoSeen(word(panel+0xb0+4*i));
+                if (icons.seen[i]) *at(target(scene+0xec+4*i),12) = 0;
+            }
+            const auto handle = following->bindModeOverlay(icons);
+            if (!handle) throw Error("Mode overlay creation failed");
+            put(at(primitive,4),handle);
+            shade[12] = 0;
+            following->prepareMode();
+            return;
         }
         // 100B4300: opening and the three initially hidden card selectors.
         const auto movies = add(0xb0,16);
@@ -4841,9 +4866,54 @@ struct OriginalProcesses::Impl {
         put(game+0x70,cursor);
         game[0x74] = cursor == tutorialSheet->initialObjects.size();
     }
+    void stepModeEntry(uint8_t *scene,const AppServices &app) {
+        // 100B9590 commits the queued callback before processing the timer.
+        if (word(scene+0x68)) {
+            put(scene+0x58,word(scene+0x50));
+            put(scene+0x50,word(scene+0x68));
+            put(scene+0x68,0);
+            put(scene+0x7c,0);
+            put(scene+0x84,0);
+        }
+        if (scene[0x78]) {
+            put(scene+0x70,word(scene+0x74));
+            scene[0x78] = 0;
+            put(scene+0x80,0);
+            put(scene+0x88,0);
+        }
+        if (word(scene+0x50) == 0x100bb1a0)
+            throw Error("Mode unlock collection 100BA880 unavailable");
+        if (word(scene+0x50) != 0x100bb240 || !following->resetModeSession || !following->updateMode)
+            throw Error("Missing mode entry services");
+        auto *render = following->render.data;
+        const auto age = word(scene+0x7c);
+        if (!age) {
+            if (app.overlays && app.overlays->menu) app.overlays->menu->timerEnabled = false;
+            for (unsigned i = 0; i < 7; ++i) *at(target(scene+0xfc+4*i),12) = 0;
+            following->resetModeSession();
+            put(render+744,1);
+            put(render+748,40);
+            put(render+752,40);
+            put(render+756,0);
+        }
+        if (!word(render+748)) {
+            if (!word(scene+0x84)) {
+                if (!following->play) throw Error("Missing mode entry cue");
+                following->play(0x2000+92*80);
+                put(scene+0x84,1);
+            }
+            put(scene+0x68,0x100bb1a0);
+            put(scene+0x74,0);
+            scene[0x78] = 1;
+        }
+        following->updateMode(age);
+        put(scene+0x7c,age+1);
+        put(scene+0x80,word(scene+0x80)+1);
+    }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
         if (phase == 1) bindFollowing(scene,app);
+        if (followingId == 23 && phase == 3) stepModeEntry(scene,app);
         if (followingId == 27 && phase == 3) {
             if (!following->tutorialMovieEnded || !following->tutorialPromptsDone ||
                 !following->tutorialCompletion || !following->tutorialEffectEnded)
@@ -6625,7 +6695,8 @@ struct OriginalProcesses::Impl {
                 if (following && following->drawTutorialLabels)
                     following->drawTutorialLabels(out.labels);
                 break;
-            case 24: // Opening is submitted by the AFP layer.
+            case 23: // Mode and opening are submitted by the AFP layer.
+            case 24:
             case 22: // 100BE460. AFP layer submission is independent.
             case 14: // 100C6BE0 submits no immediate geometry.
             case 4: // 1006ABE0
