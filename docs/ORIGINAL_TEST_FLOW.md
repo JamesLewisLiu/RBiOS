@@ -1913,9 +1913,55 @@ field stores the one-based catalog index.
   proxies and sentinels are released. The guest resource inspection
   follows both flows 7 and 8 and verifies that the sorted references
   resolve back to their category masks.
-- The next presentation callback is CMusicInfo +56 at 10121930. Live
+- CMusicInfo +56 at 10121930 is covered below. Live
   panel assignment, scrolling, track preview, input and transition
   into gameplay remain open. No replacement list is shown. The native
   integration uses a single folder owner for this first visit. Additional
   concurrent folders, other sorts, rival service data, original display
   capture and iPad behavior have not been verified.
+
+### Music information, detail score and friends
+
+The first folder build returns to 100E7380 before input polling. The
+music information, detail score, friend list and player window owners
+are at scene offsets +188, +192, +196 and +200. All four are allocated
+by the load worker path before their binding callbacks run. The
+recommendation owner is at +248.
+
+| Entry | Behavior |
+| --- | --- |
+| 10121930 and 10121260 | Bind nine package 42 exports at levels 54 and 55. The main_decide_bt_cmp instance belongs to main_decide_bt. Four main_dif instances use distinct title and base replacements. Each resolves its own main_dif_select_eff child. |
+| 100741F0 and 10066550 | Resolve the eight named attachments before suppressing the original markers. Preserve the placement origin, affine matrix and opacity. The two movie buttons, jacket and four difficulty buttons retain seven independent hit regions. |
+| 101294D0 and 10074C30 | The title and artist use two style-14 captions at level 54. The BPM display has separate single-value and range markers and four scroll-number owners. |
+| 10122F60 | Bind detail_score at level 45. The initial hidden score component has four number groups for score, miss count and skill, plus the achievement rate and two Just Collection groups. Fractional digits use the alternate glyph family. |
+| 10113130 and 10112ED0 | Read the current player first, then at most seven active friends from 28 in-memory rows. The empty-name fallback comes from 10240704. The current session parameter selects the ordering. |
+| 10113670, 10113D80 and 10112DD0 | Read the friend_card placement, construct the scroll hit region and eight independent card owners. Each has three movie exports, three digit groups, a portrait, a label and a button. The 165-unit horizontal spacing wraps at 1320. |
+| 1011B120 | Initialize the player information callback at level 29. |
+| 10084700 and 10084660 | Read two five-entry recommendation ranges from the pickUpFriend owner. Store owner-relative offsets in the two vectors at +236 and +260. Empty input produces empty lists. |
+
+#### Verification and differences
+
+- The --music-info comparison in verify_original_music_panels.py runs
+  the pinned constructors and callback bodies for the information,
+  score and friend components. It checks ten movie descriptors against
+  the native table and compares 347 normalized blocks, including the
+  attachment list nodes, button records, glyph families, nested vector
+  references and the guest row. It uses an isolated guest, controlled
+  clock, hidden parent, unit space advance and substituted AFP services.
+  The oracle also checks the original texture requests. It does not
+  render the original Windows frame.
+- The --tutorial resource inspection takes both battle paths through
+  the new callbacks. It loads original AFP exports, verifies texture
+  replacements and derives the hit regions from the transforms. It
+  tests an unclaimed and a claimed point at each of the seven centers.
+  The friend marker yields (289,57) and height 310. These checks use
+  the host rendering device. They do not measure actual touch latency.
+- The process fixture injects allocation failures in the information,
+  score and friend graphs. It checks cleanup, AVS task return and tied
+  friend ordering. The data fixture checks fallback, row filtering,
+  the eight-entry cap and malformed names.
+- The next request is the first recommendation movie table at 1011199D
+  within 10111800. The recommendation window, the later sort and filter
+  controls, live song choice, difficulty changes, preview and stage
+  handoff remain open. Static hit testing precedes the live callbacks.
+  The normal Release device gate and online verification are separate.

@@ -572,6 +572,30 @@ void battleData(const char *path = nullptr) {
     common[4] = account[24] = 0;
     profile[0xd4] = 0;
     data.beginBattle(tables,false);
+    if (!path) {
+        tables.friendPlayerName = "PLAYER";
+        store(config+8,86);
+        profile[4] = 0;
+        auto self = data.musicFriends(tables,clock);
+        CHECK(self.size() == 1 && self.front().name == tables.friendPlayerName);
+        CHECK(self.front().character == 0 && self.front().stamp == 1672531200u);
+        for (unsigned i = 0; i < 12; ++i) {
+            auto *row = profile+308+i*128;
+            store(row+4,i != 0);
+            row[89] = i != 1;
+            store(row+28,i+7);
+            store(row+64,50+i);
+            store(row+76,1000+i);
+            store(row+92,2000+i);
+        }
+        const auto friends = data.musicFriends(tables,clock);
+        CHECK(friends.size() == 8 && friends[1].source == 3 && friends.back().source == 9);
+        CHECK(friends[1].character == 9 && friends[1].rank == 52 && friends[1].points == 1002);
+        CHECK(friends[1].stamp == 2002);
+        std::memset(profile+4,'x',17);
+        rejects([&] { data.musicFriends(tables,clock); });
+        std::memset(profile+4,0,17);
+    }
     for (unsigned i = 0; i < 7; ++i) {
         const auto current = i%6;
         store(stages+0x29bc,current);

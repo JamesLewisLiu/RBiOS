@@ -85,6 +85,7 @@ struct OriginalGameTables {
     };
     std::vector<UnlockSong> unlockSongs;
     std::array<std::string,86> unlockCharacters{};
+    std::string friendPlayerName;
     std::array<std::vector<std::string>,15> unlockIcons;
     std::array<std::string,2> unlockTitleFormats{};
     std::array<std::string,83> modeInfoNames, modeSmallNames;
@@ -240,6 +241,8 @@ class OriginalGameData {
     bool prepareMusicSelect();
     bool finishMusicSelect(const OriginalGameTables &,bool networkFlag);
     void musicPanelRecords(uint8_t *owner,size_t length) const;
+    std::vector<OriginalProcesses::PostCaution::FriendRow> musicFriends(
+        const OriginalGameTables &,const Clock &) const;
     void buildMusicFolder(const OriginalGameTables &,const Clock &,
                           AvsArenaSpan catalog,AvsArenaSpan folder) const;
     void equipModeItem(const OriginalGameTables &,unsigned group,unsigned id);

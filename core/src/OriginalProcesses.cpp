@@ -1770,7 +1770,7 @@ struct OriginalProcesses::Impl {
     // 100720A0 / 10072330. The common panel initializes every number to zero.
     void initCommonNumber(uint32_t id, unsigned movie, unsigned width, int spacing,
                           unsigned level, const std::string &path, const std::string &format,
-                          bool pad, unsigned opacity, unsigned flags, int shift) {
+                          bool pad, unsigned opacity, unsigned flags, int shift, bool selection = false) {
         auto *q = at(id);
         put(q,0x10293bcc);
         q[12] = q[13] = q[0x2f8] = q[0x314] = 1;
@@ -1799,7 +1799,7 @@ struct OriginalProcesses::Impl {
         put(q+0x32c,alignment);
         for (unsigned j = 0; j < 4; ++j) put(q+0x330+4*j,0x3f800000);
         for (unsigned j = 0; j < width; ++j) {
-            const auto digit = create(0xe4);
+            const auto digit = selection ? selectAllocate(0xe4) : create(0xe4);
             link(id,0x2c8+4*j,digit);
             auto *d = at(digit);
             put(d,0x10293b5c);
@@ -3916,6 +3916,8 @@ struct OriginalProcesses::Impl {
     }
     void releaseFollowing(unsigned id,uint8_t *p) {
         if (id == 25) {
+            musicFriends.clear();
+            selectControls = {};
             releaseMusicPanels();
             for (auto it = selectBlocks.rbegin(); it != selectBlocks.rend(); ++it) release(*it);
             selectBlocks.clear();
@@ -4191,16 +4193,7 @@ struct OriginalProcesses::Impl {
             put(p+136,word(p+136)+1);
         };
         auto part = [&](uint32_t id,const char *name,const char *key,bool visible) {
-            auto *q = at(id);
-            put(q,0x10293c64);
-            q[12] = visible;
-            q[13] = 1;
-            put(q+20,movie);
-            std::memcpy(q+24,name,std::strlen(name)+1);
-            if (key) std::memcpy(q+56,key,std::strlen(key)+1);
-            put(q+132,UINT32_MAX);
-            for (unsigned j : {156,160}) put(q+j,0xbf800000);
-            for (unsigned j : {164,168,172,176}) put(q+j,0x3f800000);
+            selectImage(at(id),movie,name,key,visible);
         };
         put(p+16,57);
         put(p+36,0x3f800000);
@@ -4384,6 +4377,331 @@ struct OriginalProcesses::Impl {
     // The dispatcher owns these blocks. Allocate them on its thread
     // before submitting the image loads, preserving 100E41E0 ordering.
     std::vector<uint32_t> selectBlocks;
+    uint32_t selectAllocate(unsigned size) {
+        const auto id = create(size);
+        try { selectBlocks.push_back(id); }
+        catch (...) { release(id); throw; }
+        return id;
+    }
+    uint32_t selectChild(uint32_t owner,unsigned field,unsigned size) {
+        const auto id = selectAllocate(size);
+        link(owner,field,id);
+        return id;
+    }
+    void selectAppend(uint32_t owner,unsigned offset,uint32_t object) {
+        auto *list = at(owner,offset);
+        const auto head = target(list+24);
+        const auto tail = target(at(head,4));
+        const auto node = selectAllocate(12);
+        link(node,0,head);
+        link(node,4,tail);
+        link(node,8,object);
+        link(tail,0,node);
+        link(head,4,node);
+        put(list+28,word(list+28)+1);
+    }
+    void selectMovieTable(uint32_t owner,unsigned field,unsigned count,unsigned first) {
+        const auto table = selectChild(owner,field,4*count);
+        put(at(owner,field+4),count);
+        for (unsigned i = 0; i < count; ++i) put(at(table,4*i),first+i);
+    }
+    static void selectImage(uint8_t *p,unsigned movie,const char *marker,const char *key,bool visible) {
+        put(p,0x10293c64);
+        p[12] = visible;
+        p[13] = 1;
+        put(p+20,movie);
+        std::memcpy(p+24,marker,std::strlen(marker)+1);
+        if (key) std::memcpy(p+56,key,std::strlen(key)+1);
+        put(p+132,UINT32_MAX);
+        for (unsigned off : {156,160}) put(p+off,0xbf800000);
+        for (unsigned off : {164,168,172,176}) put(p+off,0x3f800000);
+    }
+    uint32_t selectComposition(unsigned parent,unsigned movie,bool visible,bool attached) {
+        const auto id = selectAllocate(92);
+        auto *p = at(id);
+        put(p,0x10293a5c);
+        p[12] = visible;
+        p[13] = 1;
+        put(p+20,parent);
+        put(p+28,movie);
+        p[33] = attached;
+        put(p+72,UINT32_MAX);
+        for (unsigned off : {76,80,84}) put(p+off,0xbf800000);
+        return id;
+    }
+    void selectCompositionName(uint32_t id,const char *name) {
+        const auto length = unsigned(std::strlen(name))+1;
+        const auto text = selectChild(id,24,length);
+        std::memcpy(at(text),name,length);
+    }
+    static void selectButton(uint8_t *p,unsigned parent,const char *marker,unsigned movie = 0) {
+        cardButton(p,movie != 0);
+        attachCardButton(p,parent,marker,movie);
+        if (movie) std::memcpy(p+229,"touch",6);
+        else p[5] = 1; // 1005E490 keeps the user-layer button enabled.
+    }
+    PostCaution::MusicInfoLayout selectControls{};
+    void bindMusicInfo(uint32_t owner) {
+        // 10121930 attaches to the main export (slot 3), not the music root.
+        if (!following->bindMusicInfo || !following->captionSpace)
+            throw Error("Missing music information services");
+        constexpr auto first = PostCaution::musicInfoFirst;
+        selectControls = following->bindMusicInfo();
+        auto *p = at(owner);
+        put(p+16,54);
+        put(p+68,3);
+        selectMovieTable(owner,60,9,first);
+        for (unsigned i = 0; i < PostCaution::musicAttachments.size(); ++i) {
+            const auto &d = PostCaution::musicAttachments[i];
+            const auto id = selectComposition(d.parent,d.movie,true,selectControls.attached[i]);
+            link(owner,72+4*i,id);
+            selectCompositionName(id,d.marker);
+            selectAppend(owner,28,id);
+        }
+        const char *names[] = {
+            "mj","main_mj_base","main_dif","main_kazari_ball_up","main_kazari_ball_down",
+            "bpm_as_001","bpm_as_010","bpm_as_100","bpma_as_001","bpma_as_010","bpma_as_100",
+            "bpmb_as_001","bpmb_as_010","bpmb_as_100"
+        };
+        for (unsigned i = 0; i < std::size(names); ++i) {
+            const auto id = selectChild(owner,104+4*i,216);
+            selectImage(at(id),i < 5 ? 3 : i < 8 ? first : first+1,names[i],nullptr,true);
+        }
+        for (unsigned i = 0; i < 4; ++i) {
+            auto *number = at(selectChild(owner,196+4*i,28));
+            put(number,0x10293ebc);
+            put(number+4,UINT32_MAX);
+            put(number+8,UINT32_MAX);
+            put(number+12,1);
+            put(number+16,1);
+            number[24] = 1;
+        }
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto id = selectChild(owner,160+4*i,180);
+            auto *caption = at(id);
+            const char *name = i ? "main_art_name" : "main_music_name";
+            put(caption,0x1028f514);
+            caption[12] = caption[13] = 1;
+            put(caption+20,3);
+            std::memcpy(caption+24,name,std::strlen(name)+1);
+            put(caption+96,i);
+            put(caption+100,1);
+            put(caption+104,14);
+            put(caption+120,0x3f800000);
+            put(caption+124,54);
+            put(caption+152,UINT32_MAX);
+            const auto advance = following->captionSpace();
+            std::memcpy(caption+164,&advance,sizeof(float));
+            auto *text = at(selectChild(id,92,0x4bc));
+            put(text,0x102939c8);
+            text[12] = text[13] = text[0x4b0] = 1;
+            put(text+16,54);
+            put(text+20,14);
+            for (unsigned off : {0x424,0x428,0x438,0x4ac}) put(text+off,0x3f800000);
+            put(text+0x45c,3);
+            std::memcpy(text+0x460,name,std::strlen(name)+1);
+            selectAppend(owner,28,id);
+        }
+        selectButton(at(selectChild(owner,168,0x1f0)),3,"main_decide_bt",first+2);
+        selectButton(at(selectChild(owner,172,0x1f0)),3,"main_change_bt",first+4);
+        selectButton(at(selectChild(owner,176,0xc4)),3,"mj");
+        for (unsigned i = 0; i < 4; ++i)
+            selectButton(at(selectChild(owner,180+4*i,0xc4)),first+5+i,"main_dif_base");
+        link(owner,224,owner);
+        put(p+228,0x10120cf0);
+        p[253] = 1;
+    }
+    void bindMusicDetail(uint32_t owner) {
+        // 10122F60 owns the hidden detail_score composition. 10073AA0
+        // stores separate glyph families for the fractional place.
+        constexpr unsigned movie = PostCaution::musicInfoFirst+9;
+        auto *p = at(owner);
+        p[12] = 0;
+        put(p+16,44);
+        selectMovieTable(owner,52,1,movie);
+        const auto composition = selectComposition(0,0,true,false);
+        link(owner,60,composition);
+        at(composition)[34] = 1;
+        selectAppend(owner,20,composition);
+        const char *paths[] = {"score","miss_count","skill_point_10","skill_point_01"};
+        constexpr unsigned widths[] = {4,4,3,1};
+        for (unsigned i = 0; i < 4; ++i) {
+            const auto id = selectChild(owner,64+i*4,900);
+            initCommonNumber(id,movie,widths[i],8,44,paths[i],i == 3 ? "detail_ass_%02d" : "detail_as_%02d",
+                             false,0,6,0,true);
+            selectAppend(owner,20,id);
+        }
+        const char *prefixes[] = {"ar","just_col_red","just_col_blue"};
+        const char *colors[] = {"","_red","_blue"};
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto id = selectChild(owner,80+4*i,0x6bc);
+            auto *number = at(id);
+            put(number,0x10293b1c);
+            number[12] = number[13] = 1;
+            put(number+20,movie);
+            put(number+24,3);
+            for (unsigned digit = 0; digit < 10; ++digit) {
+                for (unsigned field : {349u,1073u}) {
+                    const auto key = std::string(field == 349 ? "detail_as" : "detail_ass")+
+                                     colors[i]+"_0"+std::to_string(digit);
+                    std::memcpy(number+field+64*digit,key.c_str(),key.size()+1);
+                }
+            }
+            constexpr const char *places[] = {"_0010","_0100","_1000","_0001"};
+            for (unsigned j = 0; j < 4; ++j) {
+                const auto path = std::string(prefixes[i])+places[j];
+                if (j != 3) std::memcpy(number+29+32*j,path.c_str(),path.size()+1);
+                auto *digit = at(selectChild(id,j == 3 ? 1716 : 992+4*j,216));
+                const auto *key = reinterpret_cast<const char *>(number+(j == 3 ? 1073 : 349));
+                selectImage(digit,movie,path.c_str(),key,j == 0 || j == 3);
+            }
+            put(number+1032,UINT32_MAX);
+            put(number+1036,0x10293ebc);
+            put(number+1048,1);
+            put(number+1052,1);
+            number[1060] = number[1072] = 1;
+            selectAppend(owner,20,id);
+        }
+        appendPanelObject(followingOwner,0x98,owner);
+    }
+    std::vector<PostCaution::FriendRow> musicFriends;
+    void bindFriendCard(uint32_t owner,unsigned slot,int x,int y) {
+        // 10166E50 and 10113D80. The three vectors each retain a single
+        // component pointer in addition to the display list's reference.
+        auto *card = at(owner);
+        put(card,0x1028fcc4);
+        put(card+4,uint32_t(x));
+        put(card+8,uint32_t(y));
+        card[12] = card[13] = 1;
+        put(card+16,70);
+        put(card+28,0x1028d6b4);
+        const auto proxy = selectChild(owner,32,4);
+        link(proxy,0,owner,32);
+        const auto head = selectChild(owner,52,12);
+        link(head,0,head);
+        link(head,4,head);
+        for (unsigned field : {60u,84u,108u}) {
+            const auto v = selectChild(owner,field,4);
+            link(v,0,owner,field);
+        }
+        auto retain = [&](unsigned field,uint32_t child) {
+            const auto storage = selectChild(owner,field+12,4);
+            link(storage,0,child);
+            link(owner,field+16,storage,4);
+            link(owner,field+20,storage,4);
+            selectAppend(owner,28,child);
+        };
+        put(card+132,slot);
+        const auto first = PostCaution::musicInfoFirst+10+slot*3;
+        selectMovieTable(owner,20,3,first);
+        const auto composition = selectComposition(first,first+1,false,false);
+        retain(84,composition);
+        selectCompositionName(composition,"friend_card_score");
+        for (unsigned i = 0; i < 3; ++i) {
+            const auto number = selectChild(owner,136+4*i,900);
+            const std::string path = i == 2 ? "friend_card_as_small" : "friend_card_as_big";
+            initCommonNumber(number,first+(i ? 2 : 1),i == 1 ? 4 : 1,18,70,path,path+"_%02d",
+                             false,0,i ? 2 : 1,0,true);
+            selectAppend(owner,28,number);
+        }
+        const auto portrait = selectAllocate(216);
+        retain(60,portrait);
+        selectImage(at(portrait),first,"characard_s","characard_s_999",true);
+        const auto label = selectAllocate(0x4bc);
+        retain(108,label);
+        auto *text = at(label);
+        put(text,0x102939c8);
+        text[12] = text[13] = 1;
+        put(text+16,70);
+        put(text+20,12);
+        put(text+24,5);
+        for (unsigned off : {0x424,0x428,0x42c,0x430,0x434,0x438,0x4ac}) put(text+off,0x3f800000);
+        put(text+0x45c,first);
+        constexpr char name[] = "friend_card_name";
+        std::memcpy(text+0x460,name,sizeof name);
+        auto *button = at(selectChild(owner,148,0xc4));
+        selectButton(button,first,"friend_card_waku");
+        put(button+48,1);
+        button[12] = 0;
+    }
+    void bindMusicFriends(uint32_t owner,unsigned sort) {
+        if (!following->musicFriends || !following->bindFriendCards)
+            throw Error("Missing music friend services");
+        musicFriends = following->musicFriends();
+        if (musicFriends.empty() || musicFriends.size() > 8) throw Error("Invalid music friend list");
+        auto *p = at(owner);
+        put(p+16,70);
+        put(p+20,1);
+        // 10113130 assembles up to eight rows. Use session indices for
+        // the original player record and CP932 name pointers.
+        const unsigned bytes = unsigned(musicFriends.size())*32;
+        const auto rows = selectChild(owner,72,bytes);
+        link(owner,76,rows,bytes);
+        link(owner,80,rows,bytes);
+        const auto layout = following->bindFriendCards();
+        put(p+4,uint32_t(layout.x));
+        put(p+8,uint32_t(layout.y));
+        auto *list = at(selectChild(owner,24,136));
+        put(list,0x1028fa98);
+        cardButton(list+4,false);
+        put(list+4,0x10293f04);
+        list[8] = list[108] = 1;
+        put(list+24,uint32_t(layout.y));
+        put(list+28,768);
+        put(list+32,uint32_t(layout.height));
+        put(list+52,1);
+        put(list+128,2);
+        // 10112DD0 places all eight slots, including the initially empty ones.
+        int x = layout.x;
+        if (x+1320 < 768) x += 1320;
+        for (unsigned i = 0; i < 8; ++i) {
+            if (x > 768) x -= 1320;
+            bindFriendCard(selectChild(owner,28+i*4,152),i,x,layout.y);
+            x += 165;
+        }
+        put(p+88,sort);
+        p[85] = sort <= 2;
+        std::array<unsigned,8> order{0,1,2,3,4,5,6,7};
+        if (sort < 2) {
+            std::stable_sort(order.begin(),order.begin()+musicFriends.size(),[&](unsigned a,unsigned b) {
+                const auto &left = musicFriends[a], &right = musicFriends[b];
+                const auto lv = sort ? left.rank : left.points, rv = sort ? right.rank : right.points;
+                return lv == rv ? left.stamp > right.stamp : int32_t(lv) > int32_t(rv);
+            });
+        }
+        for (unsigned i = 0; i < musicFriends.size(); ++i) {
+            const auto &row = musicFriends[order[i]];
+            auto *q = at(rows,i*32);
+            put(q,row.source);
+            put(q+4,order[i]+1);
+            put(q+8,row.character);
+            put(q+12,row.rank);
+            put(q+16,row.points);
+            put(q+20,row.stamp);
+        }
+        appendPanelObject(followingOwner,0x98,owner);
+    }
+    void collectFriendRecommendations(uint32_t owner) {
+        // 10111800 calls 10084700 and 10084660 on adjacent five-record ranges.
+        if (!following->friendRecommendations) throw Error("Missing friend recommendation source");
+        const auto masks = following->friendRecommendations();
+        for (unsigned group = 0; group < 2; ++group) {
+            if (!masks[group]) continue;
+            const auto field = 236+24*group;
+            unsigned used = 0;
+            for (unsigned i = 0; i < 5; ++i) used += (masks[group]>>i)&1;
+            const auto capacity = used == 5 ? 6u : used;
+            const auto records = selectChild(owner,field+12,capacity*4);
+            link(owner,field+16,records,used*4);
+            link(owner,field+20,records,capacity*4);
+            unsigned slot = 0;
+            for (unsigned i = 0; i < 5; ++i) {
+                if (!(masks[group] & (1u<<i))) continue;
+                // Owner-relative offset into the persistent game-data block.
+                put(at(records,4*slot++),4+36*(5*group+i));
+            }
+        }
+    }
     void constructSelectChildren() {
         struct Child { unsigned offset, size, tag; };
         static constexpr Child children[] = {
@@ -4394,12 +4712,8 @@ struct OriginalProcesses::Impl {
             {236,0x78,0x1028feac},{240,0x84,0},{224,0x18,0},{244,0x488,0x1028ff34},
             {248,0x11c,0x1028fd4c},{292,0x48,0x1028f1bc},{296,0x84,0x1029006c}
         };
-        selectBlocks.reserve(64);
-        auto allocateChild = [&](unsigned size) {
-            const auto block = create(size);
-            selectBlocks.push_back(block);
-            return block;
-        };
+        selectBlocks.reserve(512);
+        auto allocateChild = [&](unsigned size) { return selectAllocate(size); };
         auto fader = [](uint8_t *p) {
             put(p,0x10293ecc);
             put(p+4,0x3f800000);
@@ -5701,20 +6015,11 @@ struct OriginalProcesses::Impl {
             if (phase == 1) {
                 // 100E7380 and 1010CE60 use two separate movie tables.
                 following->bind(25);
-                auto table = [&](uint32_t owner,unsigned field,unsigned count,unsigned first) {
-                    const auto block = create(4*count);
-                    selectBlocks.push_back(block);
-                    link(owner,field,block);
-                    put(at(owner,field+4),count);
-                    for (unsigned i = 0; i < count; ++i) put(at(block,4*i),first+i);
-                };
-                table(followingOwner,72,8,1);
+                selectMovieTable(followingOwner,72,8,1);
                 const auto matching = target(scene+240);
                 put(at(matching,100),33);
-                table(matching,112,3,9);
-                const auto close = create(0x1f0);
-                selectBlocks.push_back(close);
-                link(matching,128,close);
+                selectMovieTable(matching,112,3,9);
+                const auto close = selectChild(matching,128,0x1f0);
                 cardButton(at(close),true);
                 attachCardButton(at(close),9,"match_close_bt",10);
                 link(matching,0,matching);
@@ -5733,7 +6038,17 @@ struct OriginalProcesses::Impl {
                                             {at(folder),blocks.at(folder).size});
                 // 10124720 clears the view assignments after sorting.
                 resetMusicViews();
-                throw Error("Music information binding 10121930 unavailable");
+                bindMusicInfo(target(scene+188));
+                bindMusicDetail(target(scene+192));
+                bindMusicFriends(target(scene+196),word(scene+0x204));
+                // 1011B120 queues the player information callback.
+                const auto window = target(scene+200);
+                put(at(window,16),29);
+                link(window,132,window);
+                put(at(window,136),0x1011af70);
+                appendPanelObject(followingOwner,0x98,window);
+                collectFriendRecommendations(target(scene+248));
+                throw Error("Friend recommendation movies 1011199D unavailable");
             }
             stepBaseScene(scene,seq);
             if (word(scene+44) == 1) scene[0x203] = following->finishMusicSelect();

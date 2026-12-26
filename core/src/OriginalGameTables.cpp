@@ -80,6 +80,7 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         tables.names[i] = cstring(pe, table(names[i], capacities[i]), capacities[i]);
     auto &panel = tables.playerPanel;
     panel.guest = cstring(pe,table(0x10247494,13),13);
+    tables.friendPlayerName = cstring(pe,table(0x10240704,16),16);
     for (unsigned i = 0; i < panel.titles.size(); ++i) {
         const auto address = Reader(pe,table(0x101b06e4+28*i,4)).u32();
         if (address < 0x10000000) throw Error("Invalid player title address");

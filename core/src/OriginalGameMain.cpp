@@ -33,6 +33,18 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
     enterMusicSelect = [&data,&tables,clock] { return data.enterMusicSelect(tables,clock); };
     prepareMusicSelect = [&data] { return data.prepareMusicSelect(); };
     musicPanelRecords = [&data](uint8_t *p,size_t n) { data.musicPanelRecords(p,n); };
+    musicFriends = [&data,&tables,clock] { return data.musicFriends(tables,clock); };
+    friendRecommendations = [&data] {
+        const auto owner = data.block(data.owner(OriginalGameData::Kind::pickUpFriend));
+        if (owner.size < 364) throw Error("Missing friend recommendation records");
+        std::array<uint8_t,2> masks{};
+        for (unsigned i = 0; i < 10; ++i) {
+            uint32_t id;
+            std::memcpy(&id,owner.bytes+4+36*i,4);
+            if (id) masks[i/5] |= uint8_t(1u<<(i%5));
+        }
+        return masks;
+    };
     buildMusicFolder = [&data,&tables,clock](AvsArenaSpan catalog,AvsArenaSpan folder) {
         data.buildMusicFolder(tables,clock,catalog,folder);
     };

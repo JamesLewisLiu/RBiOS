@@ -1,4 +1,4 @@
-"""Compare the original selection panel pool with its native allocation graph.
+"""Compare the selection pool, information, detail and friend allocation graphs.
 
 The pinned module runs only in isolated memory. The fixture supplies allocation,
 AFP movie handles, text metrics and a bounded set of string helpers.
@@ -13,6 +13,8 @@ import pefile
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
 from unicorn.x86_const import (
     UC_X86_REG_EAX as AX,
+    UC_X86_REG_EDX as DX,
+    UC_X86_REG_ESI as SI,
     UC_X86_REG_ECX as CX,
     UC_X86_REG_ESP as SP,
     UC_X86_REG_EIP as IP,
@@ -21,13 +23,14 @@ from unicorn.x86_const import (
 from verify_original_guest import DIGEST
 
 
-def trace(image):
+def trace(image, information=False):
     u = Uc(UC_ARCH_X86, UC_MODE_32)
     u.mem_map(0, 4096)
     u.mem_map(0x10000000, 0x3000000)
     u.mem_write(0x10000000, image)
     heap, stack, end = 0x20000000, 0x20700000, 0x207F0000
     u.mem_map(heap, 0x800000)
+    overrides = []
     blocks, movies, descriptions = [], {}, []
 
     def put(p, v):
@@ -50,13 +53,16 @@ def trace(image):
 
     for i, field in enumerate((0x10189720, 0x10189714, 0x101891EC)):
         put(field, end + 16 + 4*i)
+    put(0x10189708, end+28)
+    put(0x10189730, end+32)
+    put(0x10A71068, end+0x9000)
+    put(0x10A7106C, end+0xA000)
     put(0x124A3EE8, end + 0x200)
     put(end + 0x200, 0x124A3EE8)
     put(0x124A3EFC, end + 0x100)
     put(end + 0x100, end + 0x100)
     put(end + 0x104, end + 0x100)
-    # Return a unit advance for the fixture's style-13 space.
-    u.mem_write(end + 64, bytes((0xD9, 0xE8, 0xC2, 8, 0)))
+    u.mem_write(end + 64, b"\xD9\xE8\xC2\x08\x00")  # fld1, ret 8
     u.reg_write(CW, 0x37F)
 
     def hook(u, address, size, _):
@@ -76,7 +82,7 @@ def trace(image):
                 handle = end + 0x1000 + len(movies)*16
                 put(handle, 0x1018A294)
                 put(table+4*i, handle)
-                movies[handle] = len(movies)+12
+                movies[handle] = len(movies) + (493 if information else 12)
                 descriptions.append((word(row), key, d+word(row+8), word(row+12), word(row+16)&255))
             result, pop = 1, 16
         elif address == 0x10033A90:
@@ -106,7 +112,7 @@ def trace(image):
             if a:
                 raise ValueError("Unexpected deallocation")
         elif address == 0x10075D70:
-            if a != 13:
+            if a != (14 if information else 13):
                 raise ValueError(f"Unexpected caption style {a}")
             u.reg_write(IP, end + 64)
             return
@@ -119,10 +125,36 @@ def trace(image):
             pop = 8
         elif address == 0x1002B580:
             pop = 4
+        elif address == end + 28:
+            u.reg_write(DX, 0)
+            result = 41000
+        elif address == end + 32:
+            fmt = string(c)
+            if b != 32 or fmt.count(b"%02d") != 1:
+                raise ValueError(f"Bad friend format {fmt}")
+            output = fmt % d
+            u.mem_write(a, output+b"\0")
+            result = len(output)
+        elif address == 0x10029CB0:
+            pop = 4
+        elif address == 0x1002A260:
+            put(a,190)
+            put(b,310)
+            pop = 8
+        elif address == 0x1002F823:
+            fmt = string(c)
+            if fmt.count(b"%02d") != 1 or d > 9 or b != 64:
+                raise ValueError(f"Unexpected numeric format {fmt} {d}")
+            text = fmt % d
+            u.mem_write(a, text+b"\0")
+            result = len(text)
+        elif address == 0x10029840:
+            overrides.append((movies[owner], string(a).decode(), string(b).decode()))
+            pop = 8
         elif address == 0x100297E0:
             pop = 12
         elif address == 0x10029920:
-            if string(a) in (b"card_00", b"card_01", b"card_03"):
+            if string(a) in (b"friend_card", b"card_00", b"card_01", b"card_03"):
                 result = a
             pop = 4
         elif address == 0x10029E70:
@@ -132,10 +164,14 @@ def trace(image):
             put(b, 864)
             pop = 8
         elif address in (0x10029EE0, 0x10029F20, 0x1002A030, 0x1002A070):
-            marker, result = {
-                0x10029EE0: (b"card_03", 494), 0x10029F20: (b"card_01", 1018),
-                0x1002A030: (b"card_00", 170), 0x1002A070: (b"card_00", 90)
-            }[address]
+            if information:
+                marker = b"friend_card"
+                result = {0x10029EE0:384, 0x10029F20:212, 0x1002A030:95, 0x1002A070:155}[address]
+            else:
+                marker, result = {
+                    0x10029EE0: (b"card_03", 494), 0x10029F20: (b"card_01", 1018),
+                    0x1002A030: (b"card_00", 170), 0x1002A070: (b"card_00", 90)
+                }[address]
             if string(owner) != marker:
                 raise ValueError("Unexpected grid anchor")
         else:
@@ -147,14 +183,15 @@ def trace(image):
     for addr in (0x1002F218, 0x1002F35D, 0x10066D20, 0x10033A90, end + 16,
                  end + 20, end + 24, 0x10030866, 0x100307FE, 0x1002F9B6,
                  0x100316CB, 0x1002F427, 0x10075D70, 0x1002B0D0, 0x1002B640, 0x1002B250, 0x1002B580,
-                 0x100297E0, 0x10029920, 0x10029E70, 0x10029EE0, 0x10029F20,
-                 0x1002A030, 0x1002A070):
+                 0x1002F823, 0x10029840, 0x100297E0, 0x10029920, 0x10029E70, 0x10029EE0, 0x10029F20,
+                 0x1002A030, 0x1002A070, end+28, end+32, 0x10029CB0, 0x1002A260):
         u.hook_add(UC_HOOK_CODE, hook, begin=addr, end=addr)
 
     def run(pc, owner=0, *args):
         put(stack, end)
         u.reg_write(SP, stack)
-        u.reg_write(AX, 42)
+        u.reg_write(AX, 0 if pc == 0x10112ED0 else 42)
+        u.reg_write(SI, owner)
         u.reg_write(CX, owner)
         for index, arg in enumerate(args):
             put(stack+4+index*4,arg)
@@ -166,26 +203,63 @@ def trace(image):
         if u.reg_read(IP) != end or u.reg_read(SP) != stack+4+4*len(args):
             raise RuntimeError("Panel procedure did not return cleanly")
 
+    run(0x101880E0)
+    run(0x10184510)
     run(0x10184230)
     run(0x10184260)
-    run(0x10125EF0)
-    before = (len(blocks), len(movies))
-    run(0x10125EF0)
-    if before != (len(blocks), len(movies)):
-        raise ValueError("Pool was rebuilt on re-entry")
-    folder = alloc(0x99C24)
-    run(0x10125CC0, 0, folder)
-    run(0x10125BB0, folder, 7, 57)
-    run(0x10125A60, folder)
-    if len(blocks) != 1983 or len(movies) != 481:
-        raise ValueError("Unexpected view pool or folder size")
-    if descriptions[:480] != descriptions[:8]*60 or descriptions[-1] != (42, "card_all", 89, 1, 0):
-        raise ValueError("Unexpected movie descriptors")
-    if word(0x1036C994) != blocks[0][0]+4 or word(0x1036C998) or word(0x1036C99C) != 60:
-        raise ValueError("Unexpected free list")
-    if word(0x124A3F00) != 60 or word(0x12476A40) != 1:
-        raise ValueError("Unexpected jacket list or owner count")
-    result = [" ".join(map(str, row)) for row in descriptions[:8]]
+    friends = folder = None
+    if information:
+        main = end+0x500
+        put(main, 0x1018a294)
+        owner = alloc(0x110)
+        run(0x101217D0,0,owner)
+        run(0x10121930,owner,main,54,42)
+        detail = alloc(0x6c)
+        run(0x10122C30,0,detail)
+        run(0x10122F60,detail,44)
+        friends = alloc(92)
+        run(0x101132A0,0,friends)
+        music = end+0x580
+        put(music,0x1018A294)
+        run(0x10113670,friends,music,70)
+        run(0x10112ED0,friends)
+        movies[music] = 1
+        movies[main] = 3
+        if len(blocks) != 347 or len(descriptions) != 34:
+            raise ValueError("Unexpected music controls graph")
+        expected = [(496, "main_decide_bt_text", "main_decide_bt_text_00")]
+        for i, suffix in enumerate(("b", "m", "h", "wh")):
+            for key in ("main_dif_title", "main_dif_base"):
+                expected.append((498+i, key, key+"_"+suffix))
+        for i in range(8):
+            expected.append((503+3*i, "friend_card_rank_as", f"friend_card_rank_as_{i:02d}"))
+            expected.append((503+3*i, "friend_card_waku", f"friend_card_waku_{min(i,3):02d}"))
+        if overrides != expected or any(desc[0] != 42 for desc in descriptions):
+            raise ValueError("Unexpected music control textures")
+        # The guest name is a reference to the fallback string in the PE.
+        # The native program uses an index into the session's string owner.
+        if word(blocks[105][0]+4) != 0x10240704:
+            raise ValueError("Expected the empty-name fixture")
+        put(blocks[105][0]+4, 1)
+    else:
+        run(0x10125EF0)
+        before = (len(blocks), len(movies))
+        run(0x10125EF0)
+        if before != (len(blocks), len(movies)):
+            raise ValueError("Pool was rebuilt on re-entry")
+        folder = alloc(0x99C24)
+        run(0x10125CC0, 0, folder)
+        run(0x10125BB0, folder, 7, 57)
+        run(0x10125A60, folder)
+        if len(blocks) != 1983 or len(movies) != 481:
+            raise ValueError("Unexpected view pool or folder size")
+        if descriptions[:480] != descriptions[:8]*60 or descriptions[-1] != (42, "card_all", 89, 1, 0):
+            raise ValueError("Unexpected movie descriptors")
+        if word(0x1036C994) != blocks[0][0]+4 or word(0x1036C998) or word(0x1036C99C) != 60:
+            raise ValueError("Unexpected free list")
+        if word(0x124A3F00) != 60 or word(0x12476A40) != 1:
+            raise ValueError("Unexpected jacket list or owner count")
+    result = [" ".join(map(str, row)) for row in descriptions[:10 if information else 8]]
     starts = [addr for addr, _ in blocks]
     for addr, length in blocks:
         data = u.mem_read(addr, length)
@@ -197,8 +271,12 @@ def trace(image):
                 token = 0xFFFF0000
             elif starts[0] <= value < heap:
                 index = bisect.bisect_right(starts, value)-1
+                if addr == friends and offset in (76, 80):
+                    # One-past-the-end of the single guest row coincides
+                    # with the allocation immediately following the vector.
+                    index = 105
                 delta = value-starts[index]
-                if delta >= blocks[index][1]:
+                if delta > blocks[index][1] or (delta == blocks[index][1] and not information):
                     raise ValueError("Unexpected guest pointer")
                 if addr == folder and 477792 <= offset < 492912:
                     if starts[index] != folder:
@@ -223,16 +301,19 @@ def main():
     raw = args.module.read_bytes()
     if hashlib.sha256(raw).hexdigest() != DIGEST:
         raise ValueError("Unexpected game module")
-    expected = trace(pefile.PE(data=raw, fast_load=True).get_memory_mapped_image())
-    actual = subprocess.check_output(
-        [str(args.executable.resolve()), "--music-panels"], text=True
-    ).splitlines()
-    if len(expected) != len(actual):
-        raise ValueError((len(expected), len(actual)))
-    for i, (left, right) in enumerate(zip(expected, actual)):
-        if left != right:
-            raise ValueError(f"Row {i}: original {left}, native {right}")
+    image = pefile.PE(data=raw, fast_load=True).get_memory_mapped_image()
+    for option in ("--music-panels", "--music-info"):
+        expected = trace(image, option == "--music-info")
+        actual = subprocess.check_output(
+            [str(args.executable.resolve()), option], text=True
+        ).splitlines()
+        if len(expected) != len(actual):
+            raise ValueError((option, len(expected), len(actual)))
+        for i, (left, right) in enumerate(zip(expected, actual)):
+            if left != right:
+                raise ValueError(f"{option} row {i}: original {left}, native {right}")
     print("PASS 60 music views, 481 movies, 3780 folder records and 1983 normalized blocks")
+    print("PASS music information, score detail and eight friend cards, 347 normalized blocks")
 
 
 if __name__ == "__main__":

@@ -131,12 +131,24 @@ struct OriginalBm2d::Impl {
         bool visible = false, playing = false;
         std::array<uint32_t,5> userParams{};
         AfpSampleOptions options;
+        AfpMatrix placement{};
         unsigned level = 0, mcParam1006 = 0, priority = 0, afpBlend = 0;
         std::optional<std::array<int,4>> layerMask;
     };
     std::map<unsigned,std::unique_ptr<AfpPackage>> postPackages;
     std::unique_ptr<AfpPackage> characterPackage, smallCharacterPackage;
     std::vector<LogoLayer> postLayers, modeLayers, unlockLayers, tutorialLayers;
+    std::array<LogoLayer,4> musicDifficultyEffects{};
+    static AfpMatrix composePlacement(const AfpMatrix &outer,const AfpMatrix &local) {
+        auto result = local;
+        result.a = outer.a*local.a+outer.c*local.b;
+        result.b = outer.b*local.a+outer.d*local.b;
+        result.c = outer.a*local.c+outer.c*local.d;
+        result.d = outer.b*local.c+outer.d*local.d;
+        result.tx = outer.a*local.tx+outer.c*local.ty+outer.tx;
+        result.ty = outer.b*local.tx+outer.d*local.ty+outer.ty;
+        return result;
+    }
     std::map<std::string,uint32_t> postTextures;
     bool tutorialSubmitted = false, modeSubmitted = false;
     std::string modeCharacter, modeInfoPicture;
@@ -168,6 +180,23 @@ struct OriginalBm2d::Impl {
         if (found == state.rows.end()) throw Error("Missing mounted scene package");
         return residents->package(state.packageIds.at(size_t(found-state.rows.begin())));
     }
+    LogoLayer makeMusicLayer(const OriginalProcesses::PostCaution::MusicPanelMovie &d) const {
+        LogoLayer layer;
+        layer.source = &stagePackage(d.package);
+        layer.packageId = d.package;
+        layer.level = d.level;
+        layer.name = d.name;
+        layer.playing = d.play;
+        layer.visible = d.visible;
+        const auto &p = *layer.source;
+        layer.timeline = std::make_shared<AfpTimeline>(p.movieBytes(d.name),p.bitStreamBytes(d.name));
+        const auto &t = *layer.timeline;
+        for (const auto &tag : t.root->tags)
+            if (tag.sprite && tag.id == t.exports.at(d.name))
+                layer.frames = uint32_t(tag.sprite->frames.size());
+        if (!layer.frames) throw Error("Empty music panel movie: "+layer.name);
+        return layer;
+    }
     static unsigned stagePackageId(const std::string &name) {
         if (name == "gmobject") return 33;
         if (name == "gmparts") return 34;
@@ -193,6 +222,7 @@ struct OriginalBm2d::Impl {
         for (const auto &entry : postTextures) device->bmReleaseSheet(entry.second);
         postTextures.clear();
         postLayers.clear();
+        musicDifficultyEffects = {};
         modeLayers.clear();
         modeSubmitted = false;
         modeCharacter.clear();
@@ -403,13 +433,17 @@ struct OriginalBm2d::Impl {
         if (layer.source) {
             const float x = layer.originX-(layer.centered ? float(t.location[1]+t.location[0])/2 : 0);
             const float y = layer.originY-(layer.centered ? float(t.location[3]+t.location[2])/2 : 0);
+            const auto &m = layer.placement;
             for (auto &part : parts) {
+                part.matrix = composePlacement(m,part.matrix);
                 part.matrix.tx += x;
                 part.matrix.ty += y;
                 part.multiply[3] *= layer.opacity;
                 if (layer.afpBlend) part.blend = uint8_t(layer.afpBlend);
                 for (auto &clip : part.clips)
-                    for (auto &point : clip) { point[0] += x; point[1] += y; }
+                    for (auto &point : clip) {
+                        point = {m.a*point[0]+m.c*point[1]+m.tx+x,m.b*point[0]+m.d*point[1]+m.ty+y};
+                    }
             }
         }
         if (layer.source && layer.name == "mode_info" && layer.packageId == 17) {
@@ -1654,29 +1688,12 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         using Post = OriginalProcesses::PostCaution;
         if (s.postLayers.size() != 11 || s.postLayers[0].name != "music")
             throw Error("Invalid music panel owner");
-        auto make = [&](const Post::MusicPanelMovie &d) {
-            Impl::LogoLayer layer;
-            layer.source = &s.stagePackage(d.package);
-            layer.packageId = d.package;
-            layer.level = d.level;
-            layer.name = d.name;
-            layer.playing = d.play;
-            layer.visible = d.visible;
-            const auto &p = *layer.source;
-            layer.timeline = std::make_shared<AfpTimeline>(p.movieBytes(d.name),p.bitStreamBytes(d.name));
-            const auto &t = *layer.timeline;
-            for (const auto &tag : t.root->tags)
-                if (tag.sprite && tag.id == t.exports.at(d.name))
-                    layer.frames = uint32_t(tag.sprite->frames.size());
-            if (!layer.frames) throw Error("Empty music panel movie: "+layer.name);
-            return layer;
-        };
         // 1011EC40 uses the same exports but independent timeline and
         // visibility state for each view. Only the parsed AFP data is shared.
         std::array<Impl::LogoLayer,Post::musicPanelMovies.size()> templates;
         for (unsigned i = 0; i < templates.size(); ++i) {
             auto &layer = templates[i];
-            layer = make(Post::musicPanelMovies[i]);
+            layer = s.makeMusicLayer(Post::musicPanelMovies[i]);
             if (i < 6) layer.alignment = {3,3};
             if (i == 0) {
                 layer.userParams[0] = 0x80000001u;
@@ -1684,7 +1701,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             }
             layer.visible = false;
         }
-        auto grid = make({42,"card_all",89,true,false});
+        auto grid = s.makeMusicLayer({42,"card_all",89,true,false});
         // 10125BB0 queries placement origins before any song is assigned.
         // Sampling the placeholder bitmaps would require the dynamic bindings.
         const auto &timeline = *grid.timeline;
@@ -1719,6 +1736,154 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         for (unsigned i = 0; i < Post::musicPanelCount; ++i)
             layers.insert(layers.end(),templates.begin(),templates.end());
         layers.push_back(std::move(grid));
+        return layout;
+    };
+    services.bindMusicInfo = [this] {
+        auto &s = *impl_;
+        using Post = OriginalProcesses::PostCaution;
+        constexpr auto first = Post::musicInfoFirst;
+        auto &layers = s.postLayers;
+        if (layers.size()+1 != first || layers.at(2).name != "main")
+            throw Error("Missing music information parent");
+        layers.reserve(layers.size()+Post::musicInfoMovies.size());
+        for (unsigned slot = 0; slot < Post::musicInfoMovies.size(); ++slot) {
+            const auto &d = Post::musicInfoMovies[slot];
+            if (slot >= 6 && slot <= 8) {
+                // Share the main_dif timeline but keep independent overrides.
+                auto copy = layers[first-1+5];
+                copy.level = d.level;
+                layers.push_back(std::move(copy));
+            } else layers.push_back(s.makeMusicLayer(d));
+        }
+        auto &parent = layers[2];
+        auto &decision = layers.at(first+2);
+        decision.userParams[0] = 0x80000001u;
+        decision.options.textureOverrides["main_decide_bt_text"] = "main_decide_bt_text_00";
+        constexpr const char *suffixes[] = {"b","m","h","wh"};
+        for (unsigned i = 0; i < 4; ++i) {
+            auto &layer = layers.at(first+4+i);
+            for (const char *key : {"main_dif_title","main_dif_base"})
+                layer.options.textureOverrides[key] = std::string(key)+"_"+suffixes[i];
+        }
+        Post::MusicInfoLayout result{};
+        // 100741F0 composes child placements before suppressing the named
+        // placeholder. Retain the full affine transform for the control hit area.
+        auto sample = [](const Impl::LogoLayer &layer) {
+            return layer.timeline->sampleExportedFrame(*layer.source,layer.name,layer.tick,layer.options);
+        };
+        const auto parts = sample(parent);
+        auto find = [](const std::vector<AfpSpriteCommand> &commands,const std::string &path) -> const AfpSpriteCommand & {
+            const auto it = std::find_if(commands.begin(),commands.end(),[&](const auto &p) {
+                return p.instancePath == path;
+            });
+            if (it == commands.end()) throw Error("Missing music marker: "+path);
+            return *it;
+        };
+        auto area = [&](unsigned slot,const AfpSpriteCommand &part) {
+            const auto &m = part.matrix;
+            result.controls[slot] = {m.a,m.b,m.c,m.d,m.tx+parent.originX,m.ty+parent.originY,part.bounds};
+        };
+        area(0,find(parts,"main/main_decide_bt"));
+        area(1,find(parts,"main/main_change_bt"));
+        area(2,find(parts,"main/mj"));
+        for (unsigned i = 0; i < Post::musicAttachments.size(); ++i) {
+            const auto &attachment = Post::musicAttachments[i];
+            auto &source = layers.at(attachment.parent-1);
+            auto &child = layers.at(attachment.movie-1);
+            const auto &t = *source.timeline;
+            for (const auto &tag : t.root->tags) {
+                if (!tag.sprite || tag.id != t.exports.at(source.name)) continue;
+                const auto frame = tag.sprite->frames.at(source.tick);
+                for (unsigned j = frame.first; j < frame.first+frame.count; ++j) {
+                    const auto &item = tag.sprite->tags.at(j);
+                    if (item.kind != 0x7f) continue;
+                    const auto place = t.placement(item);
+                    if (place.instanceName != attachment.marker) continue;
+                    auto m = place.matrix;
+                    m.tx -= m.a*place.originX+m.c*place.originY;
+                    m.ty -= m.b*place.originX+m.d*place.originY;
+                    child.placement = Impl::composePlacement(source.placement,m);
+                    child.originX = source.originX;
+                    child.originY = source.originY;
+                    child.opacity = source.opacity*place.multiply[3];
+                    child.visible = source.visible;
+                    result.attached[i] = source.visible;
+                    source.options.hiddenObjects.insert(attachment.marker);
+                }
+            }
+            if (!result.attached[i]) throw Error("Missing information attachment: "+std::string(attachment.marker));
+        }
+        for (unsigned i = 0; i < 4; ++i) {
+            auto &layer = layers.at(first+4+i);
+            const auto commands = sample(layer);
+            for (const auto &binding : layer.options.textureOverrides)
+                if (std::none_of(commands.begin(),commands.end(),[&](const auto &cmd) {
+                        return cmd.texture == binding.second;
+                    })) throw Error("Missing music difficulty image: "+binding.second);
+            auto button = find(commands,"main_dif/main_dif_base");
+            button.matrix = Impl::composePlacement(layer.placement,button.matrix);
+            area(3+i,button);
+            const auto effect = std::find_if(commands.begin(),commands.end(),[](const auto &cmd) {
+                return cmd.instancePath == "main_dif/main_dif_select_eff";
+            });
+            if (effect == commands.end()) continue;
+            auto &child = s.musicDifficultyEffects[i];
+            if (i && s.musicDifficultyEffects[0].timeline) child = s.musicDifficultyEffects[0];
+            else child = s.makeMusicLayer({42,"main_dif_select_eff",layer.level,true,true});
+            child.level = layer.level;
+            child.originX = parent.originX;
+            child.originY = parent.originY;
+            child.placement = Impl::composePlacement(layer.placement,effect->matrix);
+            child.opacity = layer.opacity*effect->multiply[3];
+            layer.options.hiddenObjects.insert("main_dif_select_eff");
+        }
+        (void)sample(decision);
+        return result;
+    };
+    services.bindFriendCards = [this,&files] {
+        using Post = OriginalProcesses::PostCaution;
+        auto &s = *impl_;
+        auto &layers = s.postLayers;
+        if (layers.size()+1 != Post::musicInfoFirst+Post::musicInfoMovies.size())
+            throw Error("Invalid friend movie owner");
+        auto &music = layers[0];
+        const auto parts = music.timeline->sampleExportedFrame(*music.source,music.name,music.tick,music.options);
+        const auto marker = std::find_if(parts.begin(),parts.end(),[](const auto &part) {
+            return part.instancePath == "music/friend_card";
+        });
+        if (marker == parts.end()) throw Error("Missing friend card placement");
+        Post::FriendLayout layout{int32_t(marker->matrix.tx),int32_t(marker->matrix.ty),
+                                  int32_t(marker->bounds[3]-marker->bounds[2])};
+        music.options.hiddenObjects.insert("friend_card");
+        if (!s.smallCharacterPackage)
+            s.smallCharacterPackage = s.readTitle(files,103,"characard_s_00.ifs");
+        if (!s.smallCharacterPackage) throw Error("Friend portrait atlas unavailable");
+        (void)s.smallCharacterPackage->texture("characard_s_999");
+        const auto card = s.makeMusicLayer({42,"friend_card",71,true,false});
+        const auto score = s.makeMusicLayer({42,"friend_card_score",70,true,false});
+        const auto skill = s.makeMusicLayer({42,"friend_card_skill",70,true,false});
+        layers.reserve(layers.size()+24);
+        int x = layout.x;
+        if (x+1320 < 768) x += 1320;
+        for (unsigned i = 0; i < 8; ++i) {
+            if (x > 768) x -= 1320;
+            auto &layer = layers.emplace_back(card);
+            layer.originX = x;
+            layer.originY = layout.y;
+            auto &options = layer.options;
+            options.textureOverrides["friend_card_rank_as"] = "friend_card_rank_as_0"+std::to_string(i);
+            options.textureOverrides["friend_card_waku"] = "friend_card_waku_0"+std::to_string(std::min(i,3u));
+            options.hiddenObjects.insert("friend_card_score");
+            const auto sprites = layer.timeline->sampleExportedFrame(*layer.source,layer.name,0,options);
+            for (const auto &binding : options.textureOverrides) {
+                if (std::none_of(sprites.begin(),sprites.end(),[&](const auto &p) {
+                        return p.texture == binding.second;
+                    })) throw Error("Missing friend card image: "+binding.second);
+            }
+            layers.push_back(score);
+            layers.push_back(skill);
+            x += 165;
+        }
         return layout;
     };
     services.captionSpace = [this] {

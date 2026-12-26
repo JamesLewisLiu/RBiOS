@@ -1061,6 +1061,28 @@ bool OriginalGameData::finishMusicSelect(const Tables &tables,bool networkFlag) 
     }
     return account[24] && networkFlag && int32_t(word(d.bytes(Kind::phase)+52)) >= 1;
 }
+std::vector<OriginalProcesses::PostCaution::FriendRow>
+OriginalGameData::musicFriends(const Tables &tables,const Clock &clock) const {
+    // 10113130 always inserts the current player before eligible friends.
+    // The list borrows no network state and never persists names or scores.
+    if (!impl_->battle.active || !clock) throw Error("Missing music friend session");
+    const auto *player = impl_->bytes(Kind::playerInfo);
+    auto name = [](const Byte *p) {
+        const auto *end = std::find(p,p+17,0);
+        if (end == p+17) throw Error("Unterminated music player name");
+        return std::string(reinterpret_cast<const char *>(p),size_t(end-p));
+    };
+    std::vector<OriginalProcesses::PostCaution::FriendRow> result;
+    const auto character = word(impl_->bytes(Kind::playerConfig)+8);
+    result.push_back({0,character <= 85 ? character : 0,word(player+292),word(player+116),
+                      uint32_t(clock()/1000),player[4] ? name(player+4) : tables.friendPlayerName});
+    for (unsigned i = 0; i < 28 && result.size() < 8; ++i) {
+        const auto *row = player+308+128*i;
+        if (!word(row+4) || !row[89]) continue;
+        result.push_back({i+1,word(row+28),word(row+64),word(row+76),word(row+92),name(row+8)});
+    }
+    return result;
+}
 void OriginalGameData::musicPanelRecords(uint8_t *owner,size_t length) const {
     // 10120910 and 1011F940. The mask uses song-major indexing, while
     // 10A71074 stores four consecutive difficulty banks of 945 records.

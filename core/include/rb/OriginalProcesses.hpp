@@ -460,6 +460,42 @@ class OriginalProcesses {
             int32_t stepX = 0, stepY = 0, left = 0, top = 0;
         };
         std::function<MusicPanelLayout()> bindMusicPanels;
+        // 10121930 uses main from the first eleven scene exports. Layer
+        // numbers stay one-based after the 60 view sets and card_all.
+        static constexpr unsigned musicInfoFirst = 12+musicPanelCount*8+1;
+        static constexpr std::array<MusicPanelMovie,10> musicInfoMovies{{
+            {42,"bpm_00",55,true,false},{42,"bpm_01",55,true,false},
+            {42,"main_decide_bt",55,false,true},{42,"main_decide_bt_cmp",54,false,true},
+            {42,"main_change_bt",55,false,true},{42,"main_dif",55,false,false},
+            {42,"main_dif",55,false,false},{42,"main_dif",54,false,false},
+            {42,"main_dif",55,false,false},{42,"detail_score",45,true,false}
+        }};
+        struct MusicAttachment {
+            unsigned parent;
+            const char *marker;
+            unsigned movie;
+        };
+        static constexpr std::array<MusicAttachment,8> musicAttachments{{
+            {3,"main_decide_bt",musicInfoFirst+2},{musicInfoFirst+2,"main_decide_bt_cmp",musicInfoFirst+3},
+            {3,"main_change_bt",musicInfoFirst+4},{3,"main_dif_b",musicInfoFirst+5},
+            {3,"main_dif_m",musicInfoFirst+6},{3,"main_dif_h",musicInfoFirst+7},
+            {3,"main_dif_wh",musicInfoFirst+8},{3,"bpm",musicInfoFirst}
+        }};
+        struct MusicInfoLayout {
+            std::array<StartArea,7> controls{};
+            std::array<bool,8> attached{};
+        };
+        std::function<MusicInfoLayout()> bindMusicInfo;
+        struct FriendRow {
+            uint32_t source = 0, character = 0, rank = 0, points = 0, stamp = 0;
+            std::string name;
+        };
+        struct FriendLayout {
+            int32_t x = 0, y = 0, height = 0;
+        };
+        std::function<std::vector<FriendRow>()> musicFriends;
+        std::function<std::array<uint8_t,2>()> friendRecommendations;
+        std::function<FriendLayout()> bindFriendCards;
         std::function<void(uint8_t *,size_t)> musicPanelRecords;
         std::function<void(AvsArenaSpan,AvsArenaSpan)> buildMusicFolder;
         static constexpr std::array<unsigned,21> musicSelect{

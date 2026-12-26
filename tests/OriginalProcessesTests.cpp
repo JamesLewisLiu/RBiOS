@@ -89,8 +89,9 @@ Table fixture(uint32_t level = 4) {
 void battleFlow(AvsTasks &tasks,std::string_view output) {
     using Post = Dispatch::PostCaution;
     const bool dump = output == "--battle", dumpPanels = output == "--music-panels";
-    for (unsigned test : {0u,1u,2u,3u,4u,5u,6u}) {
-        if ((dump || dumpPanels) && test) break;
+    const bool dumpInfo = output == "--music-info";
+    for (unsigned test : {0u,1u,2u,3u,4u,5u,6u,7u,8u,9u}) {
+        if ((dump || dumpPanels || dumpInfo) && test) break;
         const auto free = tasks.freeCount();
         Dispatch d;
         Dispatch::BootServices services{};
@@ -132,10 +133,10 @@ void battleFlow(AvsTasks &tasks,std::string_view output) {
                 }
                 emit(owner.data(),owner.size());
             }
-            return Post::MusicSelectEntry{test != 1,id == 8,73};
+            return Post::MusicSelectEntry{test != 1,id == 8,test == 1 ? 1u : 0u};
         };
         post.prepareMusicSelect = [&] {
-            CHECK(word(scene+0x204) == 73 && ++prepares == 1);
+            CHECK(word(scene+0x204) == (test == 1 ? 1u : 0u) && ++prepares == 1);
             CHECK(menu.ready && menu.current == 2 && menu.timerPending == (test != 1));
             CHECK(menu.countdown == (test == 1 ? -1 : 1200));
             return false;
@@ -239,6 +240,76 @@ void battleFlow(AvsTasks &tasks,std::string_view output) {
             CHECK(records && catalog.size == 0x2f3f4 && folder.size == 0x99c24);
             CHECK(word(catalog.data) == 42 && word(folder.data+12) == 7);
         };
+        post.captionSpace = [] { return 1.f; };
+        size_t infoStart = 0, friendStart = 0;
+        bool recommendations = false;
+        post.bindMusicInfo = [&] {
+            CHECK(records && !infoStart);
+            infoStart = children.size();
+            return Post::MusicInfoLayout{};
+        };
+        post.musicFriends = [&] {
+            friendStart = children.size();
+            CHECK(friendStart == infoStart+98);
+            std::vector<Post::FriendRow> entries{{0,0,0,0,41,{}}};
+            if (test == 1) {
+                entries.push_back({1,2,4,10,45,{}});
+                entries.push_back({2,3,4,9,49,{}});
+                entries.push_back({3,3,2,11,51,{}});
+            }
+            return entries;
+        };
+        post.bindFriendCards = [] { return Post::FriendLayout{289,57,310}; };
+        post.friendRecommendations = [&] {
+            CHECK(!recommendations && children.size() == friendStart+244);
+            recommendations = true;
+            const auto first = word(scene+184)>>16;
+            const auto *info = children[1].first;
+            const auto *detail = children[4].first;
+            const auto *friends = children[7].first;
+            CHECK(word(info) == 0x1028f734 && word(info+56) == 10 && word(info+64) == 9);
+            CHECK(word(detail) == 0x1028f6e4 && word(detail+48) == 8 && !detail[12]);
+            CHECK(word(friends+4) == 289 && word(friends+8) == 57 && friends[85]);
+            CHECK(word(friends+88) == (test == 1 ? 1u : 0u));
+            if (test == 1) {
+                const auto *sorted = children.at(friendStart).first;
+                CHECK(children.at(friendStart).second == 128);
+                CHECK(word(sorted) == 2 && word(sorted+32) == 1 && word(sorted+64) == 3 && !word(sorted+96));
+            }
+            CHECK(word(scene+180) == 3);
+            if (dumpInfo) {
+                for (const auto &d : Post::musicInfoMovies)
+                    std::cout << d.package << ' ' << d.name << ' ' << d.level << ' '
+                              << d.play << ' ' << d.visible << '\n';
+                // The PE probe constructs each owner immediately before binding.
+                // Place the native constructor blocks in that same comparison order.
+                std::vector<size_t> sequence;
+                auto append = [&](size_t start,size_t count) {
+                    for (size_t i = 0; i < count; ++i) sequence.push_back(start+i);
+                };
+                append(1,3);
+                append(infoStart,56);
+                append(4,3);
+                append(infoStart+56,41);
+                append(7,2);
+                append(friendStart,242);
+                std::vector<uint32_t> ids(children.size());
+                for (unsigned i = 0; i < sequence.size(); ++i) ids[sequence[i]] = i+1;
+                for (auto index : sequence) {
+                    const auto [p,n] = children.at(index);
+                    std::vector<uint8_t> normalized(p,p+n);
+                    for (unsigned field = 0; field+4 <= n; field += 4) {
+                        const auto token = word(p+field);
+                        const auto ref = (token>>16)-first;
+                        if (ref >= ids.size() || !ids[ref] || (token&65535) > children[ref].second) continue;
+                        const uint32_t v = (ids[ref]<<16) | (token&65535);
+                        std::memcpy(normalized.data()+field,&v,4);
+                    }
+                    emit(normalized.data(),normalized.size());
+                }
+            }
+            return std::array<uint8_t,2>{31,5};
+        };
         post.release = [&](unsigned sceneId) {
             CHECK(sceneId == 25 && ++releases == 1);
             // The constructor's two proxies and both list/tree sentinels
@@ -249,6 +320,10 @@ void battleFlow(AvsTasks &tasks,std::string_view output) {
             if (test == 4 && children.size() == 11) throw Error("Selection fixture allocation failure");
             if (binding && ((test == 5 && pool.size() == 819) || (test == 6 && n == 0x99c24)))
                 throw Error("Music panel allocation failure");
+            if ((test == 7 && infoStart && children.size() == infoStart+48) ||
+                (test == 8 && infoStart && children.size() == infoStart+80) ||
+                (test == 9 && friendStart && children.size() == friendStart+130))
+                throw Error("Music controls allocation failure");
             auto block = memory(n);
             if (binding) pool.emplace_back(block.get(),unsigned(n));
             if (n == 56 && !flow) flow = block.get();
@@ -271,11 +346,13 @@ void battleFlow(AvsTasks &tasks,std::string_view output) {
         } catch (const Error &e) { boundary = e.what(); }
         const std::string expected = test == 2 ? "Scene package failed: 44" :
             test == 3 ? "Jacket fixture failure" : test == 4 ? "Selection fixture allocation failure" :
-            test >= 5 ? "Music panel allocation failure" : "Music information binding 10121930 unavailable";
+            test >= 7 ? "Music controls allocation failure" : test >= 5 ?
+            "Music panel allocation failure" : "Friend recommendation movies 1011199D unavailable";
         if (boundary != expected) throw Error("Unexpected selection failure: "+boundary);
         CHECK(prepares == 1 && releases == 1 && tasks.freeCount() == free);
         CHECK(finishes == unsigned(test < 2 || test >= 5) && joined == (test != 4));
-        CHECK(records == (test < 2));
+        CHECK(records == (test < 2 || test >= 7));
+        CHECK(recommendations == (test < 2));
         if (test < 2) CHECK(scene[0x203] && word(flow+44) == 2);
         d.stop();
     }
@@ -303,7 +380,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsNativeWorkerPool workers(plan,mutexes);
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
-    if (dump == "--battle" || dump == "--music-panels" || (!busy && diagnostic == -1 && !route && dump.empty())) {
+    if (dump == "--battle" || dump == "--music-panels" || dump == "--music-info" || (!busy && diagnostic == -1 && !route && dump.empty())) {
         battleFlow(tasks,dump);
         if (!dump.empty()) return;
     }
@@ -3241,7 +3318,7 @@ int main(int argc, char **argv) {
                 return 0;
             }
             for (std::string_view option : {"--opening","--caution","--credit","--tutorial",
-                                            "--resume","--guest","--common-panel","--unlock","--unlock-playback","--battle","--music-panels","--mode-entry","--mode-info","--mode-choice","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
+                                            "--resume","--guest","--common-panel","--unlock","--unlock-playback","--battle","--music-panels","--music-info","--mode-entry","--mode-info","--mode-choice","--tutorial-destinations","--tutorial-children","--tutorial-gauges","--tutorial-notes"}) {
                 if (option != argv[1]) continue;
                 scene4(7200,true,-1,0,0,option);
                 return 0;

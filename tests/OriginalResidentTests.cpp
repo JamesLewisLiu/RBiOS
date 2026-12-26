@@ -419,6 +419,39 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         mode.stop();
     }
     CHECK(events == std::vector<std::string>({"/coin/mode_online","/coin/mode_reflesia","/coin/mode_dojo"}));
+    const auto bindFriends = post.bindFriendCards;
+    unsigned friendsBound = 0;
+    post.bindFriendCards = [&] {
+        const auto layout = bindFriends();
+        CHECK(layout.x == 289 && layout.y == 57 && layout.height == 310);
+        ++friendsBound;
+        return layout;
+    };
+    const auto bindInfo = post.bindMusicInfo;
+    unsigned infoBound = 0;
+    post.bindMusicInfo = [&] {
+        auto info = bindInfo();
+        for (bool attached : info.attached) CHECK(attached);
+        for (unsigned i = 0; i < info.controls.size(); ++i) {
+            const auto &area = info.controls[i];
+            const float x = (area.bounds[0]+area.bounds[1])/2, y = (area.bounds[2]+area.bounds[3])/2;
+            CHECK(x > 0 && y > 0);
+            CabinetControls::Contacts points{};
+            points[0] = {31,true,true,false,int(area.tx+area.a*x+area.c*y),
+                         int(area.ty+area.b*x+area.d*y),false};
+            CHECK(area.press(points) == 31u);
+            points[0].claimed = true;
+            CHECK(!area.press(points));
+        }
+        CHECK(info.controls[0].tx == 504 && info.controls[0].ty == 557);
+        CHECK(info.controls[1].tx == 384 && info.controls[1].ty == 556);
+        CHECK(info.controls[2].tx == 47 && info.controls[2].ty == 424);
+        CHECK(info.controls[3].tx == 285 && info.controls[3].ty == 581);
+        CHECK(info.controls[4].tx == 354 && info.controls[4].ty == 581);
+        CHECK(info.controls[5].a > 1 && info.controls[6].tx-info.controls[5].tx == 9);
+        ++infoBound;
+        return info;
+    };
     const auto bindPanels = post.bindMusicPanels;
     const auto buildFolder = post.buildMusicFolder;
     unsigned panelsBound = 0, foldersBuilt = 0;
@@ -469,7 +502,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 flow.finishFrame();
             }
         } catch (const Error &e) { boundary = e.what(); }
-        if (boundary != "Music information binding 10121930 unavailable")
+        if (boundary != "Friend recommendation movies 1011199D unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(loaded && tasks.freeCount() == free && menu.current == 2);
         const auto &battle = data.battle();
@@ -480,7 +513,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(files.registry().mountedCount() == 1);
         flow.stop();
     }
-    CHECK(panelsBound == 2 && foldersBuilt == 2);
+    CHECK(panelsBound == 2 && foldersBuilt == 2 && infoBound == 2 && friendsBound == 2);
     network.stop();
     audio.stop();
 }
