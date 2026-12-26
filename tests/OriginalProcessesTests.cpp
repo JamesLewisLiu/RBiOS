@@ -1117,6 +1117,9 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 if (!pass) CHECK(tasks.wait(word(record+68)) == 0);
                 CHECK(cardFlow.draw({},{}).labels.empty());
                 cardFlow.finishFrame();
+                // The worker can publish during the first update or just after it.
+                // Sample the first phase-three boundary before the queued callback advances.
+                if (word(record+44) == 3) break;
             }
         } catch (const Error &e) { failure = e.what(); }
         CHECK(tasks.wait(word(record+68)) == 0);
