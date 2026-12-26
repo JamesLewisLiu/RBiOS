@@ -114,7 +114,7 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
     prepareBattleStage = [&data,&tables,&network,&stream,clock,area](const StageChoice &choice) {
         data.prepareBattleStage(tables,clock,stream,choice,network.battleSide(),area());
     };
-    prepareVersus = [&data](AvsArenaSpan scene) {
+    prepareVersus = [&data,&tables](AvsArenaSpan scene) {
         // 100B7EA0 snapshots the selected stage and current player options.
         if (!scene.data || scene.size < 0x1b8) throw Error("Missing VS owner");
         using Kind = OriginalGameData::Kind;
@@ -144,6 +144,16 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
         if (!read(row) && read(row+4) <= 3 && read(scene.data+392) &&
             read(data.block(data.owner(Kind::playerParam)).bytes+32))
             throw Error("Profile VS parameter 10084D10 unavailable");
+        return data.versusSetup(tables);
+    };
+    prepareStageNotes = [&data,clock] { data.prepareStageNotes(clock); };
+    finishVersus = [&data,&stream](const VersusFrame &frame) { data.finishVersus(frame,stream); };
+    stagePackages = [&data] { return data.stagePackages(); };
+    stopVersusSound = [&audio] { audio.stopEffect(189); };
+    fadeVersusSound = [&audio](unsigned tick) {
+        // 1006AE70 starts a 498 ms fade on the current variation of slot 189.
+        const auto level = std::max(0.f,127.f-float(tick)*(127.f/498.f*16.66f));
+        audio.setEffectVolume(189,int16_t(level));
     };
     modeInfoSeen = [&data](unsigned id) { return data.modeInfoSeen(id); };
     markModeInfo = [&data](unsigned id) { data.markModeInfo(id); };
@@ -1000,6 +1010,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             s.graphics.appendOpening(frame);
             s.graphics.appendMode(frame);
             s.graphics.appendMusic(frame);
+            s.graphics.appendVersus(frame);
             s.graphics.appendTutorial(frame);
             s.graphics.appendTouchEffects(frame, commands);
             std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);

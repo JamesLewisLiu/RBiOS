@@ -2291,10 +2291,52 @@ timer and local event, ordered resource requests and both scene cleanup
 paths. The fixture uses an empty interface table and calls pollOffline
 as the main loop does. It sends no external requests.
 
-The VS composition after the movie table at 100B83A0 remains open,
-as do the active service and remote-player paths. The native display
+The next section covers the VS composition after 100B83A0.
+The active service and remote-player paths remain open. The native display
 adapter tracks the two mode changes and scene transition. The transient
 color fade inside the original display controller has no exact device
 comparison. Configuration updates are in memory only. Release boot,
 physical touch, the complete stage and result cycle remain separate
 acceptance requirements.
+
+### Guest VS screen and stage admission
+
+The two mounted battle roots now continue through scene 35, return to
+the original battle dispatcher and enter CStageScene (37). The menu,
+characters, animations, buttons and original labels use the mounted
+packages and BM2D draw pass. There is no alternate screen controller.
+
+| Original code | Native behavior and representation |
+| --- | --- |
+| 100B7EA0 and 100B83A0 | Install the six compositions at +256, five movie buttons at +280, three color controls at +300, eleven image slots at +312, captions at +356 and +360 and the GOOD OFF label at +364. The controls use the original marker transforms. |
+| 100F5720 | Read the two stage player records and bind the player and rival panels at +372 and +376. Load the small portraits, five equipment parts, grade and class, area, shop, title and names. The appearance and label data remain session-scoped. |
+| 10102FB0, 10102910 and 10102A00 | Build the symbol stamp list at +368 from the enabled group-eight entries, with the configured ten-slot preference order. The two rows use a 130-unit stride and the original 720 by 274 clip area. The guest path plays local stamp feedback only. |
+| 100B66E0 and 1000DEC0 | Advance the two callback owners at +72 and +144 separately. Both honor pending method and state changes and reset their respective counters on dispatch. |
+| 100B7280 and 100B6C30 | Start variation 8 of slot 189, enter via the 40-tick transition, open the 720-tick option timer and apply speed, color, Just Collection and GOOD OFF state. The skip control depends on the second clock reaching 100B6640. |
+| 100B7950, 1008FE30 and 100B7340 | The guest first looks for an earlier matching chart. Otherwise initialize the two four-byte note arrays with the original 7FFF, 00, 06 cells and the chart's count. Guest status 4 is the explicit no-request path. No server result is generated. |
+| 1008FDB0 and 100B6880 | Resolve side choice and store the two note counts at stage +1656 and +1660. The player options update the current in-memory stage and configuration. Picking random color consumes the application RNG only when the color changes. |
+| 100B6990 | Begin a new outgoing transition at age 30. Return with argument zero through the existing process router. Retire the scene's graphics, task and component graph on pop. |
+| 10002130, 10160F80 and 100E1880 | Create the 76-byte stage scene, issue four option-dependent and ten common resource requests on its AVS worker, then allocate the offline 228-byte CStageMain. Preserve duplicate requests for shared skins. |
+
+tools/verify_original_versus.py compares 899 frame records with the
+pinned module. The checks cover both callback addresses, pending
+changes, ages, option values, collection states and transition fields.
+The PE runs original controller methods against controlled input
+edges, rendering services, an empty peer slot and a simulated display
+countdown. The native trace uses the original mounted assets with
+injected contacts. The reference validates the two 17-cell fixture
+buffers separately. It does not compare frame pixels or the original
+graphics driver.
+
+The ordinary guest run has no unlocked stamps. A trace-only branch
+passes twelve real icon indices to the renderer to check list bounds,
+selection and the local speech bubble. It changes no item records.
+The two routes submit 102 and 797 VS frames respectively, then load
+all 14 stage resources. The native data tests also cover repeat chart
+buffer independence, invalid counts, fallback counts and option storage.
+
+The next guest call is 10161100. Complete playable stage setup,
+judgment integration, result and return remain open. Live collection,
+remote opponent, filtered data, full stamp and rank variants and
+physical device parity remain unverified. The original boot USB
+failure is independent of these isolated tests.

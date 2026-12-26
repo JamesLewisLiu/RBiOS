@@ -163,6 +163,13 @@ struct OriginalBm2d::Impl {
     OriginalProcesses::StartArea sortArea{};
     int scrollMarker = 0;
     bool musicSubmitted = false;
+    bool versusSubmitted = false;
+    OriginalProcesses::PostCaution::VersusSetup versusSetup{};
+    std::vector<BootLabel> versusLabels;
+    std::array<AfpMatrix,3> versusColors{};
+    OriginalProcesses::StartArea versusGood{};
+    std::vector<unsigned> versusActive;
+    unsigned versusGrade = 0;
     std::vector<unsigned> musicActive;
     static std::array<int,2> musicOrigin(const LogoLayer &layer,const char *name) {
         const auto &timeline = *layer.timeline;
@@ -269,6 +276,10 @@ struct OriginalBm2d::Impl {
         postTextures.clear();
         musicActive.clear();
         musicSubmitted = false;
+        versusSubmitted = false;
+        versusActive.clear();
+        versusLabels.clear();
+        versusSetup = {};
         jumpPaths = {};
         selectedMusic = {};
         postLayers.clear();
@@ -764,7 +775,20 @@ struct OriginalBm2d::Impl {
                 part.texture = layer.portrait;
                 part.solidColor.reset();
             }
-            if (source && packageId == 42 && part.instancePath == "main/mj") {
+            if (source && packageId == 38 && part.instancePath == "vs_player/characard_s") {
+                source = smallCharacterPackage.get();
+                packageId = 103;
+                part.texture = layer.portrait;
+                part.solidColor.reset();
+            }
+            if (source && packageId == 38 && (part.instancePath == "stamp_icon/stamp_icon" ||
+                part.instancePath == "stamp_hukidashi/stamp_icon")) {
+                source = &stagePackage(10);
+                packageId = 10;
+                part.texture = layer.portrait;
+                part.solidColor.reset();
+            }
+            if (source && (packageId == 42 || packageId == 38) && part.instancePath == "main/mj") {
                 if (!largeJacket) throw Error("Unbound selection jacket");
                 source = largeJacket.get();
                 packageId = 104;
@@ -2098,6 +2122,237 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         for (const auto *layer : {&main,&filter,&change,labels.low == labels.high ? &single : &range})
             (void)layer->timeline->sampleExportedFrame(*layer->source,layer->name,layer->tick,layer->options);
         return labels;
+    };
+    services.bindVersus = [this,&tables,&files](const OriginalProcesses::PostCaution::VersusSetup &setup) {
+        using Post = OriginalProcesses::PostCaution;
+        auto &s = *impl_;
+        auto &layers = s.postLayers;
+        if (layers.size() != Post::versusMovies.size()) throw Error("VS movie table unavailable");
+        s.versusSetup = setup;
+        s.versusLabels.clear();
+        s.versusActive.clear();
+        Post::VersusLayout result{};
+        const auto &music = tables.unlockSongs.at(setup.song);
+        const auto &song = tables.catalog.at(setup.song);
+        result.jacket = music.jacket.at(setup.difficulty);
+        s.loadLargeJacket(files,result.jacket);
+        if (!s.smallCharacterPackage)
+            s.smallCharacterPackage = s.readTitle(files,103,"characard_s_00.ifs");
+        if (!s.smallCharacterPackage) throw Error("Missing VS character atlas");
+        const auto *space = fonts().lookup(14,u' ');
+        if (!space) throw Error("VS caption font unavailable");
+        result.captionSpace = float(space->advance);
+        layers.reserve(26+setup.stamps.size());
+        auto place = [&](unsigned parent,unsigned child,const char *marker) {
+            auto &root = layers.at(parent);
+            auto &layer = layers.at(child);
+            const auto &t = *root.timeline;
+            for (const auto &tag : t.root->tags) {
+                if (!tag.sprite || tag.id != t.exports.at(root.name)) continue;
+                const auto &first = tag.sprite->frames.front();
+                for (unsigned i = first.first; i < first.first+first.count; ++i) {
+                    const auto &item = tag.sprite->tags.at(i);
+                    if (item.kind != 0x7f) continue;
+                    auto p = t.placement(item);
+                    if (p.instanceName != marker) continue;
+                    auto m = p.matrix;
+                    m.tx -= m.a*p.originX+m.c*p.originY;
+                    m.ty -= m.b*p.originX+m.d*p.originY;
+                    layer.placement = Impl::composePlacement(root.placement,m);
+                    layer.opacity = root.opacity*p.multiply[3];
+                    layer.afpBlend = p.blend ? p.blend : root.afpBlend;
+                    root.options.hiddenObjects.insert(marker);
+                    return;
+                }
+            }
+            throw Error("Missing VS placement "+root.name+"/"+marker);
+        };
+        auto area = [&](unsigned parent,const char *marker) {
+            const auto &root = layers.at(parent);
+            auto parts = root.timeline->sampleExportedFrame(*root.source,root.name,0);
+            const auto path = root.name+"/"+marker;
+            float l = 0, r = 0, top = 0, bottom = 0;
+            bool found = false;
+            for (const auto &part : parts) {
+                if (part.instancePath != path && part.instancePath.find(path+"/") != 0) continue;
+                const auto m = Impl::composePlacement(root.placement,part.matrix);
+                for (unsigned i : {0u,1u}) for (unsigned j : {2u,3u}) {
+                    const auto pos = m.project(part.bounds[i],part.bounds[j]);
+                    if (!found) { l = r = pos[0]; top = bottom = pos[1]; found = true; }
+                    l = std::min(l,pos[0]); r = std::max(r,pos[0]);
+                    top = std::min(top,pos[1]); bottom = std::max(bottom,pos[1]);
+                }
+            }
+            if (!found) throw Error("Missing VS hit area "+path);
+            return OriginalProcesses::StartArea{1,0,0,1,l,top,{0,r-l,0,bottom-top}};
+        };
+        auto label = [&](unsigned parent,const char *marker,const std::string &text,
+                         uint32_t color,uint8_t style,bool center) {
+            if (text.empty()) return;
+            const auto a = area(parent,marker);
+            const auto width = unsigned(a.bounds[1]);
+            const auto x = int(a.tx)+(center ? int(width/2) : 0);
+            const auto clipped = !center && width > 24 ? width : 0u;
+            s.versusLabels.push_back({x,int(a.ty),color,text,center,style,false,clipped,0});
+        };
+        place(0,1,"main");
+        place(1,2,"main_dif_select");
+        place(2,3,"main_dif_select_eff");
+        place(1,4,"main_skip_bt");
+        place(1,5,"hspeed_bt_plus");
+        place(1,6,"hspeed_bt_minus");
+        place(1,8,"justcol_bt");
+        layers[9].placement = layers[8].placement;
+        layers[9].opacity = layers[8].opacity;
+        place(0,11,"record_stone_s");
+        place(0,12,"record_change_bt");
+        const char *controls[] = {"main_skip_bt","hspeed_bt_plus","hspeed_bt_minus","justcol_bt",
+                                  "record_change_bt","color_select_01","color_select_00","color_select_02"};
+        for (unsigned i = 0; i < result.controls.size(); ++i)
+            result.controls[i] = area(i == 4 ? 0 : 1,controls[i]);
+        for (unsigned i = 0; i < 3; ++i) {
+            place(1,7,controls[i+5]);
+            s.versusColors[i] = layers[7].placement;
+            layers[1].options.hiddenObjects.erase(controls[i+5]);
+        }
+        auto &main = layers[1];
+        auto &diff = layers[2];
+        main.options.hiddenObjects.insert("good_off");
+        main.options.hiddenObjects.insert("main_music_name");
+        main.options.hiddenObjects.insert("main_art_name");
+        static constexpr const char *markers[] = {"main_mj_base","main_dif","main_kazari_ball_up","main_kazari_ball_down"};
+        for (unsigned i = 0; i < 4; ++i)
+            main.options.textureOverrides[markers[i]] = Post::difficultyImage(i,setup.difficulty);
+        const std::string suffix = setup.difficulty == 3 ? "wh" : setup.difficulty == 2 ? "h" :
+                                   setup.difficulty == 1 ? "m" : "b";
+        diff.options.textureOverrides["main_dif_base"] = "main_dif_base_"+suffix;
+        diff.options.textureOverrides["main_dif_title"] = "main_dif_title_"+suffix;
+        diff.options.textureOverrides["main_difas"] = "main_difas_"+suffix+"_"+std::to_string(100+setup.level).substr(1);
+        constexpr uint32_t colors[] = {0xff2b6f07,0xffda7100,0xffa40000,0xff92097c};
+        if (song.titleImage == -1) {
+            result.captions[0] = fonts().decode932(music.name);
+            label(1,"main_music_name",music.name,colors[setup.difficulty],14,false);
+        }
+        if (song.artistImage == -1) {
+            result.captions[1] = fonts().decode932(music.artist);
+            label(1,"main_art_name",music.artist,colors[setup.difficulty],14,false);
+        }
+        s.versusGood = area(1,"good_off");
+        // 100F5720 attaches each player and its independent equipment movie.
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto &p = setup.players[i];
+            const auto slot = 16+i*2;
+            layers.push_back(s.makeMusicLayer({38,"vs_player",26,true,true}));
+            layers.push_back(s.makeMusicLayer({68,"pastel",27,true,true}));
+            auto &player = layers[slot];
+            auto &wear = layers[slot+1];
+            wear.userParams[0] = 0x80000001u;
+            place(0,slot,i ? "vs_player_rival" : "vs_player_you");
+            place(slot,slot+1,"pastel");
+            player.portrait = "characard_s_"+std::to_string(1000+p.character).substr(1);
+            (void)s.smallCharacterPackage->texture(player.portrait);
+            for (const auto *key : {"area","shop","name","torina","grade","stamp_hukidashi"})
+                player.options.hiddenObjects.insert(key);
+            if (p.rank == UINT32_MAX) player.options.hiddenObjects.insert("class");
+            else player.options.textureOverrides["class"] = "class_"+std::to_string(100+p.rank).substr(1);
+            const char *parts[] = {"head","top","under","arm_r","arm_l"};
+            for (unsigned j = 0; j < 5; ++j) {
+                const auto number = p.wear[std::min(3u,j)];
+                wear.options.textureOverrides[parts[j]] = std::string(parts[j])+"_"+std::to_string(100+number).substr(1);
+            }
+            constexpr uint32_t names[] = {
+                0xff64350b,0xff7ddf00,0xff32ae07,0xffc29d00,0xffc27800,0xff00c2b8,
+                0xff00a4c2,0xff0080c2,0xff0059c2,0xff0200c2,0xffc24300,0xffb90200,
+                0xffa10003,0xffea106a,0xffc123c0,0xff9a23c1,0xff5818d7
+            };
+            label(slot,"area",p.area,names[0],8,false);
+            label(slot,"shop",p.shop,names[0],8,false);
+            label(slot,"name",p.name,names[p.color <= 16 ? p.color : 0],8,false);
+            label(slot,"torina",p.title,names[0],16,false);
+        }
+        layers.push_back(s.makeMusicLayer({38,"stamp",25,true,true}));
+        place(0,20,"stamp");
+        result.stamp = area(20,"stamp_icon_00");
+        layers[20].options.hiddenObjects.insert("stamp_icon_00");
+        for (unsigned i = 0; i < 2; ++i) {
+            layers.push_back(s.makeMusicLayer({38,"stamp_hukidashi",24,true,false}));
+            place(16+2*i,21+i,"stamp_hukidashi");
+        }
+        for (auto index : setup.stamps) {
+            auto &icon = layers.emplace_back(s.makeMusicLayer({38,"stamp_icon",24,true,false}));
+            icon.portrait = tables.unlockIcons[8].at(index);
+            (void)s.stagePackage(10).texture(icon.portrait);
+            place(20,unsigned(layers.size()-1),"stamp_icon_00");
+            icon.layerMask = {24,950,720,274};
+        }
+        s.versusGrade = unsigned(layers.size());
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto grade = setup.players[i].grade;
+            auto name = "grade_icon_0"+std::to_string(grade < 60 ? grade/12 : 0);
+            layers.push_back(s.makeMusicLayer({11,name.c_str(),25,false,true}));
+            place(16+i*2,unsigned(layers.size()-1),"grade");
+            layers.back().tick = grade%12;
+        }
+        return result;
+    };
+    services.drawVersus = [this](const OriginalProcesses::PostCaution::VersusFrame &frame,
+                                  std::vector<BootLabel> &labels) {
+        auto &s = *impl_;
+        auto &layers = s.postLayers;
+        auto &active = s.versusActive;
+        active.clear();
+        auto show = [&](unsigned slot) -> Impl::LogoLayer & {
+            auto &layer = layers.at(slot);
+            layer.visible = true;
+            if (layer.playing) layer.tick = layer.timeline->playFromIndex(layer.name,0,frame.age);
+            layer.options.playbackTicks = frame.age;
+            active.push_back(slot);
+            return layer;
+        };
+        show(0);
+        auto &main = show(1);
+        main.options.textureOverrides["hspeed_as_10"] = "hspeed_as_0"+std::to_string((frame.speed+10)/10);
+        main.options.textureOverrides["hspeed_as_01"] = "hspeed_as_0"+std::to_string(frame.speed%10);
+        main.options.hiddenObjects.insert("color_base_cover");
+        show(2);
+        show(3);
+        show(7).placement = s.versusColors.at(frame.color);
+        const unsigned controls[] = {4,5,6,frame.just ? 9u : 8u};
+        for (unsigned i = 0; i < 4; ++i) {
+            auto &button = show(controls[i]);
+            const auto age = frame.buttonAges[i];
+            if (age && (i == 1 || i == 2))
+                button.tick = button.timeline->resolveMovieClipFrame(button.name,"touch",age-1);
+        }
+        for (unsigned i = 0; i < 2; ++i) {
+            auto &player = show(16+2*i);
+            const auto *color = (frame.side^i) ? "blue" : "red";
+            player.options.textureOverrides["vs_player_base"] = std::string("vs_player_base_")+color;
+            player.options.textureOverrides["vs_player"] = std::string(i ? "vs_player_rival_" : "vs_player_you_")+color;
+            show(17+2*i);
+            show(s.versusGrade+i);
+        }
+        show(20);
+        for (unsigned i = 0; i < s.versusSetup.stamps.size(); ++i) {
+            auto &icon = show(23+i);
+            icon.originX = frame.stampOffset+130*int(i/2);
+            icon.originY = 130*int(i%2);
+        }
+        if (frame.stampIndex >= 0 && frame.stampAge < layers[21].frames) {
+            auto &bubble = show(21);
+            bubble.tick = bubble.timeline->playFromIndex(bubble.name,0,frame.stampAge);
+            bubble.portrait = layers.at(23+frame.stampIndex).portrait;
+        }
+        for (auto label : s.versusLabels) {
+            label.captionAge = frame.age;
+            labels.push_back(std::move(label));
+        }
+        if (frame.goodOff)
+            labels.push_back({int(s.versusGood.tx),int(s.versusGood.ty),0xffa40000,"GOOD OFF",false,8});
+        std::stable_sort(active.begin(),active.end(),[&](unsigned a,unsigned b) {
+            return layers[a].level > layers[b].level;
+        });
+        s.versusSubmitted = true;
     };
     services.musicGrid = [this](unsigned age) {
         using Post = OriginalProcesses::PostCaution;
@@ -3657,6 +3912,13 @@ void OriginalBm2d::appendMode(BootFrame &frame) {
     for (unsigned level : {21u,20u,19u,18u})
         for (const auto &layer : s.unlockLayers)
             if (layer.visible && layer.level == level) s.appendMovie(frame,layer,false);
+}
+void OriginalBm2d::appendVersus(BootFrame &frame) {
+    auto &s = *impl_;
+    if (!s.versusSubmitted) return;
+    s.versusSubmitted = false;
+    for (const auto slot : s.versusActive)
+        s.appendMovie(frame,s.postLayers.at(slot),false);
 }
 void OriginalBm2d::appendMusic(BootFrame &frame) {
     auto &s = *impl_;

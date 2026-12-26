@@ -462,7 +462,38 @@ class OriginalProcesses {
             {38,"record_change_bt",21,true,false},{0,"connect_base",20,true,false},
             {0,"connecting",19,false,false},{0,"connect_failed",19,false,false}
         }};
-        std::function<void(AvsArenaSpan)> prepareVersus;
+        struct VersusPlayer {
+            unsigned character = 0, grade = 0, rank = UINT32_MAX, color = 0;
+            std::array<unsigned,4> wear{};
+            std::string name, shop, area, title;
+        };
+        struct VersusSetup {
+            unsigned song = 0, difficulty = 0, level = 0, side = 0;
+            std::array<VersusPlayer,2> players{};
+            std::vector<unsigned> stamps;
+        };
+        struct VersusLayout {
+            std::array<StartArea,8> controls{};
+            StartArea stamp{};
+            float captionSpace = 0;
+            std::array<std::u16string,2> captions;
+            std::string jacket;
+        };
+        struct VersusFrame {
+            unsigned age = 0, speed = 0, color = 0, just = 0, side = 0;
+            bool goodOff = false, skip = false, ready = false;
+            std::array<unsigned,5> buttonAges{};
+            int stampOffset = 0, stampIndex = -1;
+            unsigned stampAge = 0;
+        };
+        std::function<VersusSetup(AvsArenaSpan)> prepareVersus;
+        std::function<VersusLayout(const VersusSetup &)> bindVersus;
+        std::function<void(const VersusFrame &,std::vector<BootLabel> &)> drawVersus;
+        std::function<void()> prepareStageNotes;
+        std::function<void(const VersusFrame &)> finishVersus;
+        std::function<void()> stopVersusSound;
+        std::function<void(unsigned)> fadeVersusSound;
+        std::function<std::array<unsigned,14>()> stagePackages;
         // 1011EC40 uses level 57, 101237A0 uses the next level.
         static constexpr std::array<MusicPanelMovie,8> musicPanelMovies{{
             {42,"card",59,true,true},{42,"card_select",62,false,true},

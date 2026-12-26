@@ -236,6 +236,8 @@ class OriginalGameData {
         // 1247C580 is copied as seventy words, including the filter at +0xf8.
         std::array<uint8_t,0x118> setup{};
         std::array<uint32_t,6> opponents{};
+        // Each stage retains the two 1008FE30 note buffers for repeat plays.
+        std::array<std::array<Bytes,2>,6> notes{};
         uint32_t opponentCount = 0, round = 0;
         std::array<uint8_t,348> selectionFlags{};
         std::array<uint8_t,OriginalGameTables::songs> songs{};
@@ -257,6 +259,10 @@ class OriginalGameData {
     void setMusicLevelDisplay(bool);
     uint32_t confirmMusic(unsigned song,unsigned difficulty,unsigned reason);
     void setSingleBattleDifficulty(unsigned difficulty);
+    OriginalProcesses::PostCaution::VersusSetup versusSetup(const OriginalGameTables &) const;
+    void prepareStageNotes(const Clock &);
+    void finishVersus(const OriginalProcesses::PostCaution::VersusFrame &,OriginalRandom &);
+    std::array<unsigned,14> stagePackages() const;
     void prepareBattleStage(const OriginalGameTables &,const Clock &,OriginalRandom &,
                             const OriginalProcesses::PostCaution::StageChoice &,uint32_t side,uint32_t area);
     OriginalProcesses::PostCaution::SelectedMusic describeMusic(

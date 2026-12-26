@@ -846,6 +846,67 @@ void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStag
     CHECK(stages[301] == 1 && data.nextBattleScene(26) == 25);
     data.beforeBattleScene(tables,26);
     CHECK(data.nextBattleScene(26) == OriginalProcessTable::end);
+    if (!path) {
+        // Guest collection buffers are memory-only. Repeated charts clone
+        // both owners while different charts get new sentinel entries.
+        account[24] = 0;
+        store(stages+10684,0);
+        auto *row = stages+4;
+        store(row+8,42);
+        store(row+12,1);
+        store(row+20,0);
+        store(row+284,0);
+        store(row+1004,5);
+        store(row+1008,1);
+        store(row+1012,2);
+        store(row+1328,7);
+        store(music+0x1ebe18+144*42+48,17);
+        data.prepareStageNotes(clock);
+        for (unsigned side = 0; side < 2; ++side) {
+            const auto &notes = data.battle().notes[0][side];
+            CHECK(notes.size() == 68 && notes[0] == 255 && notes[1] == 127 && notes[3] == 6);
+            CHECK(field(data,Kind::stageResult,4+60+76*side) == (42u<<16 | 10001u));
+            CHECK(field(data,Kind::stageResult,4+64+76*side) == (side<<16 | 1u));
+        }
+        const auto assets = data.stagePackages();
+        CHECK(assets[0] == 97 && assets[1] == 100 && assets[2] == 102 && assets[3] == 101);
+        OriginalProcesses::PostCaution::VersusFrame options{};
+        options.speed = 20;
+        options.color = 2;
+        options.just = 1;
+        options.goodOff = true;
+        store(config+200,0);
+        const auto saved = rng.words;
+        data.finishVersus(options,rng);
+        CHECK(rng.words == saved && config[224] && field(data,Kind::stageResult,24) == 1);
+        CHECK(field(data,Kind::playerConfig,196) == 20 && field(data,Kind::playerConfig,204) == 1);
+        options.speed = 21;
+        rejects([&] { data.finishVersus(options,rng); });
+        options.speed = 4;
+        options.color = 0;
+        auto expected = rng;
+        const auto redBlue = unsigned(expected.range(0.f,100.f) >= 50.f);
+        data.finishVersus(options,rng);
+        CHECK(rng.words == expected.words && field(data,Kind::stageResult,24) == redBlue);
+        store(stages+10684,1);
+        store(row+1780+8,42);
+        store(row+1780+12,1);
+        data.prepareStageNotes(clock);
+        for (unsigned side = 0; side < 2; ++side) {
+            const auto &notes = data.battle().notes;
+            CHECK(notes[1][side] == notes[0][side] && notes[1][side].data() != notes[0][side].data());
+            CHECK(field(data,Kind::stageResult,1780+124+76*side) == 3+side);
+        }
+        store(row+1780+12,2);
+        store(music+0x1ebe18+144*42+52,0);
+        store(music+0x1bbe48+52*(4*42+2),23);
+        data.prepareStageNotes(clock);
+        CHECK(data.battle().notes[1][0].size() == 92);
+        store(music+0x1bbe48+52*(4*42+2),32768);
+        rejects([&] { data.prepareStageNotes(clock); });
+        account[24] = 1;
+        rejects([&] { data.prepareStageNotes(clock); });
+    }
 }
 void modeUnlocks(bool dump = false) {
     auto tables = inputs();

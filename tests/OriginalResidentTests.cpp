@@ -22,6 +22,7 @@ namespace {
 using namespace rb;
 namespace fs = std::filesystem;
 using Fixture = rb::test::ResidentFixture;
+bool versusTrace = false;
 using Kind = AvsFilesystemResources::Kind;
 void check(bool ok, int line) {
     if (!ok)
@@ -658,6 +659,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     const auto bindVersus = post.bind;
     const auto makeStage = post.prepareBattleStage;
     const auto loadStage = post.load;
+    const auto prepareVs = post.prepareVersus;
+    const auto bindVsControls = post.bindVersus;
+    const auto drawVs = post.drawVersus;
     for (unsigned id : {8u,7u}) {
         selectionTicks = guideTicks = inputTicks = 0;
         requestedSong = UINT32_MAX;
@@ -669,10 +673,62 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         unsigned confirmedSong = UINT32_MAX, confirmedDifficulty = UINT32_MAX;
         bool retired = false, versusJoined = false, versusBound = false, finishedLocal = false;
         const auto eventsBefore = events.size();
-        size_t vsPackages = 0;
+        size_t vsPackages = 0, stagePackages = 0;
+        bool vsRetired = false, stageJoined = false;
+        uint8_t *playing = nullptr;
+        OriginalProcesses::PostCaution::VersusLayout vsLayout{};
+        OriginalProcesses::PostCaution::VersusFrame vsFrame{};
+        unsigned vsTicks = 0, readyTicks = 0, stampCount = 0;
+        unsigned initialSpeed = 0, initialJust = 0;
+        bool showedStamp = false;
+        post.prepareVersus = [&](AvsArenaSpan scene) {
+            auto setup = prepareVs(scene);
+            // The real guest has no stamps. A second, trace-only fixture
+            // exercises the original icon atlas and the two-row scroll bound.
+            if (versusTrace && id == 7) {
+                setup.stamps.clear();
+                for (unsigned i = 0; i < 12; ++i) setup.stamps.push_back(i);
+            }
+            return setup;
+        };
+        post.bindVersus = [&](const auto &setup) {
+            CHECK(versusBound && setup.song == confirmedSong && setup.difficulty == confirmedDifficulty);
+            CHECK(!setup.players[0].name.empty() && !setup.players[1].name.empty());
+            vsLayout = bindVsControls(setup);
+            stampCount = unsigned(setup.stamps.size());
+            CHECK(!vsLayout.jacket.empty() && vsLayout.captionSpace > 0);
+            for (const auto &area : vsLayout.controls) CHECK(area.bounds[1] > 0 && area.bounds[3] > 0);
+            return vsLayout;
+        };
+        post.drawVersus = [&](const auto &current,auto &labels) {
+            CHECK(current.age == vsTicks);
+            if (!vsTicks) {
+                initialSpeed = current.speed;
+                initialJust = current.just;
+            }
+            if (current.ready) {
+                CHECK(current.skip && word(versus+152) == 0x100b6640);
+                ++readyTicks;
+            }
+            if (current.stampIndex >= 0) showedStamp = true;
+            if (versusTrace) {
+                std::cout << "vs " << id << ' ' << current.age;
+                for (unsigned field : {80,104,112,116,124,128,152,176,184,188,196,200,204,380,384,388,392,404,408})
+                    std::cout << ' ' << word(versus+field);
+                std::cout << ' ' << unsigned(versus[120]) << ' ' << unsigned(versus[192])
+                          << ' ' << word(render.data()+744) << ' ' << word(render.data()+748)
+                          << ' ' << word(render.data()+752) << ' ' << word(render.data()+756) << '\n';
+            }
+            drawVs(current,labels);
+            vsFrame = current;
+            ++vsTicks;
+        };
         std::vector<unsigned> exitMethods;
         post.load = [&](unsigned row) {
-            if (retired) {
+            if (vsRetired) {
+                CHECK(row == data.stagePackages().at(stagePackages));
+                ++stagePackages;
+            } else if (retired) {
                 CHECK(row == OriginalProcesses::PostCaution::versusPackages.at(vsPackages));
                 ++vsPackages;
             }
@@ -691,6 +747,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             if (child == 25) {
                 retired = true;
                 select = nullptr;
+            } else if (child == 35) {
+                vsRetired = true;
+                versus = nullptr;
             }
             releaseSelection(child);
         };
@@ -709,13 +768,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         test::ProcessRig::startBattle(flow,id,[&](size_t n) {
             auto block = std::make_unique<uint8_t[]>(n);
             if (!retired && n == 0x220 && !select) select = block.get();
-            if (retired && n == 0x1b8 && !versus) versus = block.get();
+            if (retired && !vsRetired && n == 0x1b8 && !versus) versus = block.get();
+            if (vsRetired && n == 0x4c && !playing) playing = block.get();
             return block;
         });
         std::string boundary;
         bool loaded = false;
         try {
-            for (unsigned tick = 0; tick < 240; ++tick) {
+            for (unsigned tick = 0; tick < 1150; ++tick) {
                 OriginalCabinetInput::Frame sample{};
                 auto press = [&](const OriginalProcesses::StartArea &area,unsigned contact) {
                     const auto x = (area.bounds[0]+area.bounds[1])*.5f;
@@ -730,8 +790,15 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 if (inputTicks == 15) press(levelArea,71);
                 if (inputTicks == 24) sample.contacts[0] = {72,true,true,false,tapX,tapY,false};
                 if (inputTicks == 37) press(decideArea,73);
-                if (!(versus && word(versus+44) == 1)) bm.advanceBootFrame(1.f/60.f);
-                const auto drawnBefore = selectionTicks;
+                if (versus && vsFrame.ready) {
+                    if (readyTicks == 3) press(vsLayout.controls[1],74);
+                    if (readyTicks == 7) press(vsLayout.controls[3],75);
+                    if (readyTicks == 11) press(vsLayout.controls[7],76);
+                    if (readyTicks == 15 && stampCount) press(vsLayout.stamp,77);
+                    if (readyTicks == 24 && id == 8) press(vsLayout.controls[0],78);
+                }
+                if (!(playing && word(playing+44) == 1)) bm.advanceBootFrame(1.f/60.f);
+                const auto drawnBefore = selectionTicks, vsBefore = vsTicks;
                 CHECK(flow.update(services,sample));
                 if (select && selectionTicks >= 156 && word(select+88)) {
                     exitMethods.push_back(word(select+88));
@@ -749,9 +816,15 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     CHECK(word(versus) == 0x10292324 && tasks.wait(word(versus+68)) == 0);
                     versusJoined = true;
                 }
+                if (playing && playing[66] && !stageJoined) {
+                    CHECK(word(playing) == 0x10290a34 && tasks.wait(word(playing+68)) == 0);
+                    stageJoined = true;
+                }
                 const auto commands = flow.draw({},{});
                 auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
                 bm.appendMusic(frame);
+                bm.appendVersus(frame);
+                if (vsTicks != vsBefore) CHECK(!frame.glyphs.empty() && frame.sprites.size() > 40);
                 if (selectionTicks != drawnBefore) CHECK(!frame.glyphs.empty() && frame.sprites.size() > 50);
                 frame.advanceTransition(post.render);
                 sink->source->render(left.data(),right.data(),735);
@@ -773,11 +846,19 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         std::cerr << "music flow=" << id << " rendered=" << selectionTicks << " genre=" << guideTicks
                   << " input=" << inputTicks << " start=" << startSong << " song=" << confirmedSong
                   << " moved=" << moved << " switched=" << switched << " next=" << boundary << '\n';
-        if (boundary != "VS composition 100B83A0 unavailable")
+        std::cerr << "VS flow=" << id << " rendered=" << vsTicks << " ready=" << readyTicks
+                  << " stamps=" << stampCount << " resources=" << stagePackages << '\n';
+        if (boundary != "Stage initialization 10161100 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
         CHECK(guideSong != startSong && confirmedSong == tapSong && retired && versusBound);
         CHECK(vsPackages == 5 && versusJoined && selectionTicks == (id == 7 ? 162u : 159u));
+        CHECK(vsRetired && stageJoined && stagePackages == 14);
+        CHECK(showedStamp == (stampCount > 0));
+        if (versusTrace && id == 7) CHECK(stampCount == 12);
+        CHECK(readyTicks >= (id == 8 ? 24u : 720u));
+        CHECK(vsFrame.speed == std::min(20u,initialSpeed+1) && vsFrame.just != initialJust);
+        CHECK(vsFrame.color == 2 && vsFrame.side == 1);
         if (id == 7) {
             CHECK(exitMethods == std::vector<unsigned>({0x100e6120,0x100e6120,0x100e4a90,
                                                         0x100e4a90,0x100e49b0,0x100e3bd0}));
@@ -791,13 +872,20 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         const auto *stages = data.block(data.owner(OriginalGameData::Kind::stageResult)).bytes;
         const auto *stage = stages+4+1780*word(stages+10684);
         CHECK(word(stage) == (id == 7) && word(stage+8) == confirmedSong && word(stage+12) == confirmedDifficulty);
-        CHECK(word(stage+16) == confirmedDifficulty && word(stage+20) == network.battleSide());
+        CHECK(word(stage+16) == confirmedDifficulty && word(stage+20) == 1);
         CHECK(!stage[28] && word(stage+32) == 1 && word(stage+1176) < 16 && stage[1180]);
-        CHECK(!std::memcmp(stage+1000,stage+1320,92));
         CHECK(word(stage+836) == 13 && word(stage+1156) == 13);
-        CHECK(!std::memcmp(stage+1000,data.battle().setup.data()+0x98,92));
         const auto *config = data.block(data.owner(OriginalGameData::Kind::playerConfig)).bytes;
-        CHECK(!std::memcmp(config+8,data.battle().setup.data()+24,220));
+        CHECK(!std::memcmp(stage+1320,data.battle().setup.data()+0x98,92));
+        CHECK(!std::memcmp(config+8,data.battle().setup.data()+24,128));
+        CHECK(word(config+196) == vsFrame.speed && word(stage+1060) == vsFrame.speed);
+        CHECK(word(config+204) == vsFrame.just && word(stage+1068) == vsFrame.just);
+        CHECK(word(config+200) == 2 && word(stage+1064) == 2);
+        CHECK(stage[128] && stage[204] && !word(stage+1656) && !word(stage+1660));
+        for (const auto &notes : data.battle().notes[0]) {
+            CHECK(!notes.empty());
+            for (size_t j = 0; j < notes.size(); j += 4) CHECK(word(notes.data()+j) == 0x06007fff);
+        }
         CHECK(events.size() == eventsBefore+unsigned(id == 7));
         if (id == 7) CHECK(events.back() == "/coin/single_local");
         CHECK(word(data.battle().setup.data()+0xf4) == 1);
@@ -1485,7 +1573,8 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
 } // namespace
 int main(int argc, char **argv) {
     try {
-        if (argc == 3 && std::string(argv[1]) == "--tutorial") {
+        if (argc == 3 && (std::string(argv[1]) == "--tutorial" || std::string(argv[1]) == "--versus")) {
+            versusTrace = std::string(argv[1]) == "--versus";
             run(fs::canonical(argv[2]), nullptr,true);
             return 0;
         }

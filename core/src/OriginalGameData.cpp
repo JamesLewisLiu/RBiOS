@@ -2032,6 +2032,146 @@ void copyBattleRecord(Byte *row,const Byte *record,unsigned mode,const Byte *sta
 }
 } // namespace
 
+OriginalProcesses::PostCaution::VersusSetup OriginalGameData::versusSetup(const Tables &tables) const {
+    auto &d = *impl_;
+    if (!d.battle.active) throw Error("No active VS stage");
+    const auto *stages = d.bytes(Kind::stageResult);
+    const auto index = word(stages+10684);
+    const auto *row = stages+4+stageStride*(index < 6 ? index : 0);
+    if (row[28] || word(row+288) != UINT32_MAX) throw Error("Remote or filtered VS owner unavailable");
+    OriginalProcesses::PostCaution::VersusSetup result{};
+    result.song = word(row+8);
+    result.difficulty = word(row+12);
+    result.side = word(row+20);
+    if (result.song >= songCount || result.difficulty >= 4 || result.side > 1)
+        throw Error("Invalid VS chart or side");
+    const auto level = battleLevel(d.bytes(Kind::musicInfo),tables.catalog[result.song],result.difficulty);
+    if (level < 0 || level > 14) throw Error("VS chart level unavailable");
+    result.level = unsigned(level);
+    auto value = [](const Byte *src,size_t size) {
+        const auto end = std::find(src,src+size,0);
+        if (end == src+size) throw Error("Unterminated VS field");
+        return std::string(reinterpret_cast<const char *>(src),size_t(end-src));
+    };
+    // 100F5720 reads the two 320-byte snapshots, including their original
+    // title and equipment choices. The rival never borrows the player's gear.
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto *p = row+820+320*i;
+        auto &player = result.players[i];
+        player.character = word(p+20);
+        if (player.character >= 86 && player.character != 998 && player.character != 999) player.character = 0;
+        player.grade = word(p+24);
+        player.rank = word(p+32);
+        player.color = word(p+52);
+        if (word(p+16) < tables.areaLabels.size()) player.area = tables.areaLabels[word(p+16)];
+        player.name = value(p+72,17);
+        player.shop = value(p+89,25);
+        player.title = value(p+147,33);
+        for (unsigned j = 0; j < player.wear.size(); ++j) {
+            const auto item = word(p+56+4*j);
+            player.wear[j] = item < tables.itemCounts[9+j] ? item : 0;
+        }
+    }
+    const auto *items = d.itemArray(Kind::item,8,tables);
+    for (unsigned i = 0; i < std::min(40u,tables.itemCounts[8]); ++i) {
+        const auto state = word(items+24*i+12);
+        if (!items[24*i+21] && (state == 1 || state == 2)) result.stamps.push_back(i);
+    }
+    const auto *config = d.bytes(Kind::playerConfig);
+    // 100B09E0 places the ten explicit preferences before table order.
+    auto priority = [&](unsigned id) {
+        for (int i = 0; i < 10; ++i) {
+            const auto key = word(config+24+4*i);
+            if (key == UINT32_MAX) break;
+            if (key == id) return i-10;
+        }
+        return int(id);
+    };
+    std::stable_sort(result.stamps.begin(),result.stamps.end(),[&](unsigned a,unsigned b) {
+        return priority(a) < priority(b);
+    });
+    return result;
+}
+void OriginalGameData::prepareStageNotes(const Clock &clock) {
+    auto &d = *impl_;
+    if (!d.battle.active || !clock) throw Error("Missing stage note service");
+    auto *stages = d.bytes(Kind::stageResult);
+    const auto index = word(stages+10684) <= 5 ? word(stages+10684) : 0u;
+    auto *row = stages+4+index*stageStride;
+    const auto song = word(row+8), difficulty = word(row+12);
+    if (song >= songCount || difficulty >= 4) throw Error("Invalid stage notes");
+    auto &notes = d.battle.notes[index];
+    // 100B7950 first searches the completed stages newest first.
+    for (unsigned i = index; i > 0; --i) {
+        const auto *old = stages+4+(i-1)*stageStride;
+        if (word(old+8) != song || word(old+12) != difficulty || !old[128] || !old[204]) continue;
+        notes = d.battle.notes[i-1];
+        std::memcpy(row+56,old+56,152);
+        for (unsigned j = 0; j < 2; ++j) put(row+120+76*j,1+2*index+j);
+        return;
+    }
+    if (d.bytes(Kind::account)[24]) throw Error("VS JustCollection service 1009D830 unavailable");
+    const auto *music = d.bytes(Kind::musicInfo);
+    int count = int32_t(word(music+ruleBase+144*song+44+4*difficulty));
+    if (count <= 0) count = int32_t(word(music+chartBase+52*(4*song+difficulty)));
+    if (count < 0 || count > 32767) throw Error("Invalid VS chart object count");
+    const auto character = word(d.bytes(Kind::playerConfig)+8);
+    // 1008FE30. Use one-based stage/side references in the pointer fields.
+    for (unsigned i = 0; i < 2; ++i) {
+        auto *target = row+56+76*i;
+        std::memset(target+4,0,72);
+        fields(target+4,{10001u|(song<<16),difficulty|(i<<16)});
+        put(target+16,(character < 86 ? character : 0u)<<16);
+        put(target+20,uint32_t(clock()/1000));
+        put(target+24,word(d.bytes(Kind::account)+8));
+        notes[i].resize(4*size_t(count));
+        for (int j = 0; j < count; ++j) put(notes[i].data()+j*4,0x06007fff);
+        fields(target+60,{4u*unsigned(count),1+2*index+i,unsigned(count)});
+        target[72] = 1;
+    }
+}
+void OriginalGameData::finishVersus(const OriginalProcesses::PostCaution::VersusFrame &frame,
+                                    OriginalRandom &stream) {
+    auto &d = *impl_;
+    if (!d.battle.active || frame.speed > 20 || frame.just > 1 || frame.color > 2)
+        throw Error("Invalid VS options");
+    auto *stages = d.bytes(Kind::stageResult);
+    const auto index = word(stages+10684) <= 5 ? word(stages+10684) : 0u;
+    auto *row = stages+4+index*stageStride;
+    auto *config = d.bytes(Kind::playerConfig);
+    if (!(word(row+284)&4)) put(config+196,frame.speed);
+    put(row+1060,frame.speed);
+    put(config+204,frame.just);
+    put(row+1068,frame.just);
+    config[224] = frame.goodOff;
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto &notes = d.battle.notes[index][i];
+        unsigned hits = 0;
+        for (size_t j = 3; j < notes.size(); j += 4) hits += notes[j] <= 1;
+        put(row+1656+4*i,hits);
+    }
+    if (word(config+200) != frame.color) {
+        const auto side = frame.color ? frame.color-1 : unsigned(stream.range(0.f,100.f) >= 50.f);
+        put(config+200,frame.color);
+        put(row+1064,frame.color);
+        put(row+20,side);
+    }
+    put(row+288,UINT32_MAX);
+}
+std::array<unsigned,14> OriginalGameData::stagePackages() const {
+    if (!impl_->battle.active) throw Error("Missing stage package owner");
+    const auto *stages = impl_->bytes(Kind::stageResult);
+    const auto index = word(stages+10684);
+    const auto *row = stages+4+stageStride*(index <= 5 ? index : 0);
+    auto select = [&](unsigned offset,unsigned count) {
+        const auto value = word(row+offset);
+        return value < count ? value : 0;
+    };
+    // 10160F80 repeats the object package when both players use the same skin.
+    return {92+select(1004,6),98+select(1012,3),101+select(1008,2),101+select(1328,2),
+            34,35,33,10,38,39,11,36,53,54};
+}
+
 void OriginalGameData::prepareBattleStage(const Tables &tables,const Clock &clock,OriginalRandom &stream,
         const OriginalProcesses::PostCaution::StageChoice &choice,uint32_t side,uint32_t area) {
     auto &d = *impl_;

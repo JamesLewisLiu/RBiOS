@@ -4005,7 +4005,12 @@ struct OriginalProcesses::Impl {
         put(p+0x18,0x100050e0);
     }
     void releaseFollowing(unsigned id,uint8_t *p) {
-        if (id == 35) {
+        if (id == 37) {
+            if (word(p+72)) release(target(p+72));
+        } else if (id == 35) {
+            for (auto it = selectBlocks.rbegin(); it != selectBlocks.rend(); ++it) release(*it);
+            selectBlocks.clear();
+            vs = {};
             if (word(p+248)) release(target(p+248));
             dropPanelList(p,216);
         } else if (id == 25) {
@@ -5714,6 +5719,10 @@ struct OriginalProcesses::Impl {
             load(PostCaution::musicSelect);
             following->loadSmallJackets();
         } else if (followingId == 35) load(PostCaution::versusPackages);
+        else if (followingId == 37) {
+            if (!following->stagePackages) throw Error("Missing stage package service");
+            load(following->stagePackages());
+        }
         else if (followingId == 24) load(PostCaution::opening);
         else load(PostCaution::tutorial);
     }
@@ -7862,20 +7871,525 @@ struct OriginalProcesses::Impl {
         marker[180] = 1;
         frame.scrollX = x;
     }
+    struct Versus {
+        PostCaution::VersusSetup setup;
+        PostCaution::VersusFrame frame;
+        PostCaution::VersusLayout layout;
+        std::array<Title::StartButton,8> controls{};
+        std::array<Title::StartButton,40> stamps{};
+        Title::StartButton scroll;
+        int delta = 0;
+        unsigned ticks = 0;
+    } vs;
+    static void queueVs(uint8_t *owner,unsigned method,unsigned state) {
+        if (method) {
+            put(owner+32,method);
+            put(owner+36,0);
+        }
+        put(owner+44,state);
+        owner[48] = 1;
+    }
+    static void commitVs(uint8_t *owner) {
+        // 1000DEC0. The two independent clocks share the dispatch layout.
+        if (word(owner+32)) {
+            put(owner+16,word(owner+8));
+            put(owner+20,word(owner+12));
+            put(owner+8,word(owner+32));
+            put(owner+12,word(owner+36));
+            put(owner+32,0);
+            put(owner+36,0);
+            put(owner+52,0);
+            put(owner+60,0);
+        }
+        if (owner[48]) {
+            put(owner+40,word(owner+44));
+            owner[48] = 0;
+            put(owner+56,0);
+            put(owner+64,0);
+        }
+    }
+    void vsComponent(uint32_t owner,unsigned field,uint32_t id) {
+        link(owner,field,id);
+        if (owner == followingOwner) appendPanelObject(owner,216,id);
+        else selectAppend(owner,20,id);
+    }
+    void vsLink(uint32_t owner,unsigned field,unsigned parent,const char *name,unsigned movie,bool visible) {
+        const auto id = selectComposition(parent,movie,visible,false);
+        if (name) selectCompositionName(id,name);
+        vsComponent(owner,field,id);
+    }
+    uint8_t *vsImage(uint32_t owner,unsigned field,unsigned parent,const char *name,const std::string &key) {
+        const auto id = selectAllocate(216);
+        auto *p = at(id);
+        selectImage(p,parent,name,key.empty() ? nullptr : key.c_str(),!key.empty());
+        vsComponent(owner,field,id);
+        return p;
+    }
+    static void vsImageName(uint8_t *image,const std::string &key) {
+        if (key.size() >= 64) throw Error("Invalid VS texture key");
+        std::memcpy(image+56,key.c_str(),key.size()+1);
+    }
+    void vsSpeed(uint8_t *scene) {
+        auto speed = word(scene+380)+10;
+        for (unsigned off : {336,332}) {
+            vsImageName(at(target(scene+off)),"hspeed_as_0"+std::to_string(speed%10));
+            speed /= 10;
+        }
+    }
+    void bindVsPlayer(unsigned side) {
+        const auto owner = selectAllocate(136);
+        auto *p = at(owner);
+        const auto &data = vs.setup.players[side];
+        put(p,0x102903fc);
+        p[12] = p[13] = 1;
+        put(p+16,24);
+        selectList(owner,20);
+        const unsigned first = 17+side*2;
+        selectMovieTable(owner,52,2,first);
+        put(p+128,side);
+        put(p+132,vs.setup.side^side);
+        vsLink(owner,60,1,side ? "vs_player_rival" : "vs_player_you",first,true);
+        vsLink(owner,64,first,"pastel",first+1,true);
+        const auto color = word(p+132) ? "blue" : "red";
+        vsImage(owner,84,first,"vs_player_base",std::string("vs_player_base_")+color);
+        vsImage(owner,88,first,"vs_player",std::string(side ? "vs_player_rival_" : "vs_player_you_")+color);
+        vsImage(owner,92,first,"characard_s","characard_s_"+std::to_string(1000+data.character).substr(1));
+        vsImage(owner,96,first,"class",data.rank == UINT32_MAX ? "" :
+                "class_"+std::to_string(100+data.rank).substr(1));
+        constexpr const char *parts[] = {"head","top","under","arm_r","arm_l"};
+        for (unsigned i = 0; i < 5; ++i) {
+            const auto id = data.wear[std::min(3u,i)];
+            vsImage(owner,100+4*i,first+1,parts[i],std::string(parts[i])+"_"+std::to_string(100+id).substr(1));
+        }
+        const char *fields[] = {"area","shop","name","torina"};
+        for (unsigned i = 0; i < 4; ++i) {
+            const auto child = selectAllocate(i == 3 ? 0x53c : 0x4bc);
+            auto *label = at(child);
+            put(label,0x102939c8);
+            label[12] = label[13] = label[1200] = 1;
+            label[1201] = i == 1;
+            put(label+16,25);
+            put(label+20,i == 3 ? 16 : 8);
+            put(label+24,i == 3 ? 0 : 4);
+            for (unsigned off : {1060,1064,1080,1196}) put(label+off,0x3f800000);
+            put(label+1116,first);
+            std::memcpy(label+1120,fields[i],std::strlen(fields[i])+1);
+            vsComponent(owner,68+i*4,child);
+        }
+        const auto grade = selectAllocate(104);
+        auto *icon = at(grade);
+        icon[12] = icon[13] = 1;
+        put(icon+16,25);
+        put(icon+20,first);
+        std::memcpy(icon+32,"grade",6);
+        put(icon+96,data.grade);
+        put(icon+100,data.grade < 60 ? data.grade/12+1 : 1);
+        vsComponent(owner,120,grade);
+        vsComponent(followingOwner,372+4*side,owner);
+    }
+    void bindVsStamps() {
+        const auto owner = selectAllocate(0x2e0);
+        auto *p = at(owner);
+        put(p,0x1029017c);
+        p[12] = p[13] = 1;
+        put(p+16,24);
+        selectList(owner,20);
+        selectMovieTable(owner,52,3,21);
+        put(p+60,0x10293eac);
+        const auto entries = selectChild(owner,64,40*8);
+        for (unsigned i = 0; i < 40; ++i) {
+            put(at(entries,8*i),24+i);
+            if (i+1 < 40) link(entries,8*i+4,entries,8*i+8);
+        }
+        const auto count = unsigned(vs.setup.stamps.size());
+        if (count > 40) throw Error("Too many stamp buttons");
+        if (count < 40) link(owner,68,entries,8*count);
+        put(p+72,count);
+        put(p+76,40);
+        p[80] = 1;
+        vsLink(owner,84,1,"stamp",21,true);
+        for (unsigned i = 0; i < 2; ++i) {
+            vsLink(owner,88+4*i,17+i*2,"stamp_hukidashi",22+i,false);
+            vsImage(owner,256+4*i,22+i,"stamp_icon","");
+        }
+        std::memset(p+548,0xff,160);
+        constexpr int bounds[] = {24,950,720,274};
+        for (unsigned i = 0; i < count; ++i) {
+            put(p+548+4*i,vs.setup.stamps[i]);
+            auto *button = at(selectChild(owner,96+4*i,496));
+            selectButton(button,21,"stamp_icon_00",24+i);
+            button[12] = button[228] = 0;
+            button[57] = 1;
+            put(button+48,1);
+            std::memcpy(button+60,bounds,sizeof bounds);
+            auto *image = vsImage(owner,264+4*i,24+i,"stamp_icon",
+                "stamp_icon_"+std::to_string(100+vs.setup.stamps[i]).substr(1));
+            put(image+16,24);
+            image[180] = image[192] = 1;
+            std::memcpy(image+196,bounds,sizeof bounds);
+        }
+        cardButton(p+424,false);
+        put(p+424,0x10294294);
+        p[428] = p[528] = 1;
+        p[436] = count > 10;
+        std::memcpy(p+440,bounds,sizeof bounds);
+        put(p+708,count);
+        p[720] = 1;
+        if (count > 10) musicFloat(p+728,130.f*(5-int((count+1)/2)));
+        vsComponent(followingOwner,368,owner);
+    }
+    void bindVsScene(uint8_t *scene) {
+        if (!following->bindVersus || !following->drawVersus || !following->prepareStageNotes ||
+            !following->finishVersus || !following->play || !following->stopVersusSound || !following->fadeVersusSound)
+            throw Error("Missing VS services");
+        vs.layout = following->bindVersus(vs.setup);
+        auto &data = vs.setup;
+        auto &frame = vs.frame;
+        frame.speed = word(scene+380);
+        frame.just = word(scene+384);
+        frame.color = word(scene+388);
+        frame.goodOff = scene[421];
+        frame.side = data.side;
+        if (frame.speed > 20 || frame.just > 1 || frame.color > 2) throw Error("Invalid VS configuration");
+        const auto root = followingOwner;
+        vsLink(root,256,1,"main",2,true);
+        vsLink(root,260,2,"main_dif_select",3,true);
+        vsLink(root,264,3,"main_dif_select_eff",4,true);
+        vsLink(root,268,2,nullptr,8,scene[418]);
+        vsLink(root,272,14,"connect",0,true);
+        vsLink(root,276,1,"record_stone_s",12,false);
+        const char *names[] = {"mj","main_mj_base","main_dif","main_kazari_ball_up","main_kazari_ball_down",
+                              "hspeed_as_10","hspeed_as_01","main_dif_base","main_dif_title","main_difas","record_change_bt"};
+        const char *suffix = data.difficulty == 3 ? "wh" : data.difficulty == 2 ? "h" : data.difficulty ? "m" : "b";
+        const std::string keys[] = {vs.layout.jacket,PostCaution::difficultyImage(0,data.difficulty),
+            PostCaution::difficultyImage(1,data.difficulty),PostCaution::difficultyImage(2,data.difficulty),
+            PostCaution::difficultyImage(3,data.difficulty),"hspeed_as_00","hspeed_as_00",
+            std::string("main_dif_base_")+suffix,std::string("main_dif_title_")+suffix,
+            std::string("main_difas_")+suffix+"_"+std::to_string(100+data.level).substr(1),"record_change_bt_01"};
+        for (unsigned i = 0; i < 11; ++i) {
+            auto *p = vsImage(root,312+4*i,i == 10 ? 13 : i >= 7 ? 3 : 2,names[i],keys[i]);
+            if (i == 9) { p[180] = 1; put(p+16,21); }
+        }
+        vsSpeed(scene);
+        static constexpr const char *buttons[] = {"main_skip_bt","hspeed_bt_plus","hspeed_bt_minus",
+            "justcol_bt","record_change_bt","color_select_01","color_select_00","color_select_02"};
+        const unsigned movies[] = {5,6,7,frame.just ? 10u : 9u,13,0,0,0};
+        for (unsigned i = 0; i < 8; ++i) {
+            auto *button = at(selectChild(root,280+4*i,i < 5 ? 496 : 196));
+            selectButton(button,i == 4 ? 1 : 2,buttons[i],movies[i]);
+            button[12] = 0;
+            if (i >= 5) put(button+184,1);
+            if (!i) button[44] = scene[417];
+            if (i == 4) button[44] = 0;
+        }
+        selectCompositionName(target(scene+268),buttons[5+frame.color]);
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto id = selectAllocate(180);
+            auto *caption = at(id);
+            put(caption,0x1028f514);
+            caption[12] = caption[13] = 1;
+            put(caption+20,2);
+            const auto *name = i ? "main_art_name" : "main_music_name";
+            std::memcpy(caption+24,name,std::strlen(name)+1);
+            put(caption+88,data.song+1);
+            put(caption+96,i);
+            put(caption+100,1);
+            put(caption+104,14);
+            put(caption+124,23);
+            put(caption+128,4);
+            put(caption+152,UINT32_MAX);
+            musicFloat(caption+164,vs.layout.captionSpace);
+            auto *text = at(selectChild(id,92,0x4bc));
+            put(text,0x102939c8);
+            text[12] = text[13] = text[1200] = 1;
+            put(text+16,23);
+            put(text+20,14);
+            put(text+24,4);
+            put(text+1116,2);
+            std::memcpy(text+1120,name,std::strlen(name)+1);
+            const auto &s = vs.layout.captions[i];
+            if (s.size() >= 512) throw Error("Invalid VS caption");
+            std::memcpy(text+28,s.c_str(),(s.size()+1)*2);
+            vsComponent(root,356+i*4,id);
+        }
+        const auto good = selectAllocate(0x4bc);
+        auto *text = at(good);
+        put(text,0x102939c8);
+        text[12] = scene[421];
+        text[13] = 1;
+        put(text+16,21);
+        put(text+20,8);
+        put(text+24,4);
+        put(text+1116,2);
+        std::memcpy(text+1120,"good_off",9);
+        std::memcpy(text+28,u"GOOD OFF",18);
+        vsComponent(root,364,good);
+        for (unsigned i = 0; i < 2; ++i) bindVsPlayer(i);
+        bindVsStamps();
+        link(root,72,root);
+        link(root,144,root);
+        put(scene+80,0x100b7280);
+        put(scene+152,0x100b7950);
+    }
+    static void tickVsClock(uint8_t *callback) {
+        put(callback+52,word(callback+52)+1);
+        put(callback+56,word(callback+56)+1);
+    }
+    void stepVsData(uint8_t *scene) {
+        auto *callback = scene+144;
+        commitVs(callback);
+        const auto step = word(callback+40);
+        switch (word(callback+8)) {
+        case 0x100b7950:
+            if (!step) {
+                following->prepareStageNotes();
+                put(scene+404,4);
+                queueVs(callback,0,1);
+            } else if (step == 1) queueVs(callback,0,2);
+            else if (step == 2) queueVs(callback,0x100b7340,0);
+            break;
+        case 0x100b7340:
+            // LABEL_42 is the original unfiltered guest branch. No ghost
+            // transfer or fabricated network response occurs on this path.
+            if (!step) {
+                put(scene+428,UINT32_MAX);
+                put(scene+432,UINT32_MAX);
+                put(scene+408,4);
+                put(scene+392,UINT32_MAX);
+                queueVs(callback,0,1);
+            } else if (step == 1) queueVs(callback,0,2);
+            else if (step == 2) queueVs(callback,0x100b6640,0);
+            break;
+        case 0x100b6640:
+            if (!word(callback+52) && (word(scene+404) != 4 || word(scene+408) != 4))
+                put(scene+392,UINT32_MAX);
+            break;
+        default: throw Error("Invalid VS data callback");
+        }
+        tickVsClock(callback);
+    }
+    void enableVsButtons(uint8_t *scene,bool enabled) {
+        for (unsigned i = 1; i < 8; ++i)
+            at(target(scene+280+4*i))[12] = enabled && i != 4 && (i < 5 || scene[418]);
+        auto *stamp = at(target(scene+368));
+        for (unsigned i = 0; i < word(stamp+708); ++i) at(target(stamp+96+4*i))[12] = enabled;
+    }
+    void stepVsInputs(uint8_t *scene) {
+        auto &frame = vs.frame;
+        for (unsigned i = 0; i < vs.controls.size(); ++i) {
+            auto *b = at(target(scene+280+4*i));
+            updateMusicButton(vs.controls[i],b,vs.layout.controls[i],true);
+            if (i < frame.buttonAges.size()) {
+                if (vs.controls[i].ready()) frame.buttonAges[i] = 1;
+                else if (frame.buttonAges[i]) ++frame.buttonAges[i];
+            }
+        }
+        auto *stamp = at(target(scene+368));
+        if (stamp[436]) {
+            // 10102A00 bounds the two-row stamp strip inside 1036CAB0.
+            const StartArea bounds{1,0,0,1,24,950,{0,720,0,274}};
+            updateMusicGesture(vs.scroll,vs.delta,bounds);
+            float x = musicFloat(stamp+724);
+            float velocity = musicFloat(stamp+540);
+            if (vs.scroll.state == Title::StartButton::State::moved) {
+                velocity = std::clamp(float(vs.delta),-100.f,100.f);
+                x -= vs.delta;
+            } else {
+                if (vs.scroll.captured) velocity = 0;
+                velocity = musicVelocity(0,velocity);
+                x -= velocity;
+            }
+            musicFloat(stamp+540,velocity);
+            musicFloat(stamp+724,std::clamp(x,musicFloat(stamp+728),0.f));
+        }
+        frame.stampOffset = int(musicFloat(stamp+724)+.5f);
+        for (unsigned i = 0; i < vs.setup.stamps.size(); ++i) {
+            auto *b = at(target(stamp+96+4*i));
+            const int x = frame.stampOffset+130*int(i/2), y = 130*int(i%2);
+            put(b+188,x);
+            put(b+192,y);
+            auto area = vs.layout.stamp;
+            area.tx += x;
+            area.ty += y;
+            area.bounds[0] = std::max(area.bounds[0],24.f-area.tx);
+            area.bounds[1] = std::min(area.bounds[1],744.f-area.tx);
+            updateMusicButton(vs.stamps[i],b,area,true);
+        }
+    }
+    void stepVsOptions(uint8_t *scene,SceneOverlays::Menu &menu) {
+        auto &frame = vs.frame;
+        if (!word(scene+128)) {
+            menu.timerEnabled = true;
+            menu.countdown = 720;
+            enableVsButtons(scene,true);
+        }
+        auto *stamp = at(target(scene+368));
+        if (word(stamp+716)) put(stamp+716,word(stamp+716)-1);
+        else for (unsigned i = 0; i < vs.setup.stamps.size(); ++i) {
+            if (!vs.stamps[i].ready()) continue;
+            frame.stampIndex = int(i);
+            frame.stampAge = 0;
+            put(stamp+716,30);
+            auto *image = at(target(stamp+256));
+            const auto key = "stamp_icon_"+std::to_string(100+vs.setup.stamps[i]).substr(1);
+            vsImageName(image,key);
+            image[12] = at(target(stamp+88))[12] = 1;
+            break;
+        }
+        const bool ready = word(scene+152) == 0x100b6640 && !word(scene+156);
+        if (ready && !word(scene+204)) {
+            put(scene+204,1);
+            at(target(scene+280))[12] = scene[417];
+        }
+        auto held = false, down = false;
+        for (const auto &point : lastInput.contacts) {
+            if (!point.active || point.claimed || point.x <= 47 || point.x >= 259 ||
+                point.y <= 601 || point.y >= 813) continue;
+            held |= !point.pressed;
+            down |= point.pressed;
+        }
+        if (scene[421]) {
+            if (down) {
+                following->play(0x5e80);
+                scene[421] = 0;
+            }
+        } else if (scene[420] && held) {
+            put(scene+424,word(scene+424)+1);
+            if (word(scene+424) >= 70) {
+                following->play(0x5e80);
+                scene[421] = 1;
+                put(scene+424,0);
+            }
+        } else put(scene+424,0);
+        frame.goodOff = scene[421];
+        at(target(scene+364))[12] = scene[421];
+        if (ready && ((menu.timerEnabled && menu.countdown <= 0) || vs.controls[0].ready())) {
+            following->play(0x5c00);
+            queueVs(scene+72,0,2);
+        } else if (vs.controls[1].ready() || vs.controls[2].ready()) {
+            const int delta = vs.controls[1].ready() ? 1 : -1;
+            if (scene[419] && unsigned(int(frame.speed)+delta) <= 20) {
+                frame.speed = unsigned(int(frame.speed)+delta);
+                put(scene+380,frame.speed);
+                vsSpeed(scene);
+                following->play(0x63d0);
+            } else following->play(0x6420);
+        } else if (vs.controls[3].ready()) {
+            frame.just = !frame.just;
+            put(scene+384,frame.just);
+            put(at(target(scene+292),196),frame.just ? 10 : 9);
+            following->play(0x62e0);
+        } else if (scene[418]) {
+            for (unsigned i = 0; i < 3; ++i) {
+                if (i == frame.color || !vs.controls[5+i].ready()) continue;
+                frame.color = i;
+                put(scene+388,i);
+                auto *binding = at(target(scene+268));
+                std::memcpy(at(target(binding+24)),at(target(scene+300+4*i),112),16);
+                if (i) {
+                    frame.side = i-1;
+                    for (unsigned j = 0; j < 2; ++j) put(at(target(scene+372+4*j),132),frame.side^j);
+                }
+                following->play(0x62e0);
+                break;
+            }
+        }
+        if (menu.timerEnabled && menu.countdown > 0) --menu.countdown;
+    }
+    void stepVersus(uint8_t *scene,uint8_t *seq,const AppServices &app) {
+        if (!app.overlays || !app.overlays->menu) throw Error("Missing VS overlay");
+        auto &menu = *app.overlays->menu;
+        auto &frame = vs.frame;
+        frame.age = vs.ticks++;
+        if (frame.stampIndex >= 0) ++frame.stampAge;
+        auto *callback = scene+72;
+        commitVs(callback);
+        const auto state = word(scene+112);
+        auto *render = following->render.data;
+        switch (word(scene+80)) {
+        case 0x100b7280:
+            if (!state) {
+                following->stopVersusSound();
+                queueVs(callback,0,1);
+            } else if (state == 1) {
+                if (!word(scene+128)) {
+                    following->play(23320);
+                    put(render+744,1);
+                    put(render+748,40);
+                    put(render+752,40);
+                    put(render+756,0);
+                }
+                if (!word(render+748)) queueVs(callback,0x100b6c30,0);
+            }
+            break;
+        case 0x100b6c30:
+            switch (state) {
+            case 0: queueVs(callback,0,1); break;
+            case 1: stepVsOptions(scene,menu); break;
+            case 2:
+                following->finishVersus(frame);
+                following->fadeVersusSound(0);
+                queueVs(callback,0,3);
+                break;
+            case 3:
+                enableVsButtons(scene,false);
+                following->fadeVersusSound(1);
+                queueVs(callback,0x100b6990,0);
+                break;
+            }
+            break;
+        case 0x100b6990:
+            following->fadeVersusSound(std::min(30u,word(scene+124)+2));
+            if (word(scene+124) >= 30) {
+                render[741] = 0;
+                render[742] = 1;
+                put(render+744,0);
+                put(render+748,40);
+                put(render+752,40);
+                put(render+756,0);
+                if (!router->pop(35,seq,0)) throw Error("VS return mailbox full");
+            }
+            break;
+        default: throw Error("Unknown VS scene callback");
+        }
+        tickVsClock(callback);
+        stepVsData(scene);
+        stepVsInputs(scene);
+        frame.ready = word(scene+80) == 0x100b6c30 && state == 1;
+        frame.skip = at(target(scene+280))[12] != 0;
+    }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
+        if (followingId == 37) {
+            if (phase == 1) {
+                // 100E1880 uses the non-network CStageMain for both
+                // offline branches. 1015EBE0 embeds a 96-byte input owner.
+                const auto stage = create(0xe4);
+                link(followingOwner,72,stage);
+                auto *game = at(stage);
+                put(game,0x1028d9c4);
+                put(game+16,UINT32_MAX);
+                put(game+92,1);
+                put(game+96,1);
+                put(game+188,UINT32_MAX);
+                throw Error("Stage initialization 10161100 unavailable");
+            }
+            stepBaseScene(scene,seq);
+            return;
+        }
         if (followingId == 35) {
             if (phase == 1) {
                 if (!following->prepareVersus) throw Error("Missing VS preparation service");
-                following->prepareVersus({scene,blocks.at(followingOwner).size});
+                vs.setup = following->prepareVersus({scene,blocks.at(followingOwner).size});
                 following->bind(35);
                 const auto count = unsigned(PostCaution::versusMovies.size());
                 const auto movies = create(4*count);
                 link(followingOwner,248,movies);
                 put(scene+252,count);
                 for (unsigned i = 0; i < count; ++i) put(at(movies,4*i),i+1);
-                throw Error("VS composition 100B83A0 unavailable");
+                bindVsScene(scene);
             }
+            if (phase == 3) stepVersus(scene,seq,app);
             stepBaseScene(scene,seq);
             return;
         }
@@ -8885,6 +9399,8 @@ struct OriginalProcesses::Impl {
         } else if (level == 4 && id == 25 && row->factory == 0x100019e0) {
             scene = createScene(0x220,0x1029090c);
             createMusicSelect(scene);
+        } else if (level == 4 && id == 37 && row->factory == 0x10002130) {
+            scene = createScene(0x4c,0x10290a34);
         } else if (level == 4 && id == 35 && row->factory == 0x10002050) {
             // 100B6A70 constructs two callback owners and a component list.
             scene = createScene(0x1b8,0x10292324);
@@ -9275,7 +9791,7 @@ struct OriginalProcesses::Impl {
             put(scene+44,0);
             break;
         }
-        case 23: case 24: case 25: case 27: case 35:
+        case 23: case 24: case 25: case 27: case 35: case 37:
             startFollowing(id,scene,seq,services.app);
             break;
         case 22:
@@ -9446,7 +9962,7 @@ struct OriginalProcesses::Impl {
         case 7: case 8:
             stepBattle(id,scene,seq,argument);
             break;
-        case 23: case 24: case 25: case 27: case 35:
+        case 23: case 24: case 25: case 27: case 35: case 37:
             try { stepFollowing(scene,seq,services.app); }
             catch (...) {
                 joinBaseScene();
@@ -9765,6 +10281,9 @@ struct OriginalProcesses::Impl {
                     out.labels.insert(out.labels.end(), page.begin(), page.end());
                 }
                 break;
+            case 35:
+                following->drawVersus(vs.frame,out.labels);
+                break;
             case 25:
                 drawMusicGrid(scene,out.labels);
                 break;
@@ -9830,7 +10349,7 @@ struct OriginalProcesses::Impl {
         } else if ((id == 7 || id == 8) && battleServices) {
             if (id == 7) battleServices->endLocalBattle();
             battleServices = nullptr;
-        } else if ((id == 23 || id == 24 || id == 25 || id == 27 || id == 35) && following) {
+        } else if ((id == 23 || id == 24 || id == 25 || id == 27 || id == 35 || id == 37) && following) {
             joinBaseScene();
             releaseFollowing(id,at(owner));
         } else if (id == 22 && caution) {
