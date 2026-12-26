@@ -79,6 +79,9 @@ class OriginalGameNetwork {
     State state() const;
     bool modeFlag() const;
     void resetSceneCompletion();
+    bool beginModeChoice();
+    void submitModeChoice(unsigned mode);
+    std::optional<unsigned> takeModeChoice();
     bool tutorialCompletion(bool request);
     uint32_t binding(Kind, uint32_t key) const;
     std::vector<uint32_t> allocationSizes() const;

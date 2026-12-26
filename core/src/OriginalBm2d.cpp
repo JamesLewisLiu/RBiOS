@@ -141,6 +141,7 @@ struct OriginalBm2d::Impl {
     bool tutorialSubmitted = false, modeSubmitted = false;
     std::string modeCharacter;
     OriginalProcesses::PostCaution::ModeIcons modeIcons;
+    std::array<OriginalProcesses::StartArea,7> modeAreas{};
     std::unique_ptr<GamePresentation> tutorialPresentation;
     PresentationFrame tutorialDraws;
     unsigned tutorialAutoOff = 0;
@@ -181,6 +182,7 @@ struct OriginalBm2d::Impl {
         modeSubmitted = false;
         modeCharacter.clear();
         modeIcons = {};
+        modeAreas = {};
         unlockLayers.clear();
         tutorialSubmitted = false;
         tutorialPresentation.reset();
@@ -2134,6 +2136,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             throw;
         }
     };
+    services.modeArea = [this](unsigned slot) { return impl_->modeAreas.at(slot); };
     services.updateMode = [this](unsigned age) {
         auto &s = *impl_;
         if (!s.info.modeLayer) throw Error("Mode overlay was not initialized");
@@ -2163,6 +2166,7 @@ void OriginalBm2d::appendMode(BootFrame &frame) {
     if (!s.modeSubmitted) return;
     s.modeSubmitted = false;
     auto &layers = s.modeLayers;
+    s.modeAreas = {};
     for (unsigned slot : {1u,2u,3u,6u,7u,8u,9u}) layers[slot].visible = false;
     for (unsigned index : {0u,5u}) {
         auto &parent = layers.at(index);
@@ -2175,6 +2179,11 @@ void OriginalBm2d::appendMode(BootFrame &frame) {
                 button.originY = int(part.matrix.ty)+offset;
                 button.visible = part.multiply[3] > 0;
                 button.opacity = part.multiply[3];
+                if (button.visible) {
+                    const auto &m = part.matrix;
+                    s.modeAreas.at(slot <= 3 ? slot-1 : slot-3) =
+                        {m.a,m.b,m.c,m.d,m.tx,m.ty+offset,part.bounds};
+                }
                 button.tick = button.timeline->playFromIndex(button.name,0,parent.tick);
                 button.options.playbackTicks = parent.options.playbackTicks;
             };

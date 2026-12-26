@@ -1,4 +1,4 @@
-"""Compare mode overlay initialization and 41 pre-input ticks on the pinned DLL.
+"""Compare overlay initialization, entry ticks and local mode dispatch on the pinned DLL.
 
 Intercept heap, AFP layer creation and the audio call. The callback dispatcher,
 button disable methods and mode and overlay initializers execute in isolation.
@@ -22,7 +22,7 @@ from unicorn.x86_const import (
 from verify_original_guest import DIGEST
 
 
-def trace(module):
+def trace(module, route=None):
     cpu = Uc(UC_ARCH_X86, UC_MODE_32)
     cpu.mem_map(0, 4096)
     cpu.mem_map(0x10000000, 0x3000000)
@@ -35,6 +35,11 @@ def trace(module):
     stack, end = scene + 0x10000, scene + 0x11000
     buttons = [scene + 0x4000 + i * 512 for i in range(7)]
     cues = []
+    returned = []
+    events = []
+    # In-memory substitutes only for external memset and POS entry points.
+    clear, event = scene + 0x12000, scene + 0x12010
+    empty_panel = scene + 0x13000
 
     def put(address, *values):
         cpu.mem_write(address, struct.pack("<" + "I" * len(values), *values))
@@ -43,10 +48,32 @@ def trace(module):
         return int.from_bytes(cpu.mem_read(address, 4), "little")
 
     def hook(u, address, size, context):
-        if address not in (0x10024520, 0x100290F0, 0x100539B0):
+        if address not in (
+            0x10024520,
+            0x100290F0,
+            0x100539B0,
+            0x100BA880,
+            0x100522F0,
+            0x10052240,
+            0x10068190,
+            clear,
+            event,
+        ):
             return
         sp = u.reg_read(UC_X86_REG_ESP)
-        if address == 0x10024520:
+        if address == clear:
+            cpu.mem_write(read(sp + 4), bytes([read(sp + 8)]) * read(sp + 12))
+            pop = 0
+        elif address == event:
+            events.append(bytes(cpu.mem_read(read(sp + 8), 48)).split(bytes(1))[0])
+            pop = 0
+        elif address == 0x10068190:
+            returned.append(read(sp + 4))
+            pop = 4
+        elif address in (0x100BA880, 0x100522F0, 0x10052240):
+            # Empty collection is verified separately in verify_original_mode_unlocks.
+            pop = 0 if address == 0x10052240 else 4
+        elif address == 0x10024520:
             if read(sp + 4) != 32:
                 raise ValueError("Unexpected allocation")
             u.reg_write(UC_X86_REG_EAX, layer)
@@ -87,6 +114,17 @@ def trace(module):
         put(scene + 0xFC + i * 4, button)
         put(button, 0x10294414)
         put(button + 12, 1)
+    if route is not None:
+        put(0x10189724, clear)
+        put(0x10189550, event)
+        put(scene, 0x102922A4)
+        put(scene + 0x118, overlay)
+        put(scene + 0x120, empty_panel)
+        put(scene + 0x128, 0xFFFFFFFF, 2, int(route != 1123))
+        put(scene + 0x61D4, 1)
+        put(scene + 0x6078, 2400)
+        put(scene + 0x7000 + 0x3241, 1)
+        put(0x10A71078, scene + 0x15000)
     for tick in range(41):
         cpu.reg_write(UC_X86_REG_ESI, scene + 0x48)
         call(0x1000DEC0)
@@ -101,11 +139,56 @@ def trace(module):
         values += [read(overlay + off) for off in range(16, 68, 4)] + [
             read(overlay + 12) & 255
         ]
-        yield " ".join(map(str, values))
+        if route is None:
+            yield " ".join(map(str, values))
         if tick < 40:
             put(render + 748, read(render + 748) - read(render + 744))
     if cues != [(92, 0)]:
         raise RuntimeError("Unexpected cue sequence")
+    if route is None:
+        return
+    slot = {123: 1, 1023: 2}.get(route, 0)
+    for tick in range(41, 120):
+        if tick == 46 and route == 1223:
+            put(scene + 0x6078, 0)
+        if tick == 47 and route != 1223:
+            put(buttons[slot] + 40, 5)
+        cpu.reg_write(UC_X86_REG_ESI, scene + 0x48)
+        call(0x1000DEC0)
+        values = [
+            route,
+            tick,
+            read(scene + 80),
+            read(scene + 104),
+            read(scene + 112),
+            read(scene + 116),
+            read(scene + 124) - 1,
+            read(scene + 128) - 1,
+            read(scene + 296),
+            byte_flag(cpu, scene + 120),
+        ]
+        values += [byte_flag(cpu, b + 12) for b in buttons] + [read(render + 748)]
+        yield " ".join(map(str, values))
+        if returned:
+            break
+    selected = {23: 0, 123: 2, 1023: 3, 1123: 1, 1223: 0}[route]
+    if returned != [[8, 7, 10, 9][selected]]:
+        raise ValueError(("Bad return scene", route, returned))
+    if cues != [(92, 0), (191, 0), ([97, 100, 98, 99][selected], 0)]:
+        raise ValueError(("Bad mode cues", route, cues))
+    if events != [
+        [
+            b"/coin/mode_online",
+            b"/coin/mode_local",
+            b"/coin/mode_reflesia",
+            b"/coin/mode_dojo",
+        ][selected]
+    ]:
+        raise ValueError(("Bad mode event", route, events))
+
+
+def byte_flag(cpu, addr):
+    return cpu.mem_read(addr, 1)[0]
 
 
 if __name__ == "__main__":
@@ -122,3 +205,16 @@ if __name__ == "__main__":
         if a != b:
             raise RuntimeError(f"Mode tick {i} native {a}, original {b}")
     print("PASS 41 mode callbacks, overlay and seven button flags")
+
+    expected = [
+        line for route in (23, 123, 1023, 1123, 1223) for line in trace(raw, route)
+    ]
+    native = subprocess.check_output(
+        [sys.argv[2], "--mode-choice"], text=True
+    ).splitlines()
+    if native != expected:
+        for i, (a, b) in enumerate(zip(native, expected)):
+            if a != b:
+                raise ValueError(f"Choice tick {i}: native {a}, original {b}")
+        raise ValueError("Choice length mismatch")
+    print("PASS", len(expected), "mode selection ticks including timeout")

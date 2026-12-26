@@ -13,6 +13,47 @@
 #include <utility>
 
 namespace rb {
+void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,const OriginalGameTables &tables,
+                                                     OriginalGameNetwork &network,OriginalSystemSound &audio,
+                                                     std::function<uint64_t()> clock,
+                                                     std::function<void(std::string_view)> event) {
+    if (!clock || !event) throw Error("Missing mode services");
+    networkMode = [&network] { return network.modeFlag(); };
+    alternate = [&data] {
+        return data.block(data.owner(OriginalGameData::Kind::common)).bytes[4] != 0;
+    };
+    prepareMode = [&data,&tables] { data.prepareMode(tables); };
+    modeInfoSeen = [&data](unsigned id) { return data.modeInfoSeen(id); };
+    resetModeSession = [&network] { network.resetSceneCompletion(); };
+    collectUnlocks = [&data,&tables,clock] { return data.collectModeUnlocks(tables,clock); };
+    beginModeChoice = [&network] { return network.beginModeChoice(); };
+    submitModeChoice = [&network](unsigned mode) { network.submitModeChoice(mode); };
+    takeModeChoice = [&network] { return network.takeModeChoice(); };
+    confirmMode = [&audio,event](unsigned mode) {
+        constexpr const char *events[] = {
+            "/coin/mode_online","/coin/mode_local","/coin/mode_reflesia","/coin/mode_dojo"
+        };
+        constexpr int voices[] = {97,100,98,99};
+        if (mode >= 4) throw Error("Mode event out of range");
+        event(events[mode]);
+        audio.stopSceneVoices();
+        audio.play(0x2000+191*80);
+        audio.play(0x2000+voices[mode]*80);
+    };
+    modePhases = [&data] {
+        auto *p = data.block(data.owner(OriginalGameData::Kind::phase)).bytes;
+        std::array<unsigned,4> values{};
+        for (unsigned i = 0; i < 4; ++i) std::memcpy(&values[i],p+0x54+16*i,4);
+        return values;
+    };
+    character = [&data] {
+        const auto block = data.block(data.owner(OriginalGameData::Kind::playerConfig));
+        uint32_t value;
+        std::memcpy(&value,block.bytes+8,4);
+        return value;
+    };
+}
+
 void OriginalProcesses::PostCaution::bindTutorialAudio(OriginalSystemSound &audio,
                                                        std::function<void()> cancel) {
     stopTutorialStream = [&audio] { audio.stopFirstStream(); };
@@ -709,26 +750,8 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     following.tutorialDisplayTiming = cardEntry.timing;
     following.play = cardEntry.playCommand;
     following.tutorialCompletion = [&s](bool request) { return s.localNetwork.tutorialCompletion(request); };
-    following.networkMode = [&s] { return s.localNetwork.modeFlag(); };
-    following.alternate = [&app] {
-        return app.gameData->block(app.gameData->owner(OriginalGameData::Kind::common)).bytes[4] != 0;
-    };
-    following.prepareMode = [&] { app.gameData->prepareMode(tables); };
-    following.modeInfoSeen = [&app](unsigned id) { return app.gameData->modeInfoSeen(id); };
-    following.resetModeSession = [&s] { s.localNetwork.resetSceneCompletion(); };
-    following.modePhases = [&app] {
-        auto *p = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::phase)).bytes;
-        std::array<unsigned,4> values{};
-        for (unsigned i = 0; i < 4; ++i) std::memcpy(&values[i],p+0x54+16*i,4);
-        return values;
-    };
-    following.character = [&app] {
-        auto &data = *app.gameData;
-        const auto block = data.block(data.owner(OriginalGameData::Kind::playerConfig));
-        uint32_t value;
-        std::memcpy(&value,block.bytes+8,4);
-        return value;
-    };
+    following.bindModeSession(*app.gameData,tables,s.localNetwork,*s.sound,
+        [&] { return avsClock.milliseconds(1); },[&pos](std::string_view path) { pos.postLocal(path); });
     following.tutorialTiming = tables.tutorialTiming;
     following.tutorialTicks = [&] { return uint32_t(avsClock.milliseconds(1)); };
     following.tutorialSounds = [&] {

@@ -1657,3 +1657,54 @@ overlay fields. The allocator, audio call and user layer factory are
 intercepted. The native resource fixture runs 41 draws for each variant,
 checks uploaded texture handles and verifies teardown. These checks are
 separate from scene 27 and do not demonstrate Release boot or pixel parity.
+
+### Mode unlock collection and offline selection
+
+Scene 23 calls 100BA880 once when the entry timer has drained. The native
+implementation keeps the game data in memory. It makes no AVS file writes
+and does not construct a player identity.
+
+| Entry | Restored operation |
+| --- | --- |
+| 10086550 and 100A7700 | Visit pending 16-byte announcement records by group and serial, check the category or item restriction, clear +12 and set +13 on acceptance. |
+| 1008B1B0 and 1008B170 | Decode item_ctrl/data into the volatile auxiliary list. An empty update leaves the last list in place. Ignore card_only grants on a guest. The live service feed remains open. |
+| 100A7670 and 100A7570 | Apply each batch after collection. Update song charts and last song selection, merge item masks, and use signed maximum for group 13. |
+| 10085E90 and 1008C790 | Mark changed 24-byte items and update their timestamp only when the parameter changes. Check each chart against its level and override. |
+| 1012DD40 and 1012D8E0 | Apply automatic title placement and deduplicate the display list by group and ID. Each 20-byte notice carries group, ID, parameter, extra value and flags. |
+| 100BAD15 | For count 5 and multiples of 10, advance key 38 by up to eight using the tagged rows at 10365078. |
+| 100BB1A0 and 100BB090 | Empty lists advance to local acknowledgement. A nonempty list enters the unlock panel at 1012FE70. Its first presentation call at 1012EF40 is still open. |
+| 100BAE10 and 100B93F0 | Gate seven controls on menu state, branch flags and countdown. Consume presses on the following callback and apply the timer default. |
+| 1007C1D0 and 1007C240 | Local mode stores the chosen value and consumes the completion latch. The network path with a live peer remains unavailable. |
+| 100B98F0 | Disable controls, submit the local mode event, stop prior audio, request confirmation and voice cues, then return after age 60 with a capture transition. |
+
+| Selection | Return argument | Voice slot |
+| --- | --- | --- |
+| Normal | 8 | 97 |
+| Shop | 7 | 100 |
+| Reflesia | 10 | 98 |
+| Class | 9 | 99 |
+
+The mode information branch at 10139FD0 and nonempty reward rendering
+are not complete. The subsequent scene owners are not validated by
+checking return arguments. No live matching, server acknowledgement,
+payment or account writes are exercised by the tests.
+
+#### Verification
+
+- verify_original_mode_unlocks.py runs the pinned 100BA880 code with
+  isolated storage, clock and vector helpers. Five snapshots compare
+  345 fields covering both batches, item ownership, title placement,
+  announcement flags, selected charts and parameter 38.
+- verify_original_mode_entry.py checks 41 initial callbacks, then 344
+  updates across four local selections and timeout. The second trace
+  uses an empty unlock list, intercepted POS and sound calls, and
+  controlled press edges. It verifies callback changes, counters and
+  button flags. Original branch destinations and voice IDs are checked
+  separately in the oracle.
+- On Windows the optional --tutorial inspection reuses the mounted
+  resources and game data after scene 27 retires. It admits scene 23
+  separately with a loopback-only network owner, a menu fixture and an
+  in-memory event recorder. The three visible button centers are derived
+  from AFP placements. Each selection submits 110 frames and releases
+  the mode layer. These are isolated dispatcher roots, not a Release
+  boot-to-selection test.

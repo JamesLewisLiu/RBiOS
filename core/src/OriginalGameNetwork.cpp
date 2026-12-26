@@ -119,6 +119,7 @@ struct OriginalGameNetwork::Impl {
     std::array<uint8_t, 4> broadcastAddress{};
     std::unique_ptr<Driver> driver;
     uint32_t global = 0, main = 0, manager = 0, forward = 0, forwardProxy = 0;
+    uint32_t modeChoice = 0; // 12477E80 +0
     bool closed = false;
     uint32_t create(uint32_t bytes) {
         blocks.emplace_back(bytes, 0);
@@ -466,10 +467,36 @@ void OriginalGameNetwork::stop() noexcept {
     impl_->stop();
 }
 void OriginalGameNetwork::resetSceneCompletion() {
-    if (!impl_->main) throw Error("Missing tutorial network owner");
+    if (!impl_->main || impl_->closed) throw Error("Missing scene network owner");
+    impl_->modeChoice = 0;
     auto *p = impl_->data(impl_->main);
     p[0x3274] = 0;
     put(p+0x20,0);
+}
+bool OriginalGameNetwork::beginModeChoice() {
+    if (!impl_->main || impl_->closed || !modeFlag())
+        throw Error("Live mode acknowledgement unavailable");
+    // 100BB090 and 100BB155. Local mode acknowledges on the first visit.
+    impl_->data(impl_->main)[0x3274] = 1;
+    return takeModeChoice().has_value();
+}
+void OriginalGameNetwork::submitModeChoice(unsigned mode) {
+    if (!impl_->main || impl_->closed || !modeFlag() || mode > 3)
+        throw Error("Invalid or unbound mode selection");
+    // 1007C1D0, local branch. No matching packet is sent.
+    impl_->modeChoice = mode;
+    impl_->data(impl_->main)[0x3274] = 1;
+}
+std::optional<unsigned> OriginalGameNetwork::takeModeChoice() {
+    if (!impl_->main || impl_->closed || !modeFlag())
+        throw Error("Live mode selection polling unavailable");
+    auto *p = impl_->data(impl_->main);
+    put(p+0x33bb,impl_->modeChoice); // 1007C240
+    if (!p[0x3274]) return {};
+    const auto mode = word(p+0x33bb);
+    p[0x3274] = p[0x3275] = 0;
+    put(p+0x33bb,0);
+    return mode;
 }
 bool OriginalGameNetwork::tutorialCompletion(bool request) {
     // 1013AE70 and 1007C390: local mode has no matching handle to poll.

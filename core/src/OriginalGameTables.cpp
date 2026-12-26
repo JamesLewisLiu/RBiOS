@@ -84,7 +84,11 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         const auto address = Reader(pe,table(0x101b06e4+28*i,4)).u32();
         if (address < 0x10000000) throw Error("Invalid player title address");
         panel.titles[i] = cstring(pe,table(address,64),64);
+        tables.titleSides[i] = Reader(pe,table(0x101b06ec+28*i,4)).u32();
     }
+    // 100AA3D0 counts rows tagged 1, not the size of the title label table.
+    for (unsigned i = 0; i < 348; ++i)
+        if (Reader(pe,table(0x10365078+20*i,4)).u32() == 1) ++tables.modeTitleCount;
     Reader levels(pe,table(0x10241bd8,99*12));
     for (unsigned i = 0; i < 99; ++i) {
         panel.experience[i] = levels.i32();

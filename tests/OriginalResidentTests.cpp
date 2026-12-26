@@ -2,6 +2,7 @@
 #include <cmath>
 #include "OriginalDisplayRecorder.hpp"
 #include "OriginalProcessRig.hpp"
+#include "rb/OriginalGameNetwork.hpp"
 #include "SoundFixture.hpp"
 #include "WindowsFontDevice.hpp"
 #include "ResidentFixture.hpp"
@@ -223,7 +224,7 @@ void records(const OriginalBm2d &bm, const rb::test::DisplayRecorder &gpu, bool 
     }
 }
 // Offline scene 27 integration. The host sink consumes exactly 735 frames per tick.
-void tutorialRun(OriginalBm2d &bm,AvsNativeFilesystem &files,AvsTasks &tasks,
+void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsTasks &tasks,
                  const OriginalGameTables &tables,OriginalGameData &data,OriginalRandom &random) {
     auto sink = std::make_shared<test::RecordingAudio>();
     OriginalSystemSound audio;
@@ -356,6 +357,69 @@ void tutorialRun(OriginalBm2d &bm,AvsNativeFilesystem &files,AvsTasks &tasks,
     CHECK(modes == std::vector<unsigned>({12,14}));
     CHECK(!audio.firstStreamMilliseconds());
     dispatcher.stop();
+
+    // The scene 27 owner has retired. Reuse its graph, task and game data
+    // services with an isolated scene 23 root. The driver binds only loopback.
+    auto bootImage = importAvsBootConfig();
+    AvsArena arena(0x80000);
+    AvsSynchronizationPools sync(thread.descriptors,bootImage);
+    AvsPrivateNetwork local(thread.descriptors,thread.mutexes,bootImage,arena);
+    AvsNetworkBootstrap boot(thread.descriptors,sync,local,3);
+    AvsBlockHeap heap(thread.descriptors,thread.mutexes,arena.tail(),AvsBlockHeap::Kind::privateHeap);
+    OriginalGameNetwork network;
+    OriginalGameNetwork::Inputs net;
+    net.driver = OriginalGameNetwork::loopback(thread.descriptors,local,boot,heap);
+    AvsInterfaceTable interfaces;
+    interfaces.count = 1;
+    const uint8_t loopback[] = {127,0,0,1,255,0,0,0,127,255,255,255};
+    std::copy_n(loopback,12,interfaces.records[0].begin()+8);
+    net.interfaces = [&](unsigned selector,AvsArenaSpan dst) { return interfaces.read(selector,dst); };
+    net.facility = [](unsigned,const char *) -> std::optional<uint32_t> { return {}; };
+    net.ticks = [] { return 41000u; };
+    CHECK(network.start(std::move(net)) && network.modeFlag());
+    std::vector<std::string> events;
+    post.bindModeSession(data,tables,network,audio,[] { return 41000u; },
+        [&](std::string_view path) { events.emplace_back(path); });
+    OriginalProcesses::SceneOverlays::Menu menu{};
+    OriginalProcesses::SceneOverlays overlays{};
+    overlays.menu = &menu;
+    services.app.overlays = &overlays;
+    for (unsigned index = 0; index < 3; ++index) {
+        OriginalProcesses mode;
+        uint8_t *owner = nullptr;
+        menu = {};
+        menu.apply = [](unsigned id) { CHECK(id == 1); };
+        test::ProcessRig::startFollowing(mode,23,[&](size_t n) {
+            auto block = std::make_unique<uint8_t[]>(n);
+            if (n == 0x138 && !owner) owner = block.get();
+            return block;
+        });
+        unsigned draws = 0;
+        for (unsigned tick = 0; tick < 180 && mode.state().active; ++tick) {
+            bm.advanceBootFrame(1.f/60.f);
+            OriginalCabinetInput::Frame sample{};
+            if (draws == 46) {
+                const auto area = post.modeArea(index);
+                const float x = (area.bounds[0]+area.bounds[1])/2, y = (area.bounds[2]+area.bounds[3])/2;
+                CHECK(x > 0 && y > 0);
+                sample.contacts[0] = {21,true,true,false,int(area.tx+area.a*x+area.c*y),
+                                      int(area.ty+area.b*x+area.d*y),false};
+            }
+            CHECK(mode.update(services,sample));
+            if (!tick) CHECK(owner && tasks.wait(word(owner+68)) == 0);
+            auto commands = mode.draw({},{});
+            auto display = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
+            bm.appendMode(display);
+            if (!display.sprites.empty()) ++draws;
+            display.advanceTransition(post.render);
+            sink->source->render(left.data(),right.data(),735);
+            mode.finishFrame();
+        }
+        CHECK(draws == 110 && !mode.state().active && !bm.state().modeLayer);
+        mode.stop();
+    }
+    CHECK(events == std::vector<std::string>({"/coin/mode_online","/coin/mode_reflesia","/coin/mode_dojo"}));
+    network.stop();
     audio.stop();
 }
 void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
@@ -475,6 +539,8 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
                     post.updateMode(tick);
                     BootFrame display;
                     bm.appendMode(display);
+                    CHECK(post.modeArea(0).bounds[1] > 0 && post.modeArea(3).bounds[1] > 0);
+                    CHECK((post.modeArea(1).bounds[1] > 0) == normal);
                     CHECK(!display.sprites.empty());
                     for (const auto &sprite : display.sprites) CHECK(gpu.sheets.count(sprite.sheet));
                 }
@@ -632,7 +698,7 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
                 if (integrated) {
                     post.release(27);
                     const auto before = gpu.sheets.size();
-                    tutorialRun(bm,files,tasks,tables,data,random);
+                    tutorialRun(t,bm,files,tasks,tables,data,random);
                     CHECK(gpu.sheets.count(OriginalFonts::textureId) && gpu.sheets.size() == before+1);
                 }
             }

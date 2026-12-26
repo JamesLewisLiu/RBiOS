@@ -372,6 +372,110 @@ void tableBounds() {
     bytes.resize(0x3643f7 - delta);
     rejects([&] { OriginalGameTables::read(bytes); });
 }
+void modeUnlocks(bool dump = false) {
+    auto tables = inputs();
+    tables.itemCounts[0] = tables.itemCounts[13] = 945;
+    tables.itemCounts[6] = 90;
+    tables.itemCounts[7] = 112;
+    tables.titleSides[3] = 1;
+    tables.modeTitleCount = dump ? 140 : 14;
+    auto services = offline();
+    std::vector<uint8_t *> blocks;
+    Data data([&](size_t n) {
+        auto b = alloc(n);
+        blocks.push_back(b.get());
+        return b;
+    });
+    auto clock = [] { return uint64_t(67000); };
+    data.construct(tables,0,clock);
+    data.initialize(tables,clock,[] { return std::nullopt; },{},&services);
+    auto rng = OriginalRandom::seeded(41);
+    data.finish(tables,rng);
+    auto group = [&](Kind kind,unsigned n) { return blocks.at(data.block(data.owner(kind)).links.at(n).target); };
+    auto *account = blocks.at(data.owner(Kind::account));
+    auto *records = blocks.at(data.owner(Kind::musicRecord));
+    auto *config = blocks.at(data.owner(Kind::playerConfig));
+    std::memset(account+32,0,4);
+    account[32] = 4;
+    for (unsigned i = 0; i < 4; ++i) records[0x90+148*(44+i*945)] = 0;
+    auto notice = [&](unsigned g,unsigned id,unsigned param) {
+        auto *row = group(Kind::announcement,g)+16*id;
+        row[8] = param;
+        row[12] = 1;
+    };
+    notice(0,44,3);
+    notice(6,2,4);
+    notice(6,3,1);
+    notice(6,86,7);
+    notice(7,3,0);
+    notice(13,44,5);
+    group(Kind::item,6)[3*24+21] = 1;
+    auto collect = [&] {
+        auto rows = data.collectModeUnlocks(tables,clock);
+        if (!dump) return rows;
+        std::cout << rows.size();
+        for (const auto &r : rows)
+            std::cout << ' ' << r.group << ' ' << r.id << ' ' << r.parameter << ' ' << r.extra << ' ' << r.flags;
+        for (const auto &[g,id] : std::array<std::pair<unsigned,unsigned>,9>{{
+            {0,44},{6,2},{6,3},{6,86},{7,3},{13,44},{6,4},{6,5},{14,1}}}) {
+            auto *item = group(Kind::item,g)+24*id;
+            auto *entry = group(Kind::announcement,g)+16*id;
+            for (unsigned off : {8,12,16}) {
+                uint32_t value;
+                std::memcpy(&value,item+off,4);
+                std::cout << ' ' << value;
+            }
+            std::cout << ' ' << unsigned(item[20]) << ' ' << unsigned(entry[12]) << ' ' << unsigned(entry[13]);
+        }
+        for (unsigned j = 0; j < 4; ++j) std::cout << ' ' << data.chartState(44,j);
+        std::cout << ' ' << field(data,Kind::playerConfig,16) << ' ' << field(data,Kind::playerConfig,72)
+                  << ' ' << data.modeTitleLimit() << '\n';
+        return rows;
+    };
+    auto batch = collect();
+    CHECK(batch.size() == 4 && batch[0].group == 0 && batch[0].id == 44 && batch[0].parameter == 3);
+    CHECK(batch[1].group == 6 && batch[1].id == 2 && batch[2].group == 7 && batch[3].group == 13);
+    CHECK(!data.modeTitleLimit() && data.chartState(44,0) == 2 && data.chartState(44,1) == 2);
+    CHECK(!data.chartState(44,3) && config[0x48] == 44 && config[16] == 3);
+    CHECK(group(Kind::item,6)[86*24+12] == 2 && group(Kind::announcement,6)[3*16+12] == 1);
+    CHECK(group(Kind::announcement,6)[2*16+13] && !group(Kind::announcement,6)[2*16+12]);
+    CHECK(group(Kind::item,6)[2*24+8] == 4 && group(Kind::item,6)[2*24+20]);
+    CHECK(field(data,Kind::playerConfig,16) == 3);
+    account[32] = 5;
+    notice(13,44,2);
+    notice(6,2,2);
+    collect();
+    CHECK(group(Kind::item,13)[44*24+8] == 5 && group(Kind::item,6)[2*24+8] == 6);
+    CHECK(data.modeTitleLimit() == 8);
+    auto grant = [](unsigned type,unsigned id,unsigned parameter,bool cardOnly) {
+        Property row; row.name = "data";
+        auto number = [&](const char *name,unsigned n) {
+            Property field; field.name = name; field.type = 6;
+            field.value = {0,0,0,uint8_t(n)};
+            row.children.push_back(field);
+        };
+        number("item_type",type);
+        number("item_id",id);
+        number("item_param",parameter);
+        number("notice",1);
+        number("card_only",cardOnly);
+        return row;
+    };
+    Property list; list.name = "item_ctrl";
+    list.children = {grant(0,44,8,false),grant(6,4,7,false),grant(6,5,7,true),
+                     grant(6,5,1,true),grant(4,1,0,false),grant(13,44,8,false),grant(14,1,2,false)};
+    data.loadItemControl(list);
+    account[32] = 10;
+    CHECK(collect().empty());
+    CHECK(data.modeTitleLimit() == (dump ? 16u : 14u) && data.chartState(44,3) == 2);
+    CHECK(group(Kind::item,6)[4*24+12] == 2 && !group(Kind::item,6)[4*24+8]);
+    CHECK(!group(Kind::item,6)[5*24+12] && group(Kind::item,14)[24+8] == 2);
+    CHECK(!group(Kind::item,4)[24+12] && group(Kind::item,13)[44*24+8] == 5);
+    account[24] = 1;
+    batch = collect();
+    CHECK(batch.size() == 1 && batch[0].group == 6 && batch[0].id == 5);
+    CHECK(collect().empty());
+}
 void cardSummary(bool dump = false,bool tutorial = false) {
     auto tables = inputs();
     tables.itemCounts[6] = 3;
@@ -781,6 +885,10 @@ void faults() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--mode-unlocks") {
+            modeUnlocks(true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--tutorial-players") {
             cardSummary(false,true);
             return 0;
@@ -801,6 +909,7 @@ int main(int argc, char **argv) {
             regionDefaults(i);
         tableBounds();
         guestSession(false);
+        modeUnlocks();
         cardSummary();
         rankings();
         faults();

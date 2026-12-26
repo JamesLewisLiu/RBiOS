@@ -85,6 +85,12 @@ struct OriginalGameData::Impl {
     uint32_t region = 0;
     uint32_t testSeconds = 0;
     std::array<uint32_t,256> guestVisits{};
+    struct Grant {
+        uint32_t group, id, parameter;
+        bool notice, cardOnly;
+    };
+    std::vector<Grant> itemControl;
+    std::array<uint32_t,256> guestParameters{};
     bool started = false, dispatching = false;
     explicit Impl(Allocate alloc) : allocate(std::move(alloc)) {
         if (!allocate)
@@ -355,6 +361,7 @@ struct OriginalGameData::Impl {
             break;
         case Kind::playerParam: {
             guestVisits.fill(0);
+            guestParameters.fill(0);
             // The constructed map is empty. Preserve its three sentinel
             // links and the iterator proxy; only the size is reset.
             auto &head = storage.at(storage[index(k)].links.at(1).target);
@@ -822,7 +829,141 @@ bool OriginalGameData::modeInfoSeen(unsigned id) const {
     if (id > 82) return false;
     if (impl_->info.initialized != count || word(impl_->bytes(Kind::playerParam)+32))
         throw Error("Mode information parameter map unavailable");
-    return false;
+    const unsigned base = id < 64 ? 9 : 68;
+    const unsigned bit = id % 64;
+    return (impl_->guestParameters[base+bit/32] & (1u << (bit%32))) != 0;
+}
+void OriginalGameData::loadItemControl(const Property &root) {
+    auto &d = *impl_;
+    if (d.info.auxiliaries != size_t(Auxiliary::count)) throw Error("Missing item control owner");
+    const auto *list = root.name == "item_ctrl" ? &root : root.child("item_ctrl");
+    if (!list) return;
+    std::vector<Impl::Grant> pending;
+    for (const auto &row : list->children) {
+        if (row.name != "data") continue;
+        auto read = [&](const char *key,uint32_t fallback) {
+            const auto *field = row.child(key);
+            if (!field) return fallback;
+            const auto numbers = field->integers();
+            if (numbers.size() != 1) throw Error("Invalid item control field");
+            return uint32_t(numbers.front());
+        };
+        pending.push_back({read("item_type",UINT32_MAX),read("item_id",UINT32_MAX),
+                           read("item_param",UINT32_MAX),read("notice",0)!=0,read("card_only",0)!=0});
+    }
+    if (!pending.empty()) d.itemControl = std::move(pending);
+}
+uint32_t OriginalGameData::modeTitleLimit() const { return impl_->guestParameters[38]; }
+
+std::vector<OriginalProcesses::PostCaution::Unlock>
+OriginalGameData::collectModeUnlocks(const Tables &t,const Clock &clock) {
+    auto &d = *impl_;
+    if (d.info.initialized != count || !clock) throw Error("Mode unlock data unavailable");
+    using Unlock = OriginalProcesses::PostCaution::Unlock;
+    std::vector<Unlock> notices, batch;
+    auto *config = d.bytes(Kind::playerConfig);
+    auto *account = d.bytes(Kind::account);
+    auto *records = d.bytes(Kind::musicRecord);
+    auto rule = [&](uint32_t song) {
+        const auto id = t.catalog[song].id;
+        return d.bytes(Kind::musicInfo)+ruleBase+144*(id < songCount ? id : 0);
+    };
+    auto eligible = [&](uint32_t group,uint32_t id) {
+        if (group >= t.itemCounts.size() || id >= t.itemCounts[group]) return false;
+        if (group) return !d.itemArray(Kind::item,group,t)[24*id+21];
+        const auto category = word(rule(id)+24);
+        return (category == 5 ? t.catalog[id].category : category) != 0;
+    };
+    auto enqueue = [&](const Unlock &u) {
+        // 1012DD40 applies the automatic title side effect before 1012D8E0.
+        if ((u.group == 0 && u.id >= songCount) || (u.group == 6 && u.id >= 86) ||
+            (u.group == 8 && u.id >= 40) || (u.group == 13 && (u.id >= songCount || u.parameter > 8))) return;
+        if (u.group == 7 && u.id < t.titleSides.size()) {
+            const auto side = t.titleSides[u.id];
+            if (side < 2 && config[20+side]) put(config+12+4*side,u.id);
+        }
+        for (const auto &prior : notices)
+            if (prior.group == u.group && prior.id == u.id) return;
+        notices.push_back(u);
+    };
+    auto assign = [&](unsigned group,unsigned id,uint32_t mask) {
+        if (id >= t.itemCounts[group]) return;
+        auto *item = d.itemArray(Kind::item,group,t)+24*id;
+        if (word(item+12) <= 1) {
+            put(item+12,2);
+            item[20] = 1;
+        }
+        const auto old = word(item+8);
+        const auto value = group == 13 ? uint32_t(std::max(int32_t(old),int32_t(mask))) : old|mask;
+        if (value != old) {
+            put(item+8,value);
+            item[20] = 1;
+            put(item+16,uint32_t(clock()/1000)+32400);
+        }
+    };
+    auto apply = [&] {
+        // 100A7670 -> 100A7570. The complete batch is collected before any grants.
+        for (const auto &u : batch) {
+            const bool linked = u.group == 13 && int32_t(u.parameter) >= 8;
+            if (!u.group || linked) {
+                const auto mask = linked ? u.extra : u.parameter;
+                const auto &song = t.catalog[u.id];
+                const auto *info = rule(u.id);
+                const auto category = word(info+24);
+                if (category == 5 ? song.category : category) {
+                    for (unsigned j = 0; j < 4; ++j) {
+                        if (!(mask & (1u<<j)) || song.levels[j] >= 128) continue;
+                        const auto level = word(info+28+4*j);
+                        if ((level == UINT32_MAX ? unsigned(song.levels[j])-1 : level) <= 14)
+                            put(records+0x90+recordStride*(u.id+songCount*j),2);
+                    }
+                }
+                put(config+0x48,u.id);
+                put(config+0x4c,0);
+                if (linked) assign(0,u.id,mask);
+            }
+            assign(u.group,u.id,u.parameter);
+        }
+        batch.clear();
+    };
+
+    // 10086550 -> 100A7700, group-major then serial-major.
+    for (unsigned group = 0; group < t.itemCounts.size(); ++group) {
+        auto *rows = d.itemArray(Kind::announcement,group,t);
+        for (unsigned id = 0; id < t.itemCounts[group]; ++id) {
+            auto *entry = rows+16*id;
+            if (!entry[12] || !eligible(group,id)) continue;
+            entry[12] = 0;
+            entry[13] = 1;
+            batch.push_back({group,id,word(entry+8),0,0});
+            enqueue(batch.back());
+        }
+    }
+    apply();
+    // 1008B170 snapshots item_ctrl. The notice bit controls presentation only.
+    for (const auto &grant : d.itemControl) {
+        const auto group = grant.group, id = grant.id;
+        if ((grant.cardOnly && !account[24]) || group == 4 || group == 13 ||
+            group >= t.itemCounts.size() || id >= t.itemCounts[group]) continue;
+        if (group != 14 && !eligible(group,id)) continue;
+        if (group == 0) {
+            bool owned = false;
+            for (unsigned j = grant.parameter == 8 ? 3 : 0; j < 4; ++j)
+                if (chartState(id,j) == 2) owned = true;
+            if (owned) continue;
+        } else if (word(d.itemArray(Kind::item,group,t)+24*id+12) == 2) continue;
+        const uint32_t param = !group || group == 14 ? grant.parameter : 0;
+        const Unlock u{group,id,param,0,0};
+        if (grant.notice && account[24]) enqueue(u);
+        if (eligible(group,id)) batch.push_back(u);
+    }
+    apply();
+    const auto plays = int32_t(word(account+32));
+    if (plays == 5 || plays%10 == 0) {
+        auto &limit = d.guestParameters[38];
+        if (limit < t.modeTitleCount) limit += std::min(8u,t.modeTitleCount-limit);
+    }
+    return notices;
 }
 void OriginalGameData::chooseOpeningCharacter(const Tables &tables,unsigned id) {
     if (impl_->info.initialized != count || tables.itemCounts[6] < 3 || id >= 3)

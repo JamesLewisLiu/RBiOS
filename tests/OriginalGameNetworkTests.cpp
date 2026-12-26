@@ -216,6 +216,12 @@ void offline(bool output = false) {
     CHECK(net.tutorialCompletion(true) && net.tutorialCompletion(false));
     net.resetSceneCompletion();
     CHECK(!net.tutorialCompletion(false));
+    CHECK(net.beginModeChoice() && !net.takeModeChoice());
+    for (unsigned mode = 0; mode < 4; ++mode) {
+        net.submitModeChoice(mode);
+        CHECK(net.takeModeChoice() == mode && !net.takeModeChoice());
+    }
+    CHECK(f.calls == calls);
     const auto prior = net.record();
     net.resetSession();
     CHECK(net.record() == prior && f.calls == calls && net.state().offlineTicks == 36001);

@@ -3023,6 +3023,8 @@ struct OriginalProcesses::Impl {
         if (l->timeState() == 3) router->pop(16,seq,19);
     }
     std::array<Title::StartButton,4> openingButtons{};
+    std::array<Title::StartButton,7> modeButtons{};
+    unsigned modeTicks = 0;
     AppSelection *followingSelection = nullptr;
     std::shared_ptr<MusicSheet> tutorialSheet;
     std::unique_ptr<StageSession> tutorialSession;
@@ -3787,7 +3789,7 @@ struct OriginalProcesses::Impl {
                 release(target(at(block,0x5c)));
             release(block);
         }
-        for (unsigned offset : {0x64,0x6c,0x104})
+        for (unsigned offset : {0x64,0x6c,0x104,0x110})
             if (word(p+offset)) release(target(p+offset));
         dropPanelList(p,0x44);
         release(sub);
@@ -4089,6 +4091,8 @@ struct OriginalProcesses::Impl {
         following = s;
         followingSelection = app.selection;
         openingButtons = {};
+        modeButtons = {};
+        modeTicks = 0;
         followingId = id;
         followingOwner = target(find(id)+12);
         sceneTasks = s->tasks;
@@ -4866,7 +4870,7 @@ struct OriginalProcesses::Impl {
         put(game+0x70,cursor);
         game[0x74] = cursor == tutorialSheet->initialObjects.size();
     }
-    void stepModeEntry(uint8_t *scene,const AppServices &app) {
+    void stepModeEntry(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         // 100B9590 commits the queued callback before processing the timer.
         if (word(scene+0x68)) {
             put(scene+0x58,word(scene+0x50));
@@ -4881,39 +4885,167 @@ struct OriginalProcesses::Impl {
             put(scene+0x80,0);
             put(scene+0x88,0);
         }
-        if (word(scene+0x50) == 0x100bb1a0)
-            throw Error("Mode unlock collection 100BA880 unavailable");
-        if (word(scene+0x50) != 0x100bb240 || !following->resetModeSession || !following->updateMode)
+        if (!following->resetModeSession || !following->updateMode)
             throw Error("Missing mode entry services");
-        auto *render = following->render.data;
+        auto *r = following->render.data;
+        auto *menu = app.overlays ? app.overlays->menu : nullptr;
         const auto age = word(scene+0x7c);
-        if (!age) {
-            if (app.overlays && app.overlays->menu) app.overlays->menu->timerEnabled = false;
-            for (unsigned i = 0; i < 7; ++i) *at(target(scene+0xfc+4*i),12) = 0;
-            following->resetModeSession();
-            put(render+744,1);
-            put(render+748,40);
-            put(render+752,40);
-            put(render+756,0);
-        }
-        if (!word(render+748)) {
-            if (!word(scene+0x84)) {
-                if (!following->play) throw Error("Missing mode entry cue");
-                following->play(0x2000+92*80);
-                put(scene+0x84,1);
-            }
-            put(scene+0x68,0x100bb1a0);
+        auto queue = [&](uint32_t method) {
+            put(scene+0x68,method);
+            put(scene+0x6c,0);
             put(scene+0x74,0);
             scene[0x78] = 1;
+        };
+        auto buttons = [&](bool active) {
+            for (unsigned i = 0; i < 7; ++i) {
+                const bool allowed = i == 0 || (i < 3 ? scene[0x130] && !scene[0x131] :
+                    !scene[0x132] && i-3 < word(scene+0x12c));
+                *at(target(scene+0xfc+4*i),12) = active && allowed;
+            }
+        };
+        switch (word(scene+0x50)) {
+        case 0x100bb240:
+            if (!age) {
+                if (menu) menu->timerEnabled = false;
+                buttons(false);
+                following->resetModeSession();
+                put(r+744,1);
+                put(r+748,40);
+                put(r+752,40);
+                put(r+756,0);
+            }
+            if (!word(r+748)) {
+                if (!word(scene+0x84)) {
+                    if (!following->play) throw Error("Missing mode entry cue");
+                    following->play(0x2000+92*80);
+                    put(scene+0x84,1);
+                }
+                queue(0x100bb1a0);
+            }
+            break;
+        case 0x100bb1a0: {
+            const auto owner = target(scene+0x120);
+            auto *panel = at(owner);
+            if (!age) {
+                if (!following->collectUnlocks) throw Error("Missing mode unlock source");
+                const auto rows = following->collectUnlocks();
+                if (!rows.empty()) {
+                    static_assert(sizeof(PostCaution::Unlock) == 20);
+                    if (rows.size() > 65535/20) throw Error("Mode unlock queue exceeds block size");
+                    const auto size = uint32_t(rows.size()*20);
+                    const auto entries = create(size);
+                    link(owner,0x110,entries);
+                    std::memcpy(at(entries),rows.data(),size);
+                    put(panel+0x114,word(panel+0x110)+size);
+                    put(panel+0x118,word(panel+0x114));
+                    put(panel+0x24,0x1012fe70);
+                    put(panel+0x2c,0);
+                    panel[0x30] = 1;
+                }
+            }
+            if (word(panel+0x114) == word(panel+0x110) || panel[0x125])
+                queue(0x100bb090);
+            else {
+                // The panel list runs after its parent in this same update.
+                put(panel+0x18,word(panel+0x24));
+                put(panel+0x24,0);
+                panel[0x30] = panel[0x124] = panel[0x125] = 0;
+                put(panel+0x11c,0);
+                put(panel+0x120,0);
+                throw Error("Mode unlock presentation 1012EF40 unavailable");
+            }
+            break;
         }
-        following->updateMode(age);
+        case 0x100bb090:
+            if (!following->beginModeChoice || !following->beginModeChoice())
+                throw Error("Mode acknowledgement unavailable");
+            queue(0x100bae10);
+            break;
+        case 0x100bae10: {
+            if (!menu || !following->modeArea || !following->submitModeChoice || !following->takeModeChoice)
+                throw Error("Missing mode interaction services");
+            const auto state = word(scene+0x70);
+            if (state == 0) {
+                if (!word(scene+0x80)) following->resetModeSession();
+                if (menu->ready) {
+                    menu->timerEnabled = !following->eventMode;
+                    put(scene+0x74,1);
+                    scene[0x78] = 1;
+                }
+            } else if (state == 1) {
+                if (!word(scene+0x80)) buttons(true);
+                unsigned chosen = UINT32_MAX;
+                if (menu->timerEnabled && menu->countdown <= 0) chosen = !scene[0x130];
+                else {
+                    for (unsigned i = 0; i < 3; ++i)
+                        if (modeButtons[i].ready()) {
+                            chosen = !scene[0x130] ? 1 : i ? i+1 : 0;
+                            break;
+                        }
+                    if (chosen == UINT32_MAX) {
+                        for (unsigned i = 0; i < word(scene+0x12c); ++i)
+                            if (modeButtons[i+3].ready()) throw Error("Mode information 10139FD0 unavailable");
+                    }
+                }
+                if (chosen != UINT32_MAX) {
+                    put(scene+0x128,chosen);
+                    following->submitModeChoice(chosen);
+                    menu->timerEnabled = false;
+                    put(scene+0x74,3);
+                    scene[0x78] = 1;
+                }
+            }
+            if (auto chosen = following->takeModeChoice()) {
+                if (*chosen > 3) throw Error("Invalid mode selection");
+                put(scene+0x128,*chosen);
+                queue(0x100b98f0);
+            }
+            break;
+        }
+        case 0x100b98f0: {
+            const auto mode = word(scene+0x128);
+            constexpr unsigned destinations[] = {8,7,10,9};
+            if (mode >= 4 || !following->confirmMode) throw Error("Missing mode confirmation");
+            if (!age) {
+                buttons(false);
+                following->confirmMode(mode);
+            }
+            if (age > 60) {
+                r[741] = 0;
+                r[742] = 1;
+                put(r+744,0);
+                put(r+748,40);
+                put(r+752,40);
+                put(r+756,0);
+                if (!router->pop(23,seq,destinations[mode])) throw Error("Mode return mailbox full");
+            }
+            break;
+        }
+        default: throw Error("Unknown mode callback");
+        }
+        if (menu && menu->timerEnabled && menu->countdown > 0) {
+            --menu->countdown;
+            if (menu->countdown < 300) {
+                scene[0x132] = 1;
+                for (unsigned i = 0; i < 4; ++i) *at(target(scene+0x108+4*i),12) = 0;
+            }
+        }
+        for (unsigned i = 0; i < modeButtons.size(); ++i) {
+            auto *button = at(target(scene+0xfc+4*i));
+            if (!button[12] || !button[44]) { modeButtons[i] = {}; continue; }
+            auto &control = modeButtons[i];
+            control.update(following->modeArea(i),lastInput.contacts);
+            put(button+40,uint32_t(control.state));
+            if (control.ready()) info.lastContact = *control.captured;
+        }
+        following->updateMode(modeTicks++);
         put(scene+0x7c,age+1);
         put(scene+0x80,word(scene+0x80)+1);
     }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
         if (phase == 1) bindFollowing(scene,app);
-        if (followingId == 23 && phase == 3) stepModeEntry(scene,app);
+        if (followingId == 23 && phase == 3) stepModeEntry(scene,seq,app);
         if (followingId == 27 && phase == 3) {
             if (!following->tutorialMovieEnded || !following->tutorialPromptsDone ||
                 !following->tutorialCompletion || !following->tutorialEffectEnded)

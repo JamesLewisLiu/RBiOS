@@ -77,6 +77,8 @@ struct OriginalGameTables {
         uint32_t phase, minimum, song, mask;
     };
     std::vector<GuestUnlock> guestUnlocks;
+    std::array<uint32_t,112> titleSides{};
+    uint32_t modeTitleCount = 0;
     std::array<std::string,83> modeInfoNames, modeSmallNames;
     std::array<std::string,3> tutorialText;
     std::array<std::array<int32_t,2>,86> portraitCenters{};
@@ -202,6 +204,11 @@ class OriginalGameData {
                       const Before & = {});
     void prepareCardSummary();
     void prepareMode(const OriginalGameTables &);
+    // 1008B1B0 replaces the auxiliary item_ctrl list only on nonempty input.
+    void loadItemControl(const Property &);
+    std::vector<OriginalProcesses::PostCaution::Unlock> collectModeUnlocks(
+        const OriginalGameTables &,const Clock &);
+    uint32_t modeTitleLimit() const;
     bool modeInfoSeen(unsigned) const;
     void chooseOpeningCharacter(const OriginalGameTables &,unsigned);
     std::shared_ptr<TutorialController> startTutorialController(

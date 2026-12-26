@@ -15,6 +15,8 @@
 namespace rb {
 class AvsTasks;
 class OriginalSystemSound;
+class OriginalGameData;
+class OriginalGameNetwork;
 struct MusicSheet;
 struct TutorialController;
 struct SessionOptions;
@@ -414,6 +416,15 @@ class OriginalProcesses {
         };
         std::function<uint32_t(const ModeIcons &)> bindModeOverlay;
         std::function<void()> prepareMode, resetModeSession;
+        struct Unlock {
+            uint32_t group, id, parameter, extra, flags;
+        };
+        std::function<std::vector<Unlock>()> collectUnlocks;
+        std::function<bool()> beginModeChoice;
+        std::function<void(unsigned)> submitModeChoice;
+        std::function<std::optional<unsigned>()> takeModeChoice;
+        std::function<StartArea(unsigned)> modeArea;
+        std::function<void(unsigned)> confirmMode;
         std::function<bool(unsigned)> modeInfoSeen;
         std::function<void(unsigned)> updateMode;
         static constexpr std::array<CardEntry::IntroMovie,20> unlockMovies{{
@@ -484,6 +495,9 @@ class OriginalProcesses {
         std::function<void()> bindShutter;
         OriginalRandom *tutorialRandom = nullptr;
         std::function<void()> stopTutorialStream;
+        void bindModeSession(OriginalGameData &,const OriginalGameTables &,OriginalGameNetwork &,
+                             OriginalSystemSound &,std::function<uint64_t()>,
+                             std::function<void(std::string_view)>);
         void bindTutorialAudio(OriginalSystemSound &,std::function<void()> cancel = {});
         std::function<bool()> playTutorialStream;
         std::function<void(unsigned,double)> tutorialDisplayTiming;
