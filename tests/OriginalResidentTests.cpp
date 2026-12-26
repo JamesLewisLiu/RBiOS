@@ -14,7 +14,9 @@
 #include "rb/AvsTasks.hpp"
 #include "rb/AvsThreadLocal.hpp"
 #include <algorithm>
+#include <chrono>
 #include <iostream>
+#include <thread>
 
 namespace {
 using namespace rb;
@@ -582,6 +584,29 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(mode == 7 && rate == 140 && selections > clocks);
         ++clocks;
     };
+    const auto requestPreview = post.preview.request;
+    const auto playPreview = post.preview.play;
+    const auto stopPreview = post.preview.stop;
+    unsigned requestedSong = UINT32_MAX, previewPlays = 0, previewRequests = 0;
+    bool previewStarted = false;
+    post.preview.request = [&](unsigned song) {
+        const auto ok = requestPreview(song);
+        CHECK(ok);
+        requestedSong = song;
+        ++previewRequests;
+        return ok;
+    };
+    post.preview.play = [&] {
+        const auto ok = playPreview();
+        CHECK(ok && requestedSong != UINT32_MAX && audio.firstStreamMilliseconds() > 0);
+        ++previewPlays;
+        previewStarted = true;
+        return ok;
+    };
+    post.preview.stop = [&] {
+        stopPreview();
+        CHECK(!audio.firstStreamMilliseconds());
+    };
     const auto submitSelection = post.drawMusic;
     unsigned selectionTicks = 0, guideTicks = 0, inputTicks = 0;
     unsigned genreIndex = 0, startSong = 0;
@@ -624,6 +649,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     };
     for (unsigned id : {8u,7u}) {
         selectionTicks = guideTicks = inputTicks = 0;
+        requestedSong = UINT32_MAX;
+        previewPlays = previewRequests = 0;
         moved = switched = cardSelected = false;
         genreIndex = id == 8 ? 0 : 5;
         OriginalProcesses flow;
@@ -671,7 +698,19 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 if (selectionTicks) CHECK(!frame.glyphs.empty() && frame.sprites.size() > 50);
                 frame.advanceTransition(post.render);
                 sink->source->render(left.data(),right.data(),735);
+                if (previewStarted) {
+                    CHECK(audio.firstStreamMilliseconds() == 16);
+                    previewStarted = false;
+                }
                 flow.finishFrame();
+                // Give the real worker its original 16 ms admission interval
+                // in this host test, which otherwise runs without a display.
+                if (audio.musicPending()) {
+                    const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(5);
+                    while (audio.musicPending() && std::chrono::steady_clock::now() < deadline)
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    CHECK(!audio.state().musicPending && !audio.state().musicResult);
+                }
             }
         } catch (const Error &e) { boundary = e.what(); }
         std::cerr << "music flow=" << id << " rendered=" << selectionTicks << " genre=" << guideTicks
@@ -683,6 +722,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
         CHECK(guideSong != startSong && word(select+416) == tapSong);
         CHECK(word(data.battle().setup.data()+0xf4) == 1);
+        CHECK(previewRequests >= 2 && previewPlays == previewRequests && requestedSong == tapSong);
+        std::cerr << "preview flow=" << id << " requests=" << previewRequests
+                  << " starts=" << previewPlays << " final=" << requestedSong << '\n';
+        CHECK(!audio.firstStreamMilliseconds());
         CHECK(loaded && tasks.freeCount() == free && menu.current == 2);
         CHECK(!select[504] && network.state().musicSearch.attempts == unsigned(id == 8));
         CHECK(!bm.state().primitiveBytes);

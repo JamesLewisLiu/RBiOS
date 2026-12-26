@@ -652,6 +652,18 @@ class OriginalProcesses {
             unsigned frame = 0, change = 0;
             std::array<bool,9> markers{};
         };
+        struct Preview {
+            struct State {
+                uint32_t queued = 0, loading = 0, playing = 0, failed = 0;
+                bool stopping = false;
+            };
+            std::function<bool()> busy, play;
+            std::function<bool(unsigned)> request;
+            std::function<void()> stop;
+            void update(AvsArenaSpan owner,State &) const;
+            void complete(State &) const;
+            void release(State &) const;
+        } preview;
         std::function<MusicEntry()> musicEntry;
         std::function<GenrePose(bool,unsigned)> genrePose;
         std::function<StartArea()> musicSortArea;

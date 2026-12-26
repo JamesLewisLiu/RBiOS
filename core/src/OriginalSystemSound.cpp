@@ -232,6 +232,8 @@ struct OriginalSystemSound::Impl {
     AvsTasks *tasks = nullptr;
     mutable std::mutex gate;
     std::condition_variable wake;
+    // The selection loop reads this while the worker owns the decoder lock.
+    std::atomic<bool> pendingMusic{false};
     std::string musicPath;
     bool entered = false, closing = false;
     uint8_t *at(size_t offset) {
@@ -498,16 +500,17 @@ struct OriginalSystemSound::Impl {
         // original tests active streams at 16 ms intervals and waits 1 ms
         // between arming and dispatch. Cancellation wakes either wait.
         while (!s.closing) {
-            s.wake.wait(lock, [&] { return s.closing || s.info.musicPending; });
+            s.wake.wait(lock, [&] { return s.closing || s.pendingMusic; });
             if (s.wake.wait_for(lock, std::chrono::milliseconds(16), [&] { return s.closing; }))
                 break;
-            if (!s.info.musicPending || s.streamsBusy())
+            if (!s.pendingMusic || s.streamsBusy())
                 continue;
             if (s.wake.wait_for(lock, std::chrono::milliseconds(1), [&] { return s.closing; }))
                 break;
             s.info.musicResult = s.tryMusic();
-            s.info.musicPending = false;
+            s.pendingMusic = false;
         }
+        s.pendingMusic = false;
         s.info.taskRunning = false;
         return 0;
     }
@@ -667,7 +670,12 @@ void OriginalSystemSound::stop() noexcept {
 }
 OriginalSystemSound::State OriginalSystemSound::state() const {
     std::lock_guard<std::mutex> lock(impl_->gate);
-    return impl_->info;
+    auto state = impl_->info;
+    state.musicPending = impl_->pendingMusic.load();
+    return state;
+}
+bool OriginalSystemSound::musicPending() const noexcept {
+    return impl_->pendingMusic.load();
 }
 void OriginalSystemSound::updateBootFrame(const std::array<uint32_t, 4> &ids, uint8_t volume) {
     auto &s = *impl_;
@@ -774,14 +782,18 @@ int32_t OriginalSystemSound::requestMusic(const std::string &path, bool asynchro
         return 0;
     s.musicPath = path;
     std::unique_ptr<AvsMountedFile> probe;
-    if (s.files->open(path, probe, 1, 0644) < 0)
+    if (s.files->open(path, probe, 1, 0644) < 0) {
+        // A repeated request for this path takes the original same-name
+        // shortcut. Do not publish the preceding bank as its result.
+        s.info.musicResult = 1;
         return 1;
+    }
     probe.reset();
     if (asynchronous) {
-        s.info.musicPending = true;
+        s.pendingMusic = true;
         s.wake.notify_all();
     } else {
-        s.info.musicPending = false;
+        s.pendingMusic = false;
         s.info.musicResult = s.tryMusic();
     }
     return 0;

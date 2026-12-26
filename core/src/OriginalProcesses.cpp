@@ -558,6 +558,72 @@ std::string OriginalProcesses::PostCaution::bpmImage(int tempo,unsigned place) {
     return "bpm_as_0"+std::to_string(tempo/scale[place]%10);
 }
 
+void OriginalProcesses::PostCaution::Preview::update(AvsArenaSpan owner,State &s) const {
+    // 1011D4C0. The row pointer is represented by a one-based catalog index.
+    if (!owner.data || owner.size < 24) throw Error("Missing preview owner");
+    auto *p = owner.data;
+    if (word(p+8) == 1) {
+        if (!busy || !request || !play || !stop) throw Error("Missing preview services");
+        if (!busy()) {
+            s.queued = 0;
+            s.stopping = true;
+            put(p+12,0);
+            put(p+16,0);
+            p[21] = 1;
+            put(p+8,2);
+        }
+    } else if (word(p+8) == 2) {
+        const auto ticks = word(p+12);
+        put(p+12,ticks+1);
+        if (ticks > 6) {
+            if (p[20] && word(p)) {
+                if (word(p) > 945) throw Error("Invalid preview song");
+                s.queued = word(p);
+                s.stopping = false;
+                put(p+4,s.queued-1);
+                put(p,0);
+            }
+            put(p+8,0);
+        }
+    }
+    if (p[21]) {
+        put(p+16,word(p+16)+1);
+        if (word(p+16) >= 600) {
+            p[21] = 0;
+            put(p+4,UINT32_MAX);
+        }
+    }
+}
+void OriginalProcesses::PostCaution::Preview::complete(State &s) const {
+    // 1006BCE0 follows the process pass. A queued change or stop cancels
+    // playback of a bank that finished loading on this same tick.
+    if (s.loading) {
+        if (busy()) return;
+        if (!s.queued && !s.stopping) {
+            if (play()) s.playing = s.loading;
+            else s.failed = s.loading;
+        }
+        s.loading = 0;
+        s.stopping = false;
+        return;
+    }
+    if (s.stopping || s.queued) {
+        stop();
+        s.playing = 0;
+        s.stopping = false;
+    }
+    if (s.queued) {
+        s.failed = 0;
+        if (request(s.queued-1)) s.loading = s.queued;
+        else s.failed = s.queued;
+        s.queued = 0;
+    }
+}
+void OriginalProcesses::PostCaution::Preview::release(State &s) const {
+    if (stop && (s.playing || s.loading || s.queued || s.stopping)) stop();
+    s = {};
+}
+
 struct OriginalProcesses::Impl {
     struct Block {
         std::unique_ptr<uint8_t[]> data;
@@ -3940,6 +4006,7 @@ struct OriginalProcesses::Impl {
     }
     void releaseFollowing(unsigned id,uint8_t *p) {
         if (id == 25) {
+            following->preview.release(musicPanels.preview);
             memoryLayers = {};
             recommendations = {};
             recommendationLayout = {};
@@ -4160,6 +4227,7 @@ struct OriginalProcesses::Impl {
         uint32_t first = 0, used = 0;
         PostCaution::MusicPanelLayout layout{};
         PostCaution::MusicFrame frame{};
+        PostCaution::Preview::State preview{};
         std::array<Title::StartButton,PostCaution::musicPanelCount> cards{};
         std::array<unsigned,PostCaution::musicPanelCount> assignedAt{};
         std::array<StartArea,15> jumps{};
@@ -7006,6 +7074,7 @@ struct OriginalProcesses::Impl {
         stepMusicInputs(scene);
         stepMusicMethod(at(target(scene+236),28));
         stepMusicMethod(at(target(scene+240)));
+        following->preview.update({at(target(scene+224)),24},pool.preview);
         // 100E23C0 keeps the first info caption opaque throughout entry.
         put(scene+532,word(scene+532)+1);
     }
@@ -9806,12 +9875,16 @@ struct OriginalProcesses::Impl {
             return true;
         });
         route();
+        if (followingId == 25 && following) following->preview.complete(musicPanels.preview);
         pass = Pass::update;
     }
     void close() noexcept {
         if (closed)
             return;
         closed = true;
+        if (followingId == 25 && following) {
+            try { following->preview.release(musicPanels.preview); } catch (...) {}
+        }
         devicesActive = touchActive = tutorialMultiTouch = false;
         joinBaseScene();
         // Native interruption releases the dependent scene before its mailbox

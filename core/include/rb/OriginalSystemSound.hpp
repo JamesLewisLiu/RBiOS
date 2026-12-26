@@ -101,6 +101,7 @@ class OriginalSystemSound {
     void stopSceneVoices();
     void stopFirstStream();
     uint32_t firstStreamMilliseconds() const;
+    bool musicPending() const noexcept;
     int32_t requestMusic(const std::string &virtualPath, bool asynchronous);
     int32_t primeEffect(uint32_t id);
     int32_t setVariationVolume(uint32_t id,int16_t level);

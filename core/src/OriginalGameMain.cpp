@@ -59,6 +59,18 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
         std::memcpy(values,records.bytes+offset+40,sizeof(values));
         return values[0] >= 10000 && values[1] >= 10000;
     };
+    preview.busy = [&audio] { return audio.musicPending(); };
+    preview.stop = [&audio] { audio.stopFirstStream(); };
+    preview.request = [&tables,&audio](unsigned song) {
+        const auto &name = tables.unlockSongs.at(song).previewStem;
+        if (name.empty() || name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") !=
+                            std::string::npos) throw Error("Invalid music preview name");
+        return audio.requestMusic("/data/sound/2dx2/"+name+"_pre.2dx",true) == 0;
+    };
+    preview.play = [&audio] {
+        const auto state = audio.state();
+        return !state.musicPending && state.musicResult == 0 && state.musicEntries && audio.play(1,50) == 0;
+    };
     musicEntry = [&data] {
         const auto *setup = data.battle().setup.data();
         const auto *account = data.block(data.owner(OriginalGameData::Kind::account)).bytes;

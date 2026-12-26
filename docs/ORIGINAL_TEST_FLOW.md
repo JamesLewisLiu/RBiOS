@@ -2226,7 +2226,31 @@ the absence of additional mounts. They use no external transport.
 The current boundaries are the matching and local confirmation
 controllers. The filter, sort, options, customization, jacket and
 memory window actions do not yet run their full subcontrollers.
-Audio preview, specialized effect paths, complete active session
-handling, live stage handoff and physical touch timing remain open.
+The preview channel is covered below. Specialized effect paths, complete
+active session handling, live stage handoff and physical touch timing
+remain open.
 The normal Release boot still requires original device handling.
 These tests use isolated battle roots.
+
+### Selection preview and replacement
+
+| Original code | Native state and timing |
+| --- | --- |
+| 100E71B0 and 100E68D0 | The entry preference or a song change supplies a new pending row at the preview owner in scene +224. A difficulty-only switch keeps the current song. The native owner stores one-based row references. |
+| 1011D4C0 | Wait for outstanding music work, stop the previous preview, then count eight state-2 updates before queuing a new request. The 600-tick timer expires the remembered song. |
+| 1008DA90 and 1006ADF0 | Use the catalog stem at row +517 independently of the license flag. Open the original _pre.2dx path only through the mounted AVS filesystem. |
+| 10169D00, 1006BCE0 and 1006BEB0 | Consume the deferred request at frame completion. The music worker decodes the original bank in memory. Recheck cancellation, replacement and the decode result before starting stream zero at pan 50. |
+| 1011D450 and 100522F0 | Retire the scene request and stop stream zero. A worker finishing after the scene is retired has no remaining start request. |
+
+tools/verify_original_music_previews.py compares 844 original and native
+ticks in five cases with a controlled worker. The cases include ordinary
+playback, two changes during a busy load, failed decode, expiry with
+reselection and a disabled preview. The reference traces include owner
+fields, current and loading row, request count and starts. A missing
+file and cancellation during loading have separate native tests.
+
+The mounted battle tests use the real AVS task instead of the controlled
+worker. They wait for completion only in the test harness, then check
+the selected preview, stream cursor and cleanup in both battle modes.
+No audio data is stored by the verification scripts. Device output
+latency and audible transition timing have not been measured.

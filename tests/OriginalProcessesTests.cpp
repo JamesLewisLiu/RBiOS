@@ -86,6 +86,78 @@ void labels(bool output) {
 Table fixture(uint32_t level = 4) {
     return {{{11, 7, 0x10000}, {0, level, Table::bootFactory}, {2, 1, 0x10008}}};
 }
+void musicPreviewTrace(bool dump) {
+    using Preview = Dispatch::PostCaution::Preview;
+    for (unsigned test = 0; test < 5; ++test) {
+        Preview preview;
+        Preview::State state;
+        std::array<uint8_t,24> owner{};
+        auto set = [&](unsigned offset,uint32_t value) { std::memcpy(owner.data()+offset,&value,4); };
+        set(4,UINT32_MAX);
+        owner[20] = test != 4;
+        unsigned tick = 0, ready = 0, bank = 0, playing = 0, requested = 0, started = 0;
+        preview.busy = [&] { return tick < ready; };
+        preview.request = [&](unsigned id) {
+            CHECK(!playing && tick >= ready);
+            bank = id+1;
+            ready = tick+5;
+            ++requested;
+            return true;
+        };
+        preview.play = [&] {
+            CHECK(bank && tick >= ready);
+            if (test == 2 && bank == 43) return false;
+            playing = bank;
+            ++started;
+            return true;
+        };
+        preview.stop = [&] { playing = 0; };
+        for (; tick < (test == 3 ? 620u : 56u); ++tick) {
+            auto select = [&](unsigned id) {
+                if (id != word(owner.data()+4)) {
+                    set(0,id+1);
+                    set(8,1);
+                }
+            };
+            if (tick == 0 || tick == 601 || tick == 17) select(42);
+            if (test == 1 && (tick == 10 || tick == 12)) select(tick == 10 ? 67 : 322);
+            if (test < 3 && tick == 28) select(852);
+            preview.update({owner.data(),owner.size()},state);
+            preview.complete(state);
+            CHECK(state.playing == playing);
+            if (test == 1 && tick == 13) CHECK(!started && !playing);
+            if (test == 2 && tick == 13) CHECK(state.failed == 43 && !playing);
+            if (test == 3 && tick == 599) CHECK(!owner[21] && word(owner.data()+4) == UINT32_MAX);
+            if (dump) {
+                std::cout << test << ' ' << tick;
+                for (unsigned k : {0,4,8,12,16}) std::cout << ' ' << word(owner.data()+k);
+                std::cout << ' ' << unsigned(owner[21]) << ' ' << state.loading << ' ' << state.playing
+                          << ' ' << requested << ' ' << started << '\n';
+            }
+        }
+        if (test == 4) CHECK(!requested && !started);
+        else CHECK(playing && started && requested >= 2);
+        preview.release(state);
+        CHECK(!playing && !state.loading && !state.queued);
+    }
+    // A missing file and cancellation while the worker is active must
+    // never start the previous bank, even if an old stream still exists.
+    for (bool missing : {true,false}) {
+        Preview preview;
+        Preview::State state{};
+        state.queued = 43;
+        unsigned stopped = 0;
+        preview.stop = [&] { ++stopped; };
+        preview.busy = [] { return true; };
+        preview.request = [=](unsigned) { return !missing; };
+        preview.play = [] { throw Error("Stale preview started"); return false; };
+        preview.complete(state);
+        CHECK(state.failed == (missing ? 43u : 0u));
+        CHECK(state.loading == (missing ? 0u : 43u));
+        preview.release(state);
+        CHECK(stopped == (missing ? 1u : 2u) && !state.loading);
+    }
+}
 void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables *module) {
     using Post = Dispatch::PostCaution;
     const bool dump = output == "--battle", dumpPanels = output == "--music-panels";
@@ -506,6 +578,13 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
         };
         unsigned musicTicks = 0, musicCues = 0, guideTicks = 0, liveTicks = 0;
         bool confirmed = false;
+        post.preview.busy = [] { return false; };
+        post.preview.stop = [] {};
+        post.preview.request = [&](unsigned song) {
+            CHECK(song == targetSong);
+            return false;
+        };
+        post.preview.play = [] { throw Error("Unexpected preview after refusal"); return false; };
         post.genrePose = [](bool out,unsigned age) {
             Post::GenrePose pose{};
             pose.ended = out && age >= 29;
@@ -3715,7 +3794,12 @@ void batch() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 1) musicPreviewTrace(false);
         if (argc == 2) {
+            if (std::string_view(argv[1]) == "--music-previews") {
+                musicPreviewTrace(true);
+                return 0;
+            }
             if (std::string_view(argv[1]) == "--tutorial-effects") {
                 auto emit = [](const auto &rows) {
                     for (const auto &d : rows)

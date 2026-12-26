@@ -82,6 +82,7 @@ struct OriginalGameTables {
     struct UnlockSong {
         std::string name, artist;
         std::array<std::string,4> jacket;
+        std::string previewStem;
     };
     std::vector<UnlockSong> unlockSongs;
     std::array<std::string,86> unlockCharacters{};
