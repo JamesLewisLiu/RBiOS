@@ -50,6 +50,15 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
         const auto profile = data.block(data.owner(OriginalGameData::Kind::playerInfo));
         return network.pollMusicSession(cancel,account.bytes,account.size,profile.bytes,profile.size);
     };
+    musicBaseAnimated = [&data](unsigned song,unsigned difficulty) {
+        const auto records = data.block(data.owner(OriginalGameData::Kind::musicRecord));
+        if (song >= 945 || difficulty >= 4) throw Error("Invalid card score index");
+        const auto offset = 4+148*(song+945*difficulty);
+        if (offset+48 > records.size) throw Error("Missing card score record");
+        int32_t values[2];
+        std::memcpy(values,records.bytes+offset+40,sizeof(values));
+        return values[0] >= 10000 && values[1] >= 10000;
+    };
     musicEntry = [&data] {
         const auto *setup = data.battle().setup.data();
         const auto *account = data.block(data.owner(OriginalGameData::Kind::account)).bytes;

@@ -504,6 +504,7 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
         unsigned musicTicks = 0, musicCues = 0;
         uint8_t *activeFolder = nullptr;
         post.musicEntry = [&] { return Post::MusicEntry{3,false,test != 1}; };
+        post.musicBaseAnimated = [](unsigned song,unsigned difficulty) { return song == 42 && difficulty == 1; };
         post.play = [&](int32_t cue) {
             CHECK(cue == (musicCues == 0 ? 23318 : 0x2000+94*80));
             ++musicCues;
@@ -530,6 +531,8 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
             if (!current.cards.empty() && (test != 1 || musicTicks < 3)) {
                 CHECK(current.cards[0].song == 15 && current.cards[0].x == -332 && current.cards[0].y == 774);
                 CHECK(current.cards[3].selected && current.cards[3].x == -4);
+                CHECK(current.cards[3].animatedBase && !current.cards[0].animatedBase);
+                CHECK(current.cards[3].captionAge == musicTicks);
             }
             CHECK(word(render.data()+748) == 40-musicTicks);
             if (!musicTicks && dumpSelection) {

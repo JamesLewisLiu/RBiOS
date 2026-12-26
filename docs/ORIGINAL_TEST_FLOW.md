@@ -2156,7 +2156,34 @@ more than 50 submitted sprites for each of the 41 entry frames per
 battle root, then check reference and primitive cleanup. The mounted
 guest reaches 100E6FA0. The alternate fixture reaches 100E5B80.
 These limits are explicit in the dispatcher. Full genre and picker
-input, preview playback, long-caption scrolling, image captions, all
-rank and clear effects, active windows, peer data, stage handoff and
+input, preview playback, image captions, all rank and clear effects,
+active windows, peer data, stage handoff and
 physical-device validation remain open. Sprite submission alone does
 not establish visual or audio equivalence.
+
+### Selection captions and layer priorities
+
+The native font pass uses the original AFP marker bounds for both the
+main information area and the recycled card views. 10129060 measures
+the CP932 string with the selected font. A string that fits keeps its
+unit scale. A string up to twice the marker width contracts horizontally.
+Longer strings repeat with four spaces and start moving one pixel per
+tick after the 120-tick pause in 10129020. Each card assignment resets
+its caption clock. Clipped glyph quads interpolate the source U coordinate
+at both horizontal edges. Regular boot labels retain their original layout.
+
+10121930 attaches main_dif_select_eff through 10029C10. The replacement
+inherits blend 8 from its named parent. 1011EC40 gives the shadow level
+61, between the selection effect and the level 60 difficulty base. The
+level 59 card contents draw above the base. 1011E6C0 and 1011DAF0 select
+the 80-tick base animation only when both score fields at +40 and +44
+reach 10,000. The position_point sprite uses the marker recovered during
+1011CD20 with the offset supplied by 1011CB10.
+
+The host font tests check compression, the pause boundary, the first
+two scrolling offsets and partial glyph UVs. An isolated host inspection
+rasterized the final entry frame from the mounted BM2D sprites and font
+atlas. It exposed and confirmed fixes for caption overflow, the opaque
+difficulty effect, the misplaced card shadow and the missing scrollbar
+point. The image covers only the submitted scene layers. It does not
+include the full cabinet background or prove Metal or device parity.

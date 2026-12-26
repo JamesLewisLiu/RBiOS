@@ -430,13 +430,36 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
     for (const auto &label : labels) {
         if (label.text.empty())
             continue;
-        const auto codes = s.device->decode932(label.text);
+        auto codes = s.device->decode932(label.text);
         if (codes.empty())
             throw Error("Invalid game label encoding");
         put(s.owner.data(), uint32_t(label.style));
         rgba(s.owner.data() + 12, label.color);
         auto color = label.color;
         float pen = float(label.x);
+        float scaleX = 1.f;
+        const auto leftEdge = pen, rightEdge = pen+float(label.captionWidth);
+        if (label.captionWidth) {
+            if (label.formatted || label.centered) throw Error("Invalid song caption alignment");
+            // 10129060 measures the original string before duplicating it.
+            // A caption up to twice the box width scales in X only.
+            unsigned advance = 0;
+            for (size_t i = 0; i < codes.size(); ++i) {
+                const auto c = codes[i];
+                if (c == u'<' && i+1 < codes.size() && codes[i+1] == u'<') ++i;
+                if (const auto *g = s.lookup(label.style,c)) advance += unsigned(std::max(0,g->advance));
+            }
+            if (advance > 2*label.captionWidth) {
+                // 10129020 waits 120 ticks. The wrap frame resets both
+                // counters, including the pause at the start of each cycle.
+                const auto *space = s.lookup(label.style,u' ');
+                const unsigned period = advance+4*unsigned(space ? std::max(0,space->advance) : 0);
+                const auto tick = label.captionAge%(period+119);
+                if (tick >= 120) pen -= float(tick-119);
+                codes += u"    "+codes;
+            } else if (advance > label.captionWidth)
+                scaleX = float(label.captionWidth)/float(advance);
+        }
         const auto start = s.drawCursor;
         for (size_t i = 0; i < codes.size(); ++i) {
             const auto c = codes[i];
@@ -469,19 +492,26 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
             if (!g)
                 continue;
             if (g->width > 0 && g->height > 0) {
+                const float x = float(int(double(pen) + g->originX*scaleX + 0.5));
+                const float y = float(int(double(label.y) + g->top + 0.5));
+                if (label.captionWidth && (x >= rightEdge || x+g->width*scaleX <= leftEdge)) {
+                    pen += float(g->advance)*scaleX;
+                    continue;
+                }
                 if (s.drawCursor >= 3000)
                     throw Error("Boot font display buffer overflow");
                 const auto k = s.drawCursor++;
-                const float x = float(int(double(pen) + g->originX + 0.5));
-                const float y = float(int(double(label.y) + g->top + 0.5));
                 // 10026390. Pixel centers are already encoded in UVs, not XY.
                 auto vertex = [&](int dx, int dy) {
-                    return FontVertex{x + dx,
+                    const float sx = x+dx*scaleX;
+                    const float clipped = label.captionWidth ? std::clamp(sx,leftEdge,rightEdge) : sx;
+                    const float sourceX = dx+(clipped-sx)/scaleX;
+                    return FontVertex{clipped,
                                       y + dy,
                                       0.f,
                                       1.f,
                                       color,
-                                      (g->x + dx + 0.5f) / side,
+                                      (g->x + sourceX + 0.5f) / side,
                                       (g->y + dy + 0.5f) / side};
                 };
                 const auto tl = vertex(0, 0), tr = vertex(g->width, 0), bl = vertex(0, g->height);
@@ -499,7 +529,7 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
                 s.ids[k] = 0;
                 last = k;
             }
-            pen += float(g->advance);
+            pen += float(g->advance)*scaleX;
         }
         if (label.centered) {
             // Apply the signed integer offset *after* per-glyph rounding,

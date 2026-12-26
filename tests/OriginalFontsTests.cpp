@@ -243,6 +243,23 @@ void synthetic(const fs::path &root) {
         CHECK(centered.size() == 18 && centered[0].x == 380 && centered[6].x == 385 &&
               centered[12].x == 383);
         batch.beginFrame();
+        auto caption = [&](unsigned width,unsigned age) {
+            return batch.compose({{10,20,0xffffffff,"AAAA",false,2,false,width,age}},flags.data());
+        };
+        const auto squeezed = caption(10,0);
+        CHECK(squeezed.size() == 24 && squeezed[5].x-squeezed[0].x == 1.5f);
+        CHECK(squeezed[5].y-squeezed[0].y == 2.f && squeezed.back().x <= 20);
+        batch.beginFrame();
+        const auto paused = caption(8,119);
+        batch.beginFrame();
+        const auto moving = caption(8,120);
+        CHECK(!paused.empty() && !moving.empty() && moving[0].x == paused[0].x-1);
+        CHECK(paused.back().x == 18 && paused.back().u < moving.back().u);
+        batch.beginFrame();
+        const auto clipped = caption(8,121);
+        CHECK(clipped[0].x == 10 && clipped[0].u > moving[0].u);
+        for (const auto &point : clipped) CHECK(point.x >= 10 && point.x <= 18);
+        batch.beginFrame();
         const auto formatted = batch.compose(
             {{384, 16, 0x80ffffff, "<color=2b6F07ff>A</color>B", true, 2, true}}, flags.data());
         CHECK(formatted.size() == 12 && formatted[0].color == 0x802b6f07 &&

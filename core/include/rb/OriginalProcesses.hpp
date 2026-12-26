@@ -47,6 +47,8 @@ struct BootLabel {
     bool centered = false;
     uint8_t style = 2;
     bool formatted = false;
+    // 10129060 binds the original AFP caption width, in logical pixels.
+    unsigned captionWidth = 0, captionAge = 0;
 };
 struct BootPanel {
     std::string image;
@@ -614,7 +616,8 @@ class OriginalProcesses {
             unsigned view = 0, song = 0, difficulty = 0, level = 0;
             int32_t x = 0, y = 0;
             uint32_t rank = 7, clear = 4;
-            bool selected = false, enabled = false, touched = false;
+            bool selected = false, enabled = false, touched = false, animatedBase = false;
+            unsigned captionAge = 0;
         };
         struct MusicFriend {
             FriendRow player;
@@ -635,6 +638,7 @@ class OriginalProcesses {
             std::array<bool,9> markers{};
         };
         std::function<MusicEntry()> musicEntry;
+        std::function<bool(unsigned,unsigned)> musicBaseAnimated;
         std::function<MusicGrid(unsigned)> musicGrid;
         std::function<std::array<StartArea,15>(unsigned)> musicJumpAreas;
         std::function<void(const MusicFrame &,std::vector<BootLabel> &)> drawMusic;

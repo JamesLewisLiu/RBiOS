@@ -142,6 +142,20 @@ struct OriginalBm2d::Impl {
     std::vector<LogoLayer> postLayers, modeLayers, unlockLayers, tutorialLayers;
     OriginalProcesses::PostCaution::SelectedMusic selectedMusic{};
     std::array<std::array<std::array<int,2>,2>,2> captionPoints{};
+    std::array<std::array<unsigned,2>,2> captionWidths{};
+    void measureCaptions(const LogoLayer &layer,unsigned slot) {
+        const auto parts = layer.timeline->sampleExportedFrame(*layer.source,layer.name,0,layer.options);
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto path = layer.name+"/"+layer.name+(i ? "_art_name" : "_music_name");
+            const auto found = std::find_if(parts.begin(),parts.end(),[&](const auto &p) {
+                return p.instancePath == path;
+            });
+            if (found == parts.end() || found->bounds[1] <= found->bounds[0])
+                throw Error("Missing music caption: "+path);
+            captionWidths[slot][i] = unsigned(found->bounds[1]-found->bounds[0]);
+            captionPoints[slot][i] = {int(found->matrix.tx),int(found->matrix.ty)};
+        }
+    }
     std::array<int,2> cardBaseOrigin{},cardSelectOrigin{},friendScoreOrigin{},friendTextOrigin{};
     std::array<std::pair<std::string,std::string>,15> jumpPaths{};
     std::array<bool,15> jumpGroups{};
@@ -460,7 +474,8 @@ struct OriginalBm2d::Impl {
             polygon.swap(result);
         }
     }
-    void appendMovie(BootFrame &frame, const LogoLayer &layer, bool title, unsigned card = 0) {
+    void appendMovie(BootFrame &frame, const LogoLayer &layer, bool title, unsigned card = 0,
+                     bool shadowOnly = false) {
         const auto *package = layer.source ? layer.source : (card == 69 ? postPackages.at(69) : card == 27 ? cautionPackage : card ? cardPackages.at(card) : title ? titlePackage : logoPackage).get();
         if (!layer.visible) return;
         if (!layer.timeline || !package) throw Error("Unbound scene movie");
@@ -717,6 +732,8 @@ struct OriginalBm2d::Impl {
         for (auto &part : parts) {
             auto source = layer.source;
             auto packageId = source ? layer.packageId : card;
+            if (packageId == 42 && layer.name == "card" &&
+                (part.instancePath == "card/card_base_sdw") != shadowOnly) continue;
             if (source && packageId == 42 && layer.name.find("jump_") == 0) {
                 for (unsigned i = 0; i < jumpPaths.size(); ++i) {
                     if (part.instancePath != jumpPaths[i].first || jumpPaths[i].first.empty()) continue;
@@ -727,7 +744,8 @@ struct OriginalBm2d::Impl {
             if (source && packageId == 42 && part.instancePath == "music/position_range_l") {
                 part.texture = "position_point";
                 part.solidColor.reset();
-                part.matrix.tx += scrollMarker;
+                part.matrix.tx += scrollMarker+(part.bounds[1]+part.bounds[0])*.5f;
+                part.matrix.ty += (part.bounds[3]+part.bounds[2])*.5f;
                 const auto &uv = source->texture(part.texture).uvRect;
                 const float w = float(uv[1]-uv[0]), h = float(uv[3]-uv[2]);
                 part.bounds = {-w*.5f,w*.5f,-h*.5f,h*.5f};
@@ -1857,8 +1875,9 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         }
         s.cardBaseOrigin = Impl::musicOrigin(templates[0],"card_base");
         s.cardSelectOrigin = Impl::musicOrigin(templates[0],"card_select");
-        s.captionPoints[1][0] = Impl::musicOrigin(templates[0],"card_music_name");
-        s.captionPoints[1][1] = Impl::musicOrigin(templates[0],"card_art_name");
+        for (auto key : {"card_clear","card_rank","card_rank_base"}) templates[0].options.hiddenObjects.insert(key);
+        s.measureCaptions(templates[0],1);
+        s.measureCaptions(s.postLayers.at(2),0);
         auto grid = s.makeMusicLayer({42,"card_all",89,true,false});
         // 10125BB0 queries placement origins before any song is assigned.
         // Sampling the placeholder bitmaps would require the dynamic bindings.
@@ -1998,6 +2017,8 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             if (i && s.musicDifficultyEffects[0].timeline) child = s.musicDifficultyEffects[0];
             else child = s.makeMusicLayer({42,"main_dif_select_eff",layer.level,true,true});
             child.level = layer.level;
+            // 10029C10 replaces the named instance, retaining its parent blend.
+            child.afpBlend = effect->blend;
             child.originX = parent.originX;
             child.originY = parent.originY;
             child.placement = Impl::composePlacement(layer.placement,effect->matrix);
@@ -2025,8 +2046,6 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         auto &main = layers.at(2);
         auto &filter = layers.at(3);
         s.selectedMusic = choice;
-        s.captionPoints[0][0] = Impl::musicOrigin(main,"main_music_name");
-        s.captionPoints[0][1] = Impl::musicOrigin(main,"main_art_name");
         filter.options.textureOverrides["shibori_bt"] = Post::categoryImage(choice.category);
         constexpr const char *parts[] = {"main_mj_base","main_dif","main_kazari_ball_up","main_kazari_ball_down"};
         for (unsigned i = 0; i < 4; ++i)
@@ -2183,7 +2202,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
                 images["main_skillas_01"] = "main_skillas_b_"+kind+"_"+two(value%10);
             } else images["main_difas"] = (frame.levels ? "main_difas_" : "main_skillas_a_")+kind+"_"+two(value);
         };
-        auto caption = [&](Impl::LogoLayer &layer,unsigned song,unsigned diff,bool main) {
+        auto caption = [&](Impl::LogoLayer &layer,unsigned song,unsigned diff,bool main,unsigned age) {
             const auto &rule = tables.catalog.at(song);
             const auto &text = tables.unlockSongs.at(song);
             constexpr uint32_t colors[] = {0xff2b6f07,0xffda7100,0xffa40000,0xff92097c};
@@ -2196,21 +2215,26 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
                 if (name.empty()) continue;
                 const auto &marker = s.captionPoints[main ? 0 : 1][i];
                 labels.push_back({layer.originX+marker[0],layer.originY+marker[1],colors[diff],name,
-                                  false,uint8_t(main ? 14 : 13)});
+                                  false,uint8_t(main ? 14 : 13),false,s.captionWidths[main ? 0 : 1][i],age});
             }
         };
         auto &root = present(0);
         root.options.hiddenObjects.insert("sort_select");
+        root.options.hiddenObjects.erase("position_range_l");
         root.options.hiddenObjects.insert("position_range_r");
         s.scrollMarker = frame.scrollX;
         auto &main = present(2);
-        caption(main,s.selectedMusic.song,s.selectedMusic.difficulty,true);
+        caption(main,s.selectedMusic.song,s.selectedMusic.difficulty,true,frame.age);
         for (unsigned i = 3; i < 8; ++i) present(i,layers[i].visible);
         constexpr unsigned first = Post::musicInfoFirst-1;
         for (unsigned i = 0; i < 5; ++i) present(first+i,layers[first+i].visible);
         for (unsigned i = 0; i < 4; ++i) {
             auto &layer = present(first+5+i,s.selectedMusic.available[i]);
             digits(layer,i,frame.numbers[i]);
+        }
+        for (unsigned i = 0; i < 4; ++i) {
+            auto &effect = s.musicDifficultyEffects[i];
+            if (effect.visible) effect.tick = effect.timeline->playFromIndex(effect.name,0,frame.age);
         }
         s.jumpGroups = frame.groups;
         present(s.jumpIndex);
@@ -2223,7 +2247,6 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             layer.originX = card.x;
             layer.originY = card.y;
             if (card.touched) layer.tick = layer.timeline->resolveMovieClipFrame(layer.name,"touch",0);
-            for (auto key : {"card_clear","card_rank","card_rank_base"}) layer.options.hiddenObjects.insert(key);
             const auto &rule = tables.catalog.at(card.song);
             const auto &jacket = tables.unlockSongs.at(card.song).jacket.at(card.difficulty);
             const auto key = jacket+"s";
@@ -2246,11 +2269,11 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             auto &base = present(slot+2+card.difficulty);
             base.originX = layer.originX+s.cardBaseOrigin[0];
             base.originY = layer.originY+s.cardBaseOrigin[1];
-            base.tick = frame.effectFrame%base.frames;
+            base.tick = card.animatedBase ? frame.effectFrame%base.frames : 0;
             auto &select = present(slot+1,card.selected);
             select.originX = layer.originX+s.cardSelectOrigin[0];
             select.originY = layer.originY+s.cardSelectOrigin[1];
-            caption(layer,card.song,card.difficulty,false);
+            caption(layer,card.song,card.difficulty,false,card.captionAge);
         }
         for (unsigned i = 0; i < 8; ++i) {
             const auto index = first+10+3*i;
@@ -3553,8 +3576,19 @@ void OriginalBm2d::appendMusic(BootFrame &frame) {
     auto &s = *impl_;
     if (!s.musicSubmitted) return;
     s.musicSubmitted = false;
+    bool shadows = false;
     for (unsigned i : s.musicActive) {
         const auto &layer = s.postLayers.at(i);
+        // 1011EC40 gives the shadow a separate priority of 61 between
+        // card_select (62) and card_base (60). Drawing it on the card at
+        // level 59 darkens the entire body and caption backgrounds.
+        if (!shadows && layer.level < 61) {
+            for (const auto slot : s.musicActive) {
+                const auto &card = s.postLayers[slot];
+                if (card.name == "card") s.appendMovie(frame,card,false,0,true);
+            }
+            shadows = true;
+        }
         s.appendMovie(frame,layer,false);
         const auto first = OriginalProcesses::PostCaution::musicInfoFirst+4;
         if (i >= first && i < first+4) s.appendMovie(frame,s.musicDifficultyEffects[i-first],false);

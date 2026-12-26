@@ -4161,6 +4161,7 @@ struct OriginalProcesses::Impl {
         PostCaution::MusicPanelLayout layout{};
         PostCaution::MusicFrame frame{};
         std::array<Title::StartButton,PostCaution::musicPanelCount> cards{};
+        std::array<unsigned,PostCaution::musicPanelCount> assignedAt{};
         std::array<StartArea,15> jumps{};
         std::array<Title::StartButton,15> jumpButtons{};
         Title::StartButton bar;
@@ -7030,10 +7031,15 @@ struct OriginalProcesses::Impl {
                         put(view+40,word(folder+629748));
                     }
                     const auto viewId = slot(word(ref));
+                    if (!previous[column]) pool.assignedAt[viewId] = frame.age;
                     auto *view = at(pool.array,panelOffset(viewId));
                     if (word(view+44) != record || word(view+56) >= 945 || word(view+52) >= 4)
                         throw Error("Stale music panel assignment");
                     auto *button = at(target(view+28));
+                    if (!previous[column]) {
+                        if (!following->musicBaseAnimated) throw Error("Missing card score service");
+                        view[196] = following->musicBaseAnimated(word(view+56),word(view+52));
+                    }
                     view[92] = row[36];
                     button[12] = folder[10];
                     view[93] = word(view+56) == word(folder+20) && word(view+52) == word(folder+24);
@@ -7058,7 +7064,8 @@ struct OriginalProcesses::Impl {
                         view[95] = 0;
                     }
                     frame.cards.push_back({viewId,word(view+56),word(view+52),word(row+60),px,py,
-                                           word(view+60),word(row+116),view[93] != 0,view[92] != 0,control.ready()});
+                                           word(view+60),word(row+116),view[93] != 0,view[92] != 0,control.ready(),
+                                           view[196] != 0,frame.age-pool.assignedAt[viewId]});
                 }
                 visible[column] = 1;
             }
