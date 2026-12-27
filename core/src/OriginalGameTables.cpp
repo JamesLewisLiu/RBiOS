@@ -195,6 +195,14 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     }
     // The jacket resolver uses the catalog index, including rows whose ID differs.
     tables.unlockSongs.resize(songs);
+    auto readAwards = [&](uint32_t address,auto &rules) {
+        Reader input(pe,table(address,16*rules.size()));
+        for (auto &rule : rules)
+            for (auto &field : rule) field = input.u32();
+    };
+    readAwards(0x101b3088,tables.groupAwards);
+    readAwards(0x101b30d8,tables.collectionAwards);
+    readAwards(0x101b3118,tables.characterAwards);
     for (unsigned i = 0; i < songs; ++i) {
         const auto address = 0x101b4198+556*i;
         auto &entry = tables.unlockSongs[i];

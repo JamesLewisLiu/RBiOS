@@ -549,6 +549,56 @@ struct OriginalGameData::Impl {
             throw Error("Changed game item category");
         return array.memory.get();
     }
+    bool canGrant(const Tables &t,unsigned group,unsigned id) {
+        if (group >= t.itemCounts.size() || id >= t.itemCounts[group]) return false;
+        if (group) return !itemArray(Kind::item,group,t)[24*id+21];
+        const auto &song = t.catalog.at(id);
+        const auto index = song.id < songCount ? song.id : 0;
+        const auto category = word(bytes(Kind::musicInfo)+ruleBase+144*index+24);
+        return (category == 5 ? song.category : category) != 0;
+    }
+    void grant(const Tables &t,const Clock &clock,const OriginalProcesses::PostCaution::Unlock &u) {
+        auto *config = bytes(Kind::playerConfig);
+        auto *records = bytes(Kind::musicRecord);
+        auto rule = [&](uint32_t song) {
+            const auto id = t.catalog[song].id;
+            return bytes(Kind::musicInfo)+ruleBase+144*(id < songCount ? id : 0);
+        };
+        auto assign = [&](unsigned group,unsigned id,uint32_t mask) {
+            if (id >= t.itemCounts[group]) return;
+            auto *item = itemArray(Kind::item,group,t)+24*id;
+            if (word(item+12) <= 1) {
+                put(item+12,2);
+                item[20] = 1;
+            }
+            const auto old = word(item+8);
+            const auto value = group == 13 ? uint32_t(std::max(int32_t(old),int32_t(mask))) : old|mask;
+            if (value != old) {
+                put(item+8,value);
+                item[20] = 1;
+                put(item+16,uint32_t(clock()/1000)+32400);
+            }
+        };
+        const bool linked = u.group == 13 && int32_t(u.parameter) >= 8;
+        if (!u.group || linked) {
+            const auto mask = linked ? u.extra : u.parameter;
+            const auto &song = t.catalog[u.id];
+            const auto *info = rule(u.id);
+            const auto category = word(info+24);
+            if (category == 5 ? song.category : category) {
+                for (unsigned j = 0; j < 4; ++j) {
+                    if (!(mask & (1u<<j)) || song.levels[j] >= 128) continue;
+                    const auto level = word(info+28+4*j);
+                    if ((level == UINT32_MAX ? unsigned(song.levels[j])-1 : level) <= 14)
+                        put(records+0x90+recordStride*(u.id+songCount*j),2);
+                }
+            }
+            put(config+0x48,u.id);
+            put(config+0x4c,0);
+            if (linked) assign(0,u.id,mask);
+        }
+        assign(u.group,u.id,u.parameter);
+    }
     void resetItems(Kind k, const Tables &t) {
         const auto stride = k == Kind::item ? 24u : 16u;
         for (uint32_t group = 0; group < t.itemCounts.size(); ++group) {
@@ -1716,17 +1766,7 @@ OriginalGameData::collectModeUnlocks(const Tables &t,const Clock &clock) {
     std::vector<Unlock> notices, batch;
     auto *config = d.bytes(Kind::playerConfig);
     auto *account = d.bytes(Kind::account);
-    auto *records = d.bytes(Kind::musicRecord);
-    auto rule = [&](uint32_t song) {
-        const auto id = t.catalog[song].id;
-        return d.bytes(Kind::musicInfo)+ruleBase+144*(id < songCount ? id : 0);
-    };
-    auto eligible = [&](uint32_t group,uint32_t id) {
-        if (group >= t.itemCounts.size() || id >= t.itemCounts[group]) return false;
-        if (group) return !d.itemArray(Kind::item,group,t)[24*id+21];
-        const auto category = word(rule(id)+24);
-        return (category == 5 ? t.catalog[id].category : category) != 0;
-    };
+    auto eligible = [&](unsigned group,unsigned id) { return d.canGrant(t,group,id); };
     auto enqueue = [&](const Unlock &u) {
         // 1012DD40 applies the automatic title side effect before 1012D8E0.
         if ((u.group == 0 && u.id >= songCount) || (u.group == 6 && u.id >= 86) ||
@@ -1739,44 +1779,8 @@ OriginalGameData::collectModeUnlocks(const Tables &t,const Clock &clock) {
             if (prior.group == u.group && prior.id == u.id) return;
         notices.push_back(u);
     };
-    auto assign = [&](unsigned group,unsigned id,uint32_t mask) {
-        if (id >= t.itemCounts[group]) return;
-        auto *item = d.itemArray(Kind::item,group,t)+24*id;
-        if (word(item+12) <= 1) {
-            put(item+12,2);
-            item[20] = 1;
-        }
-        const auto old = word(item+8);
-        const auto value = group == 13 ? uint32_t(std::max(int32_t(old),int32_t(mask))) : old|mask;
-        if (value != old) {
-            put(item+8,value);
-            item[20] = 1;
-            put(item+16,uint32_t(clock()/1000)+32400);
-        }
-    };
     auto apply = [&] {
-        // 100A7670 -> 100A7570. The complete batch is collected before any grants.
-        for (const auto &u : batch) {
-            const bool linked = u.group == 13 && int32_t(u.parameter) >= 8;
-            if (!u.group || linked) {
-                const auto mask = linked ? u.extra : u.parameter;
-                const auto &song = t.catalog[u.id];
-                const auto *info = rule(u.id);
-                const auto category = word(info+24);
-                if (category == 5 ? song.category : category) {
-                    for (unsigned j = 0; j < 4; ++j) {
-                        if (!(mask & (1u<<j)) || song.levels[j] >= 128) continue;
-                        const auto level = word(info+28+4*j);
-                        if ((level == UINT32_MAX ? unsigned(song.levels[j])-1 : level) <= 14)
-                            put(records+0x90+recordStride*(u.id+songCount*j),2);
-                    }
-                }
-                put(config+0x48,u.id);
-                put(config+0x4c,0);
-                if (linked) assign(0,u.id,mask);
-            }
-            assign(u.group,u.id,u.parameter);
-        }
+        for (const auto &u : batch) d.grant(t,clock,u);
         batch.clear();
     };
 
@@ -2537,6 +2541,109 @@ const std::array<uint32_t,256> &OriginalGameData::updateGuestStageCounters(
     }
     increment(31+diff);
     return params;
+}
+
+void OriginalGameData::collectStageUnlocks(const Tables &t,const Clock &clock) {
+    auto &d = *impl_;
+    if (!d.battle.active || !clock) throw Error("Missing stage award context");
+    auto *stages = d.bytes(Kind::stageResult);
+    const auto rawIndex = word(stages+10684);
+    const auto index = rawIndex <= 5 ? rawIndex : 0;
+    auto *row = stages+4+stageStride*index;
+    const auto song = word(row+8),diff = word(row+12);
+    if (word(row) > 1 || row[28] || song >= songCount || diff >= 4)
+        throw Error("Invalid guest award context");
+    const auto phase = int32_t(word(d.bytes(Kind::phase)+20));
+    const auto *music = d.bytes(Kind::musicInfo);
+    auto *records = d.bytes(Kind::musicRecord);
+    auto &batch = d.battle.awards[index];
+    batch.clear();
+    const auto &entry = t.catalog[song];
+    const auto id = entry.id < songCount ? entry.id : 0;
+    const auto *rules = music+ruleBase+144*id;
+    const auto *chart = music+chartBase+52*(4*id+diff);
+    const auto category = word(rules+24);
+    auto *state = records+144+recordStride*(song+songCount*diff);
+    // 10160590 -> 100AE300. Mark a valid chart seen without
+    // overwriting the original owned state.
+    if (word(state) != 2 && (category == 5 ? entry.category : category) && battleLevel(music,entry,diff) >= 0)
+        put(state,1);
+
+    auto owned = [&](unsigned group,unsigned serial,unsigned mask = 0) {
+        if (group >= t.itemCounts.size() || serial >= t.itemCounts[group]) return false;
+        const auto *item = d.itemArray(Kind::item,group,t)+24*serial;
+        return word(item+12) == 2 && (word(item+8)&mask) == mask;
+    };
+    auto add = [&](unsigned group,unsigned serial,unsigned mask = 0) {
+        if (!owned(group,serial,mask)) batch.push_back({group,serial,mask,0,0});
+    };
+    auto bothSides = [&] {
+        // 100802B0 independently resolves both sides through 1008E000.
+        for (unsigned i = 0; i < 2; ++i) {
+            auto count = [&](unsigned field,unsigned fallback) {
+                const auto value = int32_t(word(rules+field+4*diff));
+                return value > 0 ? value : int32_t(word(chart+fallback+4*i));
+            };
+            const auto total = int64_t(count(44,0))-count(76,8);
+            if (total <= 0 || int32_t(word(row+1536+4*i)*10000u)/total < 10000) return false;
+        }
+        return true;
+    };
+    // 100AEDF0, 100AEC40. The two-song condition reads the previous
+    // stage, independently of the current song's clear type.
+    if (word(row+4) == 4 && bothSides()) add(0,864,15);
+    if (index && phase >= 11 && song == 212) {
+        const auto prior = word(row-stageStride+8);
+        if (prior == 614 || prior == 834) add(0,901,15);
+    }
+    // 100AE8A0 constructs these nine entries on its stack.
+    if (!word(row) && int32_t(word(row+1516)) >= 3) {
+        struct ClearRule { unsigned song, character; int phase; };
+        static constexpr ClearRule ruleset[] = {
+            {852,54,2},{884,53,-1},{888,55,-1},{891,63,-1},{894,0,-1},
+            {895,1,-1},{896,2,-1},{853,64,-1}
+        };
+        for (const auto &rule : ruleset)
+            if (song == rule.song && (rule.phase < 0 || phase >= rule.phase)) add(6,rule.character);
+        if (song == 864 && diff == 3 && phase >= 3) add(0,864,15);
+    }
+
+    bool available = false;
+    for (unsigned j = 0; j < 4; ++j)
+        available |= word(records+144+recordStride*(song+songCount*j)) == 2;
+    // 100A7AC0 and 100A7990 use the four-word rows at 101B30D8
+    // and 101B3118 in their original order.
+    if (available) {
+        for (const auto &rule : t.collectionAwards)
+            if (song == rule[2] && (rule[3] == UINT32_MAX || diff == rule[3]) && bothSides())
+                add(rule[0],rule[1]);
+        const auto character = word(row+840);
+        for (const auto &rule : t.characterAwards) {
+            if (rule[2] != character || rule[3] != song) continue;
+            const auto *cards = d.bytes(Kind::charaCard)+4;
+            uint32_t count = 0;
+            for (unsigned i = 0; i < 86; ++i)
+                if (word(cards+16*i) == character) count = word(cards+16*i+4);
+            if (int32_t(count+1) >= 10) add(rule[0],rule[1]);
+        }
+    }
+
+    // 100A78D0 -> 100ADC40 counts each played song once, even when
+    // multiple difficulties have a clear type.
+    for (const auto &rule : t.groupAwards) {
+        if (owned(rule[0],rule[1])) continue;
+        unsigned played = 0;
+        for (unsigned s = 0; s < songCount; ++s) {
+            if (rule[2] != UINT32_MAX && (rule[2] >= 8 || !(t.catalog[s].groups & (1u<<rule[2])))) continue;
+            for (unsigned j = 0; j < 4; ++j)
+                if (word(records+16+recordStride*(s+songCount*j))) { ++played; break; }
+        }
+        if (played >= rule[3]) add(rule[0],rule[1]);
+    }
+    // Keep the stage vector for the result scene. The original applies
+    // the whole ordered list only after all six selection callbacks.
+    for (const auto &u : batch)
+        if (d.canGrant(t,u.group,u.id)) d.grant(t,clock,u);
 }
 
 void OriginalGameData::finishVersus(const OriginalProcesses::PostCaution::VersusFrame &frame,

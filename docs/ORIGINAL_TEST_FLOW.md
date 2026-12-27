@@ -2481,6 +2481,42 @@ The comparison executes the original progression, medal, chart level,
 grade, date and counter routines. The only supplied services are the
 key-zero guest page and AVS time. All 256 words matched after each of
 224 updates. The cases exercised all 21 counters above and retained the
-fixture's existing title limit. The ordinary mounted routes reach the
-next call, 10160590. Stage unlock checks, the visible result scene and
-the return path remain open.
+fixture's existing title limit.
+
+## Stage awards and result handoff
+
+The last data call in 10161BF0 now runs the guest path of 10160590.
+The result owner retains an ordered vector for each of its six stages.
+Each native entry carries the group, item ID and grant parameters. Every
+request in this path has original status 2. The native list replaces the
+x86 vector at stage +1752. Its contents survive the stage actor cleanup.
+
+| Original call | Restored behavior |
+| --- | --- |
+| 100AE300 | Mark a valid chart as seen while preserving ownership. Respect catalog and per-song category and level overrides. |
+| 100AEDF0 | Resolve both collection rates independently in round four before granting the full mask for song 864. |
+| 100AEC40 | Check the previous and current song and phase before offering song 901. |
+| 100AE8A0 | Apply nine song, phase and difficulty conditions after a normal clear. |
+| 100A7AC0 and 100A7990 | Check access to the song, both collection rates, character selection and the character record using the tables at 101B30D8 and 101B3118. |
+| 100A78D0 and 100ADC40 | Count each qualifying song once across all difficulties. Read the four thresholds at 101B3088. |
+| 100A7670 and 100A7570 | Apply the complete list using the item and chart grant code shared with mode entry. Keep the resulting state in memory. |
+| 1006BA30 and 1015E9C0 | Synchronously restore sounddummy.2dx, set the result-ready flag and issue the 40-tick outgoing transition. |
+| 100E1690 and 10068190 | Observe CStageMain +105 on the next update. Return zero through the process mailbox and release the stage before the parent requests its next child. |
+
+```text
+python tools/verify_original_stage_awards.py <module> <rboriginalgamedata>
+```
+
+The isolated original selectors ran in order for 124 cases. All 81
+requests matched the native list in order. The PE test captures the
+vector insertions at 100087B0 before application. The native side also
+checks the resulting chart state, item ownership and notification bits.
+This comparison does not cover the original vector allocator.
+
+The two mounted guest fixtures each restored the real dummy bank, retired
+the live actors and stage resources, resumed their battle root and
+requested scene 26. The harness now registers the original scene 26
+factory from the table at 1036C570. The next unbound call is 10001BD0,
+which allocates 400 bytes and invokes 100C1290. Result screen rendering
+and the return to another stage remain open. Neither mounted fixture
+changes the default Release boot or hardware checks.

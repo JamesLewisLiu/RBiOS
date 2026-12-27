@@ -669,6 +669,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     const auto loadSheet = post.loadStageSheet;
     const auto makeActors = post.stageController;
     const auto writeResult = post.writeStageResult;
+    const auto restoreBank = post.restoreStageBank;
     const auto bindMovies = post.bindTutorialMovies;
     const auto loadStage = post.load;
     const auto prepareVs = post.prepareVersus;
@@ -701,7 +702,13 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         std::shared_ptr<MusicSheet> played;
         std::weak_ptr<OriginalStageController> actors;
         OriginalProcesses::PostCaution::StageRequest request{};
-        bool resultWritten = false;
+        bool resultWritten = false, bankRestored = false, stageReleased = false;
+        post.restoreStageBank = [&] {
+            CHECK(resultWritten && !bankRestored && !post.stageResultReady);
+            restoreBank();
+            CHECK(!audio.musicPending() && !audio.state().musicResult && audio.state().musicEntries);
+            bankRestored = true;
+        };
         post.writeStageResult = [&](const OriginalStageController &stage,auto modes,auto recording) {
             CHECK(!resultWritten && stage.song == request.song && modes[0] == 0 && modes[1] == 3);
             for (const auto &entries : data.battle().notes[request.index])
@@ -886,6 +893,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             } else if (child == 35) {
                 vsRetired = true;
                 versus = nullptr;
+            } else if (child == 37) {
+                game = playing = nullptr;
+                stageReleased = true;
             }
             releaseSelection(child);
         };
@@ -938,9 +948,15 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     const auto live = actors.lock();
                     CHECK(live && drained && word(game+12) == (forceRetire ? 3u : 2u));
                     for (const auto &p : live->players) CHECK(p.retired == forceRetire);
-                } else bm.advanceBootFrame(1.f/60.f);
+                }
+                // A parent resume can still emit an empty frame after
+                // stage release. Defer only those frames until dispatch
+                // succeeds so the unbound result scene leaves no open list.
+                const bool resume = stageReleased;
+                if (!resume) bm.advanceBootFrame(1.f/60.f);
                 const auto drawnBefore = selectionTicks, vsBefore = vsTicks;
                 CHECK(flow.update(services,sample));
+                if (resume) bm.advanceBootFrame(1.f/60.f);
                 if (select && selectionTicks >= 156 && word(select+88)) {
                     exitMethods.push_back(word(select+88));
                     if (id == 7 && exitMethods.size() == 1) {
@@ -966,7 +982,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 bm.appendMusic(frame);
                 bm.appendVersus(frame);
                 bm.appendTutorial(frame);
-                if (game && stageTicks) {
+                if (game && word(game+12) == 4) {
+                    CHECK(game[105] && bankRestored && post.stageResultReady);
+                } else if (game && stageTicks) {
                     ++stageDraws;
                     if (word(game+12) == 3) ++endFrames;
                     CHECK(word(game+92) == 0 && word(game+96) == 3);
@@ -1002,9 +1020,12 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " objects=" << stageCreated << " processed=" << stageProcessed
                   << " hits=" << stageHits << "/" << stageTouches << " end=" << endFrames
                   << " ms=" << songPosition << '\n';
-        if (boundary != "Stage unlocks 10160590 unavailable")
+        if (boundary != "Unbound game process factory for ID 26")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
+        CHECK(bankRestored && stageReleased && post.stageResultReady);
+        CHECK(!game && !playing && data.battle().awards[request.index].empty());
+        std::cerr << "handoff flow=" << id << " bank=restored released=37 requested=26\n";
         CHECK(resultWritten && drained && sawNotes && stageTicks > 150 && stageDraws == stageTicks+endFrames);
         CHECK(endFrames == (forceRetire ? 121u : 0u));
         CHECK(played && stageCreated == int(played->objects.size()) && stageProcessed > 0);

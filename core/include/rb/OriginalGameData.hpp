@@ -82,6 +82,10 @@ struct OriginalGameTables {
         uint32_t phase, minimum, song, mask;
     };
     std::vector<GuestUnlock> guestUnlocks;
+    using AwardRule = std::array<uint32_t,4>;
+    std::array<AwardRule,4> groupAwards{};
+    std::array<AwardRule,3> collectionAwards{};
+    std::array<AwardRule,7> characterAwards{};
     std::array<uint32_t,112> titleSides{};
     uint32_t modeTitleCount = 0;
     struct UnlockSong {
@@ -245,6 +249,7 @@ class OriginalGameData {
         std::array<uint32_t,6> opponents{};
         // Each stage retains the two 1008FE30 note buffers for repeat plays.
         std::array<std::array<Bytes,2>,6> notes{};
+        std::array<std::vector<OriginalProcesses::PostCaution::Unlock>,6> awards{};
         uint32_t opponentCount = 0, round = 0;
         std::array<uint8_t,348> selectionFlags{};
         std::array<uint8_t,OriginalGameTables::songs> songs{};
@@ -273,6 +278,7 @@ class OriginalGameData {
     OriginalProcesses::PostCaution::StageRequest stageRequest(const OriginalGameTables &,const Clock &) const;
     std::shared_ptr<OriginalStageController> startBattleController(
         const OriginalGameTables &,const MusicSheet &,OriginalRandom &) const;
+    void collectStageUnlocks(const OriginalGameTables &,const Clock &);
     void updateStageRecord(const OriginalStageController &,const Clock &);
     const std::array<uint32_t,256> &updateGuestStageCounters(
         const OriginalGameTables &,const OriginalStageController &,const Clock &);

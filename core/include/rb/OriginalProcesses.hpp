@@ -517,6 +517,8 @@ class OriginalProcesses {
         std::function<StartArea(unsigned,unsigned,bool)> stageHintFrame;
         std::function<void(const OriginalStageController &)> drawStageScore;
         std::function<bool(const std::string &)> requestStageMusic;
+        std::function<void()> restoreStageBank;
+        bool stageResultReady = false; // 10A710D4
         std::function<std::shared_ptr<MusicSheet>(const StageRequest &)> loadStageSheet;
         std::function<std::shared_ptr<OriginalStageController>(const MusicSheet &)> stageController;
         static std::shared_ptr<MusicSheet> readStageSheet(AvsMountRegistry &,const StageRequest &);

@@ -8592,15 +8592,7 @@ struct OriginalProcesses::Impl {
         auto *panel = at(target(game+0x58));
         auto *ready = at(target(panel+0x64));
         const auto requested = word(game+0x10);
-        if (!tutorial && requested == 4) {
-            if (!following->writeStageResult) throw Error("Missing stage results service");
-            // The first operation of 10161BF0 uses the live score owners.
-            put(game+12,4);
-            put(game+16,UINT32_MAX);
-            following->writeStageResult(*activeController,{word(game+92),word(game+96)},stageRecording(game));
-            throw Error("Stage unlocks 10160590 unavailable");
-        }
-        if (requested == 1 || requested == 2 || (!tutorial && requested == 3)) {
+        if (requested == 1 || requested == 2 || (!tutorial && (requested == 3 || requested == 4))) {
             // 1015EB20 queues both member callbacks before 101536F0.
             put(game+12,requested);
             put(game+16,UINT32_MAX);
@@ -8610,7 +8602,15 @@ struct OriginalProcesses::Impl {
                 put(state+0x18,0);
                 state[0x1c] = 1;
             }
-            if (requested == 1) {
+            if (requested == 4) {
+                // 10161BF0 uses the live score owners before restoring
+                // the dummy bank and publishing the result flag.
+                if (!following->writeStageResult || !following->restoreStageBank)
+                    throw Error("Missing stage result services");
+                following->writeStageResult(*activeController,{word(game+92),word(game+96)},stageRecording(game));
+                following->restoreStageBank();
+                following->stageResultReady = true;
+            } else if (requested == 1) {
                 put(ready+0x74,0x1014bdb0);
                 put(ready+0x7c,0);
                 ready[0x80] = 1;
@@ -8713,6 +8713,14 @@ struct OriginalProcesses::Impl {
                 tutorialHolding = false;
             }
             if (word(callback+32) >= 120) game[176] = 1;
+        } else if (word(callback+4) == 0x1015e9c0 && !tutorial) {
+            render[741] = 0;
+            render[742] = 1;
+            put(render+744,0);
+            put(render+748,40);
+            put(render+752,40);
+            put(render+756,0);
+            game[105] = 1;
         } else if (word(callback+4) != 0x1015e6c0) throw Error("Unknown stage callback");
         updateStageDisplay(panel,elapsed);
         if (!tutorial && word(callback+4) == 0x10160800 && word(callback+20) == 2)
@@ -8761,11 +8769,18 @@ struct OriginalProcesses::Impl {
                 put(game+92,1);
                 put(game+96,1);
                 put(game+188,UINT32_MAX);
+                following->stageResultReady = false;
                 bindStageMain(stage,false,0);
                 resetStageMain(stage,false);
                 if (word(at(stage,0x10)) != UINT32_MAX) throw Error("Invalid stage start state");
             }
-            if (phase == 3) stepStageMain(scene,at(target(scene+72)),false);
+            if (phase == 3) {
+                // 100E1690 tests the previous callback's completion byte
+                // before dispatching the current stage frame.
+                auto *game = at(target(scene+72));
+                if (game[105] && !router->pop(37,seq,0)) throw Error("Stage return mailbox full");
+                stepStageMain(scene,game,false);
+            }
             stepBaseScene(scene,seq);
             return;
         }

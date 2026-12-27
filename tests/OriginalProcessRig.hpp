@@ -7,7 +7,8 @@ namespace rb::test {
 struct ProcessRig {
     static void startBattle(OriginalProcesses &d,unsigned id,OriginalProcesses::Allocate allocate) {
         d.prepare({{{0,4,OriginalProcessTable::bootFactory},{7,4,0x10001600},
-                    {8,4,0x10001680},{25,4,0x100019e0},{35,4,0x10002050},{37,4,0x10002130}}},std::move(allocate),{});
+                    {8,4,0x10001680},{25,4,0x100019e0},{26,4,0x10001bd0},
+                    {35,4,0x10002050},{37,4,0x10002130}}},std::move(allocate),{});
         if (!d.admit(id,{})) throw Error("Missing battle flow");
     }
     static void startFollowing(OriginalProcesses &d,unsigned id,OriginalProcesses::Allocate allocate) {

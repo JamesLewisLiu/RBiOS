@@ -155,6 +155,7 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
         data.writeStageResult(stage,modes,recording,clock);
         data.updateStageRecord(stage,clock);
         data.updateGuestStageCounters(tables,stage,clock);
+        data.collectStageUnlocks(tables,clock);
     };
     stageController = [&data,&tables,&stream](const MusicSheet &sheet) {
         return data.startBattleController(tables,sheet,stream);
@@ -200,6 +201,11 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
 void OriginalProcesses::PostCaution::bindStageFiles(AvsMountRegistry &files,OriginalSystemSound &audio,
                                                     std::function<void()> cancel) {
     loadStageSheet = [&files](const StageRequest &request) { return readStageSheet(files,request); };
+    restoreStageBank = [&audio] {
+        // 10161BF0 calls 1006BA30 with a zero asynchronous flag.
+        // The original retains the music service result and continues.
+        audio.requestMusic("/data/sound/2dx2/sounddummy.2dx",false);
+    };
     requestStageMusic = [&audio,cancel](const std::string &path) {
         // 100A6570 waits for the AVS music worker before the sheet read.
         if (audio.requestMusic(path,true) != 0) return false;

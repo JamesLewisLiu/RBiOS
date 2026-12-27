@@ -516,6 +516,81 @@ void musicFolders(const char *path = nullptr,bool restore = false) {
         }
     }
 }
+void stageAwards(const char *path) {
+    const auto tables = OriginalGameTables::read(readFile(path));
+    auto services = offline();
+    std::vector<uint8_t *> blocks;
+    Data data([&](size_t n) {
+        auto block = alloc(n);
+        blocks.push_back(block.get());
+        return block;
+    });
+    auto clock = [] { return uint64_t(1672531200000ull); };
+    data.construct(tables,0,clock);
+    data.initialize(tables,clock,[] { return std::nullopt; },{},&services);
+    auto rng = OriginalRandom::seeded(41);
+    data.finish(tables,rng);
+    data.beginBattle(tables,false);
+    auto get = [&](Kind kind) { return blocks.at(data.owner(kind)); };
+    auto put = [](uint8_t *p,uint32_t v) { std::memcpy(p,&v,4); };
+    auto item = [&](unsigned group) {
+        return blocks.at(data.block(data.owner(Kind::item)).links.at(group).target);
+    };
+    auto *records = get(Kind::musicRecord), *stages = get(Kind::stageResult);
+    auto *music = get(Kind::musicInfo), *cards = get(Kind::charaCard);
+    unsigned song,diff,type,round,phase,prior,clear,hits,available,character,uses,played;
+    while (std::cin >> song >> diff >> type >> round >> phase >> prior >> clear >> hits >>
+           available >> character >> uses >> played) {
+        CHECK(song < 945 && diff < 4 && type < 2);
+        for (unsigned group : {0,6,9,10,11,12}) {
+            auto *p = item(group);
+            for (unsigned i = 0; i < tables.itemCounts[group]; ++i)
+                std::memset(p+24*i+8,0,16);
+        }
+        std::memset(records+4,0,148*945*4);
+        for (unsigned i = 0; i < 945 && played; ++i) {
+            if (!(tables.catalog[i].groups&64)) continue;
+            for (unsigned j : {0,1}) put(records+16+148*(i+945*j),3);
+            --played;
+        }
+        CHECK(!played);
+        const auto index = unsigned(prior < 945);
+        put(stages+10684,index);
+        put(stages+12,prior);
+        auto *row = stages+4+1780*index;
+        std::memset(row,0,1752);
+        put(row,type);
+        put(row+4,round);
+        put(row+8,song);
+        put(row+12,diff);
+        put(row+16,diff);
+        put(row+840,character);
+        put(row+1516,clear);
+        put(row+1536,90);
+        put(row+1540,hits);
+        put(get(Kind::phase)+20,phase);
+        put(cards+4,character);
+        put(cards+8,uses);
+        put(records+144+148*(song+945*diff),available ? 2 : 0);
+        const auto id = tables.catalog[song].id;
+        CHECK(id < 945);
+        auto *rule = music+0x1ebe18+144*id;
+        put(rule+24,1);
+        put(rule+28+4*diff,2);
+        put(rule+44+4*diff,100);
+        put(rule+76+4*diff,10);
+        data.collectStageUnlocks(tables,clock);
+        const auto &batch = data.battle().awards[index];
+        std::cout << data.chartState(song,diff) << ' ' << batch.size();
+        for (const auto &award : batch) {
+            CHECK(award.id < tables.itemCounts[award.group]);
+            const auto *slot = item(award.group)+24*award.id;
+            if (award.group) CHECK(slot[12] == 2 && slot[20]);
+            std::cout << ' ' << award.group << ' ' << award.id << ' ' << award.parameter;
+        }
+        std::cout << '\n';
+    }
+}
 void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStages = false,
                 bool dumpInputs = false,bool dumpResults = false,bool dumpRecords = false,
                 bool dumpCounters = false) {
@@ -1770,6 +1845,10 @@ int main(int argc, char **argv) {
         }
         if (argc == 3 && std::string(argv[1]) == "--music-choice") {
             battleData(argv[2],true);
+            return 0;
+        }
+        if (argc == 3 && std::string(argv[1]) == "--stage-awards") {
+            stageAwards(argv[2]);
             return 0;
         }
         if (argc == 3 && std::string(argv[1]) == "--stage-counters") {
