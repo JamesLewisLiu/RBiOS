@@ -2658,7 +2658,28 @@ original allocator, button drawing or animated digit timing.
 
 Two mounted host runs create both panel movie sets, check their live
 score, combo, achievement and side, and release all objects on unwind.
-The next unbound code is 100F8475, which prepares the panel labels.
-Both owners are exercised up to this boundary before the shared stop.
-The full original function must finish for the local side before the
-rival side once the remaining labels and effects are bound.
+The local panel is constructed before the rival panel.
+
+## Result player labels and area controls
+
+100F8475 binds name, shop and area to the first score movie for each
+player. Read the corresponding 320-byte stage player snapshot, with
+the original CP932 bounds on each name. The three font owners use
+scene priority 38. The name takes the player tint. The shop retains
+the clipping flag. 10129C20 and 10129C50 copy the byword into the
+extended owner before decoding it for style 16. Each 248-byte score
+panel retains its area button at +220 and its four text references
+at +204 through +216.
+
+Package 40 resolves missing texture regions through its companion 41.
+This is required to sample the result_base geometry for the player
+markers. No atlas is extracted or rewritten. Both mounted guest tests
+verify positive area bounds, nonempty label conversions when the
+corresponding source is populated, player order and teardown. They
+include the display-only rank fixture. These checks do not establish
+pixel-for-pixel label placement or the behavior of area presses.
+
+After the two panels, 100C486E constructs the four-digit ghost counter
+at scene +312 using the count from +384. The next guest call is the
+award window allocation at 100C4A71 followed by 1012DE50. The visible
+result callback and next-stage input remain open.

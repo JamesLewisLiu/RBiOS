@@ -485,9 +485,16 @@ class OriginalProcesses {
             std::array<float,4> tint{};
             std::array<int32_t,23> goals{};
             std::string portrait, badge;
+            std::array<std::string,4> labels;
+            std::array<float,4> labelColor{};
         };
         std::function<ResultPlayer(unsigned)> resultPlayer;
         std::function<void(const ResultPlayer &)> bindResultPlayer;
+        struct ResultPlayerLabels {
+            std::array<std::u16string,4> text;
+            StartArea area;
+        };
+        std::function<ResultPlayerLabels(const ResultPlayer &)> bindResultPlayerLabels;
         struct ResultControls {
             std::array<std::u16string,2> captions{};
             std::array<StartArea,3> buttons{};

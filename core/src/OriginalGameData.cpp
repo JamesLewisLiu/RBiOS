@@ -2826,6 +2826,16 @@ OriginalProcesses::PostCaution::ResultPlayer OriginalGameData::resultPlayer(
     result.opponent = word(row+1140);
     const auto tint = word(row+872+320*side);
     result.tint = tables.playerPanel.colors[tint <= 16 ? tint : 0];
+    result.labelColor = tables.playerPanel.colors[0];
+    const auto *snapshot = row+820+320*side;
+    auto label = [&](unsigned offset,unsigned size) {
+        const auto *start = snapshot+offset;
+        const auto *end = std::find(start,start+size,0);
+        if (end == start+size) throw Error("Unterminated result player label");
+        return std::string(reinterpret_cast<const char *>(start),size_t(end-start));
+    };
+    const auto area = word(snapshot+16);
+    result.labels = {label(72,17),label(89,25),tables.areaLabels[area < 55 ? area : 0],label(147,33)};
     result.outcome = showOutcome && word(p+68) <= 2 ? int(word(p+68)) : -1;
     result.record = !side && int32_t(word(p+8)-word(row+1628)) > 0;
     result.skillUp = d.battle.skillUp;

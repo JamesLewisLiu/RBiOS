@@ -1817,7 +1817,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         if (s.postPackages.count(row)) return true;
         auto package = s.readTitle(files,row,entry.name);
         if (!package) return false;
-        if (row == 14 || row == 18 || row == 30 || row == 35 || row == 39 || row == 43 || row == 45 ||
+        if (row == 14 || row == 18 || row == 30 || row == 35 || row == 39 || row == 41 || row == 43 || row == 45 ||
             row == 47 || row == 54 || row == 65 || row == 70 || row == 72 || row == 77 ||
             row == 83 || row == 91) {
             if (!s.postPackages.count(row-1)) return false;
@@ -2171,6 +2171,27 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         for (const auto *layer : {&main,&filter,&change,labels.low == labels.high ? &single : &range})
             (void)layer->timeline->sampleExportedFrame(*layer->source,layer->name,layer->tick,layer->options);
         return labels;
+    };
+    services.bindResultPlayerLabels = [this](const auto &player) {
+        OriginalProcesses::PostCaution::ResultPlayerLabels result{};
+        auto &s = *impl_;
+        const unsigned first = 25+5*player.index;
+        auto &layer = s.postLayers.at(first);
+        constexpr const char *fields[] = {"name","shop","area","torina"};
+        for (unsigned i = 0; i < 4; ++i) {
+            const auto area = s.postArea(first,fields[i]);
+            if (i == 2) result.area = area;
+            layer.options.hiddenObjects.insert(fields[i]);
+            const auto &bytes = player.labels[i];
+            if (bytes.empty()) continue;
+            result.text[i] = fonts().decode932(bytes);
+            const auto &rgba = i ? player.labelColor : player.tint;
+            auto channel = [&](unsigned k) { return uint32_t(rgba[k]*255.f+.5f); };
+            const auto color = (channel(3)<<24)|(channel(0)<<16)|(channel(1)<<8)|channel(2);
+            s.resultLabels.push_back({int(area.tx),int(area.ty),color,bytes,false,
+                                      uint8_t(i == 3 ? 16 : 8),false,unsigned(area.bounds[1]),0});
+        }
+        return result;
     };
     services.bindResultPlayer = [this,&files](const OriginalProcesses::PostCaution::ResultPlayer &player) {
         auto &s = *impl_;

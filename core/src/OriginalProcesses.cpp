@@ -4164,6 +4164,7 @@ struct OriginalProcesses::Impl {
     void releaseFollowing(unsigned id,uint8_t *p) {
         if (id == 26) {
             resultControls = {};
+            resultAreas = {};
             dropPanelList(p,144);
             for (auto it = selectBlocks.rbegin(); it != selectBlocks.rend(); ++it) release(*it);
             selectBlocks.clear();
@@ -8784,8 +8785,9 @@ struct OriginalProcesses::Impl {
         }
     }
     PostCaution::ResultControls resultControls{};
+    std::array<StartArea,2> resultAreas{};
     void setupResultPlayer(unsigned side) {
-        if (!following->resultPlayer || !following->bindResultPlayer)
+        if (!following->resultPlayer || !following->bindResultPlayer || !following->bindResultPlayerLabels)
             throw Error("Missing result panel services");
         // 100C4755 -> 100F6540, with a private list and layer set per side.
         const auto panel = selectChild(followingOwner,320+4*side,248);
@@ -8865,6 +8867,35 @@ struct OriginalProcesses::Impl {
             }
             selectAppend(panel,32,id);
         }
+        // 100F8475 binds three CULFontString2 instances, then the
+        // 10129C20 byword and the independent area hit target.
+        const auto labels = following->bindResultPlayerLabels(data);
+        const char *fields[] = {"name","shop","area","torina"};
+        for (unsigned i = 0; i < 4; ++i) {
+            const auto id = selectChild(panel,204+4*i,i == 3 ? 0x53c : 0x4bc);
+            auto *label = at(id);
+            put(label,i == 3 ? 0x1028f424 : 0x102939c8);
+            label[12] = label[13] = label[1200] = 1;
+            label[1201] = i == 1;
+            put(label+16,38);
+            put(label+20,i == 3 ? 16 : 8);
+            put(label+24,i == 3 ? 0 : 5);
+            for (unsigned off : {1060,1064,1196}) put(label+off,0x3f800000);
+            const auto &color = i ? data.labelColor : data.tint;
+            std::memcpy(label+1068,color.data(),16);
+            put(label+1116,first);
+            std::memcpy(label+1120,fields[i],std::strlen(fields[i])+1);
+            const auto &text = labels.text[i];
+            if (text.size() >= 512) throw Error("Result label exceeds CTxt capacity");
+            std::memcpy(label+28,text.c_str(),(text.size()+1)*2);
+            if (i == 3) std::memcpy(label+1212,data.labels[3].c_str(),data.labels[3].size()+1);
+            selectAppend(panel,32,id);
+        }
+        auto *area = at(selectChild(panel,220,196));
+        selectButton(area,first,"area");
+        put(area+180,37);
+        put(area+192,37);
+        resultAreas[side] = labels.area;
         appendPanelObject(followingOwner,144,panel);
     }
     void setupResultMovies(uint8_t *scene) {
@@ -8967,7 +8998,17 @@ struct OriginalProcesses::Impl {
                 following->resultSkill = following->prepareResultSkill({scene,blocks.at(followingOwner).size});
                 setupResultMovies(scene);
                 for (unsigned side = 0; side < 2; ++side) setupResultPlayer(side);
-                throw Error("Result player labels 100F8475 unavailable");
+                // 100C486E uses the shared ghost movie and the session count.
+                const auto ghost = selectChild(followingOwner,312,900);
+                initCommonNumber(ghost,25,4,20,32,"ghost_as","ghost_as_%02d",false,30,6,0,true);
+                auto *q = at(ghost);
+                const auto goal = std::clamp(int32_t(word(scene+384)),0,9999);
+                put(q+772,goal);
+                put(q+776,std::max(1,goal/10));
+                if (goal) put(q+780,goal < 10 ? uint32_t(1.f/(float(goal)/10.f)) : 1);
+                q[792] = 1;
+                appendPanelObject(followingOwner,144,ghost);
+                throw Error("Result award window 100C4A71 unavailable");
             }
             stepBaseScene(scene,seq);
             return;
