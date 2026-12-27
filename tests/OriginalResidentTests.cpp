@@ -1002,7 +1002,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " objects=" << stageCreated << " processed=" << stageProcessed
                   << " hits=" << stageHits << "/" << stageTouches << " end=" << endFrames
                   << " ms=" << songPosition << '\n';
-        if (boundary != "Stage progression 101615B0 unavailable")
+        if (boundary != "Stage unlocks 10160590 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
         CHECK(resultWritten && drained && sawNotes && stageTicks > 150 && stageDraws == stageTicks+endFrames);

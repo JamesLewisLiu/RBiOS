@@ -2494,6 +2494,51 @@ void OriginalGameData::updateStageRecord(const OriginalStageController &stage,co
     if (int32_t(word(best)) < collected) put(best,uint32_t(collected));
 }
 
+const std::array<uint32_t,256> &OriginalGameData::updateGuestStageCounters(
+    const Tables &tables,const OriginalStageController &stage,const Clock &clock) {
+    auto &d = *impl_;
+    if (!d.battle.active || !clock || word(d.bytes(Kind::playerParam)+32))
+        throw Error("Missing guest counters");
+    const auto *stages = d.bytes(Kind::stageResult);
+    const auto index = word(stages+10684);
+    const auto *row = stages+4+stageStride*(index <= 5 ? index : 0);
+    const auto song = word(row+8), diff = word(row+12), option = word(row+1076);
+    if (song >= songCount || diff >= 4 || stage.song != song || stage.difficulty != diff ||
+        word(row) > 1 || row[28] || word(row+36) || (row[1184]&1))
+        throw Error("Unsupported guest counter context");
+    // 101615B0 uses key zero throughout. 100AB290 clamps wrapped
+    // or negative input to zero. Keep the guest words in the same
+    // session as the stage hint and selection controls.
+    auto &params = d.guestParameters;
+    auto increment = [&](unsigned key) {
+        const uint32_t next = params[key]+1;
+        params[key] = int32_t(next) > 0 ? next : 0;
+    };
+    const auto medal = stage.players[0].medal(diff,int32_t(option));
+    if (medal&1) increment(0);
+    if (medal&2) increment(15);
+    if (medal&16) increment(28);
+    if (!word(row+1016)) increment(27);
+    if (!word(row) && !word(row+1512)) {
+        increment(13);
+        if (option == 1) increment(14);
+    }
+    const auto meter = word(row+1028);
+    if (meter == 1 || meter == 2) increment(meter == 1 ? 17 : 16);
+    const auto &entry = tables.catalog[song];
+    const auto grade = selectionGrade(stageHalf(row+1508));
+    increment(19+grade);
+    if (grade == 5 && battleLevel(d.bytes(Kind::musicInfo),entry,diff) >= 13) increment(29);
+    if (entry.series == 5) {
+        // 10064ED0 counts fixed 30-day intervals from catalog +472.
+        const auto local = uint32_t(clock()/1000)+(d.region == 1 ? 28800u : 32400u);
+        const auto age = local >= entry.releasedAt ? local-entry.releasedAt : 0;
+        if (age/2592000 <= 1) increment(30);
+    }
+    increment(31+diff);
+    return params;
+}
+
 void OriginalGameData::finishVersus(const OriginalProcesses::PostCaution::VersusFrame &frame,
                                     OriginalRandom &stream) {
     auto &d = *impl_;

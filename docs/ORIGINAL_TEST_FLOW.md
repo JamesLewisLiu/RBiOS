@@ -2451,6 +2451,36 @@ score rejection and per-side collection progress.
 python tools/verify_original_stage_records.py <module> <rboriginalgamedata>
 ```
 
-The two mounted guest runs now reach 101615B0. Parameter progression,
-unlock checks, the visible result scene and the return path remain open.
 Network play, card-backed records and cabinet parity are unverified.
+
+## Guest stage counters
+
+The third call from 10161BF0 runs 101615B0 on the live offline actors.
+The guest page is the same in-memory array used by the stage prompt
+and selection callbacks. 10084D10 resolves key zero. 100AB290 treats
+the next value as a signed word and clamps nonpositive values to zero.
+
+| Parameter indices | Offline source |
+| --- | --- |
+| 0, 15, 28 | Medal bits 1, 2 and 16 from 101647C0. |
+| 13, 14 | Normal stage with outcome zero, including its gauge-one variant. |
+| 16, 17, 27 | Stage settings +1028 and +1016. |
+| 19 through 25 | Seven achievement bands from 100AF570. |
+| 29 | Band five with the 1008DED0 difficulty level at least 13. |
+| 30 | Series five within the first two 30-day intervals. 10064ED0 uses catalog +472 and region-adjusted seconds. |
+| 31 through 34 | Local chart difficulty from the current stage. |
+
+The guest-only implementation rejects an active profile map, a network
+match or a flagged opponent before modifying the counters.
+
+```text
+python tools/verify_original_stage_counters.py <module> <rboriginalgamedata>
+```
+
+The comparison executes the original progression, medal, chart level,
+grade, date and counter routines. The only supplied services are the
+key-zero guest page and AVS time. All 256 words matched after each of
+224 updates. The cases exercised all 21 counters above and retained the
+fixture's existing title limit. The ordinary mounted routes reach the
+next call, 10160590. Stage unlock checks, the visible result scene and
+the return path remain open.

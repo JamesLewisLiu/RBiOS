@@ -167,3 +167,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Offline guest stage playback](ORIGINAL_TEST_FLOW.md#offline-guest-stage-playback) covers scene 37 chart and bank loading, player setup, field geometry, live contact judging, rendering and the distinction between completion and retirement.
 - [Guest stage result records](ORIGINAL_TEST_FLOW.md#guest-stage-result-records) covers both 84-byte player results, the stage recording, guest collection merge and session-only ghost slots.
 - [Guest session record update](ORIGINAL_TEST_FLOW.md#guest-session-record-update) covers improvement checks, the current collection percentage, previous ranks and ordered shop entries for the offline stage.
+- [Guest stage counters](ORIGINAL_TEST_FLOW.md#guest-stage-counters) covers offline stage progression through the key-zero guest parameter page.

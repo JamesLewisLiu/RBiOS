@@ -8598,7 +8598,7 @@ struct OriginalProcesses::Impl {
             put(game+12,4);
             put(game+16,UINT32_MAX);
             following->writeStageResult(*activeController,{word(game+92),word(game+96)},stageRecording(game));
-            throw Error("Stage progression 101615B0 unavailable");
+            throw Error("Stage unlocks 10160590 unavailable");
         }
         if (requested == 1 || requested == 2 || (!tutorial && requested == 3)) {
             // 1015EB20 queues both member callbacks before 101536F0.

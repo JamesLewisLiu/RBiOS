@@ -151,9 +151,10 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
     stagePackages = [&data] { return data.stagePackages(); };
     stageRequest = [&data,&tables,clock] { return data.stageRequest(tables,clock); };
     stageHint = [&data,&tables] { return data.takeStageHint(tables); };
-    writeStageResult = [&data,clock](const auto &stage,auto modes,StageRecording recording) {
+    writeStageResult = [&data,&tables,clock](const auto &stage,auto modes,StageRecording recording) {
         data.writeStageResult(stage,modes,recording,clock);
         data.updateStageRecord(stage,clock);
+        data.updateGuestStageCounters(tables,stage,clock);
     };
     stageController = [&data,&tables,&stream](const MusicSheet &sheet) {
         return data.startBattleController(tables,sheet,stream);

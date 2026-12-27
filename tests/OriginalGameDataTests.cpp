@@ -517,7 +517,8 @@ void musicFolders(const char *path = nullptr,bool restore = false) {
     }
 }
 void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStages = false,
-                bool dumpInputs = false,bool dumpResults = false,bool dumpRecords = false) {
+                bool dumpInputs = false,bool dumpResults = false,bool dumpRecords = false,
+                bool dumpCounters = false) {
     auto tables = inputs();
     tables.itemCounts[0] = tables.itemCounts[13] = 945;
     tables.itemCounts[6] = 86;
@@ -560,6 +561,50 @@ void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStag
     data.collectModeUnlocks(tables,clock);
     CHECK(data.modeTitleLimit() == 8);
     if (path) tables = OriginalGameTables::read(readFile(path));
+    if (dumpCounters) {
+#ifdef _WIN32
+        _setmode(_fileno(stdout),_O_BINARY);
+#endif
+        data.beginBattle(tables,false);
+        store(stages+10684,0);
+        auto *row = stages+4;
+        auto send = [](const void *p,size_t length) {
+            std::cout.write(static_cast<const char *>(p),std::streamsize(length));
+        };
+        for (unsigned i = 0; i < 224; ++i) {
+            std::memset(row,0,1780);
+            constexpr uint32_t cuts[] = {0,5500,6500,8000,9000,9500,9800};
+            const unsigned song = i%3 == 0 ? 42 : 860, diff = (i/2)%4;
+            const auto level = (i/4)%2 ? 13u : 12u;
+            const auto now = 1479938400u-32400u+uint32_t(int(i%6)-1)*2592000u;
+            store(row,i%2);
+            store(row+8,song);
+            store(row+12,diff);
+            store(row+16,diff);
+            store(row+1016,i%3);
+            store(row+1028,(i/4)%3);
+            store(row+1076,(i/5)%5);
+            store(row+1508,cuts[i%7]);
+            store(row+1512,(i/2)%3);
+            store(music+0x1ebe18+144*song+28+4*diff,level);
+            OriginalStageController stage;
+            stage.song = song;
+            stage.difficulty = diff;
+            auto &actor = stage.players[0];
+            actor.totalEvents = 10;
+            actor.counts = {9,1,0,0,0};
+            if (i%4 < 2) actor.counts = {10,0,0,0,0};
+            actor.totalJustReflec = 2;
+            actor.usedJustReflec = int(i%3);
+            actor.fullCombo = (i%8) != 1;
+            const auto &counters = data.updateGuestStageCounters(tables,stage,[now] { return uint64_t(now)*1000; });
+            send(row,1780);
+            send(&level,4);
+            send(&now,4);
+            send(counters.data(),4*counters.size());
+        }
+        return;
+    }
     if (dumpRecords) {
 #ifdef _WIN32
         _setmode(_fileno(stdout),_O_BINARY);
@@ -1151,6 +1196,11 @@ void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStag
         CHECK(field(data,Kind::musicRecord,4+148*42+40) == 5000);
         CHECK(field(data,Kind::musicRecord,4+148*42+20) == 10000);
         CHECK(scores[1040] == 1 && !scores[24] && scores[28] == 255);
+        const auto &params = data.updateGuestStageCounters(tables,stage,clock);
+        CHECK(params[0] == 1 && params[13] == 1 && params[25] == 1 && params[31] == 1);
+        row[28] = 1;
+        rejects([&] { data.updateGuestStageCounters(tables,stage,clock); });
+        row[28] = 0;
         store(row+1468,10);
         store(row+1496,1);
         store(row+1508,9000);
@@ -1720,6 +1770,10 @@ int main(int argc, char **argv) {
         }
         if (argc == 3 && std::string(argv[1]) == "--music-choice") {
             battleData(argv[2],true);
+            return 0;
+        }
+        if (argc == 3 && std::string(argv[1]) == "--stage-counters") {
+            battleData(argv[2],false,false,false,false,false,true);
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--stage-records") {
