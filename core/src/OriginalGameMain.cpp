@@ -149,6 +149,11 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
     prepareStageNotes = [&data,clock] { data.prepareStageNotes(clock); };
     finishVersus = [&data,&stream](const VersusFrame &frame) { data.finishVersus(frame,stream); };
     stagePackages = [&data] { return data.stagePackages(); };
+    stageRequest = [&data,&tables,clock] { return data.stageRequest(tables,clock); };
+    stageHint = [&data,&tables] { return data.takeStageHint(tables); };
+    stageController = [&data,&tables,&stream](const MusicSheet &sheet) {
+        return data.startBattleController(tables,sheet,stream);
+    };
     stopVersusSound = [&audio] { audio.stopEffect(189); };
     fadeVersusSound = [&audio](unsigned tick) {
         // 1006AE70 starts a 498 ms fade on the current variation of slot 189.
@@ -187,6 +192,20 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
     };
 }
 
+void OriginalProcesses::PostCaution::bindStageFiles(AvsMountRegistry &files,OriginalSystemSound &audio,
+                                                    std::function<void()> cancel) {
+    loadStageSheet = [&files](const StageRequest &request) { return readStageSheet(files,request); };
+    requestStageMusic = [&audio,cancel](const std::string &path) {
+        // 100A6570 waits for the AVS music worker before the sheet read.
+        if (audio.requestMusic(path,true) != 0) return false;
+        while (audio.musicPending()) {
+            if (cancel) cancel();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const auto state = audio.state();
+        return !state.musicResult && state.musicEntries != 0;
+    };
+}
 void OriginalProcesses::PostCaution::bindTutorialAudio(OriginalSystemSound &audio,
                                                        std::function<void()> cancel) {
     stopTutorialStream = [&audio] { audio.stopFirstStream(); };
@@ -904,6 +923,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     };
     following.tutorialRandom = &app.stream;
     following.bindTutorialAudio(*s.sound,cancel);
+    following.bindStageFiles(files.registry(),*s.sound,cancel);
     following.tutorialSheet = [&](uint32_t seed) {
         return OriginalProcesses::PostCaution::readTutorial(files.registry(),seed);
     };

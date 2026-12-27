@@ -17,7 +17,12 @@
 #include <optional>
 
 namespace rb {
-struct TutorialController : SessionActors {
+// Shared 101650E0 actors, timing and movie pools. The scene supplies
+// the live chart and the stage-type-specific frame options.
+struct OriginalStageController : SessionActors {
+    unsigned song = 0, difficulty = 0;
+    bool goodOff = false;
+    uint32_t speed = 0, timingMode = 0;
     struct FramePlayer {
         std::string portrait;
         std::array<int32_t,2> offset{};
@@ -82,7 +87,9 @@ struct OriginalGameTables {
     struct UnlockSong {
         std::string name, artist;
         std::array<std::string,4> jacket;
-        std::string previewStem;
+        std::string previewStem, chartStem;
+        std::array<uint8_t,4> audioSuffix{};
+        int32_t timing = 0;
     };
     std::vector<UnlockSong> unlockSongs;
     std::array<std::string,86> unlockCharacters{};
@@ -263,6 +270,9 @@ class OriginalGameData {
     void prepareStageNotes(const Clock &);
     void finishVersus(const OriginalProcesses::PostCaution::VersusFrame &,OriginalRandom &);
     std::array<unsigned,14> stagePackages() const;
+    OriginalProcesses::PostCaution::StageRequest stageRequest(const OriginalGameTables &,const Clock &) const;
+    std::shared_ptr<OriginalStageController> startBattleController(
+        const OriginalGameTables &,const MusicSheet &,OriginalRandom &) const;
     void prepareBattleStage(const OriginalGameTables &,const Clock &,OriginalRandom &,
                             const OriginalProcesses::PostCaution::StageChoice &,uint32_t side,uint32_t area);
     OriginalProcesses::PostCaution::SelectedMusic describeMusic(
@@ -283,6 +293,7 @@ class OriginalGameData {
     uint32_t modeTitleLimit() const;
     bool modeInfoSeen(unsigned) const;
     void markModeInfo(unsigned);
+    int takeStageHint(const OriginalGameTables &);
     void chooseOpeningCharacter(const OriginalGameTables &,unsigned);
     std::shared_ptr<TutorialController> startTutorialController(
         const OriginalGameTables &,const MusicSheet &,OriginalRandom &) const;
@@ -312,6 +323,8 @@ class OriginalGameData {
                                     int32_t grade,const OriginalGameTables &);
     static uint32_t populateHitChart(AvsArenaSpan, Rankings &, const OriginalGameTables &,
                                      OriginalRandom &);
+    std::shared_ptr<OriginalStageController> startStageController(
+        const OriginalGameTables &,const MusicSheet &,OriginalRandom &,bool tutorial) const;
     void stagePlayers(uint8_t *row,const OriginalGameTables &,OriginalRandom &,uint32_t area,
                       unsigned opponent);
     struct Impl;

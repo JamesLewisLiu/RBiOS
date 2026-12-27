@@ -2335,8 +2335,55 @@ The two routes submit 102 and 797 VS frames respectively, then load
 all 14 stage resources. The native data tests also cover repeat chart
 buffer independence, invalid counts, fallback counts and option storage.
 
-The next guest call is 10161100. Complete playable stage setup,
-judgment integration, result and return remain open. Live collection,
-remote opponent, filtered data, full stamp and rank variants and
-physical device parity remain unverified. The original boot USB
-failure is independent of these isolated tests.
+Live collection, remote opponents, filtered data, full stamp and rank
+variants and physical device parity remain unverified.
+
+## Offline guest stage playback
+
+Both guest battle routes start at their existing process roots in the
+mounted test. Selection and VS still own the stage choice. No separate
+song picker, persistent player record or alternative Release entry is used.
+
+| Original call | Native behavior and data |
+| --- | --- |
+| 10161100, 10160D40 | Read the current 1,780-byte stage row. Bind the two callback owners at +4 and +8 of CStageMain. Retain the settings from stage +1044 and +1052 at +208 and +212. |
+| 100A4C90, 100A4A60, 1014F640, 1014F8A0 | Stage +1060 scales the 124 and 894 unit distances. Only the lane shift saturates at 140. Use the resulting field for routes, contacts, lines, top chips, combo positions and effects. |
+| 1007FB80, 1007FC00, 1014B650 | Honor the names at stage +298 and +558 first. Otherwise use the 556-byte catalog row with chart stem +485, audio stem +517 and suffix table +549. Load stream zero and parse the PLY through AVS. Keep chart timing +464 separate from the window selector. |
+| 1008FE30, 101650E0, 10164630, 1015DE90 | Allocate a recording owner separately from the two existing note buffers. Initialize players and CPU permutations in player order. Read the three independent 144-byte rule row overrides at +44, +76 and +60. Each nonpositive value falls back to its own side of the 52-byte metadata row. The local streak starts at stage +1652. |
+| 101554C0, 100A48C0, 1016ACA0 | Seed the route state, copy the stage scales and gauges, and select both timing tables using stage +40. GOOD OFF comes from configuration +224. |
+| 10153C00, 10157DF0, 10157EA0, 10160E00 | Bind the 37 movie descriptors and the stage panel. Reset the object pools, callback state, score and stream before starting the display. The tutorial and guest share the stage implementation with separate charts and options. |
+| 10160800, 1015EF50, 1015FC60 | Advance the first-play prompt, ready movie and live session. Use 60 Hz logic from tick -150, the current app RNG, stage timing and cabinet contacts. BM2D submits the original frame, sprites, note movies, score and achievement digits. |
+| 1015EA10, 1015EA80, 1015FB80 | A drained ordinary session requests phase 4 directly. A nonzero +177 requests phase 3 first. That callback retires both players, stops stream zero and sets +176 at age 120. |
+
+The host command below requires the supplied read-only root and a built
+data test executable. The PE runs only in the external verification tool.
+
+```text
+python tools/verify_original_stage_inputs.py <root> <rboriginalgamedata>
+```
+
+The reference compares 2,309 distinct chart paths and their bank paths,
+9,236 player metadata records and 4,618 pairs of timing tables and field
+configurations. The probe varies both sides, all 21 speeds, GOOD OFF,
+positive overrides and zero and negative fallbacks. It allows unequal
+counts in the actor probe so that special charts can be inspected outside
+the admission rules of a particular mode. Eight separate PE exit cases
+exercise the pending phase, timeout and retirement flags.
+
+| Mounted guest | Song | Live ticks | Created objects | Processed judgments | Injected contacts graded JUST |
+| --- | --- | --- | --- | --- | --- |
+| Normal | 700 | 6,007 | 272 | 428 | 117 of 117 |
+| Local | 662 | 7,145 | 268 | 380 | No input |
+
+The ordinary runs drain directly. The VS trace fixture also raises the
+retirement flag on the last local tick and checks the extra 121 display
+frames. All three paths release the session on unwind. These are host
+checks with the original mounted assets and controlled contacts. The
+separate 9,236 StageSession runs compare to the saved native baseline.
+Neither check establishes end-to-end parity with a physical cabinet.
+
+The guest boundary is now 10161BF0. Result processing and return remain
+open. Live play still uses the session drain check. Full combo-animation
+gating, clock corrections against actual audio samples, collection writes,
+all effects and physical Metal and touch verification remain outstanding.
+The default Release USB failure is independent of the isolated roots.

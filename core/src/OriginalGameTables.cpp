@@ -201,7 +201,10 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         entry.name = cstring(pe,table(address+56,128),128);
         entry.artist = cstring(pe,table(address+184,128),128);
         // 1008DA90 uses this field even for a song outside the license list.
-        entry.previewStem = cstring(pe,table(address+517,39),39);
+        entry.previewStem = cstring(pe,table(address+517,32),32);
+        entry.chartStem = cstring(pe,table(address+485,32),32);
+        entry.timing = Reader(pe,table(address+464,4)).i32();
+        for (unsigned j = 0; j < 4; ++j) entry.audioSuffix[j] = pe.at(table(address+549+j,1));
         for (unsigned j = 0; j < 4; ++j)
             entry.jacket[j] = cstring(pe,table(address+320+32*j,32),32);
     }

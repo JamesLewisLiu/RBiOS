@@ -1,4 +1,5 @@
 #include "rb/StageGraphic.hpp"
+#include "rb/StageScoreGraphic.hpp"
 #include "rb/GamePresentation.hpp"
 #include "rb/OriginalBm2d.hpp"
 #include "rb/Binary.hpp"
@@ -265,7 +266,7 @@ struct OriginalBm2d::Impl {
     std::vector<LongSprite> tutorialLongSprites;
     std::vector<BootLabel> tutorialLabels;
     std::array<SpriteDraw,2> tutorialPortraits{};
-    std::vector<PresentationSprite> tutorialField;
+    std::vector<PresentationSprite> tutorialField, stageDigits;
     float tutorialLineAlpha = 0;
     std::array<std::array<int,4>,2> tutorialClips{};
     std::string openingLabel;
@@ -311,6 +312,7 @@ struct OriginalBm2d::Impl {
         tutorialLongSprites.clear();
         tutorialPortraits = {};
         tutorialField.clear();
+        stageDigits.clear();
         tutorialLabels.clear();
         tutorialLineAlpha = 0;
         tutorialClips = {};
@@ -1768,7 +1770,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         if (s.postPackages.count(row)) return true;
         auto package = s.readTitle(files,row,entry.name);
         if (!package) return false;
-        if (row == 14 || row == 18 || row == 30 || row == 39 || row == 43 || row == 45 ||
+        if (row == 14 || row == 18 || row == 30 || row == 35 || row == 39 || row == 43 || row == 45 ||
             row == 47 || row == 54 || row == 65 || row == 70 || row == 72 || row == 77 ||
             row == 83 || row == 91) {
             if (!s.postPackages.count(row-1)) return false;
@@ -3119,8 +3121,9 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         }
     };
     services.bindTutorialCombo = [appendTutorial] { appendTutorial(9,Post::comboLayers,8); };
-    services.bindTutorialLines = [this,requireTexture](unsigned color) {
+    services.bindStageLines = [this,requireTexture](unsigned color,const FieldGeometry &field) {
         StageGraphicOptions options;
+        options.field = field;
         options.localColor = int(color);
         options.topLaneCount = 0;
         auto lines = drawStageJudgmentGraphics(options);
@@ -3148,7 +3151,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         appendTutorial(28,frame,0);
         auto &main = impl_->tutorialLayers[28];
         main.originX = -15;
-        main.options = stageFrameOptions(0,0,6,int(stage.movieSettings[0]));
+        main.options = stageFrameOptions(stage.difficulty,0,stage.mode,int(stage.movieSettings[0]));
         for (const auto &binding : main.options.textureOverrides) requireTexture(binding.second);
         for (unsigned i = 0; i < 2; ++i) {
             const auto &player = stage.framePlayers[i];
@@ -3183,7 +3186,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         const auto title = marker(s.tutorialLayers.at(1),"mn");
         s.tutorialLayers[1].options.hiddenObjects.insert("mn");
         s.tutorialLabels.push_back({int(title.matrix.tx+(title.bounds[0]+title.bounds[1])*.5f),
-                                    int(title.matrix.ty),0xffffffff,stage.frameTitle,true,15});
+                                    int(title.matrix.ty),0xffffffff,stage.mode == 6 ? stage.frameTitle : stage.songTitle,true,15});
     };
     services.bindTutorialBackground = [this,appendTutorial](unsigned package) {
         const std::array<Post::TutorialLayer,2> background{{
@@ -3226,7 +3229,10 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         assist.visible = false;
         StageGraphicOptions options;
         options.localColor = int(color);
-        for (const auto &draw : stageTopChip(options,index)) {
+        for (auto draw : stageTopChip(options,index)) {
+            // The chip and its AFP effect share the 1014F8A0 anchor.
+            draw.x = x;
+            draw.y = y;
             requireTexture(draw.name);
             impl_->tutorialLines.push_back(draw);
         }
@@ -3270,7 +3276,13 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         auto &layers = impl_->tutorialLayers;
         if (layers.size() < 47) throw Error("Missing tutorial gauge timelines");
         requireTexture(image);
-        layers[layers.size()-14].options.textureOverrides[name] = image;
+        // The shutter is added after the gauge constructor. Resolve the
+        // named owner for both construction and subsequent digit changes.
+        const auto owner = std::find_if(layers.begin(),layers.end(),[](const auto &layer) {
+            return layer.name == "cl_gauge_you";
+        });
+        if (owner == layers.end()) throw Error("Missing clear gauge owner");
+        owner->options.textureOverrides[name] = image;
     };
     services.createTutorialLongSprite = [this,requireTexture](unsigned kind) {
         const char *names[] = {"long_body_red","long_tail_red","long_tail_bg_red","long_tail_switch"};
@@ -3353,6 +3365,54 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
     services.tutorialMovieEnded = [this] {
         const auto &movie = impl_->postLayers.at(0);
         return movie.tick >= movie.frames-1;
+    };
+    services.stageHintFrame = [this](unsigned index,unsigned age,bool closing) {
+        auto &layers = impl_->tutorialLayers;
+        if (index >= 3) throw Error("Invalid stage prompt");
+        auto &movie = layers.at(2+index);
+        const auto first = closing ? movie.timeline->resolveMovieClipFrame(movie.name,"out",0) : 0u;
+        movie.tick = movie.timeline->playFromIndex(movie.name,first,age);
+        movie.options.playbackTicks = age;
+        movie.visible = movie.tick+1 < movie.frames;
+        movie.options.hiddenObjects.insert("skip_bt");
+        auto &button = layers.at(5);
+        button.visible = false;
+        OriginalProcesses::StartArea area{};
+        if (!movie.visible) return area;
+        const auto parts = movie.timeline->sampleExportedFrame(*movie.source,movie.name,movie.tick);
+        for (const auto &part : parts) {
+            if (part.instancePath != movie.name+"/skip_bt" || !(part.multiply[3] > 0)) continue;
+            const auto &m = part.matrix;
+            button.placement = m;
+            button.tick = button.timeline->playFromIndex(button.name,0,age);
+            button.opacity = part.multiply[3];
+            button.visible = true;
+            area = {m.a,m.b,m.c,m.d,m.tx,m.ty,part.bounds};
+            break;
+        }
+        return area;
+    };
+    services.drawStageScore = [this](const OriginalStageController &stage) {
+        auto &s = *impl_;
+        auto &digits = s.stageDigits;
+        digits.clear();
+        StageScoreGraphicOptions score;
+        score.localColor = int(stage.movieSettings[0]);
+        score.score = stage.battle.displayedScore;
+        score.combo = {stage.players[0].combo,stage.players[1].combo};
+        score.comboYellow = {stage.players[0].counts[4] == 0,stage.players[1].fullCombo};
+        for (const auto &draw : drawStageScoreGraphics(score)) {
+            const auto &uv = s.stagePackage(34).texture(draw.name).uvRect;
+            PresentationSprite part;
+            part.texture = draw.name;
+            part.package = "gmparts";
+            part.layer = draw.layer;
+            part.blend = draw.afpBlend;
+            part.alpha = draw.alpha;
+            part.quad = originalSpriteQuad(float(uv[1]-uv[0]),float(uv[3]-uv[2]),float(draw.x),
+                float(draw.y),draw.angle,draw.scale,draw.scale,draw.anchorX,draw.anchorY);
+            digits.push_back(std::move(part));
+        }
     };
     services.tutorialPromptsDone = [this] {
         for (unsigned i : {2,3,4}) {
@@ -3439,13 +3499,26 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
                     const auto place = timeline.placement(sprite.tags[i]);
                     if (place.instanceName != path) continue;
                     attached |= 1u << (index-base);
-                    layer.originX = owner.originX+int(place.matrix.tx);
-                    layer.originY = owner.originY+int(place.matrix.ty);
+                    // 100741F0 replaces the named child. The registration
+                    // point is in child coordinates, including on nested gauges.
+                    auto matrix = place.matrix;
+                    matrix.tx -= matrix.a*place.originX+matrix.c*place.originY;
+                    matrix.ty -= matrix.b*place.originX+matrix.d*place.originY;
+                    layer.placement = Impl::composePlacement(owner.placement,matrix);
+                    layer.originX = owner.originX;
+                    layer.originY = owner.originY;
                     layer.visible = true;
+                    owner.options.hiddenObjects.insert(path);
                     return;
                 }
             }
         };
+        auto &hidden = layers[base].options.hiddenObjects;
+        const char *digits[] = {"cl_gauge_ars","cl_gauge_ar_as_001","cl_gauge_ar_as_010","cl_gauge_ar_as_100"};
+        for (unsigned i = 0; i < 4; ++i) {
+            if (frame.rateVisible[i]) hidden.erase(digits[i]);
+            else hidden.insert(digits[i]);
+        }
         attach(0,base,"cl_gauge_you");
         attach(base,base+1,"cl_gauge");
         attach(base,base+2,"jr_gauge_tubu");
@@ -3515,6 +3588,12 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         if (!stage.movies) throw Error("Missing tutorial pools");
         const auto &bank = residents();
         const auto &state = bank.state();
+        if (stage.mode != 6) {
+            // The three opening clips in package 53 reference textures
+            // from mounted object, stage and effect atlases by name.
+            auto &prompts = *impl_->postPackages.at(53);
+            for (unsigned id : {33,34,35,36,0}) prompts.addTextureFallback(impl_->stagePackage(id));
+        }
         decltype(stage.timelines) timelines{};
         for (unsigned i = 0; i < timelines.size(); ++i) {
             const auto d = OriginalAfpMoviePool::resolve(i,stage.movieSettings);
@@ -3868,7 +3947,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
     };
     services.release = [this](unsigned id) {
         if (id == 25) impl_->releaseMemoryLayers();
-        if (id == 27 || id == 23 || id == 25) impl_->releaseBackground();
+        if (id == 27 || id == 23 || id == 25 || id == 37) impl_->releaseBackground();
         impl_->releasePost();
     };
 }
@@ -3957,6 +4036,7 @@ void OriginalBm2d::appendTutorial(BootFrame &frame) {
         return a->level > b->level;
     });
     auto sprites = s.tutorialDraws.sprites;
+    sprites.insert(sprites.end(),s.stageDigits.begin(),s.stageDigits.end());
     for (const auto &field : s.tutorialField) {
         sprites.push_back(field);
         if (field.package == "gmparts") {

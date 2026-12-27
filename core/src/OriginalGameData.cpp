@@ -1649,6 +1649,27 @@ void OriginalGameData::prepareMode(const Tables &tables) {
     if (word(characters+12) == 1 && (word(characters+36) == 2 || word(characters+60) == 2))
         put(characters+12,0);
 }
+int OriginalGameData::takeStageHint(const Tables &tables) {
+    auto &d = *impl_;
+    if (!d.battle.active || word(d.bytes(Kind::playerParam)+32))
+        throw Error("Missing guest stage parameters");
+    const auto *stages = d.bytes(Kind::stageResult);
+    const auto index = word(stages+10684);
+    const auto *row = stages+4+stageStride*(index <= 5 ? index : 0);
+    const auto song = word(row+8), diff = word(row+12);
+    if (song >= songCount || diff > 3) throw Error("Invalid stage hint chart");
+    // 10160800 reads the four words starting at parameter 5. Only
+    // the low three bits participate in the first-visit prompt.
+    if (word(row+4) == 5 || word(row+4) == 6 || row[28]) return -1;
+    auto &seen = d.guestParameters[5];
+    if (diff && !(seen&4)) { seen |= 4; return 0; }
+    if (diff == 3 && !(seen&2)) { seen |= 2; return 1; }
+    if (battleLevel(d.bytes(Kind::musicInfo),tables.catalog[song],diff) >= 4 && !(seen&1)) {
+        seen |= 1;
+        return 2;
+    }
+    return -1;
+}
 void OriginalGameData::markModeInfo(unsigned id) {
     // 100AB090 updates one 64-bit parameter. Its guest storage is session-only.
     if (id > 82 || modeInfoSeen(id)) return;
@@ -1810,19 +1831,40 @@ void OriginalGameData::chooseOpeningCharacter(const Tables &tables,unsigned id) 
 }
 std::shared_ptr<TutorialController> OriginalGameData::startTutorialController(
     const Tables &tables,const MusicSheet &sheet,OriginalRandom &random) const {
-    if (impl_->info.initialized != count) throw Error("Tutorial controller data unavailable");
+    return startStageController(tables,sheet,random,true);
+}
+std::shared_ptr<OriginalStageController> OriginalGameData::startBattleController(
+    const Tables &tables,const MusicSheet &sheet,OriginalRandom &random) const {
+    return startStageController(tables,sheet,random,false);
+}
+std::shared_ptr<OriginalStageController> OriginalGameData::startStageController(
+    const Tables &tables,const MusicSheet &sheet,OriginalRandom &random,bool tutorial) const {
+    if (impl_->info.initialized != count) throw Error("Stage controller data unavailable");
     const auto *stages = impl_->bytes(Kind::stageResult);
     const auto index = word(stages+0x29bc);
     const auto *row = stages+4+stageStride*(index <= 5 ? index : 0);
-    if (word(row) != 0 || word(row+4) != 6 || word(row+8) != 435 ||
-        word(row+12) || word(row+16) || word(row+20) > 1)
-        throw Error("Unexpected tutorial stage configuration");
-    const auto &song = tables.catalog[435];
+    const auto selected = word(row+8), difficulty = word(row+12);
+    if (tutorial) {
+        if (word(row) != 0 || word(row+4) != 6 || selected != 435 ||
+            difficulty || word(row+16) || word(row+20) > 1)
+            throw Error("Unexpected tutorial stage configuration");
+    } else if (!impl_->battle.active || word(row) > 1 || word(row+4) >= 6 || row[28] ||
+               selected >= songCount || difficulty >= 4 || word(row+16) != difficulty ||
+               word(row+20) > 1 || sheet.options.difficulty != int(difficulty) ||
+               sheet.options.localChartSide != int(word(row+20))) {
+        throw Error("Unexpected offline stage configuration");
+    }
+    const auto &song = tables.catalog[selected];
     const auto id = song.id < songCount ? song.id : 0;
     const auto *music = impl_->bytes(Kind::musicInfo);
     const auto *rules = music+ruleBase+144*id;
-    auto result = std::make_shared<TutorialController>();
+    auto result = std::make_shared<OriginalStageController>();
     result->mode = word(row+4);
+    result->song = selected;
+    result->difficulty = difficulty;
+    result->speed = word(row+1060);
+    result->timingMode = tutorial ? 0 : word(row+40);
+    result->goodOff = !tutorial && impl_->bytes(Kind::playerConfig)[224] != 0;
     // 101650E0 interleaves 10164630 and 1015DE90 in player order.
     for (unsigned i = 0; i < 2; ++i) {
         auto &player = result->players[i];
@@ -1831,16 +1873,22 @@ std::shared_ptr<TutorialController> OriginalGameData::startTutorialController(
         player.chartSide = int(side);
         player.initialStreak = i ? 0 : int32_t(word(row+0x674));
         player.reset();
-        player.totalEvents = 93;
-        player.extraEvents = 58;
-        const auto jr = int32_t(word(rules+0x3c));
-        player.totalJustReflec = jr > 0 ? jr : int32_t(word(music+chartBase+208*id+16+4*side));
+        // 10164630 reads three independent overrides. Corresponding
+        // chart metadata have 52-byte rows and two separate side cells.
+        const auto chart = music+chartBase+52*(4*id+difficulty)+4*side;
+        auto events = [&](unsigned field,unsigned fallback) {
+            const auto override = int32_t(word(rules+field+4*difficulty));
+            return override > 0 ? override : int32_t(word(chart+fallback));
+        };
+        player.totalEvents = tutorial ? 93 : events(44,0);
+        player.extraEvents = tutorial ? 58 : events(76,8);
+        player.totalJustReflec = events(60,16);
         const auto descriptor = word(row+0x358+320*i);
         const auto level = tables.cpuLevels[descriptor <= 21 ? descriptor : 3];
         result->enabled[i] = result->initialEnabled[i] = row[0x35c+320*i];
         const auto &c = sheet.counts;
         const auto objects = int64_t(c.total[side])-c.extra[side]-c.longTicks[side];
-        if (objects < 0 || objects != c.objects[side]) throw Error("Invalid tutorial object counts");
+        if (objects < 0 || objects != c.objects[side]) throw Error("Invalid stage object counts");
         result->cpus[i].initialize(uint32_t(objects),level,random);
     }
     // 101554C0 reads the stage settings after both CPU shuffles.
@@ -1850,9 +1898,9 @@ std::shared_ptr<TutorialController> OriginalGameData::startTutorialController(
     init.longTicks = sheet.counts.longTicks;
     init.afterJustReflec = sheet.counts.afterJustReflec;
     init.removeLifeFloor = word(row+0x43c) != 0;
-    const auto overrideLevel = int32_t(word(rules+28));
-    const auto level = overrideLevel == -1 ? int32_t(song.levels[0])-1 : overrideLevel;
-    init.lifeLevel = song.levels[0] < 128 && uint32_t(level) <= 14 ? level : -1;
+    const auto overrideLevel = int32_t(word(rules+28+4*difficulty));
+    const auto level = overrideLevel == -1 ? int32_t(song.levels[difficulty])-1 : overrideLevel;
+    init.lifeLevel = song.levels[difficulty] < 128 && uint32_t(level) <= 14 ? level : -1;
     std::memcpy(init.scale.data(),row+1676,16);
     std::memcpy(init.gauge.data(),row+1692,20);
     std::memcpy(init.maximum.data(),row+1712,20);
@@ -1880,8 +1928,8 @@ std::shared_ptr<TutorialController> OriginalGameData::startTutorialController(
     result->noteDisplay = word(row+0x414);
     result->hideOpponentTop = result->noteDisplay == 1;
     result->topAssist = word(row+0x418) == 0;
-    result->frameTitle = tables.tutorialLabels[impl_->region != 0];
-    result->songTitle = tables.tutorialSongTitle;
+    if (tutorial) result->frameTitle = tables.tutorialLabels[impl_->region != 0];
+    result->songTitle = tutorial ? tables.tutorialSongTitle : tables.unlockSongs.at(selected).name;
     for (unsigned i = 0; i < 2; ++i) {
         auto &player = result->framePlayers[i];
         const auto *record = row+0x334+320*i;
@@ -1903,7 +1951,7 @@ std::shared_ptr<TutorialController> OriginalGameData::startTutorialController(
     return result;
 }
 
-std::u16string TutorialController::decodeLabel(const std::string &bytes) {
+std::u16string OriginalStageController::decodeLabel(const std::string &bytes) {
     // 100755F0 uses the Japanese Windows code page before copying into +1C.
     if (bytes.empty()) return {};
     if (bytes.size() >= 512) throw Error("Oversized tutorial label");
@@ -1939,7 +1987,7 @@ std::u16string TutorialController::decodeLabel(const std::string &bytes) {
     return out;
 }
 
-void TutorialController::resetScore(OriginalRandom &random) {
+void OriginalStageController::resetScore(OriginalRandom &random) {
     // 10165010 preserves the stage configuration, life and displayed gauges.
     battle.score = {};
     battle.displayedScore = {};
@@ -1955,15 +2003,15 @@ void TutorialController::resetScore(OriginalRandom &random) {
     }
 }
 
-void TutorialController::setupStage(uint32_t fallback) {
+void OriginalStageController::setupStage(uint32_t fallback) {
     // 100A48C0 at 12498330 followed by the five words at 12498404.
     routeTable = {-3,-1,0,1,3,-4,-3,-2,-1,0,1,2,3,4,1,1,2,2,2,3,3,3,4,4,
                   10,11,11,13,13,14,20,20,19,19,19,18,18,18,17,17,-1,-1,1,1,
                   2,3,-1,19,18,17,17,-1,-1};
     const uint32_t seed = stageStamp ? stageStamp : (fallback ? fallback : 77u);
     routeState = {seed,seed,seed < 1000 ? seed*77 : seed/77,UINT32_MAX,UINT32_MAX};
-    normalWindow = timingWindows(0,false);
-    alternateWindow = timingWindows(0,true);
+    normalWindow = timingWindows(timingMode,false);
+    alternateWindow = timingWindows(timingMode,true);
     movies = std::make_unique<OriginalAfpMoviePool>();
 }
 
@@ -2157,6 +2205,68 @@ void OriginalGameData::finishVersus(const OriginalProcesses::PostCaution::Versus
         put(row+20,side);
     }
     put(row+288,UINT32_MAX);
+}
+OriginalProcesses::PostCaution::StageRequest OriginalGameData::stageRequest(
+    const Tables &tables,const Clock &clock) const {
+    auto &d = *impl_;
+    if (!d.battle.active || !clock) throw Error("Missing stage load context");
+    const auto *stages = d.bytes(Kind::stageResult);
+    OriginalProcesses::PostCaution::StageRequest result{};
+    result.index = word(stages+10684);
+    if (result.index > 5) result.index = 0;
+    const auto *row = stages+4+result.index*stageStride;
+    result.type = word(row);
+    result.round = word(row+4);
+    result.song = word(row+8);
+    result.difficulty = word(row+12);
+    result.side = word(row+20);
+    if (result.type > 1 || row[28]) throw Error("Network stage controller unavailable");
+    if (result.song >= songCount || result.difficulty >= 4 || result.side > 1 ||
+        result.round >= 6 || word(row+16) != result.difficulty)
+        throw Error("Invalid stage chart selection");
+    result.stamp = word(row+24);
+    result.firstOption = word(row+1044);
+    result.secondOption = word(row+1052);
+    result.speed = word(row+1060);
+    result.scoreOption = word(row+40);
+    result.goodOff = d.bytes(Kind::playerConfig)[224] != 0;
+    result.localGhost = row[128+76*result.side];
+    result.rivalGhost = row[280];
+
+    // 1007FB80 and 1007FC00 prefer the two stage-local AVS names. The
+    // fallback path rules are shared with the read-only catalog adapter.
+    const auto &meta = tables.unlockSongs.at(result.song);
+    Song song{};
+    song.chartPrefix = meta.chartStem;
+    song.audioPrefix = meta.previewStem;
+    song.audioSuffix = meta.audioSuffix;
+    result.timing = meta.timing;
+    auto path = [&](unsigned offset,bool chart) {
+        const auto *begin = row+offset;
+        const auto *end = std::find(begin,begin+260,0);
+        if (end == begin+260) throw Error("Unterminated stage file name");
+        if (begin != end) return std::string(reinterpret_cast<const char *>(begin),size_t(end-begin));
+        return "/"+(chart ? song.chartPath(result.difficulty) : song.audioPath(result.difficulty));
+    };
+    result.audioPath = path(298,false);
+    result.chartPath = path(558,true);
+    // 1008FE30 resets a separate recording owner even when a previous
+    // collection exists. The data owner retains the two incoming buffers.
+    auto *record = result.recording.data();
+    const auto *music = d.bytes(Kind::musicInfo);
+    const auto index = result.song*4+result.difficulty;
+    int objects = int32_t(word(music+ruleBase+144*result.song+44+4*result.difficulty));
+    if (objects <= 0) objects = int32_t(word(music+chartBase+52*index));
+    if (objects < 0 || objects > 32767) throw Error("Invalid stage recording capacity");
+    const auto character = word(d.bytes(Kind::playerConfig)+8);
+    fields(record,{0x10293810,10001u|(result.song<<16),result.difficulty|(result.side<<16)});
+    put(record+16,(character < 86 ? character : 0u)<<16);
+    put(record+20,uint32_t(clock()/1000));
+    put(record+24,word(d.bytes(Kind::account)+8));
+    put(record+60,4u*unsigned(objects));
+    put(record+68,unsigned(objects));
+    record[72] = 1;
+    return result;
 }
 std::array<unsigned,14> OriginalGameData::stagePackages() const {
     if (!impl_->battle.active) throw Error("Missing stage package owner");

@@ -18,7 +18,8 @@ class OriginalSystemSound;
 class OriginalGameData;
 class OriginalGameNetwork;
 struct MusicSheet;
-struct TutorialController;
+struct OriginalStageController;
+using TutorialController = OriginalStageController;
 struct SessionOptions;
 struct OriginalRandom;
 class AvsMountRegistry;
@@ -494,6 +495,24 @@ class OriginalProcesses {
         std::function<void()> stopVersusSound;
         std::function<void(unsigned)> fadeVersusSound;
         std::function<std::array<unsigned,14>()> stagePackages;
+        struct StageRequest {
+            unsigned index = 0, song = 0, difficulty = 0, side = 0, type = 0, round = 0;
+            uint32_t stamp = 0, speed = 0, firstOption = 0, secondOption = 0, scoreOption = 0;
+            int32_t timing = 0;
+            bool goodOff = false, localGhost = false, rivalGhost = false;
+            std::string chartPath, audioPath;
+            std::array<uint8_t,76> recording{};
+            FieldGeometry geometry() const;
+        };
+        std::function<StageRequest()> stageRequest;
+        std::function<int()> stageHint;
+        std::function<StartArea(unsigned,unsigned,bool)> stageHintFrame;
+        std::function<void(const OriginalStageController &)> drawStageScore;
+        std::function<bool(const std::string &)> requestStageMusic;
+        std::function<std::shared_ptr<MusicSheet>(const StageRequest &)> loadStageSheet;
+        std::function<std::shared_ptr<OriginalStageController>(const MusicSheet &)> stageController;
+        static std::shared_ptr<MusicSheet> readStageSheet(AvsMountRegistry &,const StageRequest &);
+        void bindStageFiles(AvsMountRegistry &,OriginalSystemSound &,std::function<void()> cancel = {});
         // 1011EC40 uses level 57, 101237A0 uses the next level.
         static constexpr std::array<MusicPanelMovie,8> musicPanelMovies{{
             {42,"card",59,true,true},{42,"card_select",62,false,true},
@@ -819,7 +838,8 @@ class OriginalProcesses {
             {36,"fullcombo_line_purple",19,false}
         }};
         std::function<void()> bindTutorialPanel, bindTutorialReady, bindTutorialCombo;
-        std::function<void(unsigned)> bindTutorialDamage, bindTutorialLines;
+        std::function<void(unsigned)> bindTutorialDamage;
+        std::function<void(unsigned,const FieldGeometry &)> bindStageLines;
         std::function<void(const TutorialController &)> bindTutorialFrame;
         std::function<float()> tutorialCaptionSpace;
         std::function<void(unsigned)> bindTutorialBackground;
@@ -859,11 +879,12 @@ class OriginalProcesses {
         struct GaugeFrame {
             std::array<int32_t,10> jr{};
             int32_t clear = 0;
+            std::array<bool,4> rateVisible{true,true,true,true};
         };
         std::function<unsigned(const GaugeFrame &)> updateTutorialGauges;
         std::function<void()> hideTutorialLongSprites, startTutorialReady;
         using ComboLines = std::array<MotionPoint,10>;
-        static ComboLines comboLines(const MusicSheet &);
+        static ComboLines comboLines(const MusicSheet &,const FieldGeometry & = {});
         std::function<void(const ComboLines &)> positionComboLines;
         std::function<uint32_t()> createTutorialSpark;
         std::function<uint32_t(unsigned)> createTutorialLongSprite;

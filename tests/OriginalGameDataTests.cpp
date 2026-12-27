@@ -1,6 +1,7 @@
 #include "rb/OriginalGameData.hpp"
 #include "rb/MusicSheet.hpp"
 #include <algorithm>
+#include <filesystem>
 #include <iostream>
 #ifdef _WIN32
 #include <fcntl.h>
@@ -515,7 +516,8 @@ void musicFolders(const char *path = nullptr,bool restore = false) {
         }
     }
 }
-void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStages = false) {
+void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStages = false,
+                bool dumpInputs = false) {
     auto tables = inputs();
     tables.itemCounts[0] = tables.itemCounts[13] = 945;
     tables.itemCounts[6] = 86;
@@ -558,6 +560,66 @@ void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStag
     data.collectModeUnlocks(tables,clock);
     CHECK(data.modeTitleLimit() == 8);
     if (path) tables = OriginalGameTables::read(readFile(path));
+    if (dumpInputs) {
+        // Exercise the stage service with real mounted sheets, varying only
+        // synthetic RAM records. Keep both sides and all file names in the pipe.
+        const auto root = std::filesystem::path(path).parent_path().parent_path();
+        data.beginBattle(tables,false);
+        auto *row = stages+4;
+        store(stages+10684,0);
+        unsigned song,diff,side,serial = 0;
+        while (std::cin >> song >> diff >> side) {
+            CHECK(song < 945 && diff < 4 && side < 2);
+            const auto id = tables.catalog[song].id;
+            CHECK(id < 945);
+            const unsigned timing = (serial/2+side)%3;
+            store(row+4,1);
+            store(row+8,song);
+            store(row+12,diff);
+            store(row+16,diff);
+            store(row+20,side);
+            store(row+24,serial+1);
+            store(row+40,timing);
+            store(row+1060,serial%21);
+            store(row+1652,serial%91);
+            config[224] = (serial/3)%2;
+            for (unsigned i = 0; i < 2; ++i) {
+                store(row+856+i*320,(serial+i)%16);
+                row[860+i*320] = uint8_t(i);
+            }
+            const unsigned offsets[] = {44,76,60};
+            for (unsigned j = 0; j < 3; ++j) {
+                const unsigned value = 100+serial%93+20*j;
+                const unsigned choice = (serial+j)%3;
+                store(music+0x1ebe18+144*id+offsets[j]+4*diff,
+                      choice == 0 ? value : choice == 1 ? 0 : UINT32_MAX);
+                for (unsigned i = 0; i < 2; ++i)
+                    store(music+0x1bbe48+52*(4*id+diff)+8*j+4*i,value+10+i);
+            }
+            const auto request = data.stageRequest(tables,clock);
+            CHECK(request.stamp == serial+1 && request.side == side && request.song == song &&
+                  request.difficulty == diff && request.scoreOption == timing);
+            auto chart = Chart::parse(readFile((root/request.chartPath.substr(1)).string()));
+            // Include special charts in the actor probe, independent of
+            // whether a mode admits unequal event counts at stage load.
+            auto sheet = MusicSheet::load(std::move(chart),{int(side),int(diff),request.stamp,true});
+            auto stage = data.startBattleController(tables,sheet,rng);
+            stage->setupStage(77);
+            CHECK(stage->stageStamp == request.stamp && stage->goodOff == request.goodOff);
+            const auto field = request.geometry();
+            std::cout << request.chartPath << ' ' << request.audioPath << ' ' << request.timing
+                      << ' ' << field.bottomOffset << ' ' << field.topOffset << ' ' << field.laneOffset;
+            for (const auto &p : stage->players)
+                std::cout << ' ' << p.streak << ' ' << p.initialStreak << ' ' << p.side
+                          << ' ' << p.chartSide << ' ' << p.totalEvents << ' ' << p.extraEvents
+                          << ' ' << p.totalJustReflec;
+            for (auto w : stage->normalWindow) std::cout << ' ' << w;
+            for (auto w : stage->alternateWindow) std::cout << ' ' << w;
+            std::cout << ' ' << unsigned(stage->goodOff) << '\n';
+            ++serial;
+        }
+        return;
+    }
     if (dumpStages) {
         // Synthetic current-session owners only. The instruction oracle
         // receives the live input spans and compares memory in the pipe.
@@ -861,6 +923,20 @@ void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStag
         store(row+1012,2);
         store(row+1328,7);
         store(music+0x1ebe18+144*42+48,17);
+        store(row+16,1);
+        tables.unlockSongs.resize(945);
+        std::memcpy(row+298,"/bank.2dx",10);
+        std::memcpy(row+558,"/test.ply",10);
+        const auto request = data.stageRequest(tables,clock);
+        CHECK(request.audioPath == "/bank.2dx" && request.chartPath == "/test.ply");
+        std::memset(row+298,'a',260);
+        rejects([&] { data.stageRequest(tables,clock); });
+        std::memset(row+298,0,520);
+        row[28] = 1;
+        rejects([&] { data.stageRequest(tables,clock); });
+        row[28] = 0;
+        store(row+16,0);
+        rejects([&] { data.stageRequest(tables,clock); });
         data.prepareStageNotes(clock);
         for (unsigned side = 0; side < 2; ++side) {
             const auto &notes = data.battle().notes[0][side];
@@ -1449,6 +1525,10 @@ int main(int argc, char **argv) {
         }
         if (argc == 3 && std::string(argv[1]) == "--music-choice") {
             battleData(argv[2],true);
+            return 0;
+        }
+        if (argc == 3 && std::string(argv[1]) == "--stage-inputs") {
+            battleData(argv[2],false,false,true);
             return 0;
         }
         if (argc == 3 && std::string(argv[1]) == "--battle-stages") {

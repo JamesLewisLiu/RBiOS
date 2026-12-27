@@ -287,12 +287,23 @@ OriginalProcesses::PostCaution::selectSounds(const uint8_t *stages,size_t length
             {first,second,third,first,0x3ae0,fourth,fourth,fourth,fourth,0x2500,0x3a40,0x3a90},levels[percent/10]};
 }
 
+FieldGeometry OriginalProcesses::PostCaution::StageRequest::geometry() const {
+    // 100A4A60 scales the original 100A4C90 distances before 1014F640
+    // binds the line graphics. Only the lane shift saturates at speed 10.
+    if (speed > 20) throw Error("Invalid stage speed");
+    FieldGeometry field{};
+    const double scale = double(speed)*double(.1f);
+    field.bottomOffset = int((field.y(0)-field.y(4))*scale);
+    field.topOffset = int((field.y(4)-field.y(5))*scale);
+    field.laneOffset = std::min(140,int(speed)*14);
+    return field;
+}
+
 OriginalProcesses::PostCaution::ComboLines
-OriginalProcesses::PostCaution::comboLines(const MusicSheet &sheet) {
+OriginalProcesses::PostCaution::comboLines(const MusicSheet &sheet,const FieldGeometry &field) {
     // 1014A130 updates the running maximum while walking backwards.
     ComboLines points;
     points.fill({-100,0});
-    const FieldGeometry field{};
     for (int side = 0; side < 2; ++side) {
         int64_t latest = -1;
         unsigned used = 0;
@@ -309,19 +320,29 @@ OriginalProcesses::PostCaution::comboLines(const MusicSheet &sheet) {
 
 std::shared_ptr<MusicSheet> OriginalProcesses::PostCaution::readTutorial(
     AvsMountRegistry &registry,uint32_t seed) {
+    StageRequest request{};
+    request.chartPath = "/data/sound/ply2/rb6_tutorial_b.ply";
+    request.stamp = seed;
+    request.round = 6;
+    return readStageSheet(registry,request);
+}
+std::shared_ptr<MusicSheet> OriginalProcesses::PostCaution::readStageSheet(
+    AvsMountRegistry &registry,const StageRequest &request) {
     std::unique_ptr<AvsMountedFile> file;
-    if (registry.open("/data/sound/ply2/rb6_tutorial_b.ply",file,1,0644) < 0 || !file)
-        throw Error("Missing tutorial chart");
+    if (registry.open(request.chartPath,file,1,0644) < 0 || !file)
+        throw Error("Missing stage chart: "+request.chartPath);
     AvsFileStat stat{};
     if (!file->stat(stat) || stat.size < 44 || stat.size > INT32_MAX)
-        throw Error("Invalid tutorial chart size");
+        throw Error("Invalid stage chart size");
     Bytes bytes(size_t(stat.size));
     if (file->read(bytes.data(),uint32_t(bytes.size())) != int32_t(bytes.size()))
-        throw Error("Incomplete tutorial chart");
-    if (file->close() < 0) throw Error("Tutorial chart close failed");
+        throw Error("Incomplete stage chart");
+    if (file->close() < 0) throw Error("Stage chart close failed");
     SheetOptions options{};
-    options.seed = seed;
-    options.unequalSidesAllowed = true; // 1014A054: stage mode 6
+    options.seed = request.stamp;
+    options.localChartSide = int32_t(request.side);
+    options.difficulty = int32_t(request.difficulty);
+    options.unequalSidesAllowed = request.round == 6; // 1014A054
     auto sheet = std::make_shared<MusicSheet>(MusicSheet::load(Chart::parse(bytes),options));
     sheet->prepare();
     return sheet;
@@ -3127,13 +3148,13 @@ struct OriginalProcesses::Impl {
     PostCaution::UnlockFrame reward{};
     Title::StartButton equipButton{};
     AppSelection *followingSelection = nullptr;
-    std::shared_ptr<MusicSheet> tutorialSheet;
-    std::unique_ptr<StageSession> tutorialSession;
+    std::shared_ptr<MusicSheet> activeSheet;
+    std::unique_ptr<StageSession> activeSession;
     Title::StartButton tutorialEndButton{};
     TouchState tutorialTouch{};
     StageSoundQueue tutorialCues;
     bool tutorialHolding = false;
-    std::shared_ptr<TutorialController> tutorialController;
+    std::shared_ptr<TutorialController> activeController;
     PostCaution *following = nullptr;
     uint32_t followingId = 0;
     uint32_t followingOwner = emptyId, selectedCharacter = 0;
@@ -3156,7 +3177,7 @@ struct OriginalProcesses::Impl {
         dropPanelList(at(id),0x44);
         release(id);
     }
-    void setupTutorialNotes(uint32_t pool,const TutorialController &stage) {
+    void setupStageNotes(uint32_t pool,const OriginalStageController &stage) {
         // 10005DC0 interleaves 1015ADA0 and 1015B7B0 for each slot.
         for (unsigned i = 0; i < 256; ++i) {
             const auto note = tutorialPanel(pool,0x64+4*i,0x1b4,0x1028de34);
@@ -3202,7 +3223,7 @@ struct OriginalProcesses::Impl {
         *at(pool,0x464) = 1;
     }
     // 10157EA0. Each owner is linked before its first allocation for partial unwind.
-    void setupRemainingPools(uint32_t objects,const TutorialController &stage) {
+    void setupRemainingPools(uint32_t objects,const OriginalStageController &stage) {
         auto pool = [&](unsigned field,unsigned count,uint32_t methods) {
             const unsigned size = 0x6c+4*count;
             const auto id = tutorialPanel(objects,field,size,methods);
@@ -3284,7 +3305,7 @@ struct OriginalProcesses::Impl {
             else dropTutorialPanel(owner);
         }
     }
-    void dropTutorialNotes(uint32_t pool) {
+    void dropStageNotes(uint32_t pool) {
         for (unsigned i = 0; i < 256; ++i) {
             auto *slot = at(pool,0x64+4*i);
             if (!word(slot)) continue;
@@ -3300,7 +3321,7 @@ struct OriginalProcesses::Impl {
         }
         dropTutorialPanel(pool);
     }
-    void setupTutorialPanel(uint32_t game,const TutorialController &stage) {
+    void setupStagePanel(uint32_t game,const OriginalStageController &stage) {
         const auto panel = tutorialPanel(game,0x58,0xb0,0x1028e1cc);
         auto *p = at(panel);
         put(p+0xac,UINT32_MAX);
@@ -3364,7 +3385,8 @@ struct OriginalProcesses::Impl {
         const auto effects = tutorialPanel(panel,0x7c,0xb4,0x1028e5f4);
         *at(effects,0x81) = 1;
         const auto mode = tutorialPanel(panel,0x80,0x98,0x1028e31c);
-        put(at(mode,0x8c),1); // +6C remains zero for mode 6
+        put(at(mode,0x8c),1);
+        *at(mode,0x6c) = stage.mode != 6;
         const auto gauges = tutorialPanel(panel,0x84,0x13c,0x1028e3fc);
         const auto shutter = tutorialPanel(panel,0x88,0x16c,0x1028e504);
 
@@ -3386,7 +3408,7 @@ struct OriginalProcesses::Impl {
             for (unsigned i = 0; i < size; ++i) put(at(array,4*i),first+i);
         };
         if (!following->bindTutorialDamage || !following->bindTutorialCombo ||
-            !following->bindTutorialLines) throw Error("Missing tutorial effect services");
+            !following->bindStageLines) throw Error("Missing tutorial effect services");
         const unsigned color = stage.movieSettings[0];
         if (color > 1) throw Error("Invalid tutorial side");
         put(at(damage,0x3c),2);
@@ -3408,14 +3430,14 @@ struct OriginalProcesses::Impl {
         put(at(side,0x8c),stage.displayOption);
 
         // 1014F640 uses four sprite references in body/background order.
-        following->bindTutorialLines(color);
+        following->bindStageLines(color,touchField);
         for (unsigned i = 0; i < 2; ++i) {
             put(at(next,0x94+i*4),1+2*i);
             put(at(next,0x9c+i*4),2+2*i);
         }
         link(next,0x64,next);
         put(at(next,0x68),0x1014f480);
-        setupTutorialFrame(labels,stage);
+        setupStageFrame(labels,stage);
 
         // 10152210 initializes the two background timelines before the primitive.
         if (!following->bindTutorialBackground || !following->createTutorialLayer)
@@ -3442,7 +3464,7 @@ struct OriginalProcesses::Impl {
         if (!following->bindTutorialChip) throw Error("Missing tutorial top chip service");
         link(effects,0x64,effects);
         put(at(effects,0x68),0x1014f930);
-        const FieldGeometry field{};
+        const auto &field = touchField;
         unsigned active = 0;
         for (unsigned i = 0; i < 6; ++i) {
             const unsigned opponent = i & 1;
@@ -3670,7 +3692,7 @@ struct OriginalProcesses::Impl {
         }
     }
     // 101538D0 after the normal judgment lines, on the first activation.
-    void activateTutorialPanels(uint8_t *panel) {
+    void activateStagePanels(uint8_t *panel) {
         auto child = [&](unsigned field) { return at(target(panel+field)); };
         auto *frame = child(0x74);
         frame[0x75c+12] = !frame[0x33ac];
@@ -3747,7 +3769,7 @@ struct OriginalProcesses::Impl {
         }
         put(panel+0xac,UINT32_MAX);
     }
-    void setupTutorialFrame(uint32_t labels,const TutorialController &stage) {
+    void setupStageFrame(uint32_t labels,const OriginalStageController &stage) {
         // 1014C440, game panel slots 29..31 follow the combo movies.
         if (!following->bindTutorialFrame || !following->tutorialCaptionSpace)
             throw Error("Missing tutorial frame services");
@@ -3767,8 +3789,9 @@ struct OriginalProcesses::Impl {
             copy(item+0x38,64,image);
             return item;
         };
-        part(0,"frame_round","frame_round_06");
-        part(1,"frame_dif","frame_dif_b");
+        constexpr const char *difficultyNames[] = {"frame_dif_b","frame_dif_m","frame_dif_h","frame_dif_wh"};
+        part(0,"frame_round","frame_round_0"+std::to_string(stage.mode));
+        part(1,"frame_dif",difficultyNames[stage.difficulty]);
         auto text = [&](uint8_t *item,unsigned movie,const std::string &name,unsigned style,
                         unsigned alignment,const std::string &source,bool white) {
             put(item+0x45c,movie);
@@ -3836,7 +3859,7 @@ struct OriginalProcesses::Impl {
         auto *title = at(labels,0x810);
         text(title,2,"mn",15,5,stage.frameTitle,true);
         title[12] = 0;
-        *at(labels,0x33ac) = 1;
+        *at(labels,0x33ac) = stage.mode == 6;
         put(at(labels,0x33b0),stage.frameOption);
         link(labels,0x64,labels);
         put(at(labels,0x68),0x1014c2a0);
@@ -4004,9 +4027,138 @@ struct OriginalProcesses::Impl {
         link(sub,0x14,sub);
         put(p+0x18,0x100050e0);
     }
+    void dropStageMain(uint32_t game) {
+        if (word(at(game,64))) {
+            const auto recording = target(at(game,64));
+            if (word(at(recording,64))) release(target(at(recording,64)));
+            release(recording);
+        }
+        if (word(at(game,0xcc))) release(target(at(game,0xcc)));
+        if (word(at(game,0xc8))) {
+            const auto objects = target(at(game,0xc8));
+            dropRemainingPools(objects);
+            if (word(at(objects,4))) dropStageNotes(target(at(objects,4)));
+            release(objects);
+        }
+        if (word(at(game,0x58))) {
+            const auto panel = target(at(game,0x58));
+            auto *manager = at(panel);
+            if (word(manager+0x64)) {
+                auto *ready = at(target(manager+0x64),0x94);
+                if (word(ready)) release(target(ready));
+            }
+            if (word(manager+0x98)) {
+                const auto lanes = target(manager+0x98);
+                for (unsigned i = 0; i < 12; ++i) {
+                    auto *entry = at(lanes,0x64+4*i);
+                    if (word(entry)) dropTutorialPanel(target(entry));
+                }
+                dropTutorialPanel(lanes);
+            }
+            if (word(manager+0x9c)) {
+                const auto group = target(manager+0x9c);
+                for (unsigned i = 0; i < 6; ++i) {
+                    auto *entry = at(group,0x64+4*i);
+                    if (!word(entry)) continue;
+                    const auto child = target(entry);
+                    for (unsigned j = 0; j < 32; ++j) {
+                        auto *item = at(child,0x94+4*j);
+                        if (word(item)) release(target(item));
+                    }
+                    for (unsigned field : {0x70,0x74})
+                        if (word(at(child,field))) dropTutorialPanel(target(at(child,field)));
+                    dropTutorialPanel(child);
+                }
+                dropTutorialPanel(group);
+            }
+            for (unsigned off : {0x94,0x90}) {
+                if (!word(manager+off)) continue;
+                const auto pool = target(manager+off);
+                for (unsigned i = 0; i < (off == 0x94 ? 70u : 100u); ++i) {
+                    auto *slot = at(pool,0x64+4*i);
+                    if (word(slot)) dropTutorialPanel(target(slot));
+                }
+                dropTutorialPanel(pool);
+            }
+            if (word(manager+0x8c)) {
+                const auto queue = target(manager+0x8c);
+                if (word(at(queue,4))) release(target(at(queue,4)));
+                release(queue);
+            }
+            if (word(manager+0x88)) {
+                auto *movies = at(target(manager+0x88),0x64);
+                if (word(movies)) release(target(movies));
+            }
+            if (word(manager+0x84)) {
+                auto *gauges = at(target(manager+0x84));
+                if (word(gauges+0x11c)) release(target(gauges+0x11c));
+                for (unsigned off = 0xa4; off <= 0x118; off += 4)
+                    if (word(gauges+off)) release(target(gauges+off));
+                for (unsigned off = 0x6c; off <= 0xa0; off += 4) {
+                    if (!word(gauges+off)) continue;
+                    const auto effect = target(gauges+off);
+                    if (word(at(effect,0x18))) release(target(at(effect,0x18)));
+                    release(effect);
+                }
+                if (word(gauges+0x64)) release(target(gauges+0x64));
+            }
+            if (word(manager+0x80)) {
+                auto *score = at(target(manager+0x80));
+                for (unsigned off : {0x68,0x64})
+                    if (word(score+off)) release(target(score+off));
+            }
+            if (word(manager+0x7c)) {
+                auto *chips = at(target(manager+0x7c));
+                for (unsigned i = 0; i < 6; ++i) {
+                    auto *slot = chips+0x94+4*i;
+                    if (!word(slot)) continue;
+                    const auto chip = target(slot);
+                    if (word(at(chip,0x64))) release(target(at(chip,0x64)));
+                    dropTutorialPanel(chip);
+                }
+            }
+            if (word(manager+0x78)) {
+                auto *background = at(target(manager+0x78));
+                for (unsigned off : {0xa8,0x94})
+                    if (word(background+off)) release(target(background+off));
+            }
+            if (word(manager+0x74)) {
+                auto *frame = at(target(manager+0x74));
+                for (unsigned off : {0x75c+0x5c,0x94})
+                    if (word(frame+off)) release(target(frame+off));
+            }
+            if (word(manager+0x6c)) {
+                auto *array = at(target(manager+0x6c),0x64);
+                if (word(array)) release(target(array));
+            }
+            if (word(manager+0x68)) {
+                auto *damage = at(target(manager+0x68));
+                for (unsigned off : {0x70,0x6c,0x64})
+                    if (word(damage+off)) release(target(damage+off));
+            }
+            for (unsigned off : {0x88,0x84,0x80,0x7c,0x78,0x74,0x70,0x6c,0x68,0x64})
+                if (word(manager+off)) dropTutorialPanel(target(manager+off));
+            for (unsigned off : {0xa8,0xa0})
+                if (word(manager+off)) release(target(manager+off));
+            dropTutorialPanel(panel);
+        }
+        for (unsigned field : {4,8,0x50,0x3c,0x4c})
+            if (word(at(game,field))) release(target(at(game,field)));
+        release(game);
+    }
     void releaseFollowing(unsigned id,uint8_t *p) {
         if (id == 37) {
-            if (word(p+72)) release(target(p+72));
+            activeSession.reset();
+            activeController.reset();
+            activeSheet.reset();
+            stageRequest = {};
+            tutorialTouch = {};
+            tutorialCues.reset();
+            tutorialHolding = false;
+            stageRuntime = {};
+            touchField = {};
+            if (following->cleanupTutorial) following->cleanupTutorial(false);
+            if (word(p+72)) dropStageMain(target(p+72));
         } else if (id == 35) {
             for (auto it = selectBlocks.rbegin(); it != selectBlocks.rend(); ++it) release(*it);
             selectBlocks.clear();
@@ -4073,127 +4225,17 @@ struct OriginalProcesses::Impl {
         } else if (id == 27 && word(p+0x48)) {
             const auto child = target(p+0x48);
             if (word(at(child,0x3c))) release(target(at(child,0x3c)));
-            tutorialSession.reset();
+            activeSession.reset();
             tutorialTouch = {};
             tutorialEndButton = {};
             tutorialCues.reset();
             tutorialHolding = false;
             if (following->cleanupTutorial) following->cleanupTutorial(p[0x4e] != 0);
-            tutorialController.reset();
-            tutorialSheet.reset();
+            activeController.reset();
+            activeSheet.reset();
             if (word(at(child,0x44))) {
                 const auto game = target(at(child,0x44));
-                if (word(at(game,0xc8))) {
-                    const auto objects = target(at(game,0xc8));
-                    dropRemainingPools(objects);
-                    if (word(at(objects,4))) dropTutorialNotes(target(at(objects,4)));
-                    release(objects);
-                }
-                if (word(at(game,0x58))) {
-                    const auto panel = target(at(game,0x58));
-                    auto *manager = at(panel);
-                    if (word(manager+0x64)) {
-                        auto *ready = at(target(manager+0x64),0x94);
-                        if (word(ready)) release(target(ready));
-                    }
-                    if (word(manager+0x98)) {
-                        const auto lanes = target(manager+0x98);
-                        for (unsigned i = 0; i < 12; ++i) {
-                            auto *entry = at(lanes,0x64+4*i);
-                            if (word(entry)) dropTutorialPanel(target(entry));
-                        }
-                        dropTutorialPanel(lanes);
-                    }
-                    if (word(manager+0x9c)) {
-                        const auto group = target(manager+0x9c);
-                        for (unsigned i = 0; i < 6; ++i) {
-                            auto *entry = at(group,0x64+4*i);
-                            if (!word(entry)) continue;
-                            const auto child = target(entry);
-                            for (unsigned j = 0; j < 32; ++j) {
-                                auto *item = at(child,0x94+4*j);
-                                if (word(item)) release(target(item));
-                            }
-                            for (unsigned field : {0x70,0x74})
-                                if (word(at(child,field))) dropTutorialPanel(target(at(child,field)));
-                            dropTutorialPanel(child);
-                        }
-                        dropTutorialPanel(group);
-                    }
-                    for (unsigned off : {0x94,0x90}) {
-                        if (!word(manager+off)) continue;
-                        const auto pool = target(manager+off);
-                        for (unsigned i = 0; i < (off == 0x94 ? 70u : 100u); ++i) {
-                            auto *slot = at(pool,0x64+4*i);
-                            if (word(slot)) dropTutorialPanel(target(slot));
-                        }
-                        dropTutorialPanel(pool);
-                    }
-                    if (word(manager+0x8c)) {
-                        const auto queue = target(manager+0x8c);
-                        if (word(at(queue,4))) release(target(at(queue,4)));
-                        release(queue);
-                    }
-                    if (word(manager+0x88)) {
-                        auto *movies = at(target(manager+0x88),0x64);
-                        if (word(movies)) release(target(movies));
-                    }
-                    if (word(manager+0x84)) {
-                        auto *gauges = at(target(manager+0x84));
-                        if (word(gauges+0x11c)) release(target(gauges+0x11c));
-                        for (unsigned off = 0xa4; off <= 0x118; off += 4)
-                            if (word(gauges+off)) release(target(gauges+off));
-                        for (unsigned off = 0x6c; off <= 0xa0; off += 4) {
-                            if (!word(gauges+off)) continue;
-                            const auto effect = target(gauges+off);
-                            if (word(at(effect,0x18))) release(target(at(effect,0x18)));
-                            release(effect);
-                        }
-                        if (word(gauges+0x64)) release(target(gauges+0x64));
-                    }
-                    if (word(manager+0x80)) {
-                        auto *score = at(target(manager+0x80));
-                        for (unsigned off : {0x68,0x64})
-                            if (word(score+off)) release(target(score+off));
-                    }
-                    if (word(manager+0x7c)) {
-                        auto *chips = at(target(manager+0x7c));
-                        for (unsigned i = 0; i < 6; ++i) {
-                            auto *slot = chips+0x94+4*i;
-                            if (!word(slot)) continue;
-                            const auto chip = target(slot);
-                            if (word(at(chip,0x64))) release(target(at(chip,0x64)));
-                            dropTutorialPanel(chip);
-                        }
-                    }
-                    if (word(manager+0x78)) {
-                        auto *background = at(target(manager+0x78));
-                        for (unsigned off : {0xa8,0x94})
-                            if (word(background+off)) release(target(background+off));
-                    }
-                    if (word(manager+0x74)) {
-                        auto *frame = at(target(manager+0x74));
-                        for (unsigned off : {0x75c+0x5c,0x94})
-                            if (word(frame+off)) release(target(frame+off));
-                    }
-                    if (word(manager+0x6c)) {
-                        auto *array = at(target(manager+0x6c),0x64);
-                        if (word(array)) release(target(array));
-                    }
-                    if (word(manager+0x68)) {
-                        auto *damage = at(target(manager+0x68));
-                        for (unsigned off : {0x70,0x6c,0x64})
-                            if (word(damage+off)) release(target(damage+off));
-                    }
-                    for (unsigned off : {0x88,0x84,0x80,0x7c,0x78,0x74,0x70,0x6c,0x68,0x64})
-                        if (word(manager+off)) dropTutorialPanel(target(manager+off));
-                    for (unsigned off : {0xa8,0xa0})
-                        if (word(manager+off)) release(target(manager+off));
-                    dropTutorialPanel(panel);
-                }
-                for (unsigned field : {4,8,0x50,0x3c,0x4c})
-                    if (word(at(game,field))) release(target(at(game,field)));
-                release(game);
+                dropStageMain(game);
             }
             if (word(at(child,0x34))) release(target(at(child,0x34)));
             release(child);
@@ -5726,6 +5768,246 @@ struct OriginalProcesses::Impl {
         else if (followingId == 24) load(PostCaution::opening);
         else load(PostCaution::tutorial);
     }
+    PostCaution::StageRequest stageRequest{};
+    void bindStageMain(uint32_t game,bool tutorial,uint32_t seed) {
+        auto *g = at(game);
+        if (!tutorial) {
+            if (!following->stageRequest || !following->requestStageMusic ||
+                !following->loadStageSheet || !following->stageController || !following->play)
+                throw Error("Missing stage file services");
+            stageRequest = following->stageRequest();
+            put(g+208,stageRequest.firstOption);
+            put(g+212,stageRequest.secondOption);
+            touchField = stageRequest.geometry();
+            seed = stageRequest.stamp;
+        }
+        // 10160D40 attaches both callback owners before any music load.
+        for (unsigned field : {4,8}) {
+            const auto callback = create(0x30);
+            link(game,field,callback);
+            link(callback,0,game);
+            put(at(callback,4),field == 4 ? 0x10160800 : 0x100050e0);
+            *at(callback,0x1d) = 1;
+        }
+        constexpr uint32_t methods[] = {
+            0x10160800,0x1015ef50,0x1015fc60,0x1015fb80,0x1015e9c0,
+            0x100050e0,0x100050e0,0x100050e0,0x100050e0,0x100050e0
+        };
+        std::memcpy(g+0x14,methods,sizeof(methods));
+        if (tutorial) {
+            if (!following->requestTutorialMusic || !following->requestTutorialMusic())
+                throw Error("Tutorial music bank unavailable");
+        } else {
+            following->play(0x5b1a);
+            following->stopVersusSound();
+            if (!following->requestStageMusic(stageRequest.audioPath))
+                throw Error("Stage 2DX bank unavailable: "+stageRequest.audioPath);
+            if (!seed && following->tutorialTicks) seed = following->tutorialTicks();
+            stageRequest.stamp = seed;
+        }
+        const auto sheet = create(0xa8);
+        link(game,0x3c,sheet);
+        auto *q = at(sheet);
+        put(q,0x1028e90c);
+        put(q+4,UINT32_MAX);
+        put(q+0xa4,seed);
+        if (tutorial) {
+            if (!following->tutorialSheet) throw Error("Missing tutorial sheet service");
+            activeSheet = following->tutorialSheet(seed);
+        } else activeSheet = following->loadStageSheet(stageRequest);
+        if (!activeSheet) throw Error(tutorial ? "Tutorial chart unavailable" : "Missing stage sheet");
+        const auto &chart = activeSheet->chart;
+        const auto &counts = activeSheet->counts;
+        put(q+4,chart.version);
+        put(q+0x40,uint32_t(activeSheet->objects.size()));
+        for (unsigned i = 0; i < 2; ++i) {
+            put(q+0x58+4*i,counts.total[i]);
+            if (!tutorial) {
+                put(q+0x60+4*i,counts.justReflec[i]);
+                put(q+0x68+4*i,counts.extra[i]);
+                put(q+0x70+4*i,counts.afterJustReflec[i]);
+                put(q+0x78+4*i,counts.longTicks[i]);
+            }
+        }
+        if (!(chart.bpm > 0) || (tutorial && !chart.commands.empty()))
+            throw Error("Invalid stage chart timing");
+        put(q+0x38,chart.durationMs);
+        put(q+0x3c,chart.unknownTime);
+        put(q+0x48,chart.declaredEvents);
+        put(q+0x4c,uint32_t(chart.extras.size()));
+        put(q+0x50,millisecondsToTicks(chart.durationMs));
+        put(q+0x54,tutorial ? following->tutorialTiming : stageRequest.timing);
+        if (!tutorial) {
+            const auto recording = create(76);
+            link(game,64,recording);
+            auto *record = at(recording);
+            std::memcpy(record,stageRequest.recording.data(),76);
+            const auto size = word(record+60);
+            if (size) {
+                const auto notes = create(size);
+                link(recording,64,notes);
+                for (unsigned offset = 0; offset < size; offset += 4)
+                    put(at(notes,offset),0x06007fff);
+            }
+            // Stage-relative references retain the originating side.
+            if (stageRequest.localGhost) put(g+68,56+76*stageRequest.side);
+            if (stageRequest.rivalGhost) put(g+72,208);
+            put(g+220,stageRequest.scoreOption);
+        }
+        auto &clock = following->tutorialClock;
+        clock = {};
+        clock.bpm = clock.previousBpm = chart.bpm;
+        clock.end = millisecondsToTicks(chart.durationMs);
+        clock.timingOption = int32_t(word(q+0x54));
+        const auto sound = create(0x68);
+        link(game,0x4c,sound);
+        auto *bank = at(sound);
+        put(bank,0x1028d7ac);
+        for (unsigned off : {0x3c,0x48,0x50,0x58,0x60,0x64}) put(bank+off,0x2500);
+        if (!following->tutorialSounds) throw Error("Missing tutorial sound provider");
+        const auto selection = following->tutorialSounds();
+        bank[4] = selection.typeFour;
+        bank[5] = selection.alternate;
+        for (unsigned i = 0; i < selection.ids.size(); ++i) put(bank+8+4*i,selection.ids[i]);
+        if (!following->primeTutorialEffect) throw Error("Missing tutorial effect provider");
+        uint32_t previous = 0x2500;
+        for (unsigned group = 0; group < 2; ++group) {
+            for (unsigned j = 0; j < 5; ++j) {
+                const auto id = selection.ids[group*5+j];
+                if (id == previous) continue;
+                following->primeTutorialEffect(id);
+                previous = id;
+            }
+            following->primeTutorialEffect(selection.ids[10+group]);
+        }
+        put(bank+0x38,selection.level);
+        const auto controller = create(0x2c);
+        link(game,0x50,controller);
+        put(at(controller),0x1028d784);
+        put(at(controller)+0x28,0xffffffffu);
+        link(controller,4,sheet);
+        activeController = tutorial ? (following->tutorialController ?
+            following->tutorialController(*activeSheet) : nullptr) : following->stageController(*activeSheet);
+        if (!activeController) throw Error("Stage controller unavailable");
+        std::memcpy(at(controller,0x24),&activeController->rate,4);
+        auto &stage = *activeController;
+        if (!stage.stageStamp && !following->tutorialTicks) throw Error("Missing tutorial clock");
+        stage.setupStage(stage.stageStamp ? 0 : following->tutorialTicks());
+        put(at(game,0x5c),0);
+        put(at(game,0x60),tutorial ? 1 : 3);
+        put(at(controller,0x18),stage.controllerMode);
+        if (!following->bindTutorialMovies) throw Error("Missing tutorial movie service");
+        following->bindTutorialMovies(stage);
+        if (!tutorial) {
+            const auto manager = create(0x394);
+            link(game,0xcc,manager);
+            put(at(manager),0x1028d798);
+            for (unsigned i = 0; i < stage.movieSettings.size(); ++i)
+                put(at(manager,4+4*i),stage.movieSettings[i]);
+            unsigned total = 0;
+            for (unsigned i = 0; i < stage.timelines.size(); ++i) {
+                const auto descriptor = OriginalAfpMoviePool::resolve(i,stage.movieSettings);
+                auto *pool = at(manager,20+i*24);
+                put(pool,0x10293eac);
+                put(pool+16,descriptor.capacity);
+                total += descriptor.capacity;
+            }
+            put(at(manager,908),total);
+        }
+        setupStagePanel(game,stage);
+        // 10157DF0 resets five groups of 128 records and five trailing counters.
+        const auto objects = create(0x643c);
+        link(game,0xc8,objects);
+        put(at(objects),0x1028df3c);
+        for (unsigned i = 0; i < 640; ++i) {
+            auto *entry = at(objects,0x28+0x28*i);
+            put(entry+0x1c,3);
+            put(entry+0x20,3);
+        }
+        std::memcpy(at(objects,0x18),&stage.objectScale,4);
+        const auto notes = tutorialPanel(objects,4,0x46c,0x1028df44);
+        put(at(notes,0x468),256);
+        setupStageNotes(notes,stage);
+        setupRemainingPools(objects,stage);
+        // Both constructors reset the display after constructing the pools.
+        if (!following->displayMode) throw Error("Missing tutorial display mode service");
+        following->displayMode(12);
+        if (!tutorial) {
+            put(g+0xe0,uint32_t(clock.end));
+            stage.objectFlags.assign(activeSheet->objects.size(),0);
+        }
+    }
+    struct StageRuntime {
+        int hint = -1;
+        unsigned promptAge = 0, tempoCursor = 0;
+        bool hintClosing = false, complete = false;
+        Title::StartButton skip;
+    } stageRuntime;
+    void resetStageMain(uint32_t game,bool tutorial) {
+        auto *g = at(game);
+        auto &stage = *activeController;
+        auto &clock = following->tutorialClock;
+        auto *q = at(target(g+0x3c));
+        const auto objects = target(g+0xc8);
+        const auto notes = target(at(objects,4));
+        stageRuntime = {};
+        if (!following->stopTutorialStream || !following->tutorialRandom)
+            throw Error("Missing stage reset services");
+        clock.tick = -150;
+        clock.previousBpm = clock.bpm;
+        clock.rate = clock.previousRate = 1;
+        clock.lastTick = -1;
+        put(q+0xa0,0);
+        stage.objectFlags.assign(activeSheet->objects.size(),0);
+        following->stopTutorialStream();
+        stage.resetScore(*following->tutorialRandom);
+
+        auto resetDisplay = [&] {
+            // 101538D0 visits ready, damage and combo in that order.
+            auto *panel = at(target(g+0x58));
+            auto *ready = at(target(panel+0x64));
+            following->resetTutorialMovies(6,1);
+            ready[0x14] = ready[0x16] = 0;
+            put(ready+0x74,0x1014bb40);
+            put(ready+0x7c,0);
+            ready[0x80] = 1;
+            *at(target(panel+0x68),0x14) = 0;
+            following->resetTutorialMovies(7,2);
+            auto *combo = at(target(panel+0x6c));
+            std::memset(combo+0x6c,0,0x15);
+            if (!following->positionComboLines) throw Error("Missing tutorial combo service");
+            following->positionComboLines(PostCaution::comboLines(*activeSheet,touchField));
+            put(combo+0x84,0);
+            combo[0x14] = 0;
+            auto *lines = at(target(panel+0x70));
+            lines[0x14] = 1;
+            for (unsigned off : {0x1c,0xa4,0xa8,0x7c}) put(lines+off,0);
+            put(lines+0x74,0x1014f4c0);
+            lines[0x80] = 1;
+            activateStagePanels(panel);
+        };
+        resetDisplay();
+        // 10157810 on newly constructed pools. Only +11C changes in the inactive notes.
+        for (unsigned i = 0; i < 256; ++i)
+            put(at(target(at(notes,0x64+4*i)),0x11c),40);
+        if (!following->hideTutorialLongSprites) throw Error("Missing long sprite reset");
+        following->hideTutorialLongSprites();
+        auto *queue = at(target(at(objects,0x14)));
+        std::memset(at(target(queue+4)),0,4*word(queue+8));
+        put(queue+12,0);
+        auto *callback = at(target(g+4));
+        put(callback+0x10,0x10160800);
+        put(callback+0x18,0);
+        callback[0x1c] = 1;
+        put(g+0xc,0);
+        put(g+0x10,UINT32_MAX);
+        put(g+0xb4,stage.lifeOption);
+        put(g+0xb8,stage.frameOption);
+        put(g+0xc0,stage.stageParameter);
+        put(g+0xd8,0);
+        // 1015E530 repeats the display reset specifically for the tutorial.
+        if (tutorial) resetDisplay();
+    }
     void bindFollowing(uint8_t *scene,const AppServices &app) {
         const auto owner = followingOwner;
         auto add = [&](unsigned offset,unsigned size) {
@@ -5757,104 +6039,7 @@ struct OriginalProcesses::Impl {
             put(g+0x5c,1);
             put(g+0x60,1);
             put(g+0xbc,UINT32_MAX);
-            for (unsigned field : {4,8}) {
-                const auto callback = create(0x30);
-                link(game,field,callback);
-                link(callback,0,game);
-                put(at(callback,4),field == 4 ? 0x10160800 : 0x100050e0);
-                *at(callback,0x1d) = 1;
-            }
-            constexpr uint32_t methods[] = {
-                0x10160800,0x1015ef50,0x1015fc60,0x1015fb80,0x1015e9c0,
-                0x100050e0,0x100050e0,0x100050e0,0x100050e0,0x100050e0
-            };
-            std::memcpy(g+0x14,methods,sizeof(methods));
-            if (!following->requestTutorialMusic || !following->requestTutorialMusic())
-                throw Error("Tutorial music bank unavailable");
-            const auto sheet = create(0xa8);
-            link(game,0x3c,sheet);
-            auto *q = at(sheet);
-            put(q,0x1028e90c);
-            put(q+4,UINT32_MAX);
-            put(q+0xa4,seed);
-            if (!following->tutorialSheet || !(tutorialSheet = following->tutorialSheet(seed)))
-                throw Error("Tutorial chart unavailable");
-            put(q+4,tutorialSheet->chart.version);
-            put(q+0x40,uint32_t(tutorialSheet->objects.size()));
-            for (unsigned i = 0; i < 2; ++i)
-                put(q+0x58+4*i,tutorialSheet->counts.total[i]);
-            // 10149010: this module's tutorial has one initial BPM and no commands.
-            const auto &chart = tutorialSheet->chart;
-            if (!chart.commands.empty() || !(chart.bpm > 0))
-                throw Error("Unexpected tutorial timing commands");
-            put(q+0x38,chart.durationMs);
-            put(q+0x3c,chart.unknownTime);
-            put(q+0x48,chart.declaredEvents);
-            put(q+0x4c,uint32_t(chart.extras.size()));
-            put(q+0x50,millisecondsToTicks(chart.durationMs));
-            put(q+0x54,following->tutorialTiming);
-            auto &clock = following->tutorialClock;
-            clock = {};
-            clock.bpm = clock.previousBpm = chart.bpm;
-            clock.end = millisecondsToTicks(chart.durationMs);
-            clock.timingOption = following->tutorialTiming;
-            const auto sound = create(0x68);
-            link(game,0x4c,sound);
-            auto *bank = at(sound);
-            put(bank,0x1028d7ac);
-            for (unsigned off : {0x3c,0x48,0x50,0x58,0x60,0x64}) put(bank+off,0x2500);
-            if (!following->tutorialSounds) throw Error("Missing tutorial sound provider");
-            const auto selection = following->tutorialSounds();
-            bank[4] = selection.typeFour;
-            bank[5] = selection.alternate;
-            for (unsigned i = 0; i < selection.ids.size(); ++i) put(bank+8+4*i,selection.ids[i]);
-            if (!following->primeTutorialEffect) throw Error("Missing tutorial effect provider");
-            uint32_t previous = 0x2500;
-            for (unsigned group = 0; group < 2; ++group) {
-                for (unsigned j = 0; j < 5; ++j) {
-                    const auto id = selection.ids[group*5+j];
-                    if (id == previous) continue;
-                    following->primeTutorialEffect(id);
-                    previous = id;
-                }
-                following->primeTutorialEffect(selection.ids[10+group]);
-            }
-            put(bank+0x38,selection.level);
-            const auto controller = create(0x2c);
-            link(game,0x50,controller);
-            put(at(controller),0x1028d784);
-            put(at(controller)+0x28,0xffffffffu);
-            link(controller,4,sheet);
-            if (!following->tutorialController ||
-                !(tutorialController = following->tutorialController(*tutorialSheet)))
-                throw Error("Tutorial controller unavailable");
-            std::memcpy(at(controller,0x24),&tutorialController->rate,4);
-            auto &stage = *tutorialController;
-            if (!stage.stageStamp && !following->tutorialTicks) throw Error("Missing tutorial clock");
-            stage.setupStage(stage.stageStamp ? 0 : following->tutorialTicks());
-            put(at(game,0x5c),0);
-            put(at(game,0x60),1);
-            put(at(controller,0x18),stage.controllerMode);
-            if (!following->bindTutorialMovies) throw Error("Missing tutorial movie service");
-            following->bindTutorialMovies(stage);
-            setupTutorialPanel(game,stage);
-            // 10157DF0 resets five groups of 128 records and five trailing counters.
-            const auto objects = create(0x643c);
-            link(game,0xc8,objects);
-            put(at(objects),0x1028df3c);
-            for (unsigned i = 0; i < 640; ++i) {
-                auto *entry = at(objects,0x28+0x28*i);
-                put(entry+0x1c,3);
-                put(entry+0x20,3);
-            }
-            std::memcpy(at(objects,0x18),&stage.objectScale,4);
-            const auto notes = tutorialPanel(objects,4,0x46c,0x1028df44);
-            put(at(notes,0x468),256);
-            setupTutorialNotes(notes,stage);
-            setupRemainingPools(objects,stage);
-            // 1015E180 returns to 1013AD50 after the mode-12 clock reset.
-            if (!following->displayMode) throw Error("Missing tutorial display mode service");
-            following->displayMode(12);
+            bindStageMain(game,true,seed);
             const auto button = create(0x1f0);
             link(child,0x3c,button);
             auto *endButton = at(button);
@@ -5872,60 +6057,7 @@ struct OriginalProcesses::Impl {
                 !following->resetTutorialMovies) throw Error("Missing tutorial activation service");
             std::memset(g+0x64,0,0x60);
             put(g+0xbc,UINT32_MAX);
-            clock.tick = -150;
-            clock.previousBpm = clock.bpm;
-            clock.rate = clock.previousRate = 1;
-            clock.lastTick = -1;
-            put(q+0xa0,0);
-            stage.objectFlags.assign(tutorialSheet->objects.size(),0);
-            following->stopTutorialStream();
-            stage.resetScore(*following->tutorialRandom);
-
-            auto resetDisplay = [&] {
-                // 101538D0 visits ready, damage and combo in that order.
-                auto *panel = at(target(g+0x58));
-                auto *ready = at(target(panel+0x64));
-                following->resetTutorialMovies(6,1);
-                ready[0x14] = ready[0x16] = 0;
-                put(ready+0x74,0x1014bb40);
-                put(ready+0x7c,0);
-                ready[0x80] = 1;
-                *at(target(panel+0x68),0x14) = 0;
-                following->resetTutorialMovies(7,2);
-                auto *combo = at(target(panel+0x6c));
-                std::memset(combo+0x6c,0,0x15);
-                if (!following->positionComboLines) throw Error("Missing tutorial combo service");
-                following->positionComboLines(PostCaution::comboLines(*tutorialSheet));
-                put(combo+0x84,0);
-                combo[0x14] = 0;
-                auto *lines = at(target(panel+0x70));
-                lines[0x14] = 1;
-                for (unsigned off : {0x1c,0xa4,0xa8,0x7c}) put(lines+off,0);
-                put(lines+0x74,0x1014f4c0);
-                lines[0x80] = 1;
-                activateTutorialPanels(panel);
-            };
-            resetDisplay();
-            // 10157810 on newly constructed pools. Only +11C changes in the inactive notes.
-            for (unsigned i = 0; i < 256; ++i)
-                put(at(target(at(notes,0x64+4*i)),0x11c),40);
-            if (!following->hideTutorialLongSprites) throw Error("Missing long sprite reset");
-            following->hideTutorialLongSprites();
-            auto *queue = at(target(at(objects,0x14)));
-            std::memset(at(target(queue+4)),0,4*word(queue+8));
-            put(queue+12,0);
-            auto *callback = at(target(g+4));
-            put(callback+0x10,0x10160800);
-            put(callback+0x18,0);
-            callback[0x1c] = 1;
-            put(g+0xc,0);
-            put(g+0x10,UINT32_MAX);
-            put(g+0xb4,stage.lifeOption);
-            put(g+0xb8,stage.frameOption);
-            put(g+0xc0,stage.stageParameter);
-            put(g+0xd8,0);
-            // 1015E530 repeats the display pass after 10160E00 returns.
-            resetDisplay();
+            resetStageMain(game,true);
             auto *score = at(target(at(target(g+0x58),0x80)));
             score[0x14] = 1;
             score[0x15] = score[0x6c];
@@ -6150,7 +6282,7 @@ struct OriginalProcesses::Impl {
         link(owner,0x48,owner);
         put(scene+0x50,0x100b4270);
     }
-    void updateTutorialScore(uint8_t *panel,const TutorialController &stage) {
+    void updateStageScore(uint8_t *panel,const OriginalStageController &stage) {
         // 10152E10 -> 10152600 copies values even when tutorial digits are hidden.
         auto *score = at(target(panel+0x80));
         if (score[0x14]) {
@@ -6159,17 +6291,48 @@ struct OriginalProcesses::Impl {
                 put(score+0x78+4*i,stage.players[i].combo);
                 put(score+0x80+4*i,stage.players[i].counts[4]);
             }
-            if (score[0x15]) throw Error("Unexpected visible tutorial score");
+            if (score[0x15]) {
+                if (!following->drawStageScore) throw Error("Missing stage score renderer");
+                following->drawStageScore(stage);
+            }
         }
         auto *gauge = at(target(panel+0x84));
         if (!gauge[0x15]) return;
         PostCaution::GaugeFrame frame;
         for (unsigned i = 0; i < 5; ++i) put(gauge+0x120+4*i,stage.players[0].counts[i]);
         const auto mode = word(gauge+0x134);
-        // Tutorial mode zero reads performanceScore at catalog difficulty zero.
-        if (mode) throw Error("Unexpected tutorial clear gauge mode");
+        if (stage.mode != 6) {
+            auto digit = [&](unsigned field,const std::string &prefix,unsigned value) {
+                auto *image = at(target(gauge+field));
+                auto *key = reinterpret_cast<char *>(image+56);
+                const auto next = prefix+char('0'+value%10);
+                if (next == key) return;
+                if (next.size() >= 64) throw Error("Invalid gauge texture key");
+                std::memcpy(key,next.c_str(),next.size()+1);
+                following->bindGaugePart(reinterpret_cast<const char *>(image+24),next);
+            };
+            for (unsigned grade = 0; grade < 5; ++grade) {
+                unsigned value = unsigned(std::max(0,stage.players[0].counts[grade]));
+                for (unsigned i = 0; i < 4; ++i,value /= 10)
+                    digit(0xb8+16*grade+4*i,"cl_gauge_judge_as_0",value);
+            }
+            const auto &player = stage.players[0];
+            const float rate = stage.gaugeOption == 2 ? player.projectedRate() :
+                               stage.gaugeOption == 1 ? player.currentRate() : player.finalRate();
+            const std::string tint = stage.gaugeOption == 2 ? "red" : stage.gaugeOption ? "green" : "white";
+            unsigned value = unsigned(std::clamp(int(double(rate)*1000.),0,1000));
+            for (unsigned i = 0; i < 4; ++i,value /= 10) {
+                frame.rateVisible[i] = i < 2 || value != 0;
+                at(target(gauge+0x108+4*i))[12] = frame.rateVisible[i];
+                digit(0x108+4*i,(i ? "cl_gauge_ar_as_" : "cl_gauge_ars_as_")+tint+"_0",value);
+            }
+        }
         auto *clear = at(target(gauge+0x11c));
-        put(clear+0x64,std::max(0,stage.players[0].performanceScore(0)/10));
+        // 10150BF0 uses the chart performance for normal clear gauges
+        // and the selected battle gauge for the alternate modes.
+        const int meter = !mode ? stage.players[0].performanceScore(stage.difficulty) :
+                          mode <= 3 ? int(std::ceil(stage.battle.gauge[mode-1])) : 0;
+        put(clear+0x64,std::max(0,meter/10));
         auto advance = [](uint8_t *r) {
             // 10065BB0: wait for the configured interval, then approach the target.
             if (!r[0x18]) return;
@@ -6202,7 +6365,7 @@ struct OriginalProcesses::Impl {
             if (slot[0x21]) std::memcpy(slot+0x74,pending[i].data(),pending[i].size());
         }
     }
-    void updateTutorialDisplay(uint8_t *panel,unsigned elapsed) {
+    void updateStageDisplay(uint8_t *panel,unsigned elapsed) {
         // 10160D14 -> 10153D20. The ready, line and top callbacks were
         // queued during activation. The other callbacks are already installed.
         auto child = [&](unsigned off) { return at(target(panel+off)); };
@@ -6239,7 +6402,8 @@ struct OriginalProcesses::Impl {
         put(lines+0xa8,word(lines+0x1c));
         auto *frame = child(0x74);
         put(frame+0x75c+0x9c,std::min(120u,elapsed+1));
-        if (word(frame+0x33b0)) throw Error("Tutorial danger threshold unavailable");
+        if (word(frame+0x33b0) && followingId == 27)
+            throw Error("Tutorial danger threshold unavailable");
         advance(frame);
         auto *background = child(0x78);
         unsigned opacity = 0;
@@ -6253,7 +6417,7 @@ struct OriginalProcesses::Impl {
         if (!following->updateTutorialDisplay) throw Error("Missing tutorial display update");
         following->updateTutorialDisplay(opacity,elapsed);
     }
-    void startTutorialEffects(uint8_t *panel) {
+    void startStageEffects(uint8_t *panel) {
         auto *pool = at(target(panel+0x90));
         auto *queue = at(target(panel+0x8c));
         auto *entries = at(target(queue+4));
@@ -6266,9 +6430,9 @@ struct OriginalProcesses::Impl {
             auto *effect = at(id);
             put(effect+0x64,0);
             put(effect+0x68,1360);
-            auto slot = tutorialController->movies->acquire(movie);
+            auto slot = activeController->movies->acquire(movie);
             if (!slot) continue;
-            auto &state = tutorialController->movies->state(movie,*slot);
+            auto &state = activeController->movies->state(movie,*slot);
             state = {};
             state.visible = state.layerPlaying = true;
             put(effect+0x70,movie);
@@ -6276,7 +6440,7 @@ struct OriginalProcesses::Impl {
             unsigned index = 0;
             while (index < word(queue+8) && word(entries+index*4)) ++index;
             if (index == word(queue+8)) {
-                tutorialController->movies->release(movie,*slot);
+                activeController->movies->release(movie,*slot);
                 put(effect+0x74,0);
                 continue;
             }
@@ -6287,15 +6451,16 @@ struct OriginalProcesses::Impl {
         if (!following->startTutorialReady) throw Error("Missing tutorial ready service");
         following->startTutorialReady();
     }
-    void stepTutorialEffects(uint8_t *panel) {
+    void stepStageEffects(uint8_t *panel) {
         // 1005DB70: skip has no parent during pre-roll. Do not capture a contact.
         auto *skip = at(target(panel+0xa8));
-        if (word(skip+0x6c)) throw Error("Unexpected pre-roll skip parent");
-        put(skip+0x28,7);
-        put(skip+0x64,UINT32_MAX);
-        std::memset(skip+0x10,0,16);
-        std::memset(skip+0x5c,0,4);
-        put(skip+0x1e8,0);
+        if (!word(skip+0x6c)) {
+            put(skip+0x28,7);
+            put(skip+0x64,UINT32_MAX);
+            std::memset(skip+0x10,0,16);
+            std::memset(skip+0x5c,0,4);
+            put(skip+0x1e8,0);
+        }
         // 10006BC0 sorts live entries by allocation, with empty entries last.
         auto *queue = at(target(panel+0x8c));
         auto *entries = at(target(queue+4));
@@ -6310,16 +6475,16 @@ struct OriginalProcesses::Impl {
             auto *effect = at(target(entries+4*i));
             if (!effect[0x14] || !word(effect+0x74)) continue;
             const unsigned movie = word(effect+0x70), slot = word(effect+0x74)-1;
-            auto &state = tutorialController->movies->state(movie,slot);
+            auto &state = activeController->movies->state(movie,slot);
             if (following->tutorialEffectEnded(movie,unsigned(state.labelTick))) {
-                tutorialController->movies->release(movie,slot);
+                activeController->movies->release(movie,slot);
                 put(effect+0x74,0);
                 put(effect+0x70,UINT32_MAX);
                 effect[0x14] = 0;
             } else ++state.labelTick;
         }
     }
-    void startTutorialTouch() {
+    void startStageTouch() {
         // 1015EF50 selects multi-touch before 10061C50 clears the current sample.
         tutorialMultiTouch = true;
         effects = {};
@@ -6378,17 +6543,19 @@ struct OriginalProcesses::Impl {
             if (tutorialEndButton.ready()) info.lastContact = *tutorialEndButton.captured;
         }
     }
-    void playTutorialTick(uint8_t *game) {
+    void playStageTick(uint8_t *game) {
         auto &clock = following->tutorialClock;
-        auto &stage = *tutorialController;
-        if (!tutorialSession) {
+        auto &stage = *activeController;
+        if (!activeSession) {
             SessionOptions options;
             options.endTick = clock.end;
             options.input.field = touchField;
             options.input.degradeMiddle = (stage.stageParameter & 0x20) != 0;
             options.input.touchScale = stage.objectScale;
+            options.input.timingMode = stage.timingMode;
+            options.input.rejectOuter = stage.goodOff;
             if (!following->bindTutorialSession || !following->tutorialRandom)
-                throw Error("Missing tutorial session binding");
+                throw Error("Missing stage session binding");
             following->bindTutorialSession(options,stage);
             const auto observe = options.onJudgment;
             options.onJudgment = [this,observe](const SessionJudgmentEvent &event) {
@@ -6400,6 +6567,8 @@ struct OriginalProcesses::Impl {
             const auto present = options.onPresentationFrame;
             options.onPresentationFrame = [this,present,game](const SessionSnapshot &snapshot) {
                 if (present) present(snapshot);
+                stageRuntime.complete = snapshot.complete;
+                put(game+108,snapshot.processed);
                 const auto *bank = at(target(game+0x4c));
                 const auto cues = tutorialCues.drain(snapshot.tick);
                 if (!word(bank+0x38)) return;
@@ -6414,12 +6583,12 @@ struct OriginalProcesses::Impl {
                     following->tutorialHoldSound(tutorialHolding);
                 }
             };
-            tutorialSession = std::make_unique<StageSession>(*tutorialSheet,std::move(options),
+            activeSession = std::make_unique<StageSession>(*activeSheet,std::move(options),
                                                             stage,*following->tutorialRandom);
         }
         if (!game[0x66] && clock.tick >= clock.timingOption) {
             if (!following->playTutorialStream || !following->playTutorialStream())
-                throw Error("Tutorial music playback failed");
+                throw Error(stage.mode == 6 ? "Tutorial music playback failed" : "Stage music playback failed");
             game[0x66] = 1;
             if (!following->displayTiming) throw Error("Missing music display clock");
             following->displayTiming(stage.movieSettings[0] ? 13 : 14,double(clock.bpm)*.5);
@@ -6438,7 +6607,7 @@ struct OriginalProcesses::Impl {
             contact.blocked = src.claimed || tutorialEndButton.captured == src.id;
             if (touchActive) std::memcpy(&contact.reuseDelay,at(touchBlocks[1],4+64*i+60),4);
         }
-        tutorialSession->advanceLiveTick(clock.tick,{int32_t(word(game+0x5c)),int32_t(word(game+0x60))},tutorialTouch);
+        activeSession->advanceLiveTick(clock.tick,{int32_t(word(game+0x5c)),int32_t(word(game+0x60))},tutorialTouch);
         for (unsigned i = 0; touchActive && i < tutorialTouch.contacts.size(); ++i) {
             const auto &contact = tutorialTouch.contacts[i];
             if (!contact.active) continue;
@@ -6447,16 +6616,16 @@ struct OriginalProcesses::Impl {
             slot[54] = contact.captured;
             std::memcpy(slot+60,&contact.reuseDelay,4);
         }
-        // 1015DF70: the prepared initial list contains all tutorial chart objects.
+        // 1015DF70 advances the cursor through the prepared initial list.
         unsigned cursor = word(game+0x70);
-        while (cursor < tutorialSheet->initialObjects.size()) {
-            const auto index = tutorialSheet->initialObjects[cursor];
-            if (tutorialSheet->objects[index].start > clock.tick) break;
+        while (cursor < activeSheet->initialObjects.size()) {
+            const auto index = activeSheet->initialObjects[cursor];
+            if (activeSheet->objects[index].start > clock.tick) break;
             stage.objectFlags[index] = 1;
             ++cursor;
         }
         put(game+0x70,cursor);
-        game[0x74] = cursor == tutorialSheet->initialObjects.size();
+        game[0x74] = cursor == activeSheet->initialObjects.size();
     }
     static void commitPanelCallback(uint8_t *panel) {
         // 10008D60 commits the pending method and its substate independently.
@@ -8358,6 +8527,193 @@ struct OriginalProcesses::Impl {
         frame.ready = word(scene+80) == 0x100b6c30 && state == 1;
         frame.skip = at(target(scene+280))[12] != 0;
     }
+    void stepStagePrompt(uint8_t *panel) {
+        auto &live = stageRuntime;
+        if (live.hint < 0) return;
+        if (!following->stageHintFrame) throw Error("Missing stage prompt timeline");
+        auto *button = at(target(panel+0xa8));
+        if (live.skip.ready() && !live.hintClosing) {
+            live.hintClosing = true;
+            live.promptAge = 0;
+            button[12] = 0;
+            put(panel+172,UINT32_MAX);
+            following->play(0x2000+219*80);
+        }
+        const auto area = following->stageHintFrame(unsigned(live.hint),live.promptAge++,live.hintClosing);
+        updateMusicButton(live.skip,button,area,!live.hintClosing);
+        if (following->tutorialPromptsDone()) {
+            put(button+108,0);
+            live.hint = -1;
+            live.skip = {};
+        }
+    }
+    void advanceStageClock() {
+        auto &clock = following->tutorialClock;
+        clock.lastTick = clock.tick++;
+        clock.previousBpm = clock.bpm;
+        clock.previousRate = clock.rate;
+        // 10148E20 selects tempo entries by their original 60 Hz tick.
+        auto &cursor = stageRuntime.tempoCursor;
+        const auto &commands = activeSheet->chart.commands;
+        while (cursor < commands.size()) {
+            const auto &command = commands[cursor];
+            if (millisecondsToTicks(command.timeMs) > clock.tick) break;
+            if (command.type == 3) {
+                std::memcpy(&clock.bpm,&command.fields[2],4);
+                if (!std::isfinite(clock.bpm) || clock.bpm <= 0) throw Error("Invalid stage tempo");
+            }
+            ++cursor;
+        }
+    }
+    void stepStageMain(uint8_t *scene,uint8_t *game,bool tutorial) {
+        auto *callback = at(target(game+4));
+        auto *panel = at(target(game+0x58));
+        auto *ready = at(target(panel+0x64));
+        const auto requested = word(game+0x10);
+        if (!tutorial && requested == 4) throw Error("Stage results 10161BF0 unavailable");
+        if (requested == 1 || requested == 2 || (!tutorial && requested == 3)) {
+            // 1015EB20 queues both member callbacks before 101536F0.
+            put(game+12,requested);
+            put(game+16,UINT32_MAX);
+            for (unsigned i = 0; i < 2; ++i) {
+                auto *state = at(target(game+4+4*i));
+                put(state+0x10,word(game+0x14+4*requested+20*i));
+                put(state+0x18,0);
+                state[0x1c] = 1;
+            }
+            if (requested == 1) {
+                put(ready+0x74,0x1014bdb0);
+                put(ready+0x7c,0);
+                ready[0x80] = 1;
+            } else if (requested == 2) {
+                ready[0x14] = 0;
+                auto *damage = at(target(panel+0x68));
+                damage[0x14] = 1;
+                for (unsigned offset : {0x70,0x78,0x7c}) {
+                    auto *part = at(target(panel+offset));
+                    put(part+0x74,offset == 0x70 ? 0x1014f400 :
+                        offset == 0x78 ? 0x10152190 : 0x1014f920);
+                    put(part+0x7c,0);
+                    part[0x80] = 1;
+                }
+                // 10163B00 revisits duplicate variants without retriggering samples.
+                if (!following->setTutorialLevel) throw Error("Missing tutorial volume control");
+                const auto *bank = at(target(game+0x4c));
+                const auto level = int16_t(std::clamp(int32_t(word(bank+0x38)),0,127));
+                for (unsigned side = 0; side < 2; ++side) {
+                    for (unsigned i = 0; i < 5; ++i)
+                        following->setTutorialLevel(word(bank+8+20*side+4*i),level);
+                    following->setTutorialLevel(word(bank+0x30+4*side),level);
+                }
+            }
+        }
+        if (word(callback+0x10)) {
+            put(callback+8,word(callback+4));
+            put(callback+4,word(callback+0x10));
+            put(callback+0x10,0);
+            put(callback+0x20,0);
+            put(callback+0x28,0);
+        }
+        if (callback[0x1c]) {
+            put(callback+0x14,word(callback+0x18));
+            callback[0x1c] = 0;
+            put(callback+0x24,0);
+            put(callback+0x2c,0);
+        }
+        const auto elapsed = word(scene+60);
+        auto *render = following->render.data;
+        auto next = [&](unsigned state) {
+            put(callback+0x18,state);
+            callback[0x1c] = 1;
+        };
+        if (word(callback+4) == 0x10160800) {
+            switch (word(callback+0x14)) {
+            case 0:
+                if (!word(callback+0x24)) {
+                    if (!tutorial) {
+                        if (!following->stageHint) throw Error("Missing stage prompt selection");
+                        stageRuntime.hint = following->stageHint();
+                        put(game+188,uint32_t(stageRuntime.hint));
+                    }
+                    startStageEffects(panel);
+                }
+                if (word(callback+0x24) >= 30) {
+                    put(render+744,1);
+                    put(render+748,40);
+                    put(render+752,40);
+                    put(render+756,0);
+                    next(1);
+                }
+                break;
+            case 1:
+                if (!word(render+748)) next(2);
+                break;
+            case 2:
+                if (!tutorial && stageRuntime.hint >= 0 && !word(callback+36)) {
+                    auto *skip = at(target(panel+168));
+                    put(skip+108,3+stageRuntime.hint);
+                    put(panel+172,uint32_t(stageRuntime.hint));
+                    following->play(0x2000+214*80);
+                } else if (following->tutorialPromptsDone()) next(3);
+                break;
+            case 3:
+                game[0x68] = 1;
+                put(callback+0x10,0x1015e6c0);
+                next(0);
+                break;
+            default: throw Error("Unknown tutorial pre-roll state");
+            }
+        } else if (word(callback+4) == 0x1015fc60) {
+            auto *bank = at(target(game+0x4c));
+            for (unsigned off : {0x3c,0x48,0x50,0x58,0x60}) put(bank+off,0x2500);
+            for (unsigned off : {0x44,0x4c,0x54,0x5c}) put(bank+off,word(bank+off)+1);
+            playStageTick(game);
+        } else if (word(callback+4) == 0x1015ef50) {
+            startStageTouch();
+            put(callback+0x10,0x1015e6c0);
+            next(0);
+        } else if (word(callback+4) == 0x1015fb80 && !tutorial) {
+            if (!word(callback+32)) {
+                for (auto &player : activeController->players) player.retired = true;
+                following->stopTutorialStream();
+                if (tutorialHolding && following->tutorialHoldSound) following->tutorialHoldSound(false);
+                tutorialHolding = false;
+            }
+            if (word(callback+32) >= 120) game[176] = 1;
+        } else if (word(callback+4) != 0x1015e6c0) throw Error("Unknown stage callback");
+        updateStageDisplay(panel,elapsed);
+        if (!tutorial && word(callback+4) == 0x10160800 && word(callback+20) == 2)
+            stepStagePrompt(panel);
+        if (word(game+12) == 1) {
+            if (!following->advanceReady || !following->play)
+                throw Error("Missing tutorial ready playback");
+            const auto frame = following->advanceReady(word(ready+0x84)-1);
+            if (!frame.count || frame.index >= frame.count) throw Error("Invalid ready movie frame");
+            if (frame.index == 10) {
+                following->play(0x2000+131*80);
+                if (!tutorial) {
+                    constexpr int cues[] = {16592,16672,16752};
+                    following->play(cues[(following->tutorialRandom->next()&0x7fffffff)%3]);
+                }
+            }
+            if (frame.index+1 == frame.count) {
+                ready[0x14] = 0;
+                ready[0x16] = 1;
+            }
+        }
+        updateStageScore(panel,*activeController);
+        stepStageEffects(panel);
+        if (word(game+12) == 2 || word(game+12) == 3) advanceStageClock();
+        put(callback+0x20,word(callback+0x20)+1);
+        put(callback+0x24,word(callback+0x24)+1);
+        if (!word(game+12) && word(callback+4) == 0x1015e6c0) put(game+0x10,1);
+        if (word(game+12) == 1 && ready[0x16]) put(game+0x10,2);
+        // 1015EA10 / 1015EA80. Only retirement enters 1015FB80.
+        // A normally drained stage goes directly to the results callback.
+        if (!tutorial && word(game+12) == 2 && (game[177] || stageRuntime.complete))
+            put(game+16,game[177] ? 3 : 4);
+        if (!tutorial && word(game+12) == 3 && game[176]) put(game+16,4);
+    }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
         if (followingId == 37) {
@@ -8372,8 +8728,11 @@ struct OriginalProcesses::Impl {
                 put(game+92,1);
                 put(game+96,1);
                 put(game+188,UINT32_MAX);
-                throw Error("Stage initialization 10161100 unavailable");
+                bindStageMain(stage,false,0);
+                resetStageMain(stage,false);
+                if (word(at(stage,0x10)) != UINT32_MAX) throw Error("Invalid stage start state");
             }
+            if (phase == 3) stepStageMain(scene,at(target(scene+72)),false);
             stepBaseScene(scene,seq);
             return;
         }
@@ -8479,128 +8838,12 @@ struct OriginalProcesses::Impl {
                 throw Error("Missing tutorial pre-roll services");
             auto *tutorial = at(target(scene+0x48));
             auto *game = at(target(tutorial+0x44));
-            auto *callback = at(target(game+4));
             updateTutorialTimeline(tutorial,game);
             put(tutorial+0x24,word(tutorial+0x24)+1);
             put(tutorial+0x28,word(tutorial+0x28)+1);
             put(game+0x5c,game[0xe4] != 0);
-            auto *panel = at(target(game+0x58));
-            auto *ready = at(target(panel+0x64));
-            const auto requested = word(game+0x10);
-            if (requested == 1 || requested == 2) {
-                // 1015EB20 queues both member callbacks before 101536F0.
-                put(game+12,requested);
-                put(game+16,UINT32_MAX);
-                for (unsigned i = 0; i < 2; ++i) {
-                    auto *state = at(target(game+4+4*i));
-                    put(state+0x10,word(game+0x14+4*requested+20*i));
-                    put(state+0x18,0);
-                    state[0x1c] = 1;
-                }
-                if (requested == 1) {
-                    put(ready+0x74,0x1014bdb0);
-                    put(ready+0x7c,0);
-                    ready[0x80] = 1;
-                } else {
-                    ready[0x14] = 0;
-                    auto *damage = at(target(panel+0x68));
-                    damage[0x14] = 1;
-                    for (unsigned offset : {0x70,0x78,0x7c}) {
-                        auto *part = at(target(panel+offset));
-                        put(part+0x74,offset == 0x70 ? 0x1014f400 :
-                            offset == 0x78 ? 0x10152190 : 0x1014f920);
-                        put(part+0x7c,0);
-                        part[0x80] = 1;
-                    }
-                    // 10163B00 revisits duplicate variants without retriggering samples.
-                    if (!following->setTutorialLevel) throw Error("Missing tutorial volume control");
-                    const auto *bank = at(target(game+0x4c));
-                    const auto level = int16_t(std::clamp(int32_t(word(bank+0x38)),0,127));
-                    for (unsigned side = 0; side < 2; ++side) {
-                        for (unsigned i = 0; i < 5; ++i)
-                            following->setTutorialLevel(word(bank+8+20*side+4*i),level);
-                        following->setTutorialLevel(word(bank+0x30+4*side),level);
-                    }
-                }
-            }
-            if (word(callback+0x10)) {
-                put(callback+8,word(callback+4));
-                put(callback+4,word(callback+0x10));
-                put(callback+0x10,0);
-                put(callback+0x20,0);
-                put(callback+0x28,0);
-            }
-            if (callback[0x1c]) {
-                put(callback+0x14,word(callback+0x18));
-                callback[0x1c] = 0;
-                put(callback+0x24,0);
-                put(callback+0x2c,0);
-            }
-            const auto elapsed = word(scene+60);
+            stepStageMain(scene,game,true);
             auto *render = following->render.data;
-            auto next = [&](unsigned state) {
-                put(callback+0x18,state);
-                callback[0x1c] = 1;
-            };
-            if (word(callback+4) == 0x10160800) {
-                switch (word(callback+0x14)) {
-                case 0:
-                    if (!word(callback+0x24)) startTutorialEffects(panel);
-                    if (word(callback+0x24) >= 30) {
-                        put(render+744,1);
-                        put(render+748,40);
-                        put(render+752,40);
-                        put(render+756,0);
-                        next(1);
-                    }
-                    break;
-                case 1:
-                    if (!word(render+748)) next(2);
-                    break;
-                case 2:
-                    if (following->tutorialPromptsDone()) next(3);
-                    break;
-                case 3:
-                    game[0x68] = 1;
-                    put(callback+0x10,0x1015e6c0);
-                    next(0);
-                    break;
-                default: throw Error("Unknown tutorial pre-roll state");
-                }
-            } else if (word(callback+4) == 0x1015fc60) {
-                auto *bank = at(target(game+0x4c));
-                for (unsigned off : {0x3c,0x48,0x50,0x58,0x60}) put(bank+off,0x2500);
-                for (unsigned off : {0x44,0x4c,0x54,0x5c}) put(bank+off,word(bank+off)+1);
-                playTutorialTick(game);
-            } else if (word(callback+4) == 0x1015ef50) {
-                startTutorialTouch();
-                put(callback+0x10,0x1015e6c0);
-                next(0);
-            } else if (word(callback+4) != 0x1015e6c0) throw Error("Unknown tutorial callback");
-            updateTutorialDisplay(panel,elapsed);
-            if (word(game+12) == 1) {
-                if (!following->advanceReady || !following->play)
-                    throw Error("Missing tutorial ready playback");
-                const auto frame = following->advanceReady(word(ready+0x84)-1);
-                if (!frame.count || frame.index >= frame.count) throw Error("Invalid ready movie frame");
-                if (frame.index == 10) following->play(0x2000+131*80);
-                if (frame.index+1 == frame.count) {
-                    ready[0x14] = 0;
-                    ready[0x16] = 1;
-                }
-            }
-            updateTutorialScore(panel,*tutorialController);
-            stepTutorialEffects(panel);
-            if (word(game+12) == 2) {
-                auto &clock = following->tutorialClock;
-                clock.lastTick = clock.tick++;
-                clock.previousBpm = clock.bpm;
-                clock.previousRate = clock.rate;
-            }
-            put(callback+0x20,word(callback+0x20)+1);
-            put(callback+0x24,word(callback+0x24)+1);
-            if (!word(game+12) && word(callback+4) == 0x1015e6c0) put(game+0x10,1);
-            if (word(game+12) == 1 && ready[0x16]) put(game+0x10,2);
             if (!tutorial[0x7a] && (following->tutorialMovieEnded() || tutorial[0x7d])) {
                 tutorial[0x79] = following->tutorialCompletion(true);
                 tutorial[0x7a] = 1;
@@ -10287,7 +10530,7 @@ struct OriginalProcesses::Impl {
             case 25:
                 drawMusicGrid(scene,out.labels);
                 break;
-            case 27:
+            case 27: case 37:
                 if (following && following->drawTutorialLabels)
                     following->drawTutorialLabels(out.labels);
                 break;

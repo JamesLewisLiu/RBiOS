@@ -1155,7 +1155,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(!std::strcmp(reinterpret_cast<const char *>(children[11].first+0x38),dumpChildren ? "damage_eff_blue" : "damage_eff_red"));
                 ++phase;
             };
-            post.bindTutorialLines = [&](unsigned color) {
+            post.bindStageLines = [&](unsigned color,const FieldGeometry &) {
                 CHECK(color == unsigned(!dumpChildren) && phase == 2 && word(children[2].first+0x8c) == 42);
                 CHECK(word(children[2].first+0x68) == 19);
                 if (routeId == 827) throw Error("Tutorial line failure");

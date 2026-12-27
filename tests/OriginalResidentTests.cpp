@@ -237,6 +237,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     OriginalProcesses::PostCaution post{};
     bm.bindPostCautionGraphics(post,tables,files);
     post.bindTutorialAudio(audio);
+    post.bindStageFiles(files.registry(),audio);
     post.play = [&](int32_t command) { audio.play(command); };
     post.tutorialRandom = &random;
     post.tutorialTiming = tables.tutorialTiming;
@@ -577,7 +578,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         ++memoryCount;
         return layers;
     };
-    unsigned selections = 0, clocks = 0;
+    unsigned selections = 0, clocks = 0, songStarts = 0;
     const auto selectSong = post.bindSelectedMusic;
     post.bindSelectedMusic = [&](const auto &choice) {
         CHECK(choice.sort < 8 && choice.category < 43 && choice.columns);
@@ -589,6 +590,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         return labels;
     };
     post.displayTiming = [&](unsigned mode,double rate) {
+        if (mode == 13 || mode == 14) {
+            CHECK(rate > 0 && std::isfinite(rate));
+            ++songStarts;
+            return;
+        }
         CHECK(mode == 7 && rate == 140 && selections > clocks);
         ++clocks;
     };
@@ -658,6 +664,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     const auto releaseSelection = post.release;
     const auto bindVersus = post.bind;
     const auto makeStage = post.prepareBattleStage;
+    const auto readRequest = post.stageRequest;
+    const auto requestBank = post.requestStageMusic;
+    const auto loadSheet = post.loadStageSheet;
+    const auto makeActors = post.stageController;
+    const auto bindMovies = post.bindTutorialMovies;
     const auto loadStage = post.load;
     const auto prepareVs = post.prepareVersus;
     const auto bindVsControls = post.bindVersus;
@@ -675,9 +686,94 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         const auto eventsBefore = events.size();
         size_t vsPackages = 0, stagePackages = 0;
         bool vsRetired = false, stageJoined = false;
+        OriginalProcesses::PostCaution::VersusFrame vsFrame{};
+        uint8_t *game = nullptr;
+        unsigned stageTicks = 0, stageHits = 0, stageTouches = 0, stageDraws = 0, songPosition = 0;
+        int stageCreated = 0, stageProcessed = 0;
+        unsigned endFrames = 0;
+        // A trace-only fixture also tests the retirement transition at
+        // the last tick. Neither regular mounted route sets this flag.
+        const bool forceRetire = versusTrace && id == 7;
+        bool drained = false, sawNotes = false;
+        const auto startsBefore = songStarts;
+        OriginalCabinetInput::Frame liveInput{};
+        std::shared_ptr<MusicSheet> played;
+        std::weak_ptr<OriginalStageController> actors;
+        OriginalProcesses::PostCaution::StageRequest request{};
+        post.stageRequest = [&] {
+            request = readRequest();
+            CHECK(request.song == confirmedSong && request.difficulty == confirmedDifficulty);
+            CHECK(request.side == 1 && request.localGhost && !request.rivalGhost && request.stamp == 41);
+            CHECK(request.speed == vsFrame.speed && request.round != 6);
+            CHECK(request.audioPath.find("_pre.") == std::string::npos);
+            CHECK(request.chartPath.find("/data/sound/ply2/") == 0);
+            return request;
+        };
+        post.requestStageMusic = [&](const std::string &path) {
+            CHECK(path == request.audioPath && !played);
+            const bool ok = requestBank(path);
+            CHECK(ok && !audio.musicPending() && !audio.state().musicResult && audio.state().musicEntries == 1);
+            return ok;
+        };
+        post.loadStageSheet = [&](const auto &r) {
+            CHECK(!audio.musicPending() && r.chartPath == request.chartPath);
+            played = loadSheet(r);
+            CHECK(!played->objects.empty() && played->options.seed == request.stamp);
+            CHECK(played->options.localChartSide == int(request.side));
+            CHECK(played->options.difficulty == int(request.difficulty) && !played->options.unequalSidesAllowed);
+            return played;
+        };
+        post.stageController = [&](const MusicSheet &sheet) {
+            auto value = makeActors(sheet);
+            CHECK(value->mode == request.round && value->song == request.song);
+            CHECK(value->difficulty == request.difficulty && value->stageStamp == request.stamp);
+            CHECK(value->players[0].chartSide == int(request.side) && value->players[1].chartSide == int(!request.side));
+            CHECK(!value->enabled[0] && value->enabled[1]);
+            for (unsigned i = 0; i < 2; ++i) {
+                const auto side = value->players[i].chartSide;
+                CHECK(value->cpus[i].entries.size() == size_t(sheet.counts.objects[side]));
+                CHECK(value->players[i].totalEvents > 0);
+            }
+            actors = value;
+            return value;
+        };
+        post.bindTutorialMovies = [&](OriginalStageController &stage) {
+            bindMovies(stage);
+            CHECK(stage.timelines.size() == 37);
+            for (const auto &t : stage.timelines) CHECK(t);
+        };
+        post.bindTutorialSession = [&](SessionOptions &options,OriginalStageController &stage) {
+            CHECK(stage.mode != 6 && stage.song == confirmedSong && played);
+            CHECK(options.input.timingMode == request.scoreOption && options.input.rejectOuter == request.goodOff);
+            CHECK(options.endTick == millisecondsToTicks(played->chart.durationMs));
+            bind(options,stage);
+            const auto present = options.onPresentationFrame;
+            options.onPresentationFrame = [&,present](const SessionSnapshot &snapshot) {
+                present(snapshot);
+                CHECK(snapshot.tick == int(stageTicks)-150);
+                ++stageTicks;
+                stageCreated = snapshot.created;
+                stageProcessed = snapshot.processed;
+                drained = snapshot.complete;
+                if (drained && forceRetire) game[177] = 1;
+                liveInput = {};
+                if (!snapshot.notes.empty()) sawNotes = true;
+                if (id == 8) {
+                    for (const auto &note : snapshot.notes) {
+                        if (note.side || note.kind || note.relativeTick) continue;
+                        liveInput.contacts[0] = {1000+stageTouches++,true,true,false,note.x,note.y,false};
+                        break;
+                    }
+                }
+            };
+            const auto observe = options.onJudgment;
+            options.onJudgment = [&,observe](const SessionJudgmentEvent &event) {
+                if (observe) observe(event);
+                if (event.side == 0 && event.result.original.grade == 0) ++stageHits;
+            };
+        };
         uint8_t *playing = nullptr;
         OriginalProcesses::PostCaution::VersusLayout vsLayout{};
-        OriginalProcesses::PostCaution::VersusFrame vsFrame{};
         unsigned vsTicks = 0, readyTicks = 0, stampCount = 0;
         unsigned initialSpeed = 0, initialJust = 0;
         bool showedStamp = false;
@@ -770,13 +866,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             if (!retired && n == 0x220 && !select) select = block.get();
             if (retired && !vsRetired && n == 0x1b8 && !versus) versus = block.get();
             if (vsRetired && n == 0x4c && !playing) playing = block.get();
+            if (playing && n == 0xe4 && !game) game = block.get();
             return block;
         });
         std::string boundary;
         bool loaded = false;
         try {
-            for (unsigned tick = 0; tick < 1150; ++tick) {
-                OriginalCabinetInput::Frame sample{};
+            for (unsigned tick = 0; tick < 18000; ++tick) {
+                auto sample = liveInput;
                 auto press = [&](const OriginalProcesses::StartArea &area,unsigned contact) {
                     const auto x = (area.bounds[0]+area.bounds[1])*.5f;
                     const auto y = (area.bounds[2]+area.bounds[3])*.5f;
@@ -797,7 +894,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     if (readyTicks == 15 && stampCount) press(vsLayout.stamp,77);
                     if (readyTicks == 24 && id == 8) press(vsLayout.controls[0],78);
                 }
-                if (!(playing && word(playing+44) == 1)) bm.advanceBootFrame(1.f/60.f);
+                if (game && word(game+16) == 4) {
+                    const auto live = actors.lock();
+                    CHECK(live && drained && word(game+12) == (forceRetire ? 3u : 2u));
+                    for (const auto &p : live->players) CHECK(p.retired == forceRetire);
+                } else bm.advanceBootFrame(1.f/60.f);
                 const auto drawnBefore = selectionTicks, vsBefore = vsTicks;
                 CHECK(flow.update(services,sample));
                 if (select && selectionTicks >= 156 && word(select+88)) {
@@ -824,10 +925,19 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
                 bm.appendMusic(frame);
                 bm.appendVersus(frame);
+                bm.appendTutorial(frame);
+                if (game && stageTicks) {
+                    ++stageDraws;
+                    if (word(game+12) == 3) ++endFrames;
+                    CHECK(word(game+92) == 0 && word(game+96) == 3);
+                    CHECK(word(game+208) == request.firstOption && word(game+212) == request.secondOption);
+                    CHECK(!frame.glyphs.empty() && !frame.sprites.empty());
+                }
                 if (vsTicks != vsBefore) CHECK(!frame.glyphs.empty() && frame.sprites.size() > 40);
                 if (selectionTicks != drawnBefore) CHECK(!frame.glyphs.empty() && frame.sprites.size() > 50);
                 frame.advanceTransition(post.render);
                 sink->source->render(left.data(),right.data(),735);
+                if (stageTicks) songPosition = std::max(songPosition,audio.firstStreamMilliseconds());
                 if (previewStarted) {
                     CHECK(audio.firstStreamMilliseconds() == 16);
                     previewStarted = false;
@@ -848,9 +958,18 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " moved=" << moved << " switched=" << switched << " next=" << boundary << '\n';
         std::cerr << "VS flow=" << id << " rendered=" << vsTicks << " ready=" << readyTicks
                   << " stamps=" << stampCount << " resources=" << stagePackages << '\n';
-        if (boundary != "Stage initialization 10161100 unavailable")
+        std::cerr << "stage flow=" << id << " ticks=" << stageTicks << " draws=" << stageDraws
+                  << " objects=" << stageCreated << " processed=" << stageProcessed
+                  << " hits=" << stageHits << "/" << stageTouches << " end=" << endFrames
+                  << " ms=" << songPosition << '\n';
+        if (boundary != "Stage results 10161BF0 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
+        CHECK(drained && sawNotes && stageTicks > 150 && stageDraws == stageTicks+endFrames);
+        CHECK(endFrames == (forceRetire ? 121u : 0u));
+        CHECK(played && stageCreated == int(played->objects.size()) && stageProcessed > 0);
+        CHECK(songPosition > 1000 && songStarts == startsBefore+1 && actors.expired());
+        CHECK(id == 8 ? stageHits == 117 && stageTouches == stageHits : !stageTouches && !stageHits);
         CHECK(guideSong != startSong && confirmedSong == tapSong && retired && versusBound);
         CHECK(vsPackages == 5 && versusJoined && selectionTicks == (id == 7 ? 162u : 159u));
         CHECK(vsRetired && stageJoined && stagePackages == 14);
@@ -868,7 +987,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         } else {
             CHECK(exitMethods == std::vector<unsigned>({0x100e4e60,0x100e49b0,0x100e3bd0}));
         }
-        CHECK(modes.size() >= 2 && modes[modes.size()-2] == 16 && modes.back() == 15);
+        CHECK(modes.size() >= 3 && modes[modes.size()-3] == 16 &&
+              modes[modes.size()-2] == 15 && modes.back() == 12);
         const auto *stages = data.block(data.owner(OriginalGameData::Kind::stageResult)).bytes;
         const auto *stage = stages+4+1780*word(stages+10684);
         CHECK(word(stage) == (id == 7) && word(stage+8) == confirmedSong && word(stage+12) == confirmedDifficulty);
@@ -1177,7 +1297,7 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
                 post.bindTutorialReady();
                 post.bindTutorialDamage(ctl->movieSettings[0]);
                 post.bindTutorialCombo();
-                post.bindTutorialLines(ctl->movieSettings[0]);
+                post.bindStageLines(ctl->movieSettings[0],{});
                 CHECK(ctl->framePackage == 92 && !ctl->frameTitle.empty());
                 CHECK(ctl->framePlayers[1].portrait == "characard_s_008");
                 CHECK(ctl->framePlayers[1].offset[1] == -10 && !ctl->framePlayers[0].text[0].empty());
