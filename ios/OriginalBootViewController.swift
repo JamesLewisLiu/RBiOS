@@ -9,6 +9,56 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     private var scoped = false
     private let display = RBOriginalDisplay(frame: .zero)
     private let output = UITextView()
+    private let logs = StartupDiagnostics()
+    private lazy var logsButton = UIBarButtonItem(title: "Logs", style: .plain, target: self, action: #selector(showLogs))
+
+    private func setHeading(_ heading: String) {
+        title = "\(heading) | \(StartupDiagnostics.build)"
+    }
+
+    private func showStatus(_ text: String) {
+        output.text = text
+        logs.record(text)
+    }
+
+    @objc private func stopSharing() {
+        logs.stop()
+        logsButton.title = "Logs"
+    }
+
+    @objc private func showLogs() { showLogPanel(nil) }
+
+    private func showLogPanel(_ problem: String?) {
+        let detail = logs.address.map { "Open on the same Wi-Fi and refresh for updates.\n\($0)" }
+            ?? "Sharing uses plain HTTP. Only enable it on trusted Wi-Fi. Anyone with the link can read this session's startup log."
+        let panel = UIAlertController(title: StartupDiagnostics.build,
+            message: [problem, logs.fileStatus, detail].compactMap { $0 }.joined(separator: "\n\n"),
+            preferredStyle: .alert)
+        if logs.sharing {
+            if let url = logs.address {
+                panel.addAction(UIAlertAction(title: "Copy link", style: .default) { _ in UIPasteboard.general.string = url })
+            }
+            panel.addAction(UIAlertAction(title: "Stop sharing", style: .destructive) { [weak self] _ in self?.stopSharing() })
+        } else if !logs.snapshot.isEmpty {
+            panel.addAction(UIAlertAction(title: "Start HTTP sharing", style: .default) { [weak self] _ in
+                self?.logs.start { [weak self] error in
+                    self?.logsButton.title = error == nil ? "Sharing" : "Logs"
+                    DispatchQueue.main.asyncAfter(deadline: .now()+0.5) { [weak self] in
+                        guard let self = self, self.presentedViewController == nil,
+                              self.logs.sharing || error != nil else { return }
+                        self.showLogPanel(error)
+                    }
+                }
+            })
+        }
+        if !logs.snapshot.isEmpty {
+            panel.addAction(UIAlertAction(title: "Copy log", style: .default) { [weak self] _ in
+                UIPasteboard.general.string = self?.logs.snapshot
+            })
+        }
+        panel.addAction(UIAlertAction(title: "Close", style: .cancel))
+        present(panel, animated: true)
+    }
     private var cabinetPanel: CabinetPanel?
     private lazy var retryButton = UIBarButtonItem(title: "Retry", style: .plain, target: self, action: #selector(retry))
     private lazy var diagnosticsButton = UIBarButtonItem(title: "Diagnostics", style: .plain, target: self, action: #selector(toggleDiagnostics))
@@ -17,7 +67,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Original startup"
+        setHeading("Original startup")
         view.backgroundColor = .black
         display.frame = view.bounds
         display.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -38,6 +88,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         display.onCabinetDetach = { [weak self] in self?.cabinetPanel?.dismissPanel() }
         display.onFirstGameFrame = { [weak self] in
             guard let self = self, self.running, !self.cancelling else { return }
+            self.logs.record("First game frame presented")
             self.output.isHidden = true
         }
         output.isEditable = false
@@ -53,7 +104,15 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
             output.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
             output.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16)
         ])
-        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Game directory", style: .plain, target: self, action: #selector(selectDirectory))
+        let folder = UIBarButtonItem(title: "Game directory", style: .plain, target: self, action: #selector(selectDirectory))
+        navigationItem.leftBarButtonItems = [folder, logsButton]
+        NotificationCenter.default.addObserver(self, selector: #selector(stopSharing),
+                                               name: UIApplication.didEnterBackgroundNotification, object: nil)
+        logs.onChange = { [weak self] in
+            guard let self = self else { return }
+            self.logsButton.title = self.logs.sharing ? "Sharing" :
+                (self.logs.fileStatus.hasPrefix("Cannot") ? "Logs !" : "Logs")
+        }
         navigationItem.rightBarButtonItems = [retryButton]
         retryButton.isEnabled = false
         if let bookmark = UserDefaults.standard.data(forKey: "resourceBookmark") {
@@ -109,7 +168,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
             cancelling = true
             retryButton.isEnabled = false
             output.isHidden = false
-            output.text = "Stopping startup…"
+            showStatus("Stopping startup…")
             startup.requestStop()
         } else if let resource = resource { begin(resource) }
     }
@@ -119,12 +178,13 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         running = true
         cancelling = false
         output.isHidden = false
-        title = "Original startup"
+        setHeading("Original startup")
         navigationItem.rightBarButtonItems = [retryButton]
         startup.stop()
         let accessed = url.startAccessingSecurityScopedResource()
         if scoped { resource?.stopAccessingSecurityScopedResource() }
         resource = url; scoped = accessed
+        logs.begin(in: url)
         navigationItem.leftBarButtonItem?.isEnabled = false
         retryButton.title = "Cancel"
         retryButton.isEnabled = true
@@ -145,7 +205,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
                 retryButton.isEnabled = true
                 if cancelling {
                     startup.stop()
-                    output.text = "Startup cancelled. Select a directory or retry."
+                    showStatus("Startup cancelled. Select a directory or retry.")
                     return
                 }
                 if let bookmark = bookmark { UserDefaults.standard.set(bookmark, forKey: "resourceBookmark") }
@@ -159,15 +219,15 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
                     let waiting = state["gameWaitingForInput"] as? Bool == true
                     let status = waiting ? "Boot error handler" : state["failed"] as? Bool == true ? "Startup failed" :
                         (ea3Returned ? "Game entry stopped" : (avsReady ? "Launcher stopped" : "AVS startup stopped"))
-                    output.text = "\(status) at \(address)\n\n\(reason)\n\n\(trace)"
+                    showStatus("\(status) at \(address)\n\n\(reason)\n\n\(trace)")
                     output.setContentOffset(.zero, animated: false)
                     if state["failed"] as? Bool != true, (state["gameFramesPresented"] as? NSNumber)?.intValue ?? 0 > 0 {
-                        title = waiting ? "Cabinet check" : "Original startup"
+                        setHeading(waiting ? "Cabinet check" : "Original startup")
                         navigationItem.rightBarButtonItems = [retryButton, diagnosticsButton]
                         output.isHidden = true
                         diagnosticsButton.title = "Diagnostics"
                     }
-                case .failure(let error): output.text = "Startup failed\n\n\(error.localizedDescription)"
+                case .failure(let error): showStatus("Startup failed\n\n\(error.localizedDescription)")
                 }
             }
         }

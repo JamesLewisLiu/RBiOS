@@ -9,11 +9,16 @@ python3 -B tools/generate_project.py
 test -d "$DEVELOPER_DIR" || { echo "Selected Xcode is unavailable: $DEVELOPER_DIR" >&2; exit 1; }
 xcodebuild -version | tee .build/xcode-version.txt
 xcrun --sdk iphoneos --show-sdk-version | tee .build/iphoneos-sdk.txt
+BUILD_NUMBER="${GITHUB_RUN_NUMBER:-$(git rev-list --count HEAD)}"
+COMMIT="$(git rev-parse HEAD)"
 xcodebuild -project RBiOS.xcodeproj -scheme RBiOS -configuration Release \
+  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" RB_GIT_COMMIT="$COMMIT" \
   -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath .build/DerivedData \
   -archivePath .build/RBiOS.xcarchive archive CODE_SIGNING_ALLOWED=NO \
   IPHONEOS_DEPLOYMENT_TARGET=14.0 ARCHS=arm64 ONLY_ACTIVE_ARCH=NO 2>&1 | tee .build/xcode-device.log
 APP="$PWD/.build/RBiOS.xcarchive/Products/Applications/RBiOS.app"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")" = "$BUILD_NUMBER"
+test "$(/usr/libexec/PlistBuddy -c 'Print :RBiOSCommit' "$APP/Info.plist")" = "$COMMIT"
 python3 -B tools/verify_ios_binary.py "$APP" | tee .build/minimum-os-check.txt
 mkdir -p .build/package/Payload
 ditto "$APP" .build/package/Payload/RBiOS.app
