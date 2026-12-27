@@ -2738,6 +2738,41 @@ float OriginalGameData::prepareResultSkill(const Tables &t,AvsArenaSpan scene) {
         const auto floor = word(player+228+4*j);
         put(player+offsets[j],int32_t(sums[j]) < 0 || int32_t(sums[j]) < int32_t(floor) ? floor : sums[j]);
     }
+    // 10089B40 searches the entire card owner. 10089AA0 writes to
+    // the first match, or the first empty slot for a new character.
+    auto *cards = d.bytes(Kind::charaCard)+4;
+    const auto character = word(row+840);
+    Byte *first = nullptr, *empty = nullptr;
+    std::array<Byte,16> card{};
+    put(card.data(),character);
+    for (unsigned i = 0; i < 86; ++i) {
+        auto *slot = cards+16*i;
+        if (!empty && word(slot) == UINT32_MAX) empty = slot;
+        if (word(slot) != character) continue;
+        if (!first) first = slot;
+        std::memcpy(card.data(),slot,card.size());
+    }
+    const auto difficulty = word(row+12);
+    const auto level = word(card.data()+4);
+    if (level < 9) {
+        // 100C3265 uses the ten thresholds at 101AF530. The same
+        // score may cross several thresholds in a single result.
+        constexpr uint32_t thresholds[] = {0,1000,2000,3000,4500,6000,7500,9000,11000,13000};
+        const int divisor = difficulty == 1 ? 2 : difficulty == 2 || difficulty == 3 ? 3 : 1;
+        const auto xp = word(card.data()+8)+uint32_t(int32_t(word(row+1468))/divisor);
+        unsigned next = level;
+        while (next < 9 && int32_t(xp) >= int32_t(thresholds[next+1])) ++next;
+        if (next != level) scene.data[393] = 1;
+        put(card.data()+4,next);
+        put(card.data()+8,xp);
+        card[12] = 1;
+        auto *destination = first ? first : empty;
+        if (character < 86 && destination) std::memcpy(destination,card.data(),card.size());
+    }
+    // 100C3323. Unfiltered guest results skip the rival record branch.
+    scene.data[396] = word(row+288) != UINT32_MAX && word(row+1076) <= 1;
+    if (scene.data[396]) throw Error("Filtered result update 100C335A unavailable");
+    put(scene.data+384,word(player+208));
     return total;
 }
 

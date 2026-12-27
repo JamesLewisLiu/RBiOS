@@ -516,7 +516,7 @@ void musicFolders(const char *path = nullptr,bool restore = false) {
         }
     }
 }
-void stageAwards(const char *path,bool packages = false,bool skill = false) {
+void stageAwards(const char *path,bool packages = false,bool skill = false,bool characterTest = false) {
     const auto tables = OriginalGameTables::read(readFile(path));
     auto services = offline();
     std::vector<uint8_t *> blocks;
@@ -538,6 +538,35 @@ void stageAwards(const char *path,bool packages = false,bool skill = false) {
     };
     auto *records = get(Kind::musicRecord), *stages = get(Kind::stageResult);
     auto *music = get(Kind::musicInfo), *cards = get(Kind::charaCard);
+    if (characterTest) {
+#ifdef _WIN32
+        _setmode(_fileno(stdout),_O_BINARY);
+#endif
+        unsigned id,level,xp,score,diff,layout;
+        put(stages+10684,0);
+        put(stages+4+288,UINT32_MAX);
+        while (std::cin >> id >> level >> xp >> score >> diff >> layout) {
+            std::array<uint8_t,400> scene{};
+            put(stages+4+840,id);
+            put(stages+4+1468,score);
+            put(stages+4+12,diff);
+            for (unsigned i = 0; i < 86; ++i) {
+                auto *p = cards+4+16*i;
+                std::memset(p,0,16);
+                put(p,layout == 2 ? 55 : UINT32_MAX);
+                if ((layout == 1 && i == 85) || (layout == 3 && (i == 4 || i == 55))) {
+                    put(p,id);
+                    put(p+4,level);
+                    put(p+8,xp+i);
+                    put(p+12,0x12345600);
+                }
+            }
+            data.prepareResultSkill(tables,{scene.data(),scene.size()});
+            std::cout.write(reinterpret_cast<const char *>(cards+4),86*16);
+            std::cout.put(char(scene[393]));
+        }
+        return;
+    }
     if (skill) {
 #ifdef _WIN32
         _setmode(_fileno(stdout),_O_BINARY);
@@ -545,6 +574,7 @@ void stageAwards(const char *path,bool packages = false,bool skill = false) {
         std::array<uint8_t,400> scene{};
         put(stages+10684,0);
         put(stages+4+840,31);
+        put(stages+4+288,UINT32_MAX);
         put(stages+4+1512,2);
         for (unsigned n : {0,1,24,48,120}) {
             std::memset(records,0,0x88bac);
@@ -1916,6 +1946,10 @@ int main(int argc, char **argv) {
         }
         if (argc == 3 && std::string(argv[1]) == "--music-choice") {
             battleData(argv[2],true);
+            return 0;
+        }
+        if (argc == 3 && std::string(argv[1]) == "--result-character") {
+            stageAwards(argv[2],false,false,true);
             return 0;
         }
         if (argc == 3 && std::string(argv[1]) == "--result-skill") {

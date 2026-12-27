@@ -706,6 +706,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         std::weak_ptr<OriginalStageController> actors;
         OriginalProcesses::PostCaution::StageRequest request{};
         bool resultWritten = false, bankRestored = false, stageReleased = false;
+        auto cardStats = [&](unsigned character) {
+            const auto *cards = data.block(data.owner(OriginalGameData::Kind::charaCard)).bytes+4;
+            for (unsigned i = 0; i < 86; ++i)
+                if (word(cards+16*i) == character)
+                    return std::array<unsigned,3>{word(cards+16*i+4),word(cards+16*i+8),cards[16*i+12]};
+            return std::array<unsigned,3>{};
+        };
+        std::array<unsigned,3> priorCard{};
         post.restoreStageBank = [&] {
             CHECK(resultWritten && !bankRestored && !post.stageResultReady);
             restoreBank();
@@ -720,6 +728,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             writeResult(stage,modes,recording);
             const auto *rows = data.block(data.owner(OriginalGameData::Kind::stageResult)).bytes;
             const auto *row = rows+4+1780*request.index;
+            priorCard = cardStats(word(row+840));
             const auto *record = data.block(data.owner(OriginalGameData::Kind::musicRecord)).bytes+
                                  4+148*(request.song+945*request.difficulty);
             CHECK(word(record+8) && word(record+24) >= word(row+1468));
@@ -1036,7 +1045,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " objects=" << stageCreated << " processed=" << stageProcessed
                   << " hits=" << stageHits << "/" << stageTouches << " end=" << endFrames
                   << " ms=" << songPosition << '\n';
-        if (boundary != "Result character progression 100C3265 unavailable")
+        if (boundary != "Result movie setup 100C348A unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
         CHECK(bankRestored && stageReleased && post.stageResultReady);
@@ -1078,6 +1087,12 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(word(stage+16) == confirmedDifficulty && word(stage+20) == 1);
         CHECK(!stage[28] && word(stage+32) == 1 && word(stage+1176) < 16 && stage[1180]);
         CHECK(word(stage+836) == 13 && word(stage+1156) == 13);
+        const auto currentCard = cardStats(word(stage+840));
+        const unsigned divisor = confirmedDifficulty == 0 ? 1 : confirmedDifficulty == 1 ? 2 : 3;
+        CHECK(priorCard[0] < 9 && currentCard[2] == 1);
+        CHECK(currentCard[1] == priorCard[1]+word(stage+1468)/divisor);
+        std::cerr << "character flow=" << id << " prior=" << priorCard[1]
+                  << " xp=" << currentCard[1] << " level=" << currentCard[0] << '\n';
         const auto *config = data.block(data.owner(OriginalGameData::Kind::playerConfig)).bytes;
         CHECK(!std::memcmp(stage+1320,data.battle().setup.data()+0x98,92));
         CHECK(!std::memcmp(config+8,data.battle().setup.data()+24,128));

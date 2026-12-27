@@ -2557,6 +2557,28 @@ Run tools/verify_original_result_skill.py with the pinned module and
 rboriginalgamedata. Five synthetic fixtures compare all record bytes,
 the lists, their sequential single-precision sum and the score totals.
 The fixtures include empty, partially populated and saturated lists.
-Both mounted guest routes reach character progression at 100C3265.
-The remaining character updates, change indicators, panel bindings,
-100C2E50 callback and next-stage return remain open.
+Both mounted guest routes continue into the character update.
+
+## Result character progression
+
+The 100C3265 result path reads the selected character at stage +840.
+10089B40 searches the 86 session records. A missing character starts
+at zero. Below level nine, add the score from +1468 divided by one,
+two, three or three according to difficulty. Compare against 101AF530
+until the next threshold is out of reach or the cap is reached.
+Set scene +393 on advancement and mark the 16-byte card dirty. The
+10089AA0 writer prefers a matching entry over the first empty slot.
+Max-level cards, invalid IDs and full owners retain their contents.
+
+Run tools/verify_original_result_character.py with the reference module
+and rboriginalgamedata. The 224 trials compare all card slots and the
+level flag against the original instructions. Cases include duplicate
+IDs, a full owner, each difficulty, threshold equality and multiple
+level gains. The two guest routes also check the live XP write and
+dirty byte. Changes stay in session memory.
+
+The unfiltered guest reads the counter at player +208 into scene +384.
+Filtered result writes, change indicators and panel bindings remain
+open. The next guest instruction is 100C348A, which begins choosing
+the 25 movie descriptors before 10066D20. Visible results and the
+100C2E50 callback are pending.

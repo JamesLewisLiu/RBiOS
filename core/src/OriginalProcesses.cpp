@@ -8766,7 +8766,7 @@ struct OriginalProcesses::Impl {
             if (phase == 1) {
                 if (!following->prepareResultSkill) throw Error("Missing result skill service");
                 following->resultSkill = following->prepareResultSkill({scene,blocks.at(followingOwner).size});
-                throw Error("Result character progression 100C3265 unavailable");
+                throw Error("Result movie setup 100C348A unavailable");
             }
             stepBaseScene(scene,seq);
             return;
