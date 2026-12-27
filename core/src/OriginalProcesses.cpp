@@ -4163,6 +4163,7 @@ struct OriginalProcesses::Impl {
     }
     void releaseFollowing(unsigned id,uint8_t *p) {
         if (id == 26) {
+            resultControls = {};
             dropPanelList(p,144);
             for (auto it = selectBlocks.rbegin(); it != selectBlocks.rend(); ++it) release(*it);
             selectBlocks.clear();
@@ -8296,35 +8297,7 @@ struct OriginalProcesses::Impl {
             if (i == 4) button[44] = 0;
         }
         selectCompositionName(target(scene+268),buttons[5+frame.color]);
-        for (unsigned i = 0; i < 2; ++i) {
-            const auto id = selectAllocate(180);
-            auto *caption = at(id);
-            put(caption,0x1028f514);
-            caption[12] = caption[13] = 1;
-            put(caption+20,2);
-            const auto *name = i ? "main_art_name" : "main_music_name";
-            std::memcpy(caption+24,name,std::strlen(name)+1);
-            put(caption+88,data.song+1);
-            put(caption+96,i);
-            put(caption+100,1);
-            put(caption+104,14);
-            put(caption+124,23);
-            put(caption+128,4);
-            put(caption+152,UINT32_MAX);
-            musicFloat(caption+164,vs.layout.captionSpace);
-            auto *text = at(selectChild(id,92,0x4bc));
-            put(text,0x102939c8);
-            text[12] = text[13] = text[1200] = 1;
-            put(text+16,23);
-            put(text+20,14);
-            put(text+24,4);
-            put(text+1116,2);
-            std::memcpy(text+1120,name,std::strlen(name)+1);
-            const auto &s = vs.layout.captions[i];
-            if (s.size() >= 512) throw Error("Invalid VS caption");
-            std::memcpy(text+28,s.c_str(),(s.size()+1)*2);
-            vsComponent(root,356+i*4,id);
-        }
+        bindSongCaptions(root,356,216,data.song,23,vs.layout.captionSpace,vs.layout.captions);
         const auto good = selectAllocate(0x4bc);
         auto *text = at(good);
         put(text,0x102939c8);
@@ -8777,6 +8750,40 @@ struct OriginalProcesses::Impl {
             put(game+16,game[177] ? 3 : 4);
         if (!tutorial && word(game+12) == 3 && game[176]) put(game+16,4);
     }
+    void bindSongCaptions(uint32_t owner,unsigned offset,unsigned listOffset,unsigned song,
+                          unsigned level,float space,const std::array<std::u16string,2> &captions) {
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto id = selectAllocate(180);
+            auto *caption = at(id);
+            put(caption,0x1028f514);
+            caption[12] = caption[13] = 1;
+            put(caption+20,2);
+            const auto *name = i ? "main_art_name" : "main_music_name";
+            std::memcpy(caption+24,name,std::strlen(name)+1);
+            put(caption+88,song+1);
+            put(caption+96,i);
+            put(caption+100,1);
+            put(caption+104,14);
+            put(caption+124,level);
+            put(caption+128,4);
+            put(caption+152,UINT32_MAX);
+            musicFloat(caption+164,space);
+            auto *text = at(selectChild(id,92,0x4bc));
+            put(text,0x102939c8);
+            text[12] = text[13] = text[1200] = 1;
+            put(text+16,level);
+            put(text+20,14);
+            put(text+24,4);
+            put(text+1116,2);
+            std::memcpy(text+1120,name,std::strlen(name)+1);
+            const auto &s = captions[i];
+            if (s.size() >= 512) throw Error("Invalid song caption");
+            std::memcpy(text+28,s.c_str(),(s.size()+1)*2);
+            link(owner,offset+i*4,id);
+            appendPanelObject(owner,listOffset,id);
+        }
+    }
+    PostCaution::ResultControls resultControls{};
     void setupResultMovies(uint8_t *scene) {
         if (!following->resultMusic || !following->bindResultImages || !following->bindResultMovies || !selectBlocks.empty())
             throw Error("Missing result movie services");
@@ -8835,6 +8842,39 @@ struct OriginalProcesses::Impl {
             appendPanelObject(followingOwner,144,id);
         }
         following->bindResultImages(music,keys);
+        // 100C427B uses one-based character levels in the rank-up art.
+        auto updateImage = [&](unsigned i,const std::string &name,unsigned level) {
+            auto *p = at(target(scene+216+4*i));
+            if (name.size() >= 32) throw Error("Result image key too long");
+            keys[i] = name;
+            std::memcpy(p+56,name.c_str(),name.size()+1);
+            if (level) { p[180] = 1; put(p+16,level); }
+        };
+        if (scene[393]) {
+            const auto rank = music.characterLevel+1;
+            if (rank < 10) *at(target(scene+276),12) = 0;
+            else updateImage(15,"characard_rankup_as_01",25);
+            updateImage(14,"characard_rankup_as_0"+std::to_string(rank%10),25);
+            updateImage(16,"characard_rankup_base_01",26);
+            updateImage(17,"characard_r_"+std::to_string(1000+word(scene+372)).substr(1),32);
+        }
+        if (!following->bindResultControls) throw Error("Missing result caption services");
+        for (unsigned i = 0; i < 3; ++i) {
+            keys[3+i] = PostCaution::bpmImage(music.low,i);
+            keys[6+i] = PostCaution::bpmImage(music.high,i);
+        }
+        resultControls = following->bindResultControls(music,keys);
+        bindSongCaptions(followingOwner,292,144,music.song,37,resultControls.space,resultControls.captions);
+        // 100C44C5 allocates separate button owners outside the component list.
+        constexpr unsigned buttons[] = {4,7,8};
+        constexpr const char *names[] = {"result_next_bt","playshare","mylist_bt"};
+        for (unsigned i = 0; i < 3; ++i) {
+            auto *button = at(selectChild(followingOwner,300+4*i,496));
+            selectButton(button,i == 1 ? 1 : 2,names[i],buttons[i]+1);
+            button[228] = 1;
+            updateImage(3+i,keys[3+i],0);
+            updateImage(6+i,keys[6+i],0);
+        }
     }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
@@ -8843,7 +8883,7 @@ struct OriginalProcesses::Impl {
                 if (!following->prepareResultSkill) throw Error("Missing result skill service");
                 following->resultSkill = following->prepareResultSkill({scene,blocks.at(followingOwner).size});
                 setupResultMovies(scene);
-                throw Error("Result rank presentation 100C427B unavailable");
+                throw Error("Result player panels 100C45FE unavailable");
             }
             stepBaseScene(scene,seq);
             return;

@@ -174,3 +174,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Result character progression](ORIGINAL_TEST_FLOW.md#result-character-progression) covers experience, level advancement and the session card owner.
 - [iPad cabinet admission](ORIGINAL_DEVICE_BOOT.md#ipad-input-and-security-check) covers the native input lifecycle, settling phase and original security-service absence.
 - [Guest result movie setup](ORIGINAL_TEST_FLOW.md#guest-result-movie-setup) covers the 25 descriptors, eight AFP attachments, 19 image components and the selected jacket and difficulty bindings.
+- [Result captions and controls](ORIGINAL_TEST_FLOW.md#result-captions-and-controls) covers character level art, title and artist bindings, three control regions and both sets of tempo digits.

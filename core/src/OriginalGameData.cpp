@@ -2655,7 +2655,15 @@ OriginalProcesses::PostCaution::ResultMusic OriginalGameData::resultMusic(const 
     const auto &entry = t.catalog[song];
     const auto level = battleLevel(impl_->bytes(Kind::musicInfo),entry,diff);
     if (level < 0) throw Error("Missing result chart level");
-    return {entry.minimumBpm != entry.maximumBpm,diff,unsigned(level),t.unlockSongs.at(song).jacket[diff]};
+    const auto *cards = impl_->bytes(Kind::charaCard)+4;
+    unsigned rank = 0;
+    for (unsigned i = 0; i < 86; ++i)
+        if (word(cards+16*i) == word(stage+840)) {
+            rank = word(cards+16*i+4);
+            break;
+        }
+    return {entry.minimumBpm != entry.maximumBpm,diff,unsigned(level),t.unlockSongs.at(song).jacket[diff],
+            song,rank,entry.minimumBpm,entry.maximumBpm};
 }
 
 float OriginalGameData::prepareResultSkill(const Tables &t,AvsArenaSpan scene) {

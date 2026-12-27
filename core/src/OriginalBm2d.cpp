@@ -166,7 +166,7 @@ struct OriginalBm2d::Impl {
     bool musicSubmitted = false;
     bool versusSubmitted = false;
     OriginalProcesses::PostCaution::VersusSetup versusSetup{};
-    std::vector<BootLabel> versusLabels;
+    std::vector<BootLabel> versusLabels, resultLabels;
     std::array<AfpMatrix,3> versusColors{};
     OriginalProcesses::StartArea versusGood{};
     std::vector<unsigned> versusActive;
@@ -251,6 +251,25 @@ struct OriginalBm2d::Impl {
         if (!layer.frames) throw Error("Empty music panel movie: "+layer.name);
         return layer;
     }
+    OriginalProcesses::StartArea postArea(unsigned parent,const char *marker) const {
+        const auto &root = postLayers.at(parent);
+        auto parts = root.timeline->sampleExportedFrame(*root.source,root.name,0);
+        const auto path = root.name+"/"+marker;
+        float l = 0, r = 0, top = 0, bottom = 0;
+        bool found = false;
+        for (const auto &part : parts) {
+            if (part.instancePath != path && part.instancePath.find(path+"/") != 0) continue;
+            const auto m = Impl::composePlacement(root.placement,part.matrix);
+            for (unsigned i : {0u,1u}) for (unsigned j : {2u,3u}) {
+                const auto pos = m.project(part.bounds[i],part.bounds[j]);
+                if (!found) { l = r = pos[0]; top = bottom = pos[1]; found = true; }
+                l = std::min(l,pos[0]); r = std::max(r,pos[0]);
+                top = std::min(top,pos[1]); bottom = std::max(bottom,pos[1]);
+            }
+        }
+        if (!found) throw Error("Missing AFP hit area "+path);
+        return OriginalProcesses::StartArea{1,0,0,1,l,top,{0,r-l,0,bottom-top}};
+    }
     void placePostLayer(unsigned parent,unsigned child,const char *marker) {
         auto &layers = postLayers;
         auto &root = layers.at(parent);
@@ -305,6 +324,7 @@ struct OriginalBm2d::Impl {
         versusSubmitted = false;
         versusActive.clear();
         versusLabels.clear();
+        resultLabels.clear();
         versusSetup = {};
         jumpPaths = {};
         selectedMusic = {};
@@ -2151,6 +2171,45 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             (void)layer->timeline->sampleExportedFrame(*layer->source,layer->name,layer->tick,layer->options);
         return labels;
     };
+    services.bindResultControls = [this,&tables](const auto &music,const auto &keys) {
+        auto &s = *impl_;
+        OriginalProcesses::PostCaution::ResultControls result{};
+        const auto *space = fonts().lookup(14,u' ');
+        if (!space) throw Error("Result font metrics unavailable");
+        result.space = float(space->advance);
+        auto &layers = s.postLayers;
+        auto &bpm = layers.at(music.variableBpm ? 3 : 2);
+        constexpr const char *digits[] = {"bpma_001","bpma_010","bpma_100","bpmb_001","bpmb_010","bpmb_100"};
+        for (unsigned i = 0; i < 6; ++i) bpm.options.textureOverrides[digits[i]] = keys[3+i];
+        if (!keys[14].empty()) {
+            auto &rank = layers.at(17);
+            rank.options.textureOverrides["characard_rankup_as_00"] = keys[14];
+            if (keys[15].empty()) rank.options.hiddenObjects.insert("characard_rankup_as_10");
+            else rank.options.textureOverrides["characard_rankup_as_10"] = keys[15];
+            rank.options.textureOverrides["characard_rankup_base"] = keys[16];
+            rank.options.textureOverrides["characard"] = keys[17];
+        }
+        const auto &entry = tables.catalog.at(music.song);
+        const auto &labels = tables.unlockSongs.at(music.song);
+        constexpr uint32_t colors[] = {0xff2b6f07,0xffda7100,0xffa40000,0xff92097c};
+        for (unsigned i = 0; i < 2; ++i) {
+            if ((i ? entry.artistImage : entry.titleImage) != -1) continue;
+            const char *marker = i ? "main_art_name" : "main_music_name";
+            const auto &label = i ? labels.artist : labels.name;
+            result.captions[i] = fonts().decode932(label);
+            auto rect = s.postArea(1,marker);
+            layers[1].options.hiddenObjects.insert(marker);
+            s.resultLabels.push_back({int(rect.tx),int(rect.ty),colors[music.difficulty],label,
+                                      false,14,false,unsigned(rect.bounds[1]),0});
+        }
+        s.placePostLayer(1,4,"result_next_bt");
+        s.placePostLayer(0,7,"playshare");
+        s.placePostLayer(1,8,"mylist_bt");
+        result.buttons[0] = s.postArea(1,"result_next_bt");
+        result.buttons[1] = s.postArea(0,"playshare");
+        result.buttons[2] = s.postArea(1,"mylist_bt");
+        return result;
+    };
     services.bindResultImages = [this,&files](const auto &music,const auto &keys) {
         auto &s = *impl_;
         s.loadLargeJacket(files,music.jacket);
@@ -2199,25 +2258,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         auto place = [&](unsigned parent,unsigned child,const char *marker) {
             s.placePostLayer(parent,child,marker);
         };
-        auto area = [&](unsigned parent,const char *marker) {
-            const auto &root = layers.at(parent);
-            auto parts = root.timeline->sampleExportedFrame(*root.source,root.name,0);
-            const auto path = root.name+"/"+marker;
-            float l = 0, r = 0, top = 0, bottom = 0;
-            bool found = false;
-            for (const auto &part : parts) {
-                if (part.instancePath != path && part.instancePath.find(path+"/") != 0) continue;
-                const auto m = Impl::composePlacement(root.placement,part.matrix);
-                for (unsigned i : {0u,1u}) for (unsigned j : {2u,3u}) {
-                    const auto pos = m.project(part.bounds[i],part.bounds[j]);
-                    if (!found) { l = r = pos[0]; top = bottom = pos[1]; found = true; }
-                    l = std::min(l,pos[0]); r = std::max(r,pos[0]);
-                    top = std::min(top,pos[1]); bottom = std::max(bottom,pos[1]);
-                }
-            }
-            if (!found) throw Error("Missing VS hit area "+path);
-            return OriginalProcesses::StartArea{1,0,0,1,l,top,{0,r-l,0,bottom-top}};
-        };
+        auto area = [&](unsigned parent,const char *marker) { return s.postArea(parent,marker); };
         auto label = [&](unsigned parent,const char *marker,const std::string &text,
                          uint32_t color,uint8_t style,bool center) {
             if (text.empty()) return;

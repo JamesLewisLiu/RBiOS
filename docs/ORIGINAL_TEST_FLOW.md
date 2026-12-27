@@ -2606,7 +2606,31 @@ package, level, playback flag and visibility flag.
 python tools/verify_original_result_movies.py <module> <rboriginalresident>
 ```
 
-The current stop is 100C427B. Rank-up art, caption controls, tempo digit
-updates, results panels, visible playback and return are still pending.
+The next part of the initializer binds rank art, captions and controls.
 Filtered, class and Reflesia variants have separate selection logic and
 are outside this guest comparison. The Release device check is unchanged.
+
+## Result captions and controls
+
+The unfiltered path continues from 100C427B. It selects rank-up art only
+when the stage changed the card level. The display adds one to the stored
+level and hides the tens place below ten. The base and card use levels 26
+and 32. Both numeral components use level 25.
+
+The two caption owners at scene +292 and +296 share the VS caption
+constructor. Their result-specific display level is 37. The character
+strings use the selected catalog row and CP932 conversion for text labels.
+100C44C5 builds three 496-byte controls from +300 through +308. Resolve
+result_next_bt and mylist_bt relative to music_main, and playshare
+relative to result. The marker bounds are evaluated in scene coordinates.
+100C451E reads the two catalog BPM values and assigns ones, tens and
+hundreds independently to the chosen BPM movie.
+
+The mounted tests check the six digits, nonempty control regions and
+the selected jacket. The separate --result-rank host fixture exercises
+display levels two and ten using the same mounted movies without
+changing the saved card or stage result. This checks setup only.
+At 100C45FE the original chooses the player panel constructors. The
+guest path calls 100F6540 twice. Their bindings and the subsequent
+100C2E50 playback and button dispatch are pending. No result page is
+presented yet.

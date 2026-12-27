@@ -22,7 +22,7 @@ namespace {
 using namespace rb;
 namespace fs = std::filesystem;
 using Fixture = rb::test::ResidentFixture;
-bool versusTrace = false;
+bool versusTrace = false, rankTrace = false;
 using Kind = AvsFilesystemResources::Kind;
 void check(bool ok, int line) {
     if (!ok)
@@ -670,6 +670,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     const auto makeActors = post.stageController;
     const auto bindResultMovies = post.bindResultMovies;
     const auto bindResultImages = post.bindResultImages;
+    const auto bindResultControls = post.bindResultControls;
+    const auto readResultMusic = post.resultMusic;
     const auto writeResult = post.writeStageResult;
     const auto restoreBank = post.restoreStageBank;
     const auto bindMovies = post.bindTutorialMovies;
@@ -699,6 +701,32 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(links[4].child == (id == 8 ? 12u : 13u));
             CHECK(word(resultScene+316) == (id == 8 ? 15u : 16u));
             bindResultMovies(links);
+        };
+        post.resultMusic = [&] {
+            auto music = readResultMusic();
+            if (rankTrace) {
+                // Presentation-only fixture. The card and score owners are unchanged.
+                resultScene[393] = 1;
+                music.characterLevel = id == 8 ? 1 : 9;
+            }
+            return music;
+        };
+        post.bindResultControls = [&](const auto &music,const auto &keys) {
+            if (rankTrace) {
+                CHECK(keys[14] == (id == 8 ? "characard_rankup_as_02" : "characard_rankup_as_00"));
+                CHECK(keys[15] == (id == 8 ? "" : "characard_rankup_as_01"));
+                CHECK(keys[16] == "characard_rankup_base_01");
+                CHECK(keys[17].find("characard_r_") == 0);
+            }
+            CHECK(resultBound && music.song == confirmedSong);
+            for (unsigned i = 3; i < 9; ++i) {
+                const auto tempo = i < 6 ? music.low : music.high;
+                const auto scale = i%3 == 0 ? 1 : i%3 == 1 ? 10 : 100;
+                CHECK(keys[i] == "bpm_as_0"+std::to_string(tempo/scale%10));
+            }
+            auto controls = bindResultControls(music,keys);
+            for (const auto &area : controls.buttons) CHECK(area.bounds[1] > 0 && area.bounds[3] > 0);
+            return controls;
         };
         post.bindResultImages = [&](const auto &music,const auto &keys) {
             CHECK(resultScene && word(resultScene+172) == 27 && !resultBound);
@@ -1064,7 +1092,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " objects=" << stageCreated << " processed=" << stageProcessed
                   << " hits=" << stageHits << "/" << stageTouches << " end=" << endFrames
                   << " ms=" << songPosition << '\n';
-        if (boundary != "Result rank presentation 100C427B unavailable")
+        if (boundary != "Result player panels 100C45FE unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
         CHECK(bankRestored && stageReleased && post.stageResultReady);
@@ -1822,7 +1850,9 @@ int main(int argc, char **argv) {
                           << movie.play << ' ' << movie.visible << '\n';
             return 0;
         }
-        if (argc == 3 && (std::string(argv[1]) == "--tutorial" || std::string(argv[1]) == "--versus")) {
+        if (argc == 3 && (std::string(argv[1]) == "--tutorial" || std::string(argv[1]) == "--versus" ||
+                          std::string(argv[1]) == "--result-rank")) {
+            rankTrace = std::string(argv[1]) == "--result-rank";
             versusTrace = std::string(argv[1]) == "--versus";
             run(fs::canonical(argv[2]), nullptr,true);
             return 0;

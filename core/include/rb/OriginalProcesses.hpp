@@ -475,7 +475,15 @@ class OriginalProcesses {
             bool variableBpm;
             unsigned difficulty, level;
             std::string jacket;
+            unsigned song, characterLevel;
+            int low, high;
         };
+        struct ResultControls {
+            std::array<std::u16string,2> captions{};
+            std::array<StartArea,3> buttons{};
+            float space = 0;
+        };
+        std::function<ResultControls(const ResultMusic &,const std::array<std::string,19> &)> bindResultControls;
         std::function<ResultMusic()> resultMusic;
         std::function<void(const ResultBindings &)> bindResultMovies;
         std::function<void(const ResultMusic &,const std::array<std::string,19> &)> bindResultImages;
