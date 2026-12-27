@@ -153,6 +153,7 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
     stageHint = [&data,&tables] { return data.takeStageHint(tables); };
     writeStageResult = [&data,clock](const auto &stage,auto modes,StageRecording recording) {
         data.writeStageResult(stage,modes,recording,clock);
+        data.updateStageRecord(stage,clock);
     };
     stageController = [&data,&tables,&stream](const MusicSheet &sheet) {
         return data.startBattleController(tables,sheet,stream);

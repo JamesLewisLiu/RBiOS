@@ -517,7 +517,7 @@ void musicFolders(const char *path = nullptr,bool restore = false) {
     }
 }
 void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStages = false,
-                bool dumpInputs = false,bool dumpResults = false) {
+                bool dumpInputs = false,bool dumpResults = false,bool dumpRecords = false) {
     auto tables = inputs();
     tables.itemCounts[0] = tables.itemCounts[13] = 945;
     tables.itemCounts[6] = 86;
@@ -560,6 +560,64 @@ void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStag
     data.collectModeUnlocks(tables,clock);
     CHECK(data.modeTitleLimit() == 8);
     if (path) tables = OriginalGameTables::read(readFile(path));
+    if (dumpRecords) {
+#ifdef _WIN32
+        _setmode(_fileno(stdout),_O_BINARY);
+#endif
+        data.beginBattle(tables,false);
+        store(stages+10684,0);
+        auto *row = stages+4;
+        std::memset(row,0,1780);
+        store(row+8,42);
+        store(row+12,1);
+        store(row+16,1);
+        std::memcpy(row+892,"GUEST",6);
+        const auto group = 4*42+1;
+        const auto base = 4+1044*group;
+        auto *board = get(Kind::shopScores)+base;
+        auto *record = records+4+148*(42+945);
+        store(record+56,3);
+        store(record+64,8100);
+        store(record+68,7000);
+        store(record+72,20);
+        auto send = [](const auto *p,size_t n) {
+            std::cout.write(reinterpret_cast<const char *>(p),std::streamsize(n));
+        };
+        send(record,148);
+        OriginalStageController stage;
+        stage.song = 42;
+        stage.difficulty = 1;
+        auto &player = stage.players[0];
+        player.totalEvents = 144;
+        player.extraEvents = 44;
+        for (unsigned i = 0; i < 128; ++i) {
+            const auto side = i%2;
+            store(row+20,side);
+            store(row+52,100+i/6);
+            store(row+820,i%31);
+            store(row+840,i%86);
+            store(row+1468,((i*7)%83)*100);
+            store(row+1496,43-i%44);
+            store(row+1504,i%97);
+            store(row+1508,5000+(271*i)%5001);
+            store(row+1516,i%5);
+            store(row+1520,1u<<(i%5));
+            store(row+1536+4*side,i%101);
+            send(row,1780);
+            data.updateStageRecord(stage,[i] { return uint64_t(1000000+1000*i); });
+            send(record,148);
+            send(board,960);
+            const auto &links = data.block(data.owner(Kind::shopScores)).links;
+            const auto count = field(data,Kind::shopScores,base+1040);
+            CHECK(count == std::min(20u,i+1));
+            send(&count,4);
+            for (unsigned j = 0; j < count; ++j) {
+                const auto offset = links.at(1+20*group+j).offset-base;
+                send(&offset,4);
+            }
+        }
+        return;
+    }
     if (dumpResults) {
 #ifdef _WIN32
         _setmode(_fileno(stdout),_O_BINARY);
@@ -1083,6 +1141,23 @@ void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStag
         CHECK(field(data,Kind::stageResult,4+1468) == 9999 && !field(data,Kind::stageResult,4+1552));
         CHECK(field(data,Kind::stageResult,4+52) == uint32_t(clock()/1000));
         CHECK(!std::memcmp(ghost+76,cells.data(),16));
+        auto *summary = records+4+148*42;
+        auto *scores = get(Kind::shopScores)+4+1044*(4*42);
+        std::memset(summary,0,148);
+        store(summary+32,UINT32_MAX);
+        store(summary+72,UINT32_MAX);
+        data.updateStageRecord(stage,clock);
+        CHECK(field(data,Kind::musicRecord,4+148*42+8) == 1);
+        CHECK(field(data,Kind::musicRecord,4+148*42+40) == 5000);
+        CHECK(field(data,Kind::musicRecord,4+148*42+20) == 10000);
+        CHECK(scores[1040] == 1 && !scores[24] && scores[28] == 255);
+        store(row+1468,10);
+        store(row+1496,1);
+        store(row+1508,9000);
+        data.updateStageRecord(stage,clock);
+        CHECK(field(data,Kind::musicRecord,4+148*42+8) == 2);
+        CHECK(field(data,Kind::musicRecord,4+148*42+24) == 9999 && !summary[32]);
+        CHECK(scores[1040] == 1 && !scores[28]);
         const auto prior = cells;
         row[296] = 0;
         resetRecording();
@@ -1645,6 +1720,10 @@ int main(int argc, char **argv) {
         }
         if (argc == 3 && std::string(argv[1]) == "--music-choice") {
             battleData(argv[2],true);
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--stage-records") {
+            battleData(nullptr,false,false,false,false,true);
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--stage-results") {

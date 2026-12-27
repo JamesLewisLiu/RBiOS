@@ -273,6 +273,7 @@ class OriginalGameData {
     OriginalProcesses::PostCaution::StageRequest stageRequest(const OriginalGameTables &,const Clock &) const;
     std::shared_ptr<OriginalStageController> startBattleController(
         const OriginalGameTables &,const MusicSheet &,OriginalRandom &) const;
+    void updateStageRecord(const OriginalStageController &,const Clock &);
     void writeStageResult(const OriginalStageController &,std::array<uint32_t,2>,
                           OriginalProcesses::PostCaution::StageRecording,const Clock &);
     void prepareBattleStage(const OriginalGameTables &,const Clock &,OriginalRandom &,

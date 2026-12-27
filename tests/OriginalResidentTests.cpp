@@ -710,6 +710,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             writeResult(stage,modes,recording);
             const auto *rows = data.block(data.owner(OriginalGameData::Kind::stageResult)).bytes;
             const auto *row = rows+4+1780*request.index;
+            const auto *record = data.block(data.owner(OriginalGameData::Kind::musicRecord)).bytes+
+                                 4+148*(request.song+945*request.difficulty);
+            CHECK(word(record+8) && word(record+24) >= word(row+1468));
+            CHECK((word(record+20)&65535) >= (word(row+1508)&65535));
+            const auto *shop = data.block(data.owner(OriginalGameData::Kind::shopScores)).bytes+
+                               4+1044*(request.song*4+request.difficulty);
+            CHECK(word(shop+1040) == 1 && word(shop+32) == word(row+1468));
+            CHECK(word(shop+20) == word(row+820) && word(shop+44) == word(row+1516));
             const auto *header = recording.header.data;
             CHECK(word(header+68)>>16);
             CHECK((word(header+12)&65535) == (word(row+1508)&65535));
@@ -994,7 +1002,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " objects=" << stageCreated << " processed=" << stageProcessed
                   << " hits=" << stageHits << "/" << stageTouches << " end=" << endFrames
                   << " ms=" << songPosition << '\n';
-        if (boundary != "Stage record update 1015F3E0 unavailable")
+        if (boundary != "Stage progression 101615B0 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
         CHECK(resultWritten && drained && sawNotes && stageTicks > 150 && stageDraws == stageTicks+endFrames);

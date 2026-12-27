@@ -2383,6 +2383,117 @@ void OriginalGameData::writeStageResult(const OriginalStageController &stage,
     pack(d.bytes(Kind::justCollection)+4+20488*slot,incoming,{notes.data(),notes.size()},false);
 }
 
+void OriginalGameData::updateStageRecord(const OriginalStageController &stage,const Clock &clock) {
+    auto &d = *impl_;
+    if (!d.battle.active || !clock) throw Error("Missing stage record context");
+    const auto *stages = d.bytes(Kind::stageResult);
+    const auto index = word(stages+10684);
+    const auto *row = stages+4+stageStride*(index <= 5 ? index : 0);
+    const auto song = word(row+8), difficulty = word(row+12), side = word(row+20);
+    if (song >= songCount || difficulty >= 4 || side > 1 || row[28] || word(row) > 1 ||
+        song != stage.song || difficulty != stage.difficulty)
+        throw Error("Invalid offline stage record");
+    // 1015F3E0 uses two different chart orders. 1008BF80 indexes
+    // difficulty first. The shop board below indexes song first.
+    auto *record = d.bytes(Kind::musicRecord)+4+recordStride*(song+songCount*difficulty);
+    put(record+8,word(record+8)+1);
+    const auto now = uint32_t(clock()/1000);
+    put(record+116,now);
+    auto update = [&](unsigned field,unsigned stamp,unsigned status,int32_t value) {
+        if (value <= int32_t(word(record+field))) return;
+        put(record+field,uint32_t(value));
+        if (value >= int32_t(word(record+field+44))) {
+            put(record+stamp,now);
+            put(record+status,5);
+        }
+    };
+    const auto score = word(row+1468);
+    const auto clear = word(row+1516);
+    const auto rate = stageHalf(row+1508);
+    update(24,100,124,int32_t(score));
+    if (int32_t(word(row+1504)) > int32_t(word(record+28))) put(record+28,word(row+1504));
+    if (clear <= 4) update(12,108,132,int32_t(clear));
+    put(record+36,word(record+36)|word(row+1520));
+    const auto misses = int32_t(word(row+1496));
+    const auto previous = int32_t(word(record+32)), other = int32_t(word(record+72));
+    if (clear != 1 && misses >= 0 && (previous == -1 || misses < previous)) {
+        put(record+32,uint32_t(misses));
+        if (other == -1 || misses <= other) {
+            put(record+112,now);
+            put(record+136,5);
+        }
+    }
+    if (rate <= 10000 && rate > stageHalf(record+20)) {
+        storeStageHalf(record+20,rate);
+        if (rate >= stageHalf(record+64)) {
+            put(record+104,now);
+            put(record+128,5);
+        }
+    }
+
+    // 10081060 maintains a ranked list of references to twenty fixed
+    // slots. The guest path has a single local entry even in local mode.
+    const auto group = 4*song+difficulty;
+    const unsigned base = 4+1044*group;
+    auto *board = d.bytes(Kind::shopScores)+base;
+    const auto count = word(board+1040);
+    if (count > 20) throw Error("Invalid shop score count");
+    auto &refs = d.storage[d.index(Kind::shopScores)].links;
+    // The first reference is the container proxy from construction.
+    const auto first = size_t(1+20*group);
+    auto ranked = [&](unsigned i) {
+        const auto &ref = refs.at(first+i);
+        if (ref.field != base+960+4*i || ref.offset < base || ref.offset >= base+960 ||
+            (ref.offset-base)%48) throw Error("Invalid shop score reference");
+        return board+(ref.offset-base);
+    };
+    auto insert = [&] {
+        const auto id = word(row+820);
+        auto *slot = board;
+        unsigned i = 0;
+        while (i < count && word(slot+20) != id) {
+            ++i;
+            slot += 48;
+        }
+        uint32_t priorRank = UINT32_MAX;
+        if (i != count) {
+            priorRank = word(slot+24);
+            if (int32_t(word(slot+32)) >= int32_t(score)) {
+                put(slot+28,priorRank);
+                return;
+            }
+        } else if (count == 20) {
+            slot = ranked(19);
+            if (int32_t(word(slot+32)) >= int32_t(score)) return;
+        } else put(board+1040,count+1);
+        std::memcpy(slot,row+892,17);
+        fields(slot+20,{id,selectionGrade(rate),priorRank,score,word(row+52),word(row+840),clear});
+        std::array<uint32_t,20> order{};
+        for (unsigned j = 0; j < order.size(); ++j) order[j] = uint32_t(ranked(j)-board);
+        // 10080E30 compares signed scores, unsigned timestamps and signed IDs.
+        std::stable_sort(order.begin(),order.end(),[&](uint32_t a,uint32_t b) {
+            const auto *x = board+a,*y = board+b;
+            if (word(x+32) != word(y+32)) return int32_t(word(x+32)) > int32_t(word(y+32));
+            if (word(x+36) != word(y+36)) return word(x+36) < word(y+36);
+            return int32_t(word(x+20)) > int32_t(word(y+20));
+        });
+        for (unsigned j = 0; j < order.size(); ++j) {
+            refs[first+j].offset = base+order[j];
+            if (j < word(board+1040)) put(board+order[j]+24,j);
+        }
+    };
+    insert();
+
+    // 1008E000 subtracts the extra events on this chart side. Both
+    // counts already came from the same rule and chart cells in 10164630.
+    const auto &player = stage.players[0];
+    const int64_t baseEvents = int64_t(player.totalEvents)-player.extraEvents;
+    const int32_t collected = baseEvents > 0 ?
+        int32_t(int32_t(10000u*word(row+1536+4*side))/baseEvents) : 0;
+    auto *best = record+40+4*side;
+    if (int32_t(word(best)) < collected) put(best,uint32_t(collected));
+}
+
 void OriginalGameData::finishVersus(const OriginalProcesses::PostCaution::VersusFrame &frame,
                                     OriginalRandom &stream) {
     auto &d = *impl_;

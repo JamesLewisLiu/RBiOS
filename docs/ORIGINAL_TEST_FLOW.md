@@ -2421,7 +2421,36 @@ data and checked the collection payload against the resulting note array.
 | Normal | 709 | 572 | 78.52% | 214 | 117 | 3 | 0 |
 | Local | 0 | 518 | 0% | 190 | 0 | 2 | 2 |
 
-The next call in 10161BF0 is the session record update at 1015F3E0.
-The remaining progression calls, visible result scene and route back to
-the next stage are open. The mounted values above describe native runs.
-An original cabinet trace covering the same contacts is still needed.
+The mounted values above describe native runs. An original cabinet
+trace covering the same contacts is still needed.
+
+## Guest session record update
+
+The second call in 10161BF0 updates the in-memory MusicRecord and
+ShopScore owners. The original two index formulas have different orders.
+No independent ranking, account or score store is used.
+
+| Original call | Restored data and behavior |
+| --- | --- |
+| 1015F3E0 and 1008BF80 | Resolve the 148-byte record at song + 945 times difficulty. Increment the play counter and set the AVS time. Compare score, combo, clear, miss count, medal and achievement fields independently. Only qualifying improvements update the corresponding time and status fields. |
+| 1008E000 | Use the selected side's total minus extra events as the divisor. Keep the best collection rate per side at offsets 40 and 44. |
+| 10081060 | Index the 1,044-byte shop group by four times song plus difficulty. Keep twenty fixed 48-byte records. Update an existing entry by player ID. Reject weaker scores and replace the last ranked entry only if the new score is higher. |
+| 10080E30 | Order references by descending signed score, ascending unsigned stage timestamp and descending signed ID. Rewrite the ranks of occupied slots after sorting. |
+
+The following host comparison executes the original record update with
+a controlled clock and a bounded name copy. It uses wholly synthetic guest
+entries. It checks every byte of the music record and the populated shop
+slots and reference order over 128 updates, including equal scores and
+replacement at capacity. The shop comparison excludes padding, unused
+slots and previous-rank bytes that the caller leaves undefined for new
+entries. The native side uses the 10080E80 empty-rank value of -1 in
+that case. Additional C++ checks cover previous rank on repeat, lower
+score rejection and per-side collection progress.
+
+```text
+python tools/verify_original_stage_records.py <module> <rboriginalgamedata>
+```
+
+The two mounted guest runs now reach 101615B0. Parameter progression,
+unlock checks, the visible result scene and the return path remain open.
+Network play, card-backed records and cabinet parity are unverified.
