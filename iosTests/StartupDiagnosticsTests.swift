@@ -22,6 +22,37 @@ final class StartupDiagnosticsTests: XCTestCase {
         XCTAssertFalse(log.sharing)
     }
 
+    func testHTTPListenerServesCurrentLog() throws {
+        let logs = StartupDiagnostics()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { logs.stop(); try? FileManager.default.removeItem(at: folder) }
+        let saved = expectation(description: "Log saved")
+        logs.onChange = { saved.fulfill() }
+        logs.begin(in: folder)
+        wait(for: [saved], timeout: 5)
+        logs.onChange = nil
+        let served = expectation(description: "Read local HTTP log")
+        logs.startLoopback { error in
+            guard error == nil, let address = logs.address, let url = URL(string: address) else {
+                XCTFail(error ?? "Missing log address")
+                served.fulfill()
+                return
+            }
+            let expected = Data(logs.snapshot.utf8)
+            URLSession.shared.dataTask(with: url) { data, response, error in
+                XCTAssertNil(error)
+                XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+                XCTAssertEqual(data, expected)
+                served.fulfill()
+            }.resume()
+        }
+        wait(for: [served], timeout: 25)
+        logs.stop()
+        XCTAssertFalse(logs.sharing)
+        XCTAssertNil(logs.address)
+    }
+
     func testLogOnlyRoute() {
         func reply(_ line: String) -> String {
             let data = Data((line + "\r\nHost: test\r\n\r\n").utf8)

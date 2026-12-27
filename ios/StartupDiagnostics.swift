@@ -84,12 +84,25 @@ final class StartupDiagnostics {
             completion("Connect to Wi-Fi and try again.")
             return
         }
+        listen(ip: ip, interface: .wifi, completion)
+    }
+
+    #if DEBUG
+    func startLoopback(_ completion: @escaping (String?) -> Void) {
+        listen(ip: "127.0.0.1", interface: .loopback, completion)
+    }
+    #endif
+
+    private func listen(ip: String, interface: NWInterface.InterfaceType,
+                        _ completion: @escaping (String?) -> Void) {
         do {
             let params = NWParameters.tcp
-            params.requiredInterfaceType = .wifi
-            params.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(ip), port: .any)
-            let server = try NWListener(using: params)
+            // Let the listener choose its own local endpoint and dynamic
+            // port. Keep the interface constraint for the entire session.
+            params.requiredInterfaceType = interface
+            let server = try NWListener(using: params, on: .any)
             listener = server
+            var pendingError: String?
             path = "/" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased()
             server.newConnectionHandler = { [weak self, weak server] client in
                 guard let self = self, let server = server, self.listener === server,
@@ -103,14 +116,33 @@ final class StartupDiagnostics {
                     guard let port = server.port else { self.stop(); completion("No HTTP port available."); return }
                     self.address = "http://\(ip):\(port.rawValue)\(self.path)"
                     completion(nil)
-                case .failed(let error), .waiting(let error):
+                case .waiting(let error):
+                    // Network.framework can wait while iPadOS prompts for
+                    // local network permission. Allow the listener to recover.
+                    self.address = nil
+                    pendingError = String(reflecting: error)
+                case .failed(let error):
                     self.stop()
-                    completion("Cannot share logs. \(error.localizedDescription)")
+                    let message = "Cannot share logs. \(String(reflecting: error))"
+                    self.record(message)
+                    completion(message)
                 default: break
                 }
             }
             server.start(queue: .main)
-        } catch { completion(error.localizedDescription) }
+            DispatchQueue.main.asyncAfter(deadline: .now()+20) { [weak self, weak server] in
+                guard let self = self, let server = server, self.listener === server,
+                      self.address == nil else { return }
+                self.stop()
+                let message = "HTTP listener timed out. Check Wi-Fi and Local Network access in Settings. " + (pendingError ?? "")
+                self.record(message)
+                completion(message)
+            }
+        } catch {
+            let message = "Cannot start HTTP listener. \(String(reflecting: error))"
+            record(message)
+            completion(message)
+        }
     }
 
     static func response(_ request: Data, path: String, log: String) -> Data {

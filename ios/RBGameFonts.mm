@@ -27,7 +27,9 @@ class AppleGameFonts final : public OriginalFontDevice {
             NSArray *descriptors = CFBridgingRelease(
                 CTFontManagerCreateFontDescriptorsFromData((__bridge CFDataRef)raw));
             if (descriptors.count != faces.size())
-                return false;
+                throw Error("CoreText returned " + std::to_string(descriptors.count) +
+                            " faces, expected " + std::to_string(faces.size()) + " in " +
+                            std::to_string(data.size()) + " font bytes");
             NSMutableDictionary *incoming = [NSMutableDictionary new];
             for (id descriptor in descriptors) {
                 CTFontRef font = CTFontCreateWithFontDescriptor(
@@ -42,7 +44,8 @@ class AppleGameFonts final : public OriginalFontDevice {
             }
             for (const auto &face : faces)
                 if (!incoming[string(face.postScript)])
-                    return false;
+                    throw Error(std::string("CoreText missing original face ") +
+                                (string(face.postScript).UTF8String ?: "(unnamed)"));
             [descriptors_ addEntriesFromDictionary:incoming];
             return true;
         }

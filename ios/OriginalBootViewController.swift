@@ -41,6 +41,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
             panel.addAction(UIAlertAction(title: "Stop sharing", style: .destructive) { [weak self] _ in self?.stopSharing() })
         } else if !logs.snapshot.isEmpty {
             panel.addAction(UIAlertAction(title: "Start HTTP sharing", style: .default) { [weak self] _ in
+                self?.logsButton.title = "Starting..."
                 self?.logs.start { [weak self] error in
                     self?.logsButton.title = error == nil ? "Sharing" : "Logs"
                     DispatchQueue.main.asyncAfter(deadline: .now()+0.5) { [weak self] in

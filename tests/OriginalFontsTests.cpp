@@ -207,6 +207,18 @@ void inspect(const fs::path &root) {
 void synthetic(const fs::path &root) {
     const auto table = Fixture::table();
     {
+        auto mixed = table;
+        mixed.files[0] = "/data/fonts/MIXED.TTC";
+        const auto lower = root/"data/fonts/mixed.ttc";
+        fs::copy_file(root/table.files[0].substr(1),lower);
+        Rig rig(root);
+        rig.bm.startFonts(mixed,rig.registry,std::make_shared<test::RecordingFonts>());
+        CHECK(rig.bm.fonts().state().uploaded);
+        rig.bm.fonts().beginFrame();
+        rig.cleanup();
+        fs::remove(lower);
+    }
+    {
         Rig rig(root);
         size_t entries = 0;
         auto device = std::make_shared<test::RecordingFonts>();

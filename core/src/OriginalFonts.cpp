@@ -134,12 +134,24 @@ struct OriginalFonts::Impl {
         if (work)
             std::memset(work, 0, 0x1180);
     }
+    std::string failureDetail;
     bool files(const OriginalFontTables &table, AvsMountRegistry &registry, const Cancel &cancel) {
         for (const auto &path : table.files) {
             if (cancel)
                 cancel();
             std::unique_ptr<AvsMountedFile> file;
-            if (registry.open(path, file, 1, 0644) < 0) {
+            failureDetail = path;
+            auto status = registry.open(path, file, 1, 0644);
+            // The four DLL names use mixed case. The shipped directory
+            // uses lowercase filenames, including on case-sensitive iPads.
+            if (status == int32_t(0x80070002u) || status == int32_t(0x8007007cu)) {
+                auto lower = path;
+                for (size_t i = lower.find_last_of('/')+1; i < lower.size(); ++i)
+                    if (lower[i] >= 'A' && lower[i] <= 'Z') lower[i] += 'a'-'A';
+                if (lower != path) status = registry.open(lower,file,1,0644);
+            }
+            if (status < 0) {
+                failureDetail += " (AVS " + std::to_string(status) + ")";
                 info.failure = Failure::open;
                 return false;
             }
@@ -268,6 +280,7 @@ struct OriginalFonts::Impl {
     }
     bool preload(uint32_t index, const OriginalFontTables::Style &style, std::u16string_view text,
                  const Cancel &cancel) {
+        failureDetail = "style " + std::to_string(index);
         if (index >= 32 || style.name.size() >= 32)
             return false;
         auto found = std::find_if(faces.begin(), faces.end(), [&](const auto &face) {
@@ -289,8 +302,10 @@ struct OriginalFonts::Impl {
                 ++info.missing;
                 continue;
             }
-            if (!insert(uint8_t(index), code, style, *bitmap))
+            if (!insert(uint8_t(index), code, style, *bitmap)) {
+                failureDetail += " atlas packing at glyph " + std::to_string(info.glyphs);
                 return false;
+            }
         }
         // 10028A70 publishes the style only after processing its full string.
         auto *p = work + index * 140;
@@ -409,8 +424,16 @@ std::u16string OriginalFonts::decode932(std::string_view text) const {
 }
 void OriginalFonts::beginFrame() {
     auto &s = *impl_;
-    if (!s.info.uploaded)
-        throw Error("Cannot draw before the font atlas upload");
+    if (!s.info.uploaded) {
+        static constexpr const char *steps[] = {"not initialized","file open","file read",
+            "face registration","Metal allocation","initial preload","style preload","Metal upload"};
+        const auto failure = s.info.failure;
+        const bool gpu = failure == Failure::atlas || failure == Failure::upload;
+        throw Error(std::string("Font atlas failed during ") + steps[unsigned(failure)] +
+                    (gpu ? " (4096x4096)" : " " + s.failureDetail) +
+                    ". Files " + std::to_string(s.info.fileCount) +
+                    ", glyphs " + std::to_string(s.info.glyphs));
+    }
     std::memset(s.blocks[0].get(), 0, 168 * 3000);
     for (auto &links : s.lookupWork)
         std::fill_n(links.get(), 101, 0u);
