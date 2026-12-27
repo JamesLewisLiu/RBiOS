@@ -2704,7 +2704,38 @@ grants for 864. The PE comparisons cover the stage requests. The
 host separately checks notice deduplication and grade grants at both
 edges of each band, including a disabled item.
 
-The first update plays command 5B12 and queues state one. The current
-boundary is the second update of 100C2E50 before opening playback.
-Animation submission, result input and the return to the next stage
-remain open. The isolated host fixtures do not alter device admission.
+The first update stops slot 189 through 1006B150 and queues state one.
+The next update starts variation two at volume 127. The isolated host fixtures do not alter device admission.
+
+## Result entry and outcome playback
+
+The scene 26 dispatcher now executes 100C2E50 and 100C2D10. The first
+method starts the root timeline, holds the secondary outcome clip at
+frame zero and arms a 40-tick transition. After the render countdown
+clears, state three queues the outcome method at age 60. The new method
+selects timing mode 19 at 140 BPM, plays the outcome and submits the
+corresponding cue pair. One application RNG draw selects the variation.
+The first fresh, unclaimed contact during state one seeks the last
+movie frame. The unfiltered route queues 100C2300 at the end.
+
+10071F60 advances the two sets of 23 number owners once per logic tick.
+Each visible digit uses its original marker, offset, texture name and
+alpha. The shared font pass precedes the foreground outcome overlay.
+Guest friend controls remain hidden. No alternate result page or
+persistent player data is introduced.
+
+Run tools/verify_original_result_entry.py with the mounted root and
+rboriginalresident. It compares the original 1000DEC0 dispatcher, method
+changes, independent ages and transition fields against the mounted
+host traces. The probe substitutes graphics and audio services, supplies
+the end signal from the mounted 120-frame clips, and controls the touch
+edge. The native run uses the AFP timelines and real cabinet input port
+with injected contacts. The ordinary fixture submitted 222 result frames
+per route. The skip fixture submitted 108 each. All 660 matched.
+
+The controller tests check slot 189 and every converged counter. The
+Windows captures use a diagnostic rasterizer and omit the final Metal
+transition. They do not establish pixel or audio parity. The background
+overlay and menu variants, subsequent reward playback, interactive
+continuation and return remain open. The next guest call is 100C2300.
+The independent Release security check remains in place.

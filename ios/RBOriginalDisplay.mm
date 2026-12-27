@@ -511,10 +511,19 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                 [encoder setRenderPipelineState:pipeline];
                 [encoder setCullMode:MTLCullModeNone];
                 [encoder setDepthStencilState:depthState_];
+                bool captionsDrawn = false;
                 if (!screen) {
-                    // Both boot and main TEST submit their temporary sprites
-                    // behind the level-zero glyphs on existing resident sheets.
-                    for(const auto &sprite:frame.sprites){
+                    const MTLScissorRect full = {0,0,Setup::width,Setup::height};
+                    for (size_t index = 0; index < frame.sprites.size(); ++index) {
+                        if (index == frame.glyphBeforeSprite && !vertices.empty()) {
+                            [encoder setScissorRect:full];
+                            [encoder setRenderPipelineState:pipeline];
+                            [encoder setVertexBuffer:data offset:0 atIndex:0];
+                            [encoder setFragmentTexture:source atIndex:0];
+                            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertices.size()];
+                            captionsDrawn = true;
+                        }
+                        const auto &sprite = frame.sprites[index];
                         const auto &clip = sprite.scissor;
                         const MTLScissorRect rect = {clip[0],clip[1],clip[2],clip[3]};
                         [encoder setScissorRect:rect];
@@ -523,7 +532,6 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                         [encoder setFragmentTexture:texture(sprite.sheet) atIndex:0];
                         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:sprite.vertices.size()];
                     }
-                    const MTLScissorRect full = {0,0,Setup::width,Setup::height};
                     [encoder setScissorRect:full];
                     const auto solid=[&](const std::vector<rb::TestGeometry::Vertex> &v,MTLPrimitiveType type) {
                         if (v.empty()) return;
@@ -538,7 +546,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                     solid(frame.geometry.lines,MTLPrimitiveTypeLine);
                     [encoder setRenderPipelineState:pipeline];
                 }
-                if (!screen && vertices.empty()) {
+                if (!screen && (vertices.empty() || captionsDrawn)) {
                     [encoder endEncoding];
                     return;
                 }

@@ -860,6 +860,20 @@ class OriginalProcesses {
         std::function<void(unsigned)> bindResultUnlocks;
         std::function<std::vector<Unlock>()> resultAwards;
         std::function<uint32_t()> bindResultPlate;
+        std::function<void()> startResultSound;
+        std::function<bool(unsigned,bool)> advanceResultOutcome;
+        struct ResultDigit {
+            std::string texture;
+            int32_t offset = 0;
+            float alpha = 1;
+        };
+        struct ResultCounter {
+            std::string marker;
+            std::array<ResultDigit,4> digits{};
+            unsigned count = 0;
+        };
+        using ResultNumbers = std::array<std::array<ResultCounter,23>,2>;
+        std::function<void(unsigned,const ResultNumbers &,std::vector<BootLabel> &)> drawResult;
         std::function<void()> resultGradeItems;
         std::function<float()> captionSpace;
         std::function<void(unsigned)> bind, release;

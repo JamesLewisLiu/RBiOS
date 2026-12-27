@@ -590,6 +590,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         return labels;
     };
     post.displayTiming = [&](unsigned mode,double rate) {
+        if (mode == 19) { CHECK(rate == 140); return; }
         if (mode == 13 || mode == 14) {
             CHECK(rate > 0 && std::isfinite(rate));
             ++songStarts;
@@ -683,6 +684,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     const auto prepareVs = post.prepareVersus;
     const auto bindVsControls = post.bindVersus;
     const auto drawVs = post.drawVersus;
+    const auto drawResult = post.drawResult;
+    const auto startResultSound = post.startResultSound;
     for (unsigned id : {8u,7u}) {
         selectionTicks = guideTicks = inputTicks = 0;
         requestedSong = UINT32_MAX;
@@ -706,7 +709,49 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(word(resultScene+316) == (id == 8 ? 15u : 16u));
             bindResultMovies(links);
         };
-        unsigned windows = 0;
+        unsigned windows = 0, resultFrames = 0, resultSound = 0;
+        post.startResultSound = [&] {
+            CHECK(resultScene && !resultSound && word(resultScene+112) == 1);
+            startResultSound();
+            CHECK(audio.effect(189).variant == 2);
+            ++resultSound;
+        };
+        post.drawResult = [&](unsigned age,const auto &numbers,auto &labels) {
+            CHECK(resultScene && resultSound == 1 && resultFrames == age);
+            if (age < 102) {
+                CHECK(word(resultScene+80) == 0x100c2e50);
+                CHECK(word(resultScene+112) == (age == 0 ? 1u : age <= 40 ? 2u : 3u));
+            } else {
+                CHECK(word(resultScene+80) == 0x100c2d10);
+                CHECK(word(resultScene+124) == age-102+1);
+            }
+            CHECK(word(render.data()+748) == (age < 40 ? 40-age : 0u));
+            if (age >= 60) {
+                for (unsigned side = 0; side < 2; ++side) {
+                    const auto player = post.resultPlayer(side);
+                    for (unsigned i = 0; i < numbers[side].size(); ++i) {
+                        const auto &number = numbers[side][i];
+                        int value = 0;
+                        for (unsigned j = number.count; j; --j) {
+                            const auto &digit = number.digits[j-1];
+                            CHECK(!digit.texture.empty() && digit.alpha > 0);
+                            value = 10*value+digit.texture.back()-'0';
+                        }
+                        CHECK(value == player.goals[i]);
+                    }
+                }
+            }
+            if (versusTrace || rankTrace) {
+                std::cout << "result " << id << ' ' << age;
+                for (unsigned offset : {80,104,112,116,124,128})
+                    std::cout << ' ' << word(resultScene+offset);
+                std::cout << ' ' << unsigned(resultScene[120]);
+                for (unsigned offset : {744,748,752,756})
+                    std::cout << ' ' << word(render.data()+offset);
+                std::cout << '\n';
+            }
+            drawResult(age,numbers,labels);
+        };
         bool plate = false, entryDispatched = false;
         post.bindResultUnlocks = [&](unsigned slot) {
             CHECK(slot == windows && resultScene && slot < 2);
@@ -1028,6 +1073,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         try {
             for (unsigned tick = 0; tick < 18000; ++tick) {
                 auto sample = liveInput;
+                if (rankTrace && resultFrames == 107)
+                    sample.contacts[0] = {9600,true,true,false,384,680,false};
                 auto press = [&](const OriginalProcesses::StartArea &area,unsigned contact) {
                     const auto x = (area.bounds[0]+area.bounds[1])*.5f;
                     const auto y = (area.bounds[2]+area.bounds[3])*.5f;
@@ -1048,7 +1095,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     if (readyTicks == 15 && stampCount) press(vsLayout.stamp,77);
                     if (readyTicks == 24 && id == 8) press(vsLayout.controls[0],78);
                 }
-                if (resultScene && plate && resultScene[120] && word(resultScene+116) == 1) {
+                if (resultScene && plate && !entryDispatched && resultScene[120] && word(resultScene+116) == 1) {
                     CHECK(word(resultScene+80) == 0x100c2e50 && word(resultScene+172) == 35);
                     CHECK(word(resultScene+344) && word(resultScene+348) &&
                           word(resultScene+344) != word(resultScene+348));
@@ -1101,6 +1148,12 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
                 bm.appendMusic(frame);
                 bm.appendVersus(frame);
+                bm.appendResult(frame);
+                if (resultScene && resultSound) {
+                    CHECK(!frame.sprites.empty() && !frame.glyphs.empty());
+                    CHECK(frame.glyphBeforeSprite > 0 && frame.glyphBeforeSprite <= frame.sprites.size());
+                    ++resultFrames;
+                }
                 bm.appendTutorial(frame);
                 if (game && word(game+12) == 4) {
                     CHECK(game[105] && bankRestored && post.stageResultReady);
@@ -1140,10 +1193,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " objects=" << stageCreated << " processed=" << stageProcessed
                   << " hits=" << stageHits << "/" << stageTouches << " end=" << endFrames
                   << " ms=" << songPosition << '\n';
-        if (boundary != "Result opening playback 100C2E50 state 1 unavailable")
+        if (boundary != "Result continuation 100C2300 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
-        CHECK(windows == 2 && plate && entryDispatched);
+        std::cerr << "result frames=" << resultFrames << "\n";
+        CHECK(windows == 2 && plate && entryDispatched && resultFrames == (rankTrace ? 108u : 222u) && resultSound == 1);
         CHECK(bankRestored && stageReleased && post.stageResultReady);
         CHECK(resultJoined && resultBound && resultReleased && !resultScene && scorePanels == 2 && resultLabels == 2);
         std::vector<unsigned> expected{40,41,38,39,10,75,59,60,61,66,9,13,14,10,62};

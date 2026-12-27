@@ -2713,28 +2713,31 @@ struct OriginalProcesses::Impl {
         // 10071F60 advances a value once per logic tick, independently of drawing.
         for (unsigned i = 0; i < 18; ++i) {
             auto *n = at(target(common+0x1c0+4*i));
-            const auto old = word(n+0x300), goal = word(n+0x304);
-            if (n[0x314]) {
-                const auto elapsed = word(n+0x310)+1;
-                const bool due = elapsed >= word(n+0x30c);
-                put(n+0x310,due ? 0 : elapsed);
-                if (due && old != goal) {
-                    const auto step = word(n+0x308);
-                    put(n+0x300,old < goal ? old+std::min(goal-old,step) : old-std::min(old-goal,step));
-                }
+            advanceNumber(n);
+        }
+    }
+    void advanceNumber(uint8_t *n) {
+        const auto old = word(n+0x300), goal = word(n+0x304);
+        if (n[0x314]) {
+            const auto elapsed = word(n+0x310)+1;
+            const bool due = elapsed >= word(n+0x30c);
+            put(n+0x310,due ? 0 : elapsed);
+            if (due && old != goal) {
+                const auto step = word(n+0x308);
+                put(n+0x300,old < goal ? old+std::min(goal-old,step) : old-std::min(old-goal,step));
             }
-            auto value = word(n+0x300);
-            n[0x319] = value != old;
-            if (!n[0x319] && !n[0x318]) continue;
-            n[0x318] = 0;
-            for (unsigned j = 0; j < word(n+24); ++j,value /= 10) {
-                auto *digit = at(target(n+0x2c8+4*j));
-                const bool leading = j && !value;
-                digit[12] = (!leading || n[0x24]) && n[0x2f8];
-                if (!digit[12]) continue;
-                put(digit+0x84,leading ? word(n+0x31c) : word(n+0x2f4));
-                std::memcpy(digit+0x38,n+0x45+64*(value%10),64);
-            }
+        }
+        auto value = word(n+0x300);
+        n[0x319] = value != old;
+        if (!n[0x319] && !n[0x318]) return;
+        n[0x318] = 0;
+        for (unsigned j = 0; j < word(n+24); ++j,value /= 10) {
+            auto *digit = at(target(n+0x2c8+4*j));
+            const bool leading = j && !value;
+            digit[12] = (!leading || n[0x24]) && n[0x2f8];
+            if (!digit[12]) continue;
+            put(digit+0x84,leading ? word(n+0x31c) : word(n+0x2f4));
+            std::memcpy(digit+0x38,n+0x45+64*(value%10),64);
         }
     }
     // 10008D60 commits pending panel methods before running the next update.
@@ -4167,6 +4170,8 @@ struct OriginalProcesses::Impl {
         if (id == 26) {
             for (unsigned offset : {348,344})
                 if (word(p+offset)) releaseUnlocks(target(p+offset));
+            resultAge = 0;
+            resultNumbers = {};
             resultControls = {};
             resultAreas = {};
             dropPanelList(p,144);
@@ -8790,6 +8795,30 @@ struct OriginalProcesses::Impl {
     }
     PostCaution::ResultControls resultControls{};
     std::array<StartArea,2> resultAreas{};
+    unsigned resultAge = 0;
+    PostCaution::ResultNumbers resultNumbers{};
+    void advanceResultNumbers(uint8_t *scene) {
+        for (unsigned side = 0; side < 2; ++side) {
+            const auto *panel = at(target(scene+320+4*side));
+            for (unsigned i = 0; i < 23; ++i) {
+                auto *n = at(target(panel+112+4*i));
+                advanceNumber(n);
+                auto &out = resultNumbers[side][i];
+                out.marker = reinterpret_cast<const char *>(n+37);
+                out.count = 0;
+                if (!n[12]) continue;
+                for (unsigned j = 0; j < word(n+24); ++j) {
+                    const auto *digit = at(target(n+712+4*j));
+                    if (!digit[12]) continue;
+                    auto &draw = out.digits.at(out.count++);
+                    draw.texture = reinterpret_cast<const char *>(digit+56);
+                    draw.offset = int32_t(word(digit+148));
+                    draw.alpha = float(word(digit+132))*.01f;
+                }
+            }
+        }
+        advanceNumber(at(target(scene+312)));
+    }
     void finishResultScene(uint8_t *scene) {
         // 100C4A71 constructs two distinct CReleaseItemWindow owners.
         // 100C1BA0 only visits the first one on the guest route.
@@ -9072,13 +9101,65 @@ struct OriginalProcesses::Impl {
             }
             if (phase == 3) {
                 commitVs(scene+72);
-                if (word(scene+80) != 0x100c2e50 || word(scene+112))
-                    throw Error("Result opening playback 100C2E50 state 1 unavailable");
-                if (!following->play) throw Error("Missing result sound service");
-                following->play(0x5b12);
-                put(scene+116,1);
-                scene[120] = 1;
+                const auto method = word(scene+80);
+                if (method != 0x100c2e50 && method != 0x100c2d10)
+                    throw Error("Result continuation 100C2300 unavailable");
+                auto *render = following->render.data;
+                auto next = [&](unsigned state) {
+                    put(scene+116,state);
+                    scene[120] = 1;
+                };
+                if (method == 0x100c2d10) {
+                    if (!following->advanceResultOutcome || !following->displayTiming ||
+                        !following->tutorialRandom || !following->play)
+                        throw Error("Missing result outcome service");
+                    const auto state = word(scene+112);
+                    if (!state) {
+                        // 100A68A0 / 100A6850 use one 10065970 range draw.
+                        const bool failed = word(scene+360) != 0;
+                        following->displayTiming(19,140.);
+                        const auto pick = following->tutorialRandom->next()&1u;
+                        following->play((failed ? 0x4490 : 0x43a0)+80*pick);
+                        following->play(0x2000+80*(failed ? 222 : 221));
+                        next(1);
+                    }
+                    const bool skip = state == 1 && lastInput.firstPanelPress().has_value();
+                    if (following->advanceResultOutcome(word(scene+124),skip) && state == 1) {
+                        put(scene+104,0x100c2300);
+                        put(scene+108,0);
+                        next(0);
+                    }
+                } else switch (word(scene+112)) {
+                case 0:
+                    if (!following->stopVersusSound) throw Error("Missing result sound stop");
+                    following->stopVersusSound();
+                    next(1);
+                    break;
+                case 1:
+                    if (!following->startResultSound || !following->drawResult)
+                        throw Error("Missing result playback services");
+                    following->startResultSound();
+                    put(render+744,1);
+                    put(render+748,40);
+                    put(render+752,40);
+                    put(render+756,0);
+                    next(2);
+                    break;
+                case 2:
+                    if (!word(render+748)) next(3);
+                    break;
+                case 3:
+                    if (word(scene+128) >= 60) {
+                        put(scene+104,0x100c2d10);
+                        put(scene+108,0);
+                        next(0);
+                    }
+                    break;
+                default: throw Error("Invalid result entry state");
+                }
+                if (method == 0x100c2d10 || word(scene+112)) ++resultAge;
                 tickVsClock(scene+72);
+                advanceResultNumbers(scene);
             }
             stepBaseScene(scene,seq);
             return;
@@ -10924,8 +11005,11 @@ struct OriginalProcesses::Impl {
             case 23:
                 if (following && following->drawUnlockLabels) following->drawUnlockLabels(out.labels);
                 break;
+            case 26:
+                if (following && resultAge)
+                    following->drawResult(resultAge-1,resultNumbers,out.labels);
+                break;
             case 24:
-            case 26: // 100C1170 has no panel submissions during resource loading.
             case 22: // 100BE460. AFP layer submission is independent.
             case 14: // 100C6BE0 submits no immediate geometry.
             case 7: case 8:

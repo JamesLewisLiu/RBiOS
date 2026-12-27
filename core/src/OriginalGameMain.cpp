@@ -170,6 +170,11 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
         return data.startBattleController(tables,sheet,stream);
     };
     stopVersusSound = [&audio] { audio.stopEffect(189); };
+    startResultSound = [&audio] {
+        // 10051CF0 and 10053820 select variation two after stopping slot 189.
+        audio.setVariationVolume(0x5b12,127);
+        audio.loopEffect(0x5b12);
+    };
     fadeVersusSound = [&audio](unsigned tick) {
         // 1006AE70 starts a 498 ms fade on the current variation of slot 189.
         const auto level = std::max(0.f,127.f-float(tick)*(127.f/498.f*16.66f));
@@ -1053,6 +1058,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             s.graphics.appendMode(frame);
             s.graphics.appendMusic(frame);
             s.graphics.appendVersus(frame);
+            s.graphics.appendResult(frame);
             s.graphics.appendTutorial(frame);
             s.graphics.appendTouchEffects(frame, commands);
             std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);

@@ -168,6 +168,10 @@ struct OriginalBm2d::Impl {
     bool versusSubmitted = false;
     OriginalProcesses::PostCaution::VersusSetup versusSetup{};
     std::vector<BootLabel> versusLabels, resultLabels;
+    std::vector<unsigned> resultActive;
+    OriginalProcesses::PostCaution::ResultNumbers resultNumbers{};
+    unsigned resultBpm = 2, resultOutcome = 14, outcomeTick = 0, outcomeAge = 0;
+    std::array<bool,2> resultRecords{};
     std::array<AfpMatrix,3> versusColors{};
     OriginalProcesses::StartArea versusGood{};
     std::vector<unsigned> versusActive;
@@ -326,6 +330,10 @@ struct OriginalBm2d::Impl {
         versusActive.clear();
         versusLabels.clear();
         resultLabels.clear();
+        resultActive.clear();
+        resultRecords = {};
+        outcomeTick = outcomeAge = 0;
+        resultNumbers = {};
         versusSetup = {};
         jumpPaths = {};
         selectedMusic = {};
@@ -558,6 +566,28 @@ struct OriginalBm2d::Impl {
         }
         if (layer.source) index = layer.tick;
         auto parts = t.sampleExportedFrame(*package,layer.name,index,layer.options);
+        if (layer.packageId == 40 && (layer.name == "result_score_00" || layer.name == "result_score_01")) {
+            const unsigned side = &layer == &postLayers.at(30) || &layer == &postLayers.at(31);
+            const auto &numbers = resultNumbers[side];
+            std::vector<AfpSpriteCommand> expanded;
+            for (auto &part : parts) {
+                const auto key = part.instancePath.substr(part.instancePath.rfind('/')+1);
+                const auto match = std::find_if(numbers.begin(),numbers.end(),[&](const auto &n) {
+                    return !key.empty() && key == n.marker;
+                });
+                if (match == numbers.end()) { expanded.push_back(std::move(part)); continue; }
+                for (unsigned j = 0; j < match->count; ++j) {
+                    const auto &entry = match->digits[j];
+                    auto digit = part;
+                    digit.matrix.tx += digit.matrix.a*entry.offset;
+                    digit.matrix.ty += digit.matrix.b*entry.offset;
+                    digit.multiply[3] *= entry.alpha;
+                    digit.texture = entry.texture;
+                    expanded.push_back(std::move(digit));
+                }
+            }
+            parts = std::move(expanded);
+        }
         if (layer.packageId == 42 && (layer.name == "friend_card_score" || layer.name == "friend_card_skill")) {
             std::vector<AfpSpriteCommand> expanded;
             const auto skill = layer.name == "friend_card_skill";
@@ -2209,12 +2239,14 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         s.placePostLayer(first,first+2,"result_rank");
         s.placePostLayer(first,first+4,"newrecord");
         layers[first+4].playing = player.record;
+        s.resultRecords[player.index] = player.record;
         if (!s.smallCharacterPackage)
             s.smallCharacterPackage = s.readTitle(files,103,"characard_s_00.ifs");
         if (!s.smallCharacterPackage) throw Error("Missing result portrait atlas");
         (void)s.smallCharacterPackage->texture(player.portrait);
         auto &main = layers[first];
         main.portrait = player.portrait;
+        main.options.hiddenObjects.insert("friend_bt");
         main.options.textureOverrides["you"] = player.badge;
         main.options.textureOverrides["friend_card_waku"] = "friend_card_waku_00";
         if (player.outcome >= 0 && player.outcome <= 2) {
@@ -2235,7 +2267,8 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         if (!space) throw Error("Result font metrics unavailable");
         result.space = float(space->advance);
         auto &layers = s.postLayers;
-        auto &bpm = layers.at(music.variableBpm ? 3 : 2);
+        s.resultBpm = music.variableBpm ? 3 : 2;
+        auto &bpm = layers.at(s.resultBpm);
         constexpr const char *digits[] = {"bpma_001","bpma_010","bpma_100","bpmb_001","bpmb_010","bpmb_100"};
         for (unsigned i = 0; i < 6; ++i) bpm.options.textureOverrides[digits[i]] = keys[3+i];
         if (!keys[14].empty()) {
@@ -2280,6 +2313,48 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         diff["main_dif_title"] = keys[12];
         diff["main_difas"] = keys[13];
     };
+    services.advanceResultOutcome = [this](unsigned age,bool skip) {
+        auto &s = *impl_;
+        const auto &layer = s.postLayers.at(s.resultOutcome);
+        s.outcomeAge = skip ? layer.frames-1 : age;
+        s.outcomeTick = skip ? layer.frames-1 : layer.timeline->playFromIndex(layer.name,0,age);
+        return s.outcomeTick+1 == layer.frames;
+    };
+    services.drawResult = [this](unsigned age,const auto &numbers,std::vector<BootLabel> &labels) {
+        impl_->resultNumbers = numbers;
+        auto &s = *impl_;
+        s.resultActive.clear();
+        auto show = [&](unsigned slot) {
+            auto &layer = s.postLayers.at(slot);
+            layer.visible = true;
+            layer.tick = layer.playing ? layer.timeline->playFromIndex(layer.name,0,age) : 0;
+            layer.options.playbackTicks = age;
+            s.resultActive.push_back(slot);
+        };
+        show(0);
+        show(1);
+        show(s.resultBpm);
+        // 100C2FD3 holds the secondary outcome movie at frame zero
+        // until 100C2D10 starts its timeline.
+        show(s.resultOutcome);
+        s.postLayers[s.resultOutcome].tick = s.outcomeTick;
+        s.postLayers[s.resultOutcome].options.playbackTicks = s.outcomeAge;
+        show(9);
+        for (unsigned side = 0; side < 2; ++side) {
+            const unsigned first = 25+5*side;
+            show(first);
+            if (!side) show(first+1);
+            show(first+2);
+            if (s.resultRecords[side]) show(first+4);
+        }
+        std::stable_sort(s.resultActive.begin(),s.resultActive.end(),[&](unsigned a,unsigned b) {
+            return s.postLayers[a].level > s.postLayers[b].level;
+        });
+        for (auto label : s.resultLabels) {
+            label.captionAge = age;
+            labels.push_back(std::move(label));
+        }
+    };
     services.bindResultMovies = [this](const OriginalProcesses::PostCaution::ResultBindings &bindings) {
         using Post = OriginalProcesses::PostCaution;
         auto &s = *impl_;
@@ -2287,6 +2362,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         for (const auto &movie : Post::resultMovies)
             s.postLayers.push_back(s.makeMusicLayer(movie));
         s.postLayers.at(4).userParams[0] = 0x80000001u;
+        s.resultOutcome = bindings[4].child + 2;
         for (const auto &binding : bindings)
             s.placePostLayer(binding.parent,binding.child,binding.marker);
         for (const char *name : {"main_dif_m","main_dif_h","main_dif_wh"})
@@ -4138,6 +4214,14 @@ void OriginalBm2d::appendMode(BootFrame &frame) {
     for (unsigned level : {21u,20u,19u,18u})
         for (const auto &layer : s.unlockLayers)
             if (layer.visible && layer.level == level) s.appendMovie(frame,layer,false);
+}
+void OriginalBm2d::appendResult(BootFrame &frame) {
+    auto &s = *impl_;
+    for (const auto slot : s.resultActive) {
+        if (slot == s.resultOutcome) frame.glyphBeforeSprite = frame.sprites.size();
+        s.appendMovie(frame,s.postLayers.at(slot),false);
+    }
+    s.resultActive.clear();
 }
 void OriginalBm2d::appendVersus(BootFrame &frame) {
     auto &s = *impl_;

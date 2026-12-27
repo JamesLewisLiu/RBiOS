@@ -19,6 +19,9 @@ struct BootFrame {
     };
     std::vector<FontVertex> glyphs;
     std::vector<Sprite> sprites;
+    // The result overlay sits above captions. Other scenes retain the
+    // default final glyph pass.
+    size_t glyphBeforeSprite = SIZE_MAX;
     TestGeometry geometry;
     uint32_t clearColor = 0xff000000u;
     bool clearOnly = false;
@@ -128,6 +131,7 @@ class OriginalBm2d {
     void appendMode(BootFrame &);
     void appendMusic(BootFrame &);
     void appendVersus(BootFrame &);
+    void appendResult(BootFrame &);
     void appendTutorial(BootFrame &);
     void bindTitleGraphics(OriginalProcesses::Title &, const OriginalGameTables &, AvsNativeFilesystem &,
                            uint32_t language);
