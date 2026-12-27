@@ -8763,7 +8763,11 @@ struct OriginalProcesses::Impl {
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
         if (followingId == 26) {
-            if (phase == 1) throw Error("Result scene initialization 100C3070 unavailable");
+            if (phase == 1) {
+                if (!following->prepareResultSkill) throw Error("Missing result skill service");
+                following->resultSkill = following->prepareResultSkill({scene,blocks.at(followingOwner).size});
+                throw Error("Result character progression 100C3265 unavailable");
+            }
             stepBaseScene(scene,seq);
             return;
         }

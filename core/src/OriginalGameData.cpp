@@ -2646,6 +2646,101 @@ void OriginalGameData::collectStageUnlocks(const Tables &t,const Clock &clock) {
         if (d.canGrant(t,u.group,u.id)) d.grant(t,clock,u);
 }
 
+float OriginalGameData::prepareResultSkill(const Tables &t,AvsArenaSpan scene) {
+    auto &d = *impl_;
+    if (!d.battle.active || !scene.data || scene.size < 400) throw Error("Invalid result scene");
+    const auto *stages = d.bytes(Kind::stageResult);
+    const auto index = word(stages+10684);
+    const auto *row = stages+4+stageStride*(index <= 5 ? index : 0);
+    // 100C3070 copies the stage fields before rebuilding the two skill lists.
+    fields(scene.data+360,{word(row+1512),word(row+4),word(row),word(row+840)});
+    scene.data[388] = !row[28];
+    scene.data[389] = word(row+36) == 1 || word(row+36) == 5;
+    auto *records = d.bytes(Kind::musicRecord);
+    const auto *music = d.bytes(Kind::musicInfo);
+    const auto *items = d.itemArray(Kind::item,0,t);
+    if (t.itemCounts[0] < songCount) throw Error("Incomplete result song owner");
+    auto *slots = records+559444;
+    for (unsigned i = 0; i < 50; ++i) fields(slots+12*i,{UINT32_MAX,UINT32_MAX,0});
+    // 1008C840 retains the first minimum on ties. Neither list is sorted.
+    for (unsigned i = 0; i < songCount; ++i) {
+        const auto &song = t.catalog[i];
+        const unsigned id = song.id < songCount ? song.id : 0;
+        const auto *rules = music+ruleBase+144*id;
+        auto category = word(rules+24);
+        if (category == 5) category = song.category;
+        if (!category || song.skillRates[0] <= 0) continue;
+        const auto *item = items+24*i;
+        const auto mask = word(item+12) == 2 ? word(item+8) : 0;
+        for (unsigned j = 0; j < 4; ++j) {
+            auto *record = records+4+recordStride*(i+songCount*j);
+            if (!word(record+12) || battleLevel(music,song,j) < 0) continue;
+            if (word(record+140) != 2 && !(mask & (1u<<j)) &&
+                (category == 1 || (j == 3 && !song.fourth))) continue;
+            const auto *chart = music+chartBase+52*(4*id+j);
+            auto count = [&](unsigned field,unsigned offset) -> int64_t {
+                const auto n = int32_t(word(rules+field+4*j));
+                return n > 0 ? n : int32_t(word(chart+offset));
+            };
+            // 1008DF30 and 1008C5B0 use side zero even for a side-one player.
+            const auto total = count(44,0), extra = count(76,8), jr = count(60,16);
+            const auto maximum = std::max<int64_t>(1,extra+6*(total-extra)+10*jr+50);
+            const double ratio = double(int32_t(word(record+24)))/double(maximum);
+            const double combo = double(int32_t(word(record+28)))/double(std::max<int64_t>(1,total));
+            const double scaled = (ratio*(2.0*std::max(1,song.skillRates[j]))*combo+.05)*10.;
+            if (!(scaled >= INT32_MIN && scaled <= INT32_MAX)) throw Error("Invalid result skill");
+            const auto points = int32_t(scaled);
+            put(record+144,uint32_t(points));
+            const float value = float(double(points)/10.);
+            auto *first = slots+(song.series == 5 ? 0 : 240);
+            const unsigned capacity = song.series == 5 ? 20 : 30;
+            auto *lowest = first;
+            auto score = [](const Byte *p) {
+                float v;
+                std::memcpy(&v,p+8,4);
+                return v;
+            };
+            for (unsigned k = 0; k < capacity; ++k) {
+                auto *candidate = first+12*k;
+                if (word(candidate) == UINT32_MAX) { lowest = candidate; break; }
+                if (score(candidate) < score(lowest)) lowest = candidate;
+            }
+            if (value > score(lowest)) {
+                fields(lowest,{i,j});
+                std::memcpy(lowest+8,&value,4);
+            }
+        }
+    }
+    const float total = recordTotal(records);
+    auto *player = d.bytes(Kind::playerInfo);
+    const double scaled = double(total)*10.;
+    put(player+292,scaled < 2147483648. ? uint32_t(int32_t(scaled)) : 0x80000000u);
+    unsigned tier = 10;
+    while (tier && total < float(500+500*tier)) --tier;
+    put(player+300,tier);
+
+    // 100AD390 and 100AD270 count eligible records regardless of skill-list membership.
+    std::array<uint32_t,5> sums{};
+    for (unsigned i = 0; i < songCount; ++i) {
+        const auto &song = t.catalog[i];
+        const auto *rule = music+ruleBase+144*(song.id < songCount ? song.id : 0);
+        const auto category = word(rule+24), flag = word(rule+140);
+        if (!(category == 5 ? song.category : category) ||
+            !(flag == UINT32_MAX ? song.countsForScore : flag == 1)) continue;
+        for (unsigned j = 0; j < 4; ++j)
+            if (battleLevel(music,song,j) >= 0)
+                sums[j+1] += word(records+28+recordStride*(i+songCount*j));
+    }
+    for (unsigned j = 1; j <= 4; ++j) sums[0] += sums[j];
+    // 10086DE0 preserves the earlier session floor for each value.
+    constexpr unsigned offsets[] = {116,124,128,132,136};
+    for (unsigned j = 0; j < 5; ++j) {
+        const auto floor = word(player+228+4*j);
+        put(player+offsets[j],int32_t(sums[j]) < 0 || int32_t(sums[j]) < int32_t(floor) ? floor : sums[j]);
+    }
+    return total;
+}
+
 void OriginalGameData::loadStageResultPackages(const std::function<bool(unsigned)> &load) const {
     auto &d = *impl_;
     if (!d.battle.active || !load) throw Error("Missing result package context");

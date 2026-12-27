@@ -2540,6 +2540,23 @@ does not enable a network match.
 
 Both mounted guest routes issued all seventeen requests, joined the
 worker, checked the constructor fields and released the scene on unwind.
-The next unbound function is 100C3070. That initializer owns the result
-panels and sets the first callback to 100C2E50. Visible presentation,
-result input and the return to the next stage remain open.
+## Result skill and score totals
+
+The first part of 100C3070 transfers the stage result, round, type,
+character and opponent flags into the 400-byte scene. 1008C840 scans
+the catalog and applies the per-chart eligibility rules. 1008DF30 and
+1008C5B0 use the side-zero chart counts and best score and combo to
+write tenths at record +144. The two unsorted lists at MusicRecord
++559444 and +559684 hold 20 series-five entries and 30 other entries.
+100AD0E0 adds their floats in slot order. 100AD020 limits the result
+tier to ten. 100AD390 and 10086DE0 update the overall score and four
+difficulty totals independently of list membership and preserve the
+session minimums.
+
+Run tools/verify_original_result_skill.py with the pinned module and
+rboriginalgamedata. Five synthetic fixtures compare all record bytes,
+the lists, their sequential single-precision sum and the score totals.
+The fixtures include empty, partially populated and saturated lists.
+Both mounted guest routes reach character progression at 100C3265.
+The remaining character updates, change indicators, panel bindings,
+100C2E50 callback and next-stage return remain open.

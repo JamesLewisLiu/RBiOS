@@ -1036,7 +1036,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " objects=" << stageCreated << " processed=" << stageProcessed
                   << " hits=" << stageHits << "/" << stageTouches << " end=" << endFrames
                   << " ms=" << songPosition << '\n';
-        if (boundary != "Result scene initialization 100C3070 unavailable")
+        if (boundary != "Result character progression 100C3265 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
         CHECK(bankRestored && stageReleased && post.stageResultReady);

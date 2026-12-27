@@ -249,7 +249,9 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         row.maximumBpm = catalog.i16();
         for (auto &level : row.levels)
             level = catalog.u8();
-        catalog.skip(8);
+        catalog.skip(4);
+        row.countsForScore = catalog.u8() != 0;
+        catalog.skip(3);
         row.releasedAt = catalog.u32();
         catalog.skip(4);
         row.category = catalog.u32();

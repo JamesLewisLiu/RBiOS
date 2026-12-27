@@ -170,3 +170,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Guest stage counters](ORIGINAL_TEST_FLOW.md#guest-stage-counters) covers offline stage progression through the key-zero guest parameter page.
 - [Stage awards and result handoff](ORIGINAL_TEST_FLOW.md#stage-awards-and-result-handoff) covers the six ordered award selectors, original dummy bank, stage retirement and the request for scene 26.
 - [Result scene admission](ORIGINAL_TEST_FLOW.md#result-scene-admission) covers the original CStageResultScene constructor, worker request order and cleanup before panel initialization.
+- [Result skill and score totals](ORIGINAL_TEST_FLOW.md#result-skill-and-score-totals) covers chart ratings and the two lists built during result initialization.

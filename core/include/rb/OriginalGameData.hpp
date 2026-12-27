@@ -123,6 +123,7 @@ struct OriginalGameTables {
         std::string licenseStem{};
         uint32_t availability = 0; // Catalog +8, also used by 1008C740.
         uint32_t series = 0, releasedAt = 0;
+        bool countsForScore = false; // +468, 100AD270
         int32_t artistSortKey = 0;
         std::array<int32_t,4> skillRates{};
         int16_t minimumBpm = 0, maximumBpm = 0;
@@ -275,6 +276,7 @@ class OriginalGameData {
     void prepareStageNotes(const Clock &);
     void finishVersus(const OriginalProcesses::PostCaution::VersusFrame &,OriginalRandom &);
     std::array<unsigned,14> stagePackages() const;
+    float prepareResultSkill(const OriginalGameTables &,AvsArenaSpan scene);
     void loadStageResultPackages(const std::function<bool(unsigned)> &) const;
     OriginalProcesses::PostCaution::StageRequest stageRequest(const OriginalGameTables &,const Clock &) const;
     std::shared_ptr<OriginalStageController> startBattleController(

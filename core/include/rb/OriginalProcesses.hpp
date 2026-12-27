@@ -519,6 +519,8 @@ class OriginalProcesses {
         std::function<void(const OriginalStageController &)> drawStageScore;
         std::function<bool(const std::string &)> requestStageMusic;
         std::function<void()> restoreStageBank;
+        std::function<float(AvsArenaSpan)> prepareResultSkill;
+        float resultSkill = 0;
         bool stageResultReady = false; // 10A710D4
         std::function<std::shared_ptr<MusicSheet>(const StageRequest &)> loadStageSheet;
         std::function<std::shared_ptr<OriginalStageController>(const MusicSheet &)> stageController;

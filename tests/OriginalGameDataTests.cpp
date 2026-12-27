@@ -516,7 +516,7 @@ void musicFolders(const char *path = nullptr,bool restore = false) {
         }
     }
 }
-void stageAwards(const char *path,bool packages = false) {
+void stageAwards(const char *path,bool packages = false,bool skill = false) {
     const auto tables = OriginalGameTables::read(readFile(path));
     auto services = offline();
     std::vector<uint8_t *> blocks;
@@ -538,6 +538,48 @@ void stageAwards(const char *path,bool packages = false) {
     };
     auto *records = get(Kind::musicRecord), *stages = get(Kind::stageResult);
     auto *music = get(Kind::musicInfo), *cards = get(Kind::charaCard);
+    if (skill) {
+#ifdef _WIN32
+        _setmode(_fileno(stdout),_O_BINARY);
+#endif
+        std::array<uint8_t,400> scene{};
+        put(stages+10684,0);
+        put(stages+4+840,31);
+        put(stages+4+1512,2);
+        for (unsigned n : {0,1,24,48,120}) {
+            std::memset(records,0,0x88bac);
+            for (unsigned i = 0; i < 945; ++i) {
+                auto *rule = music+0x1ebe18+144*tables.catalog[i].id;
+                put(rule+24,2);
+                for (unsigned j = 0; j < 4; ++j) {
+                    put(rule+140,i%3 == 0 ? UINT32_MAX : i%3 == 1);
+                    put(rule+28+4*j,1+j);
+                    put(rule+44+4*j,210+100*j);
+                    put(rule+76+4*j,10);
+                    put(rule+60+4*j,0);
+                    put(music+0x1bbe48+52*(4*tables.catalog[i].id+j)+16,0);
+                    if (i >= n/2 && !(i >= 856 && i < 856+(n+1)/2)) continue;
+                    auto *r = records+4+148*(i+945*j);
+                    put(r,i);
+                    put(r+4,j);
+                    put(r+8,1);
+                    put(r+12,3);
+                    put(r+24,300+i%11);
+                    put(r+28,100+i%15);
+                    put(r+140,2);
+                }
+            }
+            auto *player = get(Kind::playerInfo);
+            for (unsigned j = 0; j < 5; ++j) put(player+228+4*j,11+j);
+            const auto sum = data.prepareResultSkill(tables,{scene.data(),scene.size()});
+            CHECK(scene[360] == 2 && scene[372] == 31 && scene[388] && !scene[389]);
+            std::cout.write(reinterpret_cast<const char *>(records),0x88bac);
+            std::cout.write(reinterpret_cast<const char *>(&sum),4);
+            for (unsigned offset : {116,124,128,132,136,292,300})
+                std::cout.write(reinterpret_cast<const char *>(player+offset),4);
+        }
+        return;
+    }
     if (packages) {
         unsigned type,phase,fail;
         put(stages+10684,0);
@@ -1874,6 +1916,10 @@ int main(int argc, char **argv) {
         }
         if (argc == 3 && std::string(argv[1]) == "--music-choice") {
             battleData(argv[2],true);
+            return 0;
+        }
+        if (argc == 3 && std::string(argv[1]) == "--result-skill") {
+            stageAwards(argv[2],false,true);
             return 0;
         }
         if (argc == 3 && std::string(argv[1]) == "--result-packages") {
