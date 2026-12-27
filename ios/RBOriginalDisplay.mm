@@ -97,9 +97,18 @@
 - (void)layoutSubviews {
     [super layoutSubviews];
     _container.frame = [RBBridge displayRectIn:self.safeAreaLayoutGuide.layoutFrame fraction:_displayFraction];
-    _metal.frame = _container.bounds;
     if (_metal) {
-        _metal.drawableSize = CGSizeMake(768,1360);
+        // Keep both the backing layer and MetalKit at one pixel per game
+        // unit. Only the presentation transform follows the iPad layout.
+        const CGSize size = CGSizeMake(rb::OriginalDeviceSetup::width,rb::OriginalDeviceSetup::height);
+        const CGRect bounds = _container.bounds;
+        _metal.contentScaleFactor = 1;
+        _metal.bounds = (CGRect){CGPointZero,size};
+        _metal.center = CGPointMake(CGRectGetMidX(bounds),CGRectGetMidY(bounds));
+        if (!CGRectIsEmpty(bounds))
+            _metal.transform = CGAffineTransformMakeScale(bounds.size.width/size.width,bounds.size.height/size.height);
+        _metal.drawableSize = size;
+        ((CAMetalLayer *)_metal.layer).drawableSize = size;
         UIScreen *screen = self.window.screen ?: UIScreen.mainScreen;
         _metal.preferredFramesPerSecond = MIN(120,screen.maximumFramesPerSecond);
     }
@@ -131,8 +140,13 @@
     return YES;
 }
 - (CAMetalLayer *)surface:(NSObject *)token {
-    if (_owner != token || !self.window || !_metal) return nil;
-    return (CAMetalLayer *)_metal.layer;
+    if (_owner != token || !_metal.window) return nil;
+    [self setNeedsLayout];
+    [self layoutIfNeeded];
+    [_metal layoutIfNeeded];
+    CAMetalLayer *layer = (CAMetalLayer *)_metal.layer;
+    layer.drawableSize = CGSizeMake(rb::OriginalDeviceSetup::width,rb::OriginalDeviceSetup::height);
+    return layer;
 }
 - (BOOL)bindApplication:(NSObject *)token port:(std::shared_ptr<rb::CabinetControls>)port {
     if (_owner != token || !_metal || !port || !port->active()) return NO;
@@ -259,6 +273,32 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
             if (cancel->load()) throw rb::Error("Game display startup cancelled");
         return future.get();
     }
+    id<CAMetalDrawable> acquireDrawable(bool initial) {
+        const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(2);
+        NSUInteger width=0,height=0;
+        do {
+            if (cancelled_->load()) throw rb::Error("Metal presentation cancelled");
+            if (!surface_ || width || height) {
+                __block CAMetalLayer *layer=nil;
+                if (!onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){
+                    layer=[host surface:token]; return layer!=nil;
+                })) throw rb::Error("Metal surface detached from the game window");
+                surface_=layer;
+            }
+            // Drain rejected drawables before requesting another buffer.
+            @autoreleasepool {
+                id<CAMetalDrawable> candidate=[surface_ nextDrawable];
+                width=candidate.texture.width;
+                height=candidate.texture.height;
+                if (width==Setup::width && height==Setup::height) return candidate;
+            }
+            if (NSThread.isMainThread) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        } while (std::chrono::steady_clock::now()<deadline);
+        const std::string prefix=initial ? "Initial Metal drawable" : "Boot Metal drawable";
+        if (!width && !height) throw rb::Error(prefix+" unavailable. Keep the app in the foreground and retry.");
+        throw rb::Error(prefix+" is "+std::to_string(width)+"x"+std::to_string(height)+", expected 768x1360");
+    }
     id<MTLTexture> makeTarget(bool depth) {
         auto format=depth ? MTLPixelFormatDepth32Float_Stencil8 : MTLPixelFormatBGRA8Unorm;
         MTLTextureDescriptor *desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
@@ -323,14 +363,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
     }
     void clearAndPresent(const Setup &) override {
         @autoreleasepool {
-            __block CAMetalLayer *surface=nil;
-            const bool acquired=onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){
-                surface=[host surface:token];return surface!=nil;
-            });
-            surface_=surface;
-            id<CAMetalDrawable> drawable=[surface_ nextDrawable];
-            if (!acquired || drawable.texture.width!=Setup::width || drawable.texture.height!=Setup::height)
-                throw rb::Error("Initial Metal drawable unavailable or wrong size");
+            id<CAMetalDrawable> drawable=acquireDrawable(true);
             auto pass=[MTLRenderPassDescriptor renderPassDescriptor];
             auto color=pass.colorAttachments[0];
             color.texture=drawable.texture;color.loadAction=MTLLoadActionClear;
@@ -424,8 +457,8 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
             if (!vertices.empty())
                 buffer=[device_ newBufferWithBytes:vertices.data() length:vertices.size()*sizeof(rb::FontVertex)
                                            options:MTLResourceStorageModeShared];
-            id<CAMetalDrawable> drawable=[surface_ nextDrawable];
-            if ((!vertices.empty() && (!buffer || !atlas)) || drawable.texture.width!=Setup::width || drawable.texture.height!=Setup::height)
+            id<CAMetalDrawable> drawable=acquireDrawable(false);
+            if (!vertices.empty() && (!buffer || !atlas))
                 throw rb::Error("Boot frame resources unavailable");
             auto command=[queue_ commandBuffer];
             const auto draw=[&](id<MTLTexture> target,id<MTLTexture> depth,id<MTLTexture> source,

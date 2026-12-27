@@ -1,4 +1,5 @@
 #import <XCTest/XCTest.h>
+#import <QuartzCore/CAMetalLayer.h>
 #import "../ios/RBBridge.h"
 #include "../ios/RBLauncherPlatform.hpp"
 #include "../tests/ResidentFixture.hpp"
@@ -556,6 +557,17 @@
                 XCTAssertEqual(display.requestedFramesPerSecond,MIN(120,window.screen.maximumFramesPerSecond));
                 const auto rect=[RBBridge displayRectIn:display.safeAreaLayoutGuide.layoutFrame fraction:display.displayFraction];
                 XCTAssertTrue(CGRectEqualToRect(display.subviews.firstObject.frame,rect));
+                UIView *metal=display.subviews.firstObject.subviews.firstObject;
+                XCTAssertTrue([metal.layer isKindOfClass:CAMetalLayer.class]);
+                const double previous=display.displayFraction;
+                for (double fraction : {0.5,0.75,1.0,previous}) {
+                    display.displayFraction=fraction;
+                    [display layoutIfNeeded];
+                    [metal layoutIfNeeded];
+                    XCTAssertTrue(CGSizeEqualToSize(((CAMetalLayer *)metal.layer).drawableSize,CGSizeMake(768,1360)));
+                    XCTAssertEqualWithAccuracy(metal.frame.size.width,metal.superview.bounds.size.width,0.01);
+                    XCTAssertEqualWithAccuracy(metal.frame.size.height,metal.superview.bounds.size.height,0.01);
+                }
             });
             const auto inputDeadline=Clock::now()+std::chrono::seconds(5);
             while(runtime.report().game.frames.input.panelHeld!=0x8f && !runtime.report().failed && Clock::now()<inputDeadline)
