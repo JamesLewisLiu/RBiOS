@@ -2680,6 +2680,11 @@ float OriginalGameData::prepareResultSkill(const Tables &t,AvsArenaSpan scene) {
     const auto *music = d.bytes(Kind::musicInfo);
     const auto *items = d.itemArray(Kind::item,0,t);
     if (t.itemCounts[0] < songCount) throw Error("Incomplete result song owner");
+    const auto chartIndex = word(row+8)+songCount*word(row+12);
+    if (word(row+8) >= songCount || word(row+12) >= 4) throw Error("Invalid result chart");
+    const auto *selected = records+4+recordStride*chartIndex;
+    const auto priorSkill = int32_t(word(selected+144));
+    const auto priorTotal = int32_t(word(d.bytes(Kind::playerInfo)+292));
     auto *slots = records+559444;
     for (unsigned i = 0; i < 50; ++i) fields(slots+12*i,{UINT32_MAX,UINT32_MAX,0});
     // 1008C840 retains the first minimum on ties. Neither list is sorted.
@@ -2738,6 +2743,8 @@ float OriginalGameData::prepareResultSkill(const Tables &t,AvsArenaSpan scene) {
     unsigned tier = 10;
     while (tier && total < float(500+500*tier)) --tier;
     put(player+300,tier);
+    d.battle.skillUp = int32_t(word(selected+144)) > priorSkill;
+    d.battle.totalUp = int32_t(word(player+292)) > priorTotal;
 
     // 100AD390 and 100AD270 count eligible records regardless of skill-list membership.
     std::array<uint32_t,5> sums{};
@@ -2794,6 +2801,66 @@ float OriginalGameData::prepareResultSkill(const Tables &t,AvsArenaSpan scene) {
     if (scene.data[396]) throw Error("Filtered result update 100C335A unavailable");
     put(scene.data+384,word(player+208));
     return total;
+}
+
+OriginalProcesses::PostCaution::ResultPlayer OriginalGameData::resultPlayer(
+    const Tables &tables,unsigned side,bool showOutcome) const {
+    auto &d = *impl_;
+    if (!d.battle.active || side > 1) throw Error("Missing result panel context");
+    const auto *rows = d.bytes(Kind::stageResult);
+    const auto idx = word(rows+10684);
+    const auto *row = rows+4+stageStride*(idx <= 5 ? idx : 0);
+    const auto song = word(row+8), diff = word(row+12);
+    if (song >= songCount || diff >= 4 || word(row+20) > 1 || row[28] || word(row)>1)
+        throw Error("Unsupported result score owner");
+    OriginalProcesses::PostCaution::ResultPlayer result{};
+    const auto *p = row+1460+84*side;
+    result.index = side;
+    result.color = word(row+20)^side;
+    result.grade = selectionGrade(stageHalf(p+48));
+    result.character = word(row+840+320*side);
+    const auto portrait = result.character < 86 || result.character == 998 || result.character == 999 ?
+                          result.character : 0;
+    result.portrait = "characard_s_"+std::to_string(1000+portrait).substr(1);
+    result.badge = std::string(side ? "result_rival_" : "result_you_")+(result.color ? "blue" : "red");
+    result.opponent = word(row+1140);
+    const auto tint = word(row+872+320*side);
+    result.tint = tables.playerPanel.colors[tint <= 16 ? tint : 0];
+    result.outcome = showOutcome && word(p+68) <= 2 ? int(word(p+68)) : -1;
+    result.record = !side && int32_t(word(p+8)-word(row+1628)) > 0;
+    result.skillUp = d.battle.skillUp;
+    result.totalUp = d.battle.totalUp;
+
+    // 100F7AB6 reads the two 84-byte records independently. The skill
+    // and collection displays on both panels use the same session owners.
+    auto &g = result.goals;
+    g[0] = int32_t(word(p+8));
+    for (unsigned i = 0; i < 5; ++i) g[1+i] = int32_t(word(p+20+4*i));
+    g[7] = int32_t(word(p+4));
+    g[6] = std::max(0,std::min(g[7],int32_t(word(p+16))));
+    g[8] = int32_t(word(p+44));
+    g[9] = int32_t(word(p));
+    auto split = [&](unsigned offset,int value) { g[offset] = value/10; g[offset+1] = value%10; };
+    split(10,stageHalf(p+48)/10);
+    split(12,int32_t(word(d.bytes(Kind::musicRecord)+148+recordStride*(song+songCount*diff))));
+    split(14,int32_t(word(d.bytes(Kind::playerInfo)+292)));
+    const auto id = tables.catalog[song].id;
+    if (id >= songCount) throw Error("Invalid score chart index");
+    const auto *music = d.bytes(Kind::musicInfo);
+    const auto *rule = music+ruleBase+144*id+4*diff;
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto *meta = music+chartBase+52*(4*id+diff)+4*i;
+        auto count = [&](unsigned field,unsigned fallback) {
+            return int32_t(word(rule+field)) > 0 ? word(rule+field) : word(meta+fallback);
+        };
+        g[18+2*i] = int32_t(word(row+1536+4*i));
+        g[19+2*i] = int32_t(count(44,0)-count(76,8));
+    }
+    g[16] = int32_t(uint32_t(g[18])+uint32_t(g[20]));
+    g[17] = int32_t(uint32_t(g[19])+uint32_t(g[21]));
+    const auto prior = word(row+1656)+word(row+1660);
+    if (int32_t(prior)>0) g[22] = std::max(0,int32_t(uint32_t(g[16])-prior));
+    return result;
 }
 
 void OriginalGameData::loadStageResultPackages(const std::function<bool(unsigned)> &load) const {

@@ -2630,7 +2630,35 @@ The mounted tests check the six digits, nonempty control regions and
 the selected jacket. The separate --result-rank host fixture exercises
 display levels two and ten using the same mounted movies without
 changing the saved card or stage result. This checks setup only.
-At 100C45FE the original chooses the player panel constructors. The
-guest path calls 100F6540 twice. Their bindings and the subsequent
-100C2E50 playback and button dispatch are pending. No result page is
+At 100C45FE the original chooses the player panel constructors. No result page is
 presented yet.
+
+## Guest score panels
+
+The normal and local paths now reach both CStageResultScorePanel owners.
+These are initialization checks. The enclosing result scene has not yet
+entered its visible playback callback.
+
+| Original address | Native behavior |
+| --- | --- |
+| 100C4755, 100F6540 | Create 248-byte owners at scene +320 and +324. Each owns an independent component list at +32 and movie references at +24. |
+| 100F6890, 100ACC50 | Resolve the player and chart sides separately, use the corresponding 84-byte result and select one of 17 original tints. Compare current and prior scores for the local new-record marker. |
+| 100F6C69 | Initialize five package-40 movies per side. Attach local and rival layouts independently. Resolve the grade movie, small portrait, optional collection gain and outcome. Guest friend input remains disabled. |
+| 100F72B5 | Create 23 independent number owners and their digit children per side. Use the shared 100720A0 initializer, the original padding, format, color and spacing choices, and an initial zero display. |
+| 100F7AB6 to 100F8475 | Set capped animation targets for points, judgments, Just Reflec, combo, achievement, skill, total and collection counts. Suppress the gain when there is no prior collection. |
+
+Run tools/verify_original_result_panels.py with the supplied module and
+rboriginalgamedata. The test executes the PE header code, stops at the
+layer call and resumes at the number assignments. The host supplies the
+counter widths and first chart-side capacity across that gap. The 504
+cases cover both players, both colors, adjacent grade thresholds and
+palette selection including the out-of-range fallback. The comparison
+matched 11,592 in-range counter goals. The test does not verify the
+original allocator, button drawing or animated digit timing.
+
+Two mounted host runs create both panel movie sets, check their live
+score, combo, achievement and side, and release all objects on unwind.
+The next unbound code is 100F8475, which prepares the panel labels.
+Both owners are exercised up to this boundary before the shared stop.
+The full original function must finish for the local side before the
+rival side once the remaining labels and effects are bound.

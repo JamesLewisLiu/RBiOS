@@ -516,7 +516,7 @@ void musicFolders(const char *path = nullptr,bool restore = false) {
         }
     }
 }
-void stageAwards(const char *path,bool packages = false,bool skill = false,bool characterTest = false) {
+void stageAwards(const char *path,bool packages = false,bool skill = false,bool characterTest = false,bool scoreTest = false) {
     const auto tables = OriginalGameTables::read(readFile(path));
     auto services = offline();
     std::vector<uint8_t *> blocks;
@@ -538,6 +538,52 @@ void stageAwards(const char *path,bool packages = false,bool skill = false,bool 
     };
     auto *records = get(Kind::musicRecord), *stages = get(Kind::stageResult);
     auto *music = get(Kind::musicInfo), *cards = get(Kind::charaCard);
+    if (scoreTest) {
+        put(stages+10684,0);
+        auto *row = stages+4;
+        auto *rule = music+0x1ebe18+144*42;
+        auto *chart = music+0x1bbe48+52*(4*42);
+        unsigned side,grade,color,tint,serial;
+        while (std::cin >> side >> grade >> color >> tint >> serial) {
+            CHECK(side <= 1 && color <= 1 && grade <= 10000);
+            std::memset(row,0,1780);
+            put(row+8,42);
+            put(row+20,color);
+            put(row+872+320*side,tint);
+            put(row+1140,737);
+            auto *p = row+1460+84*side;
+            put(p,210);
+            put(p+4,7);
+            put(p+8,900+serial);
+            put(p+16,serial%12);
+            for (unsigned i = 0; i < 5; ++i) put(p+20+4*i,serial+i);
+            put(p+44,80+serial);
+            put(p+48,grade);
+            put(p+68,serial%3);
+            put(row+1536,31);
+            put(row+1540,29);
+            put(row+1656,12);
+            put(row+1660,14);
+            put(records+4+148*42+144,123);
+            put(get(Kind::playerInfo)+292,3184);
+            put(rule+44,0);
+            put(rule+76,0);
+            for (unsigned i = 0; i < 2; ++i) {
+                put(chart+4*i,210+2*i);
+                put(chart+8+4*i,10+i);
+            }
+            const auto panel = data.resultPlayer(tables,side,true);
+            std::cout << panel.grade << ' ' << panel.index << ' ' << panel.color << ' ' << panel.opponent;
+            for (float v : panel.tint) {
+                uint32_t bits;
+                std::memcpy(&bits,&v,4);
+                std::cout << ' ' << bits;
+            }
+            for (auto goal : panel.goals) std::cout << ' ' << goal;
+            std::cout << '\n';
+        }
+        return;
+    }
     if (characterTest) {
 #ifdef _WIN32
         _setmode(_fileno(stdout),_O_BINARY);
@@ -1946,6 +1992,10 @@ int main(int argc, char **argv) {
         }
         if (argc == 3 && std::string(argv[1]) == "--music-choice") {
             battleData(argv[2],true);
+            return 0;
+        }
+        if (argc == 3 && std::string(argv[1]) == "--score-panels") {
+            stageAwards(argv[2],false,false,false,true);
             return 0;
         }
         if (argc == 3 && std::string(argv[1]) == "--result-character") {

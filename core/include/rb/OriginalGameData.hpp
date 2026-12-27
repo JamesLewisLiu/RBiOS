@@ -76,7 +76,7 @@ struct OriginalGameTables {
         std::array<std::array<Stats,34>,4> equipment{};
         std::array<Stats,10> bonuses{};
         std::array<uint32_t,86> properties{};
-        std::array<std::array<float,4>,11> colors{};
+        std::array<std::array<float,4>,17> colors{};
     } playerPanel;
     struct GuestUnlock {
         uint32_t phase, minimum, song, mask;
@@ -251,6 +251,7 @@ class OriginalGameData {
         // Each stage retains the two 1008FE30 note buffers for repeat plays.
         std::array<std::array<Bytes,2>,6> notes{};
         std::array<std::vector<OriginalProcesses::PostCaution::Unlock>,6> awards{};
+        bool skillUp = false, totalUp = false;
         uint32_t opponentCount = 0, round = 0;
         std::array<uint8_t,348> selectionFlags{};
         std::array<uint8_t,OriginalGameTables::songs> songs{};
@@ -277,6 +278,8 @@ class OriginalGameData {
     void finishVersus(const OriginalProcesses::PostCaution::VersusFrame &,OriginalRandom &);
     std::array<unsigned,14> stagePackages() const;
     OriginalProcesses::PostCaution::ResultMusic resultMusic(const OriginalGameTables &) const;
+    OriginalProcesses::PostCaution::ResultPlayer resultPlayer(
+        const OriginalGameTables &,unsigned side,bool showOutcome) const;
     float prepareResultSkill(const OriginalGameTables &,AvsArenaSpan scene);
     void loadStageResultPackages(const std::function<bool(unsigned)> &) const;
     OriginalProcesses::PostCaution::StageRequest stageRequest(const OriginalGameTables &,const Clock &) const;

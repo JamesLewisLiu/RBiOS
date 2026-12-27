@@ -116,13 +116,15 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     }
     tables.unlockTitleFormats = {cstring(pe,table(0x10279d78,184),184),
                                  cstring(pe,table(0x10279e30,116),116)};
-    // 100ACC50 builds the first eleven skill colors from single-precision constants.
+    // 100ACC50 builds the seventeen skill colors from single-precision constants.
     constexpr unsigned palette[][3] = {
         {0x94,0x98,0x9c},{0x8c,0x90,0},{0x80,0x84,0x88},{0x78,0x7c,0},
         {0x78,0x74,0},{0,0x78,0x70},{0,0x6c,0x78},{0,0x68,0x78},
-        {0,0x64,0x78},{0x60,0,0x78},{0x78,0x5c,0}
+        {0,0x64,0x78},{0x60,0,0x78},{0x78,0x5c,0},
+        {0x58,0x60,0},{0x50,0,0x54},{0x44,0x48,0x4c},
+        {0x38,0x3c,0x40},{0x34,0x3c,0x38},{0x28,0x2c,0x30}
     };
-    for (unsigned i = 0; i < 11; ++i) {
+    for (unsigned i = 0; i < std::size(palette); ++i) {
         panel.colors[i][3] = 1;
         for (unsigned j = 0; j < 3; ++j)
             if (palette[i][j]) panel.colors[i][j] = Reader(pe,table(0x10297100+palette[i][j],4)).f32();

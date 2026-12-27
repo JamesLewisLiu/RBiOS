@@ -8784,6 +8784,89 @@ struct OriginalProcesses::Impl {
         }
     }
     PostCaution::ResultControls resultControls{};
+    void setupResultPlayer(unsigned side) {
+        if (!following->resultPlayer || !following->bindResultPlayer)
+            throw Error("Missing result panel services");
+        // 100C4755 -> 100F6540, with a private list and layer set per side.
+        const auto panel = selectChild(followingOwner,320+4*side,248);
+        auto *p = at(panel);
+        put(p,0x102903bc);
+        p[12] = p[13] = 1;
+        selectList(panel,32);
+        const auto data = following->resultPlayer(side);
+        if (data.index != side || data.grade > 6 || data.color > 1)
+            throw Error("Invalid result player");
+        put(p+20,side);
+        std::memcpy(p+224,data.tint.data(),16);
+        put(p+240,data.opponent);
+        const auto movies = selectChild(panel,24,20);
+        put(p+28,5);
+        const unsigned first = 26+5*side;
+        for (unsigned i = 0; i < 5; ++i) put(at(movies,4*i),first+i);
+        following->bindResultPlayer(data);
+        const char *names[] = {side ? "score_rival" : "score_you_00",
+                               side ? nullptr : "score_you_01","result_rank","newrecord"};
+        for (unsigned i = 0; i < 4; ++i) {
+            const auto id = selectComposition(i < 2 ? 1 : first,first+(i == 3 ? 4 : i),
+                                              i != 3 || data.record,false);
+            link(panel,64+4*i,id);
+            if (names[i]) selectCompositionName(id,names[i]);
+            selectAppend(panel,32,id);
+        }
+        const char *markers[] = {"you","friend_card_waku","characard_s","sc_jc_up","win_mark","sc_spd","sc_tspd"};
+        const bool increase = !side && data.goals[22] > 0;
+        const char *outcome = data.outcome == 0 ? "mark_win" : data.outcome == 1 ? "mark_lose" :
+                              data.outcome == 2 ? "mark_draw" : nullptr;
+        const char *keys[] = {data.badge.c_str(),"friend_card_waku_00",data.portrait.c_str(),
+            increase ? (data.color ? "sc_jc_up_bl" : "sc_jc_up_r") : nullptr,outcome,
+            data.skillUp ? "result_as_r_10" : "result_as_b_10",
+            data.totalUp ? "result_as_r_10" : "result_as_b_10"};
+        for (unsigned i = 0; i < 7; ++i) {
+            const auto id = selectChild(panel,80+4*i,216);
+            selectImage(at(id),first+unsigned(i == 3 || i >= 5),markers[i],keys[i],keys[i] != nullptr);
+            selectAppend(panel,32,id);
+        }
+        auto *button = at(selectChild(panel,108,496));
+        selectButton(button,first,"friend_bt",first+3);
+        button[228] = 1;
+        button[12] = 0;
+        // 100F72B5 builds the target counters. Their initial display
+        // is zero until the score animation advances the number owners.
+        constexpr const char *paths[] = {
+            "result_sc","sc_ju","sc_gr","sc_go","sc_ke","sc_mi","sc_jr_01","sc_jr_00",
+            "sc_mc_01","sc_mc_00","sc_ar","sc_ars","sc_sp","sc_sps","sc_tsp","sc_tsps",
+            "sc_jc_a_01","sc_jc_a_00","sc_jc_r_01","sc_jc_r_00","sc_jc_b_01","sc_jc_b_00","sc_jc_up_00"
+        };
+        for (unsigned i = 0; i < data.goals.size(); ++i) {
+            const auto id = selectChild(panel,112+4*i,900);
+            const unsigned width = i == 6 || i == 7 ? 2 : i == 10 || i == 12 ? 3 :
+                                   i == 11 || i == 13 || i == 15 ? 1 : 4;
+            const unsigned spacing = !i ? 36 : i < 16 ? 18 : (i&1) || i == 22 ? 13 : 16;
+            const bool pad = i != 10 && i != 11 && i != 22;
+            const char *color = "a";
+            if (i == 12 || i == 13) color = data.skillUp ? "r" : "b";
+            if (i == 14 || i == 15) color = data.totalUp ? "r" : "b";
+            if ((i == 18 && !data.color) || (i == 20 && data.color) || i == 22)
+                color = data.color ? "bl" : "r";
+            const bool small = i >= 11 && ((i&1) || i == 22);
+            const auto format = !i ? std::string("result_sc_%02d") :
+                std::string("result_as_")+color+(small ? "_s_%02d" : "_%02d");
+            initCommonNumber(id,first+unsigned(i >= 12),width,spacing,38,paths[i],format,pad,30,6,0,true);
+            auto *q = at(id);
+            q[897] = 0;
+            if (i == 22 && !data.goals[i]) q[12] = 0;
+            else {
+                constexpr int maximum[] = {0,9,99,999,9999};
+                const auto goal = std::clamp(data.goals[i],0,maximum[width]);
+                put(q+772,goal);
+                put(q+776,std::max(1,goal/10));
+                if (goal) put(q+780,goal < 10 ? uint32_t(1.f/(float(goal)/10.f)) : 1);
+                q[792] = 1;
+            }
+            selectAppend(panel,32,id);
+        }
+        appendPanelObject(followingOwner,144,panel);
+    }
     void setupResultMovies(uint8_t *scene) {
         if (!following->resultMusic || !following->bindResultImages || !following->bindResultMovies || !selectBlocks.empty())
             throw Error("Missing result movie services");
@@ -8883,7 +8966,8 @@ struct OriginalProcesses::Impl {
                 if (!following->prepareResultSkill) throw Error("Missing result skill service");
                 following->resultSkill = following->prepareResultSkill({scene,blocks.at(followingOwner).size});
                 setupResultMovies(scene);
-                throw Error("Result player panels 100C45FE unavailable");
+                for (unsigned side = 0; side < 2; ++side) setupResultPlayer(side);
+                throw Error("Result player labels 100F8475 unavailable");
             }
             stepBaseScene(scene,seq);
             return;

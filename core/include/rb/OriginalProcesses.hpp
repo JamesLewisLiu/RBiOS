@@ -478,6 +478,16 @@ class OriginalProcesses {
             unsigned song, characterLevel;
             int low, high;
         };
+        struct ResultPlayer {
+            unsigned index = 0, color = 0, grade = 0, character = 0, opponent = 0;
+            int outcome = -1;
+            bool record = false, skillUp = false, totalUp = false;
+            std::array<float,4> tint{};
+            std::array<int32_t,23> goals{};
+            std::string portrait, badge;
+        };
+        std::function<ResultPlayer(unsigned)> resultPlayer;
+        std::function<void(const ResultPlayer &)> bindResultPlayer;
         struct ResultControls {
             std::array<std::u16string,2> captions{};
             std::array<StartArea,3> buttons{};

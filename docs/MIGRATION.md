@@ -175,3 +175,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [iPad cabinet admission](ORIGINAL_DEVICE_BOOT.md#ipad-input-and-security-check) covers the native input lifecycle, settling phase and original security-service absence.
 - [Guest result movie setup](ORIGINAL_TEST_FLOW.md#guest-result-movie-setup) covers the 25 descriptors, eight AFP attachments, 19 image components and the selected jacket and difficulty bindings.
 - [Result captions and controls](ORIGINAL_TEST_FLOW.md#result-captions-and-controls) covers character level art, title and artist bindings, three control regions and both sets of tempo digits.
+- [Guest score panels](ORIGINAL_TEST_FLOW.md#guest-score-panels) covers both panel owners, side selection, card and rank movies and 23 counter targets per side.

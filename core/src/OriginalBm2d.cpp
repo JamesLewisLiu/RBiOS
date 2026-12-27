@@ -822,7 +822,8 @@ struct OriginalBm2d::Impl {
                 part.texture = layer.portrait;
                 part.solidColor.reset();
             }
-            if (source && packageId == 38 && part.instancePath == "vs_player/characard_s") {
+            if (source && ((packageId == 38 && part.instancePath == "vs_player/characard_s") ||
+                           (packageId == 40 && part.instancePath == "result_score_00/characard_s"))) {
                 source = smallCharacterPackage.get();
                 packageId = 103;
                 part.texture = layer.portrait;
@@ -2170,6 +2171,39 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         for (const auto *layer : {&main,&filter,&change,labels.low == labels.high ? &single : &range})
             (void)layer->timeline->sampleExportedFrame(*layer->source,layer->name,layer->tick,layer->options);
         return labels;
+    };
+    services.bindResultPlayer = [this,&files](const OriginalProcesses::PostCaution::ResultPlayer &player) {
+        auto &s = *impl_;
+        auto &layers = s.postLayers;
+        const unsigned first = 25+5*player.index;
+        if (layers.size() != first) throw Error("Unexpected result layer order");
+        const auto rank = "result_rank_l_0"+std::to_string(player.grade);
+        const char *names[] = {"result_score_00","result_score_01",rank.c_str(),"friend_bt","newrecord"};
+        for (unsigned i = 0; i < 5; ++i)
+            layers.push_back(s.makeMusicLayer({40,names[i],38u+unsigned(i < 2),i < 2 || i == 3,false}));
+        s.placePostLayer(0,first,player.index ? "score_rival" : "score_you_00");
+        if (!player.index) s.placePostLayer(0,first+1,"score_you_01");
+        s.placePostLayer(first,first+2,"result_rank");
+        s.placePostLayer(first,first+4,"newrecord");
+        layers[first+4].playing = player.record;
+        if (!s.smallCharacterPackage)
+            s.smallCharacterPackage = s.readTitle(files,103,"characard_s_00.ifs");
+        if (!s.smallCharacterPackage) throw Error("Missing result portrait atlas");
+        (void)s.smallCharacterPackage->texture(player.portrait);
+        auto &main = layers[first];
+        main.portrait = player.portrait;
+        main.options.textureOverrides["you"] = player.badge;
+        main.options.textureOverrides["friend_card_waku"] = "friend_card_waku_00";
+        if (player.outcome >= 0 && player.outcome <= 2) {
+            constexpr const char *marks[] = {"mark_win","mark_lose","mark_draw"};
+            main.options.textureOverrides["win_mark"] = marks[player.outcome];
+        } else main.options.hiddenObjects.insert("win_mark");
+        auto &extra = layers[first+1].options;
+        if (!player.index && player.goals[22] > 0)
+            extra.textureOverrides["sc_jc_up"] = player.color ? "sc_jc_up_bl" : "sc_jc_up_r";
+        else extra.hiddenObjects.insert("sc_jc_up");
+        extra.textureOverrides["sc_spd"] = player.skillUp ? "result_as_r_10" : "result_as_b_10";
+        extra.textureOverrides["sc_tspd"] = player.totalUp ? "result_as_r_10" : "result_as_b_10";
     };
     services.bindResultControls = [this,&tables](const auto &music,const auto &keys) {
         auto &s = *impl_;

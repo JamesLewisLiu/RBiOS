@@ -669,6 +669,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     const auto loadSheet = post.loadStageSheet;
     const auto makeActors = post.stageController;
     const auto bindResultMovies = post.bindResultMovies;
+    const auto bindResultPlayer = post.bindResultPlayer;
     const auto bindResultImages = post.bindResultImages;
     const auto bindResultControls = post.bindResultControls;
     const auto readResultMusic = post.resultMusic;
@@ -701,6 +702,20 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(links[4].child == (id == 8 ? 12u : 13u));
             CHECK(word(resultScene+316) == (id == 8 ? 15u : 16u));
             bindResultMovies(links);
+        };
+        unsigned scorePanels = 0;
+        post.bindResultPlayer = [&](const auto &player) {
+            CHECK(player.index == scorePanels && scorePanels < 2 && resultBound);
+            const auto *stages = data.block(data.owner(OriginalGameData::Kind::stageResult)).bytes;
+            const auto *row = stages+4+1780*word(stages+10684);
+            const auto *score = row+1460+84*scorePanels;
+            CHECK(player.goals[0] == int(word(score+8)));
+            CHECK(player.goals[8] == int(word(score+44)));
+            CHECK(10*player.goals[10]+player.goals[11] == int((word(score+48)&65535)/10));
+            CHECK(player.color == (word(row+20)^scorePanels));
+            CHECK(word(resultScene+172) == 29+scorePanels);
+            bindResultPlayer(player);
+            ++scorePanels;
         };
         post.resultMusic = [&] {
             auto music = readResultMusic();
@@ -1092,11 +1107,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " objects=" << stageCreated << " processed=" << stageProcessed
                   << " hits=" << stageHits << "/" << stageTouches << " end=" << endFrames
                   << " ms=" << songPosition << '\n';
-        if (boundary != "Result player panels 100C45FE unavailable")
+        if (boundary != "Result player labels 100F8475 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
         CHECK(bankRestored && stageReleased && post.stageResultReady);
-        CHECK(resultJoined && resultBound && resultReleased && !resultScene);
+        CHECK(resultJoined && resultBound && resultReleased && !resultScene && scorePanels == 2);
         std::vector<unsigned> expected{40,41,38,39,10,75,59,60,61,66,9,13,14,10,62};
         const bool alternate = word(data.block(data.owner(OriginalGameData::Kind::phase)).bytes+52) >= 2;
         expected.push_back(alternate ? 80 : 78);
