@@ -195,7 +195,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         auto next=runtime.report();
         CHECK(next.game.frames.input.cabinet.held==0xc000 && next.game.frames.input.touch.held==1);
-        CHECK(next.game.processes.errorRoute==OriginalControlTable::Route::none && next.game.processes.errorNumber==1);
+        CHECK(next.game.processes.errorRoute==OriginalControlTable::Route::none && next.game.processes.errorNumber==(port->nativeState().enabled ? 2u : 1u));
         port->releaseAll();
         while(runtime.report().game.frames.input.panelHeld && std::chrono::steady_clock::now()<deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -446,6 +446,20 @@ void startup(const Fixture &f) {
         CHECK(readFile((f.backup/"dev/nvram/eacoin.xml").string())==firstFile);
     }
     CHECK(parses>=4);
+    {
+        auto display = std::make_shared<rb::test::DisplayRecorder>(3);
+        auto port = display->controls();
+        port->enableNativeInput();
+        port->setSurfaceActive(true);
+        const auto result = launch(f.root,f.backup,writable,nullptr,{},false,display);
+        const auto &p = result.game.processes;
+        CHECK(!result.failed && p.waitingForInput && p.errorNumber==2);
+        CHECK(p.device.joined && p.device.nativeReady && p.device.nativeInput);
+        CHECK(p.device.status==1 && !p.device.openAttempts && !p.device.portProvider);
+        CHECK(p.device.inputSamples && p.device.settleTicks==11);
+        CHECK(p.device.securityStatus==3 && p.device.securityDetail==3 && p.device.securityResult==50);
+        CHECK(!port->active() && !port->nativeState().attached);
+    }
     for(unsigned mode=0;mode<3;++mode) {
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
         recorder->closeAtPoll=mode==0;
@@ -621,7 +635,7 @@ void initBatch(const Fixture &f) {
                   << ' ' << result.rebuiltFiles << ' ' << result.apsMatched << '\n';
     }
 }
-void original(const fs::path &root,bool record) {
+void original(const fs::path &root,bool record,bool native = false) {
     // XML tokenization is a platform adapter. Bind each fixture tree to the
     // exact raw input; file selection and access still use the native VFS.
     std::map<Bytes,PropertyDocument> docs;
@@ -649,6 +663,10 @@ void original(const fs::path &root,bool record) {
     host.decodeXml = [&](const Bytes &data) {return docs.at(data);};
     const auto avs = host.decodeXml(readFile((root/"prop/avs-config.xml").string()));
     auto display=record ? std::make_shared<rb::test::DisplayRecorder>(3) : nullptr;
+    if (native) {
+        display->controls()->enableNativeInput();
+        display->controls()->setSurfaceActive(true);
+    }
     const auto r = launch(root,{},std::move(host),&avs.root,{},false,display);
     for (const auto &line : r.trace) std::cout << line << '\n';
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
@@ -666,7 +684,12 @@ void original(const fs::path &root,bool record) {
         CHECK(display->panel[0].u==1.f/1024 && display->panel[0].v==229.f/1024 && display->panel[5].u==701.f/1024 && display->panel[5].v==415.f/1024);
         CHECK(r.game.frames.update.directoryOpened && r.game.frames.update.task && r.game.frames.update.waiting);
         CHECK(processes.deviceTaskRequested && processes.step==1 && processes.sceneUpdates==r.game.frames.presented && processes.sceneDraws==r.game.frames.presented);
-        CHECK(processes.waitingForInput && processes.errorNumber==1 && processes.device.workerError && processes.device.joined);
+        CHECK(processes.waitingForInput && processes.errorNumber==(native ? 2u : 1u) &&
+              processes.device.workerError && processes.device.joined);
+        if (native) {
+            CHECK(!processes.device.openAttempts && processes.device.nativeReady);
+            CHECK(processes.device.securityResult == 50 && processes.device.securityStatus == 3);
+        }
         CHECK(processes.device.factoryChecked && processes.device.factoryMount<0 && !processes.device.factoryMarker);
         const auto &fonts=r.game.fonts;
         CHECK(fonts.fileCount==4 && fonts.faceCount==10 && fonts.bytes==12040048);
@@ -712,6 +735,7 @@ void original(const fs::path &root,bool record) {
 }
 } // namespace
 int main(int argc, char **argv) {try {
+    if (argc == 3 && std::string(argv[1]) == "--native-input") {original(fs::absolute(argv[2]),true,true);return 0;}
     if (argc == 3 && std::string(argv[1]) == "--read-cabinet") {original(fs::absolute(argv[2]),false);return 0;}
     if (argc == 3 && std::string(argv[1]) == "--record-display") {original(fs::absolute(argv[2]),true);return 0;}
     transport();

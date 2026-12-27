@@ -13,6 +13,7 @@
 #include <thread>
 
 @interface RBCabinetControls ()
+- (void)setSurfaceActive:(BOOL)active;
 - (void)pressPanel:(uint32_t)identifier;
 - (BOOL)beginContact:(uint32_t)identifier x:(int32_t)x y:(int32_t)y;
 - (BOOL)moveContact:(uint32_t)identifier x:(int32_t)x y:(int32_t)y;
@@ -28,8 +29,16 @@
     if (self) _port=std::move(port);
     return self;
 }
+- (void)setSurfaceActive:(BOOL)active { _port->setSurfaceActive(active); }
 - (BOOL)active { return _port->active(); }
 - (BOOL)cardRequested { return _port->cardRequested(); }
+- (NSString *)inputSummary {
+    const auto state = _port->nativeState();
+    if (!state.enabled || !_port->active()) return @"Input disconnected";
+    if (!state.attached) return @"Input suspended";
+    return [NSString stringWithFormat:@"iPad I/O  %u polls  |  Keys %02X  |  Touch %u",
+            state.samples, unsigned(state.held), state.contacts];
+}
 - (BOOL)sendKey:(RBCabinetKey)key down:(BOOL)down {
     using Key=rb::CabinetControls::Key;
     static constexpr Key bindings[]={Key::test,Key::service,Key::coin,Key::up,Key::down,Key::left,Key::right,Key::enter};
@@ -87,6 +96,9 @@
         _displayFraction = 1;
         self.backgroundColor = UIColor.blackColor;
         self.multipleTouchEnabled = YES;
+        NSNotificationCenter *notifications = NSNotificationCenter.defaultCenter;
+        [notifications addObserver:self selector:@selector(inputSuspended:) name:UIApplicationWillResignActiveNotification object:nil];
+        [notifications addObserver:self selector:@selector(inputResumed:) name:UIApplicationDidBecomeActiveNotification object:nil];
     }
     return self;
 }
@@ -152,6 +164,7 @@
     if (_owner != token || !_metal || !port || !port->active()) return NO;
     _application = token;
     _cabinetControls=[[RBCabinetControls alloc] initWithPort:std::move(port)];
+    [self inputResumed:nil];
     return YES;
 }
 - (BOOL)convertTouch:(UITouch *)touch x:(int32_t *)x y:(int32_t *)y {
@@ -200,9 +213,22 @@
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [self finishTouches:touches];
 }
+- (void)inputSuspended:(NSNotification *)notification {
+    [_cabinetControls setSurfaceActive:NO];
+    [_cabinetControls releaseAll];
+    [_contacts removeAllObjects];
+}
+- (void)inputResumed:(NSNotification *)notification {
+    BOOL ready = self.window && _metal.window && _application == _owner &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+        self.multipleTouchEnabled && !CGRectIsEmpty(_container.bounds);
+    [_cabinetControls setSurfaceActive:ready];
+}
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    if (!self.window) {
+    if (self.window) [self inputResumed:nil];
+    else {
+        [_cabinetControls setSurfaceActive:NO];
         [_cabinetControls releaseAll];
         [_contacts removeAllObjects];
         if (_onCabinetDetach) _onCabinetDetach();
@@ -213,6 +239,7 @@
     [_cabinetControls releaseAll];
     [_contacts removeAllObjects];
     _contacts=nil;
+    [_cabinetControls setSurfaceActive:NO];
     _cabinetControls=nil;
     if (_onCabinetDetach) _onCabinetDetach();
     [_metal releaseDrawables];

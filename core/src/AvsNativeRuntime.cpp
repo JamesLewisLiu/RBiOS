@@ -1055,11 +1055,18 @@ struct AvsNativeRuntime::Impl {
                                                     report.trace.push_back("Update directory opened at /e_drive/up with existing contents preserved");
                                                 if(device.factoryChecked)report.trace.push_back(device.factoryMount>0?
                                                     "Factory mount checked and released":"Optional factory mount unavailable");
-                                                if(device.joined)report.trace.push_back("Device task joined; USB I/O status "+
+                                                if (device.nativeInput) {
+                                                    report.trace.push_back("iPad input samples " + std::to_string(device.inputSamples) +
+                                                        ", status " + std::to_string(device.status) + ", physical P4IO unavailable");
+                                                    if (device.securityStatus) report.trace.push_back("Security service unavailable, result " +
+                                                        std::to_string(device.securityResult));
+                                                } else if(device.joined)report.trace.push_back("Device task joined; USB I/O status "+
                                                     std::to_string(device.status)+", detail "+std::to_string(device.detail));
                                                 report.trace.push_back("Boot scene: "+std::to_string(frames.presented)+" frames presented, "+
                                                     std::to_string(frames.labels)+" labels and "+std::to_string(frames.vertices)+" glyph vertices on last frame");
-                                                report.message=device.joined?"Original USB I/O error: cabinet hardware unavailable. The scene is waiting for input.":
+                                                report.message=device.securityStatus == 3 ? "Security device service unavailable. Native input is active." :
+                                                    device.nativeInput ? "Native cabinet input is unavailable." :
+                                                    device.joined?"Original USB I/O error: cabinet hardware unavailable. The scene is waiting for input.":
                                                     "Device task admission failed. The boot error handler is waiting for input.";
                                                 report.statusPending=status.pending;
                                                 report.serviceBootPhase=status.boot.phase;

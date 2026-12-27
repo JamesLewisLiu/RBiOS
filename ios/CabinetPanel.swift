@@ -146,8 +146,17 @@ final class CabinetPanel: UIView {
         let top = row([header, closeButton], height: 44, equal: false)
         contents.addArrangedSubview(top)
         contents.setCustomSpacing(0, after: top)
-        contents.addArrangedSubview(text("USB I/O unavailable", size: 14, weight: .semibold, color: amber))
-        let note = text("Buttons send input only. They cannot clear the USB error, add credit or sign in.")
+        if let native = sink as? RBCabinetControls {
+            let summary = text(native.inputSummary, size: 13, weight: .semibold, color: mint)
+            summary.accessibilityIdentifier = "cabinet.io"
+            contents.addArrangedSubview(summary)
+            inputTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak summary, weak native] timer in
+                guard let summary = summary, let native = native else { timer.invalidate(); return }
+                summary.text = native.inputSummary
+            }
+        }
+        contents.addArrangedSubview(text("Physical USB I/O unavailable", size: 14, weight: .semibold, color: amber))
+        let note = text("Buttons send input only. They cannot authorize a device, add credit or sign in.")
         contents.addArrangedSubview(note)
         contents.setCustomSpacing(18, after: note)
         contents.addArrangedSubview(row([key(.test, "TEST", color: mint), key(.service, "SERVICE", color: mint),
@@ -255,9 +264,12 @@ final class CabinetPanel: UIView {
             cardNote.textColor = amber
         }
     }
+    private var inputTimer: Timer?
     private func releaseControls() {
         guard !dismissed else { return }
         dismissed = true
+        inputTimer?.invalidate()
+        inputTimer = nil
         endEntry()
         entry.text = nil
         for button in keys { button.up(); button.isEnabled = false }

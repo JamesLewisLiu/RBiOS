@@ -7,6 +7,7 @@
 namespace rb {
 class AvsNativeFilesystem;
 class AvsTasks;
+class CabinetControls;
 
 // The game-owned worker, not the earlier InitializeWinIo probe. The public
 // snapshot crosses the thread boundary by value; the worker never writes to
@@ -23,9 +24,12 @@ class OriginalDeviceBoot {
         int32_t admission = 0, factoryMount = 0, deviceResult = 0, status = 0, detail = 0;
         bool factoryChecked = false, factoryMarker = false, factoryUnmounted = false;
         bool portProvider = false;
+        bool nativeInput = false, nativeReady = false;
+        uint32_t settleTicks = 0, inputSamples = 0;
+        int32_t securityStatus = 0, securityDetail = 0, securityResult = 0;
         bool running = false, workerError = false, joined = false, failed = false;
     };
-    OriginalDeviceBoot(AvsNativeFilesystem &, AvsTasks &, OpenPort = {});
+    OriginalDeviceBoot(AvsNativeFilesystem &, AvsTasks &, OpenPort = {}, std::shared_ptr<CabinetControls> = {});
     ~OriginalDeviceBoot();
     OriginalDeviceBoot(const OriginalDeviceBoot &) = delete;
     OriginalDeviceBoot &operator=(const OriginalDeviceBoot &) = delete;

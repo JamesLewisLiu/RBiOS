@@ -1,6 +1,33 @@
 # Device boot and the original USB I/O error
 
-After the [first five draws](ORIGINAL_BOOT_FRAMES.md), the next update now enters `reflecbeat.dll:1005CD40`. On the current iPad platform there is no cabinet USB provider. The result is the original USB error handler at `100EAC8B`, **not** a hardware pass, a title, TEST or gameplay. CApp continues to process events, update services, draw the resident sprite and labels, present, and advance its audio controls while waiting.
+## iPad input and security check
+
+The production iPad display opts into a session-local input adapter. It is
+attached only while the game surface has a window, a nonempty layout,
+multitouch capability and foreground activity. A game-thread sample must
+reach the adapter before device admission. The display uses a separate
+iPad I/O caption. No physical USB port is opened on this route. The USB
+probe result remains unavailable, as do physical coin outputs and card
+hardware. The input provider does not supply security credentials.
+
+1005C5E0 state 2 publishes the input check and makes eleven counter
+increments followed by the exit tick. A lost surface during settling
+routes to the input failure. The next state is 4. On iPad no security
+service is installed. The missing-provider result of 1005B850 is 50.
+1005C4D0 sets the second check to status 3 and detail 3. State 6 queues
+26, which joins through the existing task owner. The 100EAC50 error
+handler uses 100F4E80, original dialog row 2 and its own switch policy.
+The expected device screen is SECURITY ERROR 5-1502-0000. This is a
+real stopping point and does not establish a successful boot.
+
+The mounted launcher comparison uses --native-input and --record-display
+separately. The former supplies an attached input surface to the host
+recorder. The latter retains the unavailable physical USB branch. No
+hardware, identity or external account is involved.
+
+## Physical USB provider unavailable
+
+After the [first five draws](ORIGINAL_BOOT_FRAMES.md), the next update now enters `reflecbeat.dll:1005CD40`. This section describes the physical-only path without a cabinet USB provider. The result is the original USB error handler at `100EAC8B`, **not** a hardware pass, a title, TEST or gameplay. CApp continues to process events, update services, draw the resident sprite and labels, present, and advance its audio controls while waiting.
 
 ## Device task
 

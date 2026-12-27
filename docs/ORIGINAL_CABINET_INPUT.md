@@ -31,3 +31,25 @@ Closing the panel releases every key and discards any queued taps. If a held key
 `python -B tools/verify_original_cabinet_input.py --game-root <root> --dependencies <dependencies> --executable <rboriginalcabinetinput> --report <fresh-json>` compares five button definitions, 245 hit points, 260 repeat inputs, 3,724 driver/merge samples, 1,686 panel frames and 1,056 error-row cases against the original instructions. CRT allocations and copy calls, input ports, stock deltas, touch slots and the scene-transition sink are isolated fixtures. The real button constructors, state callbacks, TEST priority and error checks execute in the test only. No executable game code runs in the app.
 
 This input path does not implement general multi-contact ownership of arbitrary AFP objects, physical P4IO polling, card-unit negotiation or an entire TEST scene. It does not establish physical input latency or override [TEST readiness](ORIGINAL_TEST_READINESS.md). The [main TEST controller](ORIGINAL_TEST_MAIN.md) consumes these masks when instantiated. The [TEST parent](ORIGINAL_TEST_FLOW.md) now dispatches the page and its return. The [display checks](ORIGINAL_TEST_DISPLAY.md) accept a SERVICE edge or the first unclaimed surface press. Real boot admission and general touch capture remain unverified.
+
+## Native iPad input
+
+The input adapter follows the supplied Spice MBR switch mapping in
+misc/device.cpp. TEST uses 02 and SERVICE uses 08 before 1005AC60.
+The existing driver owns repeat and stock. Each local coin edge adds
+one input pulse only. The panel reports sampled key bits in order
+TEST, SERVICE, COIN, UP, DOWN, LEFT, RIGHT, ENTER from low to high.
+
+The coordinate conversion follows games/rb/touch.cpp and touch_packet.h
+at the default scale. UIKit first converts into the game surface. Each
+finger independently contributes the extrema of its 3 by 3 footprint
+on the 48 by 76 sensor grid. Axis centers are rotated and truncated to
+game coordinates. A local comparison against the supplied Spice packet
+decoder matched all 1,044,480 single-point samples. This comparison
+covers the normalized surface, not physical touch latency. The native
+owner retains the existing 15 contact slots and per-touch identifiers.
+
+The first sample preserves a down edge even after movement or release
+between polls. Suspension and detach discard contacts and queued key
+transitions. Resume requires new input. A retired port cannot reattach.
+The 100 ms control panel readout samples state without consuming edges.

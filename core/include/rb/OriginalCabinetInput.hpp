@@ -43,6 +43,16 @@ class CabinetControls {
     Sample sample();
     void retire();
     bool active() const;
+    // A native application adapter is distinct from a physical board.
+    void enableNativeInput();
+    void setSurfaceActive(bool available);
+    struct NativeState {
+        bool enabled = false, attached = false;
+        uint32_t samples = 0;
+        uint8_t held = 0;
+        unsigned contacts = 0;
+    };
+    NativeState nativeState() const;
 
   private:
     mutable std::mutex mutex_;
@@ -51,6 +61,7 @@ class CabinetControls {
     bool active_ = true, neutral_ = false, inserted_ = false, changed_ = false;
     Uid uid_{};
     Contacts contacts_{};
+    NativeState native_{};
 };
 
 // 10367614: five signed offsets and image keys. Position is in the game's

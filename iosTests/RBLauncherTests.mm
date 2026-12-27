@@ -333,7 +333,8 @@
                                 if (pixels[(y+dy)*768+x+dx]&0xffffffu) return true;
                         return false;
                     };
-                    if (!lit(49,57) || !lit(56,85) || !lit(276,211) || lit(500,900))
+                    // The synthetic atlas contains A and B, but not the native iPad caption.
+                    if (!lit(49,57) || !lit(56,i ? 106 : 85) || !lit(276,211) || lit(500,900))
                         throw rb::Error("Unexpected glyph pixels on the Metal target");
                     if (lit(115,587)) {
                         // Generated 2x2 BGRA bitmap from the mounted resident,
@@ -345,6 +346,7 @@
                     }
                     ++inspected;
                 });
+            if (i) context.game.display->controls()->enableNativeInput();
             AVAudioEngine *audio = [AVAudioEngine new];
             AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100 channels:2];
             NSError *audioError = nil;
@@ -411,11 +413,18 @@
             XCTAssertFalse(proc.device.running || proc.device.task || proc.device.failed);
             XCTAssertTrue(proc.device.factoryChecked && proc.device.factoryMount<0 && !proc.device.factoryMarker);
             XCTAssertEqual(proc.device.deviceResult,-1);
-            XCTAssertEqual(proc.device.openAttempts,2u);
+            XCTAssertEqual(proc.device.openAttempts,i ? 0u : 2u);
+            XCTAssertEqual(proc.device.nativeReady,i != 0);
+            if (i) {
+                XCTAssertGreaterThan(proc.device.inputSamples,0u);
+                XCTAssertEqual(proc.device.settleTicks,11u);
+                XCTAssertEqual(proc.device.securityResult,50);
+                XCTAssertEqual(proc.device.securityStatus,3);
+            }
             XCTAssertEqual(proc.device.phase,26u);
-            XCTAssertEqual(proc.device.status,3);
-            XCTAssertEqual(proc.device.detail,3);
-            XCTAssertEqual(proc.errorNumber,1u);
+            XCTAssertEqual(proc.device.status,i ? 1 : 3);
+            XCTAssertEqual(proc.device.detail,i ? 0 : 3);
+            XCTAssertEqual(proc.errorNumber,i ? 2u : 1u);
             XCTAssertEqual(proc.dialogDraws,2u);
             XCTAssertEqual(proc.stepTicks,1u);
             XCTAssertEqual(proc.progressTicks,frames.presented);
@@ -580,7 +589,7 @@
             XCTAssertEqual(input.cabinet.held,0xc000u);
             XCTAssertEqual(input.touch.held,17u);
             XCTAssertTrue(snapshot.game.processes.errorRoute==rb::OriginalControlTable::Route::none);
-            XCTAssertTrue(snapshot.game.processes.waitingForInput && snapshot.game.processes.errorNumber==1);
+            XCTAssertTrue(snapshot.game.processes.waitingForInput && snapshot.game.processes.errorNumber==(i ? 2u : 1u));
             dispatch_sync(dispatch_get_main_queue(), ^{ [controls releaseAll]; });
             const auto releaseDeadline=Clock::now()+std::chrono::seconds(5);
             while(runtime.report().game.frames.input.panelHeld && Clock::now()<releaseDeadline)

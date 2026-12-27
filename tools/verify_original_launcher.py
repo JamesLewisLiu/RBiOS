@@ -80,10 +80,12 @@ def main():
         return result.stdout.splitlines()
     headless = launch('--read-cabinet')
     recorded = launch('--record-display')
+    native = launch('--native-input')
+    print('Native input display:', native[-1])
     print('\n'.join(headless))
     print('Test-only recording display:', recorded[-1])
     report = {'status':'passed', 'dll_sha256':dll, 'unchanged_cabinet_files':len(before),
-              'trace':headless, 'recording_display_trace':recorded,
+              'trace':headless, 'recording_display_trace':recorded, 'native_input_trace':native,
               'limits':'Platform XML tokens from ElementTree, TLS provider fixture that rejects all peer use. '
                        'Original NVRAM and game configuration read via native mounts. Offline EA3 returned with a service error. Separate headless and recording-display launches. No native window, live server, handshake or gameplay.'}
     args.report.write_text(json.dumps(report,indent=2)+'\n',encoding='utf8')

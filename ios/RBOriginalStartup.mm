@@ -296,6 +296,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
         if (RBOriginalDisplay *display = self.display) {
             if (NSThread.isMainThread) throw rb::Error("Game display startup requires the launcher queue");
             context.game.display = rb::appleGameDisplay(display,cancel);
+            context.game.display->controls()->enableNativeInput();
             context.sound = rb::appleGameAudio();
             context.fonts = rb::appleGameFonts();
             context.gameTables = [module = std::move(dll)] { return rb::OriginalGameTables::read(module); };
@@ -364,7 +365,9 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"gameBootError": @(state.game.processes.errorNumber),
             @"gameWaitingForInput": @(state.game.processes.waitingForInput),
             @"gameDeviceTaskJoined": @(state.game.processes.device.joined),
-            @"gameUsbStatus": @(state.game.processes.device.status),
+            @"gameUsbStatus": @(state.game.processes.device.nativeInput ? 0 : state.game.processes.device.status),
+            @"nativeInputReady": @(state.game.processes.device.nativeReady),
+            @"securityStatus": @(state.game.processes.device.securityStatus),
             @"gameInputTicks": @(state.game.frames.input.ticks),
             @"gameProcessCount": @(state.game.processes.registrations),
             @"gameBootSceneAdmitted": @(state.game.processes.admitted),

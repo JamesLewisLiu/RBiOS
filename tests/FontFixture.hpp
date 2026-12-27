@@ -192,6 +192,8 @@ struct FontFixture {
         text.usb.number = "A";
         text.usb.sprite = "tile";
         text.usb.offsets = {{{81, 6}, {81, 34}, {9, 61}}};
+        text.security = text.usb;
+        text.security.number = "B";
         text.volumeIds = {23318, 9472, 9472, 23318};
         text.maximumVolume = 127;
         return text;

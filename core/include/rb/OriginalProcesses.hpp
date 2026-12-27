@@ -32,7 +32,7 @@ struct OriginalBootText {
         std::array<std::string, 2> title, description;
         std::string number, sprite;
         std::array<std::array<int32_t, 2>, 3> offsets{};
-    } usb;
+    } usb, security;
     std::string title, separator;
     std::array<std::string, 7> captions;
     std::array<std::string, 8> status;
@@ -83,7 +83,7 @@ class OriginalErrorStatus {
     void initialize(uint32_t layer);
     void visible(bool value);
     using Decode = std::function<std::u16string(std::string_view)>;
-    void usbError(const OriginalBootText::Dialog &, bool alternate, const Decode &);
+    void usbError(const OriginalBootText::Dialog &, bool alternate, const Decode &, unsigned code = 1);
     BootPanel draw(const OriginalBootText::Dialog &, std::vector<BootLabel> &);
     const Image &image() const {
         return bytes_;
@@ -953,6 +953,7 @@ class OriginalProcesses {
         std::function<bool()> startDevice = {};
         std::function<OriginalDeviceBoot::State()> collectDevice = {};
         std::function<void(OriginalErrorStatus &)> showUsbError = {};
+        std::function<void(OriginalErrorStatus &)> showSecurityError = {};
         const OriginalControlTable *controlTable = nullptr;
         uint32_t regionSetting = 0, pressed = 0;
         std::function<std::unique_ptr<FadeLayer>()> createFade = {};

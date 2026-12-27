@@ -22,6 +22,24 @@ uint8_t bit(CabinetControls::Key key) {
     return uint8_t(1u << unsigned(key));
 }
 } // namespace
+void CabinetControls::enableNativeInput() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (active_) native_.enabled = true;
+}
+void CabinetControls::setSurfaceActive(bool available) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!active_ || !native_.enabled || native_.attached == available) return;
+    native_.attached = available;
+    native_.samples = native_.held = native_.contacts = 0;
+    changes_.fill(0);
+    contacts_ = {};
+    desired_ = held_ = 0;
+    neutral_ = false;
+}
+CabinetControls::NativeState CabinetControls::nativeState() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return native_;
+}
 CabinetControls::~CabinetControls() {
     retire();
 }
@@ -29,7 +47,7 @@ bool CabinetControls::set(Key key, bool down) {
     if (key >= Key::count)
         return false;
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!active_)
+    if (!active_ || (native_.enabled && !native_.attached))
         return false;
     const auto mask = bit(key);
     if (bool(desired_ & mask) == down)
@@ -45,7 +63,7 @@ bool CabinetControls::set(Key key, bool down) {
 }
 bool CabinetControls::pressPanel(uint32_t id) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!active_)
+    if (!active_ || (native_.enabled && !native_.attached))
         return false;
     for (auto &contact : contacts_) {
         if (!contact.active) {
@@ -57,7 +75,7 @@ bool CabinetControls::pressPanel(uint32_t id) {
 }
 bool CabinetControls::beginContact(uint32_t id, int32_t x, int32_t y) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!active_ || !id)
+    if (!active_ || (native_.enabled && !native_.attached) || !id)
         return false;
     for (auto &contact : contacts_) {
         if (contact.active && contact.id == id)
@@ -74,13 +92,13 @@ bool CabinetControls::beginContact(uint32_t id, int32_t x, int32_t y) {
 }
 bool CabinetControls::moveContact(uint32_t id, int32_t x, int32_t y) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!active_)
+    if (!active_ || (native_.enabled && !native_.attached))
         return false;
     for (auto &contact : contacts_) {
         if (contact.active && contact.id == id && !contact.transient) {
             contact.x = std::clamp(x, 0, 767);
             contact.y = std::clamp(y, 0, 1359);
-            contact.pressed = false;
+            if (!native_.enabled) contact.pressed = false;
             return true;
         }
     }
@@ -88,11 +106,14 @@ bool CabinetControls::moveContact(uint32_t id, int32_t x, int32_t y) {
 }
 bool CabinetControls::endContact(uint32_t id) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!active_)
+    if (!active_ || (native_.enabled && !native_.attached))
         return false;
     for (auto &contact : contacts_) {
         if (contact.active && contact.id == id && !contact.transient) {
-            contact = {};
+            // Deliver a short UIKit tap once even if both edges arrived
+            // before the next 60 Hz poll.
+            if (native_.enabled && contact.pressed) contact.transient = true;
+            else contact = {};
             return true;
         }
     }
@@ -109,7 +130,7 @@ bool CabinetControls::insert(std::string_view hex) {
     if (hex.size() != 16)
         return false;
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!active_ || inserted_)
+    if (!active_ || (native_.enabled && !native_.attached) || inserted_)
         return false;
     // 1005D4D1 reads eight bytes. 1005D518 rejects the all-zero value.
     // Validate before copying so an invalid entry leaves no partial UID.
@@ -146,7 +167,7 @@ bool CabinetControls::requestedUid(Uid &out) const {
 }
 CabinetControls::Sample CabinetControls::sample() {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!active_)
+    if (!active_ || (native_.enabled && !native_.attached))
         return {};
     if (neutral_) {
         held_ = 0;
@@ -157,7 +178,30 @@ CabinetControls::Sample CabinetControls::sample() {
                 held_ ^= uint8_t(1u << i);
                 --changes_[i];
             }
-    const Sample s{held_, inserted_, changed_, contacts_};
+    Sample s{held_, inserted_, changed_, contacts_};
+    if (native_.enabled) {
+        // Spice MBR touch.cpp / touch_packet.h. The 3x3 sensor footprint
+        // is separable. Decode each finger independently to retain its ID
+        // and avoid Cartesian products when fingers share an axis.
+        for (auto &c : s.contacts) {
+            if (!c.active) continue;
+            const int x = int((c.x-384.)*48./54.+384.+c.x/144.);
+            auto center = [](int point,int extent,int sensors) {
+                const int radius = extent/sensors/3;
+                const int lo = std::clamp((point-radius)*sensors/extent,0,sensors-1);
+                const int hi = std::clamp((point+radius)*sensors/extent,0,sensors-1);
+                return 5*(lo+hi+1);
+            };
+            c.x = center(x,768,48)*768/480;
+            c.y = 1360-(760-center(c.y,1360,76))*1360/760;
+        }
+    }
+    if (native_.enabled) {
+        if (native_.samples != UINT32_MAX) ++native_.samples;
+        native_.held = held_;
+        native_.contacts = 0;
+        for (const auto &c : contacts_) native_.contacts += c.active;
+    }
     for (auto &contact : contacts_) {
         if (contact.transient)
             contact = {};
@@ -170,6 +214,7 @@ CabinetControls::Sample CabinetControls::sample() {
 void CabinetControls::retire() {
     std::lock_guard<std::mutex> lock(mutex_);
     active_ = neutral_ = inserted_ = changed_ = false;
+    native_ = {};
     contacts_ = {};
     desired_ = held_ = 0;
     changes_.fill(0);

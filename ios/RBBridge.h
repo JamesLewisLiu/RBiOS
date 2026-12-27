@@ -9,6 +9,7 @@ typedef NS_ENUM(NSInteger, RBCabinetKey) {
 - (instancetype)init NS_UNAVAILABLE;
 @property(nonatomic, readonly) BOOL active;
 @property(nonatomic, readonly) BOOL cardRequested;
+@property(nonatomic, readonly) NSString *inputSummary;
 - (BOOL)sendKey:(RBCabinetKey)key down:(BOOL)down NS_SWIFT_NAME(send(_:down:));
 - (void)releaseAll;
 - (BOOL)insertCard:(NSString *)identifier NS_SWIFT_NAME(insertCard(_:));

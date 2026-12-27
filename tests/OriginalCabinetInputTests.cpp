@@ -228,6 +228,28 @@ int main(int argc, char **argv) {
             return 0;
         }
         CHECK(argc == 1);
+        {
+            CabinetControls native;
+            native.enableNativeInput();
+            CHECK(!native.set(Key::test,true) && !native.nativeState().attached);
+            native.setSurfaceActive(true);
+            CHECK(native.beginContact(11,384,680) && native.beginContact(22,384,100));
+            CHECK(native.set(Key::service,true) && native.set(Key::test,true));
+            CHECK(native.moveContact(11,384,681) && native.endContact(11));
+            const auto first = native.sample();
+            CHECK(first.keys == 3 && native.nativeState().contacts == 2);
+            CHECK(first.contacts[0].pressed && first.contacts[0].id == 11);
+            CHECK(first.contacts[0].x == 384 && first.contacts[0].y == 680);
+            CHECK(first.contacts[1].x == 384 && first.contacts[1].id == 22);
+            CHECK(!native.sample().contacts[0].active && native.nativeState().contacts == 1);
+            native.setSurfaceActive(false);
+            CHECK(!native.sample().keys && !native.nativeState().attached && !native.nativeState().samples);
+            native.setSurfaceActive(true);
+            CHECK(!native.sample().contacts[1].active && !native.nativeState().held);
+            native.retire();
+            native.setSurfaceActive(true);
+            CHECK(!native.nativeState().attached && !native.active());
+        }
         CabinetControls panel;
         Input input;
         for (unsigned i = 0; i < 15; ++i)

@@ -88,6 +88,20 @@ OriginalBootText OriginalBootText::read(const Bytes &module) {
                 throw Error("Invalid error label placement");
             usb.offsets[i][j] = offset;
         }
+    // 100F4E80 selects row two using the same layout as 100F4E90.
+    if (number(0x272da8)) {
+        auto &security = out.security;
+        security = usb;
+        for (unsigned i = 0; i < 2; ++i) {
+            security.title[i] = text(number(0x272da8+4*i));
+            security.description[i] = text(number(0x272db4+4*i));
+        }
+        auto pattern = text(number(0x272db0));
+        const auto marker = pattern.find('%');
+        if (marker == std::string::npos || pattern.substr(marker) != "%04d")
+            throw Error("Unsupported security error layout");
+        security.number = pattern.substr(0,marker)+"0000";
+    }
     out.volumeIds = {number(0x2aedfc), number(0x2aee00), number(0x2aee04), number(0x2aedf0)};
     out.maximumVolume = module[gameTableOffset(module, 0x2aee08 + 127, 1)];
     return out;
@@ -500,8 +514,9 @@ void OriginalErrorStatus::visible(bool value) {
         bytes_[32 + stride * i + 12] = uint8_t(value);
 }
 void OriginalErrorStatus::usbError(const OriginalBootText::Dialog &dialog, bool alternate,
-                                   const Decode &decode) {
-    if (word(bytes_.data() + 24) == 1)
+                                   const Decode &decode,unsigned code) {
+    if (code != 1 && code != 2) throw Error("Invalid device error number");
+    if (word(bytes_.data() + 24) == code)
         return;
     if (!decode)
         throw Error("Game error label decoder unavailable");
@@ -515,14 +530,14 @@ void OriginalErrorStatus::usbError(const OriginalBootText::Dialog &dialog, bool 
         std::memcpy(bytes_.data() + 32 + i * stride + 28, wide.c_str(), (wide.size() + 1) * 2);
     }
     put(bytes_.data() + 20, 0);
-    put(bytes_.data() + 24, 1);
+    put(bytes_.data() + 24, code);
 }
 BootPanel OriginalErrorStatus::draw(const OriginalBootText::Dialog &dialog,
                                     std::vector<BootLabel> &lines) {
     const auto *base = bytes_.data();
     if (!base[12] || !word(base + 24))
         return {};
-    if (word(base + 24) != 1 || word(base + 20) != 0)
+    if (word(base + 24) > 2 || word(base + 20) != 0)
         throw Error("Unsupported boot error panel");
     const auto x = int32_t(word(base + 4)), y = int32_t(word(base + 8));
     // 100F5300 and 100F4C30 position children 0, 1 and 2 relative to
@@ -9968,6 +9983,8 @@ struct OriginalProcesses::Impl {
                     throw Error("Device task interrupted during startup");
                 checks[0].status = info.device.status;
                 checks[0].detail = info.device.detail;
+                checks[1].status = info.device.securityStatus;
+                checks[1].detail = info.device.securityDetail;
             }
         } else if (word(cb + 8) == 0x100eac50) {
             info.errorHandler = true;
@@ -9975,9 +9992,9 @@ struct OriginalProcesses::Impl {
                 auto row = std::find_if(checks.begin(), checks.end(),
                                         [](const auto &r) { return r.status == 3; });
                 if (row != checks.end()) {
-                    if (row->id != 0 || !services.showUsbError)
-                        throw Error("Unsupported boot check error");
-                    services.showUsbError(errors);
+                    if (row->id == 0 && services.showUsbError) services.showUsbError(errors);
+                    else if (row->id == 1 && services.showSecurityError) services.showSecurityError(errors);
+                    else throw Error("Unsupported boot check error");
                     info.errorNumber = word(errors.image().data() + 24);
                 }
                 queue(1);
@@ -10031,7 +10048,8 @@ struct OriginalProcesses::Impl {
             auto label = text.status[status];
             if (row.status == 2)
                 label += text.animation[(word(at(boot, 48)) / 16) % 6];
-            lines.push_back({56, y, 0xffffffff, text.captions[std::clamp(row.id, 0, 6)]});
+            const bool native = row.id == 0 && info.device.nativeInput;
+            lines.push_back({56, y, 0xffffffff, native ? "iPad I/O" : text.captions[std::clamp(row.id, 0, 6)]});
             lines.push_back({269, y, 0xffffffff, text.separator});
             lines.push_back({276, y, colors[status], std::move(label)});
             auto end = std::find(row.message.begin(), row.message.end(), '\0');
@@ -10041,7 +10059,7 @@ struct OriginalProcesses::Impl {
         put(at(boot, 48), ++info.sceneDraws);
         panel = {};
         if (info.errorHandler) {
-            panel = errors.draw(text.usb, lines);
+            panel = errors.draw(info.errorNumber == 2 ? text.security : text.usb, lines);
             if (!panel.image.empty())
                 ++info.dialogDraws;
         }

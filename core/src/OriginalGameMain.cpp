@@ -959,7 +959,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     services.startDevice = [&] {
         enter(FramePart::deviceTask);
         s.deviceBoot =
-            std::make_unique<OriginalDeviceBoot>(files, tasks, std::move(app.cabinetPort));
+            std::make_unique<OriginalDeviceBoot>(files, tasks, std::move(app.cabinetPort),controls);
         return s.deviceBoot->start();
     };
     services.collectDevice = [&] {
@@ -969,7 +969,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
         }
         return s.deviceBoot->collect();
     };
-    services.showUsbError = [&](OriginalErrorStatus &errors) {
+    auto showDeviceError = [&](OriginalErrorStatus &errors,unsigned code) {
         enter(FramePart::deviceError);
         // 10A71078+12 is the initialized cabinet's language flag, not the
         // language of the iPad and not just the software region byte.
@@ -979,10 +979,12 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             throw Error("Cabinet language field unavailable");
         uint32_t alternate;
         std::memcpy(&alternate, cabinet.bytes + 12, 4);
-        errors.usbError(text.usb, alternate != 0, [&](std::string_view value) {
+        errors.usbError(code == 2 ? text.security : text.usb, alternate != 0, [&](std::string_view value) {
             return s.graphics.fonts().decode932(value);
-        });
+        },code);
     };
+    services.showUsbError = [&](OriginalErrorStatus &errors) { showDeviceError(errors,1); };
+    services.showSecurityError = [&](OriginalErrorStatus &errors) { showDeviceError(errors,2); };
     try {
         for (;;) {
             if (cancel)
