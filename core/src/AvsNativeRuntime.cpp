@@ -1052,7 +1052,7 @@ struct AvsNativeRuntime::Impl {
                                                 const auto &device=running.processes.device;
                                                 if(running.mainTestBound)report.trace.push_back("Main TEST factory bound; no TEST entry requested");
                                                 if(frames.update.removalDeclined)
-                                                    report.trace.push_back("Update directory: removal declined (read-only); opened existing /e_drive/up");
+                                                    report.trace.push_back("Update directory opened at /e_drive/up with existing contents preserved");
                                                 if(device.factoryChecked)report.trace.push_back(device.factoryMount>0?
                                                     "Factory mount checked and released":"Optional factory mount unavailable");
                                                 if(device.joined)report.trace.push_back("Device task joined; USB I/O status "+

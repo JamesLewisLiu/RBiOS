@@ -28,12 +28,39 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
 
     @objc private func showLogs() { showLogPanel(nil) }
 
+    private func configureLogPort() {
+        let panel = UIAlertController(title: "HTTP port",
+            message: "Enter 1024-65535 for a fixed port. Leave blank for automatic selection. Saving does not start sharing.",
+            preferredStyle: .alert)
+        panel.addTextField { [weak self] field in
+            field.keyboardType = .numberPad
+            field.placeholder = "Automatic"
+            field.text = self?.logs.fixedPort.map { String($0) }
+            field.clearButtonMode = .always
+        }
+        panel.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        panel.addAction(UIAlertAction(title: "Save", style: .default) { [weak self, weak panel] _ in
+            guard let self = self, let field = panel?.textFields?.first else { return }
+            let saved = self.logs.setPort(field.text ?? "")
+            DispatchQueue.main.asyncAfter(deadline: .now()+0.5) { [weak self] in
+                self?.showLogPanel(saved ? nil : "Invalid port. Use 1024-65535.")
+            }
+        })
+        present(panel, animated: true)
+    }
+
     private func showLogPanel(_ problem: String?) {
         let detail = logs.address.map { "Open on the same Wi-Fi and refresh for updates.\n\($0)" }
-            ?? "Sharing uses plain HTTP. Only enable it on trusted Wi-Fi. Anyone with the link can read this session's startup log."
+            ?? "Sharing uses plain HTTP. Only enable it on trusted Wi-Fi. Anyone on this network can read the startup log while sharing is on."
         let panel = UIAlertController(title: StartupDiagnostics.build,
             message: [problem, logs.fileStatus, detail].compactMap { $0 }.joined(separator: "\n\n"),
             preferredStyle: .alert)
+        if !logs.sharing {
+            let port = logs.fixedPort.map { String($0) } ?? "Automatic"
+            panel.addAction(UIAlertAction(title: "HTTP port - " + port, style: .default) { [weak self] _ in
+                self?.configureLogPort()
+            })
+        }
         if logs.sharing {
             if let url = logs.address {
                 panel.addAction(UIAlertAction(title: "Copy link", style: .default) { _ in UIPasteboard.general.string = url })

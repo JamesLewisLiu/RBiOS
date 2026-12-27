@@ -39,6 +39,7 @@ final class StartupDiagnosticsTests: XCTestCase {
                 served.fulfill()
                 return
             }
+            XCTAssertEqual(url.path, "/")
             let expected = Data(logs.snapshot.utf8)
             URLSession.shared.dataTask(with: url) { data, response, error in
                 XCTAssertNil(error)
@@ -53,13 +54,45 @@ final class StartupDiagnosticsTests: XCTestCase {
         XCTAssertNil(logs.address)
     }
 
+    func testFixedPortListener() throws {
+        let key = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: key))
+        defer { defaults.removePersistentDomain(forName: key) }
+        let logs = StartupDiagnostics(defaults: defaults)
+        defer { logs.stop() }
+        XCTAssertTrue(logs.setPort("18427"))
+        let ready = expectation(description: "Fixed port listening")
+        logs.startLoopback { error in
+            XCTAssertNil(error)
+            XCTAssertEqual(logs.address, "http://127.0.0.1:18427/")
+            XCTAssertFalse(logs.setPort("8080"))
+            ready.fulfill()
+        }
+        wait(for: [ready], timeout: 25)
+    }
+
+    func testFixedPortIsOptIn() throws {
+        let key = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: key))
+        defer { defaults.removePersistentDomain(forName: key) }
+        let logs = StartupDiagnostics(defaults: defaults)
+        XCTAssertNil(logs.fixedPort)
+        XCTAssertTrue(logs.setPort("8080"))
+        for bad in ["0", "1023", "65536", "abc"] { XCTAssertFalse(logs.setPort(bad)) }
+        let next = StartupDiagnostics(defaults: defaults)
+        XCTAssertEqual(next.fixedPort, 8080)
+        XCTAssertFalse(next.sharing)
+        XCTAssertTrue(next.setPort(""))
+        XCTAssertNil(logs.fixedPort)
+    }
+
     func testLogOnlyRoute() {
         func reply(_ line: String) -> String {
             let data = Data((line + "\r\nHost: test\r\n\r\n").utf8)
-            return String(decoding: StartupDiagnostics.response(data, path: "/secret", log: "trace"), as: UTF8.self)
+            return String(decoding: StartupDiagnostics.response(data, log: "trace"), as: UTF8.self)
         }
-        XCTAssertTrue(reply("GET /secret HTTP/1.1").hasSuffix("\r\n\r\ntrace"))
-        for line in ["GET / HTTP/1.1", "POST /secret HTTP/1.1", "GET /secret/../prop HTTP/1.1"] {
+        XCTAssertTrue(reply("GET / HTTP/1.1").hasSuffix("\r\n\r\ntrace"))
+        for line in ["GET /secret HTTP/1.1", "POST / HTTP/1.1", "GET /secret/../prop HTTP/1.1"] {
             XCTAssertTrue(reply(line).hasPrefix("HTTP/1.1 404"))
             XCTAssertFalse(reply(line).contains("trace"))
         }

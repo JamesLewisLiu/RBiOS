@@ -370,7 +370,12 @@ void startup(const Fixture &f) {
         CHECK(interrupted.failed && interrupted.stage==stop && !interrupted.game.data.allocations);
         CHECK(readFile((f.root/"dev/nvram/eacoin.xml").string())==firstFile);
     }
+    const auto updatePath = f.root/"dev/vfs/drive_e/up";
+    CHECK(fs::remove(updatePath));
+    CHECK(fs::remove(updatePath.parent_path()));
+    CHECK(fs::remove(updatePath.parent_path().parent_path()));
     for(int pass=0;pass<2;++pass){
+        if (pass) std::ofstream(updatePath/"keep") << "unchanged";
         if(pass){auto tax=node("tax");tax.type=10;tax.value={2,0,0,0,0,0,0,0};
             f.write("dev/nvram/rb_tax.xml",encode(node("cabinet",{tax})));}
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);
@@ -389,6 +394,11 @@ void startup(const Fixture &f) {
         CHECK(frames.labels==33 && frames.vertices==recorder->lastFrame.size() && frames.vertices>=210);
         CHECK(recorder->frames>frames.presented && recorder->panels>=4 && frames.update.task && frames.update.waiting);
         CHECK(frames.update.removalDeclined && frames.update.directoryOpened && frames.update.enabled);
+        CHECK(fs::is_directory(updatePath));
+        if (pass) {
+            CHECK(fs::file_size(updatePath/"keep") == 9);
+            CHECK(fs::remove(updatePath/"keep"));
+        }
         CHECK(frames.update.step==3 && frames.update.attempts && !frames.update.transferRequested);
         const auto &dispatch=data.game.processes;
         CHECK(dispatch.sceneDraws==frames.presented && dispatch.progressTicks==frames.presented);
@@ -441,11 +451,14 @@ void startup(const Fixture &f) {
         recorder->closeAtPoll=mode==0;
         recorder->failFrame=mode==1;
         const auto up=f.root/"dev/vfs/drive_e/up";
-        if(mode==2) CHECK(fs::remove(up));
+        if(mode==2) {
+            CHECK(fs::remove(up));
+            std::ofstream(up) << "blocked";
+        }
         const auto interrupted=launch(f.root,f.backup,writable,nullptr,{},false,recorder);
         CHECK(interrupted.failed && !interrupted.game.frames.presented && !interrupted.game.frames.update.task);
         CHECK(interrupted.stage==(mode==0?Stage::gamePump:mode==1?Stage::gameFramePresent:Stage::gameUpdate));
-        if(mode==2) CHECK(!fs::exists(up) && fs::create_directory(up));
+        if(mode==2) CHECK(fs::file_size(up)==7 && fs::remove(up) && fs::create_directory(up));
     }
     for (auto stop:{Stage::gameHitChart,Stage::gameShopDaily,Stage::gameGeneralEvent,
                    Stage::gameAuxTree,Stage::gameFileCache,Stage::gameMount,Stage::gameNetwork,

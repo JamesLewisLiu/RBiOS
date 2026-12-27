@@ -32,18 +32,30 @@ struct OriginalUpdate::Impl {
         proxy[0] = 1;
         constexpr char path[] = "/e_drive/up";
         std::memcpy(record.get() + 564, path, sizeof(path));
-        // 100A0150 ignores the remove result. Both removal and creation are
-        // denied: a mounted, readable directory is required, not synthesized.
+        // 100A0150 reaches the update directory before starting the watcher.
+        // Preserve existing contents and provision only the mapped E drive.
         info.removalDeclined = true;
-        std::string host;
         namespace fs = std::filesystem;
+        std::string host, root;
+        if (files.convertPath("/",root) < 0 || files.convertPath(path,host) < 0 ||
+            !fs::path(root).is_absolute() || fs::path(host) != fs::path(root)/"dev/vfs/drive_e/up")
+            throw Error("Unsafe update directory mapping. Check dev/vfs/drive_e/up");
+        auto cursor = fs::path(root);
         std::error_code ec;
-        if (files.convertPath(path, host) < 0 || !fs::is_directory(fs::symlink_status(host, ec)) ||
-            ec)
-            throw Error("Missing or unsafe /e_drive/up; read-only mount cannot create it");
+        for (const auto *part : {"dev","vfs","drive_e","up"}) {
+            cursor /= part;
+            auto status = fs::symlink_status(cursor,ec);
+            if (status.type() == fs::file_type::not_found) {
+                fs::create_directory(cursor,ec);
+                if (ec) throw Error("Cannot create " + cursor.lexically_relative(root).string() +
+                                    " in the game directory. " + ec.message());
+                status = fs::symlink_status(cursor,ec);
+            }
+            if (ec || !fs::is_directory(status))
+                throw Error("Invalid update directory " + cursor.lexically_relative(root).string());
+        }
         { fs::directory_iterator opened(host, ec); }
-        if (ec)
-            throw Error("Cannot open /e_drive/up on the read-only mount");
+        if (ec) throw Error("Cannot open dev/vfs/drive_e/up. " + ec.message());
         info.directoryOpened = true;
         std::unique_lock<std::mutex> lock(gate);
         const auto task = tasks.create(worker, reinterpret_cast<uintptr_t>(this), 8192, 2);

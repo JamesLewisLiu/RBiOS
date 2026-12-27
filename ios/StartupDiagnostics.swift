@@ -15,7 +15,30 @@ final class StartupDiagnostics {
     private var directory: URL?
     private var listener: NWListener?
     private var clients = [ObjectIdentifier: NWConnection]()
-    private var path = ""
+    private let defaults: UserDefaults
+    private static let portKey = "startupLogHTTPPort"
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    var fixedPort: UInt16? {
+        let value = defaults.integer(forKey: Self.portKey)
+        return value >= 1024 ? UInt16(exactly: value) : nil
+    }
+
+    @discardableResult
+    func setPort(_ input: String) -> Bool {
+        guard !sharing else { return false }
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty {
+            defaults.removeObject(forKey: Self.portKey)
+            return true
+        }
+        guard let port = UInt16(value), port >= 1024 else { return false }
+        defaults.set(Int(port), forKey: Self.portKey)
+        return true
+    }
     private(set) var address: String?
     private(set) var fileStatus = "Select a game directory to save logs."
     var onChange: (() -> Void)?
@@ -97,13 +120,12 @@ final class StartupDiagnostics {
                         _ completion: @escaping (String?) -> Void) {
         do {
             let params = NWParameters.tcp
-            // Let the listener choose its own local endpoint and dynamic
-            // port. Keep the interface constraint for the entire session.
+            // An explicitly selected port must never silently change.
             params.requiredInterfaceType = interface
-            let server = try NWListener(using: params, on: .any)
+            let port = fixedPort.flatMap { NWEndpoint.Port(rawValue: $0) } ?? .any
+            let server = try NWListener(using: params, on: port)
             listener = server
             var pendingError: String?
-            path = "/" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased()
             server.newConnectionHandler = { [weak self, weak server] client in
                 guard let self = self, let server = server, self.listener === server,
                       self.clients.count < 4 else { client.cancel(); return }
@@ -114,8 +136,13 @@ final class StartupDiagnostics {
                 switch state {
                 case .ready:
                     guard let port = server.port else { self.stop(); completion("No HTTP port available."); return }
-                    self.address = "http://\(ip):\(port.rawValue)\(self.path)"
+                    self.address = "http://\(ip):\(port.rawValue)/"
                     completion(nil)
+                case .waiting(.posix(.EADDRINUSE)), .failed(.posix(.EADDRINUSE)):
+                    self.stop()
+                    let message = "HTTP port is in use. Select another port or Automatic."
+                    self.record(message)
+                    completion(message)
                 case .waiting(let error):
                     // Network.framework can wait while iPadOS prompts for
                     // local network permission. Allow the listener to recover.
@@ -145,9 +172,9 @@ final class StartupDiagnostics {
         }
     }
 
-    static func response(_ request: Data, path: String, log: String) -> Data {
+    static func response(_ request: Data, log: String) -> Data {
         let line = String(decoding: request.prefix(4096), as: UTF8.self).components(separatedBy: "\r\n").first
-        let ok = !path.isEmpty && (line == "GET \(path) HTTP/1.1" || line == "GET \(path) HTTP/1.0")
+        let ok = line == "GET / HTTP/1.1" || line == "GET / HTTP/1.0"
         let body = Data((ok ? log : "Not found\n").utf8)
         let status = ok ? "200 OK" : "404 Not Found"
         let header = "HTTP/1.1 \(status)\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
@@ -170,7 +197,7 @@ final class StartupDiagnostics {
             guard let data = data, !data.isEmpty, error == nil else { self.close(client); return }
             let bytes = partial + data
             if bytes.range(of: Data("\r\n\r\n".utf8)) != nil {
-                let reply = Self.response(bytes, path: self.path, log: self.snapshot)
+                let reply = Self.response(bytes, log: self.snapshot)
                 client.send(content: reply, completion: .contentProcessed { [weak self, weak client] _ in
                     if let client = client { self?.close(client) }
                 })
@@ -188,7 +215,6 @@ final class StartupDiagnostics {
         listener?.cancel()
         listener = nil
         address = nil
-        path = ""
         for client in clients.values { client.cancel() }
         clients.removeAll()
     }
