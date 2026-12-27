@@ -133,9 +133,11 @@ void registration(const Fixture &fixture) {
     CHECK(t.mutexes.available() == 14);
 }
 void runtimeChecks(const Fixture &f) {
+    CHECK(fs::remove(f.root / "dev/nvram"));
     auto image = cabinet();
     auto result = launch(f.root,{},image);
     CHECK(result.failed && result.stage == Stage::clockFile && !fs::exists(f.clock));
+    CHECK(!fs::exists(f.clock.parent_path()));
     put(image,2260,uint32_t(-18000),4);
     result = launch(f.root,f.backups,image);
     CHECK(!result.failed && result.bootComplete() && result.status == Runtime::Status::booted);

@@ -1,5 +1,9 @@
 #include "rb/CabinetConfigStore.hpp"
 #include <fstream>
+#ifdef __APPLE__
+#include <stdio.h>
+#include <cerrno>
+#endif
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
@@ -84,12 +88,30 @@ bool CabinetConfigStore::commit(const fs::path &relative, const Bytes &bytes, bo
         throw Error("Only cabinet XML configuration under prop/dev may be replaced");
     const auto target = root_ / relative;
     // Reject symlinks at every existing component, including the final file.
+    const bool bootstrapClock = relative == fs::path("dev/nvram/clock.xml");
     auto cursor = root_;
     for (const auto &part : relative) {
         cursor /= part;
+        if (bootstrapClock && cursor != target) {
+            // A folder transfer may omit empty directories. Create only
+            // the clock's two parents, checking each before descending.
+            std::error_code ec;
+            auto status = fs::symlink_status(cursor, ec);
+            if (status.type() == fs::file_type::not_found) {
+                fs::create_directory(cursor, ec);
+                if (ec) throw Error("Cannot create " + cursor.lexically_relative(root_).string() +
+                                    " in the selected game folder. " + ec.message());
+                status = fs::symlink_status(cursor, ec);
+            }
+            if (ec || !fs::is_directory(status))
+                throw Error("Invalid cabinet directory " + cursor.lexically_relative(root_).string() +
+                            (ec ? ". " + ec.message() : ". Expected a directory without symlinks."));
+            continue;
+        }
         if (fs::is_symlink(fs::symlink_status(cursor))) throw Error("Cabinet configuration symlink");
     }
-    if (!fs::is_directory(target.parent_path())) throw Error("Cabinet configuration directory is unavailable");
+    if (!fs::is_directory(target.parent_path()))
+        throw Error("Cabinet configuration directory is unavailable. Check " + relative.parent_path().string());
     if (onlyIfMissing && fs::exists(target)) {
         if (!fs::is_regular_file(target)) throw Error("Cabinet configuration is not a regular file");
         return false;
@@ -119,9 +141,16 @@ bool CabinetConfigStore::commit(const fs::path &relative, const Bytes &bytes, bo
             // Publish without clobbering a file created between the check and
             // commit. Both names are on the same selected volume.
             std::error_code ec;
+#ifdef __APPLE__
+            // File providers can reject hard links. Publish on the same
+            // volume without replacing a concurrently created file.
+            if (::renamex_np(temporary.c_str(), target.c_str(), RENAME_EXCL) != 0)
+                ec = std::error_code(errno, std::generic_category());
+#else
             fs::create_hard_link(temporary, target, ec);
+#endif
             if (ec && ec != std::errc::file_exists)
-                throw Error("Cannot create missing cabinet configuration file");
+                throw Error("Cannot create " + relative.string() + ". " + ec.message());
             std::error_code ignored;
             fs::remove(temporary, ignored);
             fs::remove(staging, ignored);

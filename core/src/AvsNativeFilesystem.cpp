@@ -257,7 +257,8 @@ AvsClockFileResult loadAvsClockFile(AvsNativeFilesystem &backend, AvsBootClock &
         throw Error("AVS clock creation requires the original cabinet destination and a backup directory");
     clock.setOffsets({settings.gmtOffset, settings.localOffset});
     CabinetConfigStore store(backend.root(), backupRoot);
-    store.replace(relative, serializeClock(clock.current()));
+    if (!store.createMissing(relative, serializeClock(clock.current())))
+        throw Error("dev/nvram/clock.xml appeared during startup. Retry to load it.");
     return AvsClockFileResult::created;
 }
 } // namespace rb

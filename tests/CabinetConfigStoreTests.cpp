@@ -25,11 +25,23 @@ int main(int argc, char **argv) { try {
     const auto owned = fs::absolute(argv[0]).parent_path() /
         ("cabinet-config-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     require(fs::create_directory(owned));
-    const auto root = owned / "resources", backups = owned / "backups";
-    fs::create_directories(root / "prop"); fs::create_directories(root / "dev/nvram");
+    const auto root = owned / "File Provider Storage/RBR", backups = owned / "backups";
+    fs::create_directories(root / "prop");
     const Bytes original{'<','x','>',0x82,0xa0,'<','/','x','>'};
     put(root / "prop/ea3-config.xml", original);
     CabinetConfigStore store(root, backups);
+    put(root / "dev", {'x'});
+    rejects([&] { store.replace("dev/nvram/clock.xml", {'c'}); });
+    require(read(root / "dev") == Bytes({'x'}) && fs::remove(root / "dev"));
+    std::error_code linkError;
+    fs::create_directory_symlink(owned, root / "dev", linkError);
+    if (!linkError) {
+        rejects([&] { store.replace("dev/nvram/clock.xml", {'c'}); });
+        require(!fs::exists(owned / "nvram") && fs::remove(root / "dev"));
+    }
+    require(store.createMissing("dev/nvram/clock.xml", {'c'}));
+    require(!store.createMissing("dev/nvram/clock.xml", {'x'}));
+    require(read(root / "dev/nvram/clock.xml") == Bytes({'c'}));
     store.replace("prop/ea3-config.xml", {'n','e','w'});
     require(read(backups / "prop/ea3-config.xml") == original);
     store.replace("prop/ea3-config.xml", {'l','a','s','t'});
