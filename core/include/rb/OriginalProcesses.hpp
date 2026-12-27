@@ -860,7 +860,9 @@ class OriginalProcesses {
         std::function<void(unsigned)> bindResultUnlocks;
         std::function<std::vector<Unlock>()> resultAwards;
         std::function<uint32_t()> bindResultPlate;
-        std::function<void()> startResultSound;
+        std::function<void()> startResultSound, resetResultSession, leaveResult;
+        std::function<bool()> resultExtra;
+        std::function<void(bool,unsigned,bool)> resultContinueFrame;
         std::function<bool(unsigned,bool)> advanceResultOutcome;
         struct ResultDigit {
             std::string texture;

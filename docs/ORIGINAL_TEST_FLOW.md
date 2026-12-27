@@ -2735,7 +2735,48 @@ per route. The skip fixture submitted 108 each. All 660 matched.
 
 The controller tests check slot 189 and every converged counter. The
 Windows captures use a diagnostic rasterizer and omit the final Metal
-transition. They do not establish pixel or audio parity. The background
-overlay and menu variants, subsequent reward playback, interactive
-continuation and return remain open. The next guest call is 100C2300.
+transition. They do not establish pixel or audio parity. Background and menu overlay parity remain open. The next guest call is 100C2300.
 The independent Release security check remains in place.
+
+## Guest result continuation
+
+The offline result owner now dispatches 100C2300, 100C1830 and
+100C16C0 after the 100C2D10 outcome. The two actual chart fixtures use
+the unfiltered branches. Each run ends after the parent has processed
+the result and issued its next scene request.
+
+| Original call | Restored behavior |
+| --- | --- |
+| 100C2300, 1007FCA0 and 1007C100 | Clear the offline session on entry. Dispatch normal and local stages through states 0, 1, 3 and 4. |
+| States 4 to 6 | Handle level-up delay, the slot-189 fade and restoration, cue 6740, the original character movie and its exit label. Resolve the rank portrait through the mounted characard_r_00 atlas at row 75. |
+| State 7 | Wait for age 60 when the first result award vector has entries. Queue 1012FE70 and use the existing release-window dispatcher. Empty lists proceed immediately. |
+| States 8, 9 and 13 | Use the composed NEXT button and the menu timer. The 10286508 row-six value is 30 seconds. Event mode disables expiry. Input edges are sampled after dispatch, so button state is consumed on the following update. The guest share and list buttons remain disabled. |
+| 100C1830 and 100C16C0 | The ordinary guest path queues the outgoing transition, clears the result network fields and returns argument zero through the mailbox. Extra-stage announcements have a separate pending branch. |
+
+An exported root needs a frame. A nested zero-frame AFP target has no
+display commands. Re-resolve the two button state placements after
+the parent is attached to the music panel. The control and its visual
+then share the same transformed position.
+
+| Host fixture | Result frames | Interactive polls | Returned child |
+| --- | --- | --- | --- |
+| Normal, song 700 | 238 | 6 | 25 |
+| Local, song 646 | 2033 | 1801 | 25 |
+| Normal, rank and award fixture | 828 | 6 | 25 |
+| Local, rank and award fixture | 2623 | 1801 | 25 |
+
+The second isolated battle root shares the session stage cursor after
+the first return. It now omits the first-play guide and selects song
+646 with the same input gesture. The test checks the earlier stage
+via its saved index. The two fixtures are separate battle roots, not
+a continuous two-song playthrough. In the rank fixture the harness
+supplies one character notice and an upgrade flag for presentation
+only. The ordinary runs have no such injected awards.
+
+The result-entry verifier also runs the original continuation callbacks.
+It supplies the timer tick, button edge, graphics services and process
+mailbox. The ordinary paths match 1,827 post-outcome callback records.
+The rank and award variant is checked in the native mounted test.
+Physical input, full overlay presentation, network matches, card-only
+features, extra-stage entry, final results and a continuous playthrough
+remain unverified. The physical security check is unchanged.

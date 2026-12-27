@@ -171,6 +171,8 @@ struct OriginalBm2d::Impl {
     std::vector<unsigned> resultActive;
     OriginalProcesses::PostCaution::ResultNumbers resultNumbers{};
     unsigned resultBpm = 2, resultOutcome = 14, outcomeTick = 0, outcomeAge = 0;
+    unsigned resultRankAge = 0;
+    bool resultNext = false, resultRankOut = false, resultAfterOutcome = false;
     std::array<bool,2> resultRecords{};
     std::array<AfpMatrix,3> versusColors{};
     OriginalProcesses::StartArea versusGood{};
@@ -332,7 +334,8 @@ struct OriginalBm2d::Impl {
         resultLabels.clear();
         resultActive.clear();
         resultRecords = {};
-        outcomeTick = outcomeAge = 0;
+        outcomeTick = outcomeAge = resultRankAge = 0;
+        resultNext = resultRankOut = resultAfterOutcome = false;
         resultNumbers = {};
         versusSetup = {};
         jumpPaths = {};
@@ -565,7 +568,9 @@ struct OriginalBm2d::Impl {
             index = t.resolveMovieClipFrame(layer.name,"",layer.tick);
         }
         if (layer.source) index = layer.tick;
-        auto parts = t.sampleExportedFrame(*package,layer.name,index,layer.options);
+        std::vector<AfpSpriteCommand> parts;
+        try { parts = t.sampleExportedFrame(*package,layer.name,index,layer.options); }
+        catch (const Error &e) { throw Error(layer.name+" "+e.what()); }
         if (layer.packageId == 40 && (layer.name == "result_score_00" || layer.name == "result_score_01")) {
             const unsigned side = &layer == &postLayers.at(30) || &layer == &postLayers.at(31);
             const auto &numbers = resultNumbers[side];
@@ -851,6 +856,12 @@ struct OriginalBm2d::Impl {
                 source = smallJackets.at(layer.jacketBank).get();
                 if (!source || layer.portrait.empty()) throw Error("Unbound card jacket");
                 packageId = 105+layer.jacketBank;
+                part.texture = layer.portrait;
+                part.solidColor.reset();
+            }
+            if (source && packageId == 40 && part.instancePath == "characard_rankup/characard") {
+                source = &stagePackage(75);
+                packageId = 75;
                 part.texture = layer.portrait;
                 part.solidColor.reset();
             }
@@ -2277,7 +2288,10 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             if (keys[15].empty()) rank.options.hiddenObjects.insert("characard_rankup_as_10");
             else rank.options.textureOverrides["characard_rankup_as_10"] = keys[15];
             rank.options.textureOverrides["characard_rankup_base"] = keys[16];
-            rank.options.textureOverrides["characard"] = keys[17];
+            // 100C1B00 has already mounted characard_r_00.ifs at 75.
+            (void)s.stagePackage(75).texture(keys[17]);
+            s.postPackages.at(40)->addTextureFallback(s.stagePackage(75));
+            rank.portrait = keys[17];
         }
         const auto &entry = tables.catalog.at(music.song);
         const auto &labels = tables.unlockSongs.at(music.song);
@@ -2293,6 +2307,10 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
                                       false,14,false,unsigned(rect.bounds[1]),0});
         }
         s.placePostLayer(1,4,"result_next_bt");
+        // The button's host has just acquired its world transform.
+        // Resolve both states against the same nested composition anchor.
+        s.placePostLayer(4,5,"bt_cmp");
+        s.placePostLayer(4,6,"bt_cmp");
         s.placePostLayer(0,7,"playshare");
         s.placePostLayer(1,8,"mylist_bt");
         result.buttons[0] = s.postArea(1,"result_next_bt");
@@ -2313,6 +2331,12 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         diff["main_dif_title"] = keys[12];
         diff["main_difas"] = keys[13];
     };
+    services.resultContinueFrame = [this](bool next,unsigned age,bool out) {
+        impl_->resultAfterOutcome = true;
+        impl_->resultNext = next;
+        impl_->resultRankAge = age;
+        impl_->resultRankOut = out;
+    };
     services.advanceResultOutcome = [this](unsigned age,bool skip) {
         auto &s = *impl_;
         const auto &layer = s.postLayers.at(s.resultOutcome);
@@ -2323,6 +2347,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
     services.drawResult = [this](unsigned age,const auto &numbers,std::vector<BootLabel> &labels) {
         impl_->resultNumbers = numbers;
         auto &s = *impl_;
+        auto &layers = s.postLayers;
         s.resultActive.clear();
         auto show = [&](unsigned slot) {
             auto &layer = s.postLayers.at(slot);
@@ -2336,9 +2361,29 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         show(s.resultBpm);
         // 100C2FD3 holds the secondary outcome movie at frame zero
         // until 100C2D10 starts its timeline.
-        show(s.resultOutcome);
-        s.postLayers[s.resultOutcome].tick = s.outcomeTick;
-        s.postLayers[s.resultOutcome].options.playbackTicks = s.outcomeAge;
+        if (!s.resultAfterOutcome) {
+            show(s.resultOutcome);
+            s.postLayers[s.resultOutcome].tick = s.outcomeTick;
+            s.postLayers[s.resultOutcome].options.playbackTicks = s.outcomeAge;
+        }
+        if (s.resultNext) {
+            show(4);
+            show(5);
+        }
+        if (s.resultRankAge) {
+            auto &rank = layers[17];
+            const auto start = s.resultRankOut ?
+                rank.timeline->resolveMovieClipFrame(rank.name,"characard_rankup_out",0) : 0u;
+            const auto tick = rank.timeline->playFromIndex(rank.name,start,s.resultRankAge-1);
+            if (!s.resultRankOut || tick+1 < rank.frames) {
+                show(17);
+                rank.tick = tick;
+                rank.options.playbackTicks = std::max(tick,s.resultRankAge-1);
+                show(18);
+                layers[18].tick = layers[18].timeline->playFromIndex(layers[18].name,0,s.resultRankAge-1);
+            }
+        }
+        labels.insert(labels.end(),s.unlockLabels.begin(),s.unlockLabels.end());
         show(9);
         for (unsigned side = 0; side < 2; ++side) {
             const unsigned first = 25+5*side;
@@ -3856,6 +3901,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         auto &s = *impl_;
         if (!s.afp || !s.info.reset || s.background.record) throw Error("Invalid result plate");
         try {
+            s.unlockLayers.swap(s.resultUnlockLayers[0]);
             auto &hidden = s.postLayers.at(0).options.hiddenObjects;
             for (const char *marker : {"stamp","stamp_huki_you","stamp_huki_rival"}) hidden.insert(marker);
             auto handle = s.createUserLayer(s.background,8,120,3,32);
@@ -4218,9 +4264,14 @@ void OriginalBm2d::appendMode(BootFrame &frame) {
 void OriginalBm2d::appendResult(BootFrame &frame) {
     auto &s = *impl_;
     for (const auto slot : s.resultActive) {
-        if (slot == s.resultOutcome) frame.glyphBeforeSprite = frame.sprites.size();
+        if (frame.glyphBeforeSprite == SIZE_MAX && (slot == s.resultOutcome || slot == 17))
+            frame.glyphBeforeSprite = frame.sprites.size();
         s.appendMovie(frame,s.postLayers.at(slot),false);
     }
+    if (!s.resultActive.empty())
+        for (unsigned level : {29u,28u,27u,26u})
+            for (const auto &layer : s.unlockLayers)
+                if (layer.visible && layer.level == level) s.appendMovie(frame,layer,false);
     s.resultActive.clear();
 }
 void OriginalBm2d::appendVersus(BootFrame &frame) {

@@ -31,7 +31,7 @@ def trace(image, flow):
     )
     end, stack = base+0x300000, base+0x400000
     local = flow == 7
-    song = 662 if local else 700
+    song = 646 if local else 700
 
     def put(p, value):
         u.mem_write(p, struct.pack("<I", value & 0xffffffff))

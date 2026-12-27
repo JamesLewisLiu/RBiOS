@@ -644,7 +644,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 initialX = current.cards.front().x;
                 originalLevels = current.levels;
             }
-            if (!inputTicks) guideSong = current.song;
+            if (!inputTicks) {
+                guideSong = current.song;
+                if (!guideTicks) startSong = current.song;
+            }
             if (inputTicks == 23) {
                 const auto card = std::find_if(current.cards.begin(),current.cards.end(),[&](const auto &row) {
                     return row.x >= 0 && row.x < 440 && row.song != current.song && row.enabled;
@@ -670,6 +673,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     const auto loadSheet = post.loadStageSheet;
     const auto makeActors = post.stageController;
     const auto bindResultWindows = post.bindResultUnlocks;
+    const auto resultAwards = post.resultAwards;
+    const auto updateAward = post.updateUnlock;
     const auto bindPlate = post.bindResultPlate;
     const auto bindResultMovies = post.bindResultMovies;
     const auto bindResultPlayer = post.bindResultPlayer;
@@ -684,10 +689,12 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     const auto prepareVs = post.prepareVersus;
     const auto bindVsControls = post.bindVersus;
     const auto drawVs = post.drawVersus;
+    const auto nextBattle = post.nextBattleScene;
     const auto drawResult = post.drawResult;
     const auto startResultSound = post.startResultSound;
     for (unsigned id : {8u,7u}) {
         selectionTicks = guideTicks = inputTicks = 0;
+        startSong = 0;
         requestedSong = UINT32_MAX;
         previewPlays = previewRequests = 0;
         moved = switched = cardSelected = false;
@@ -709,7 +716,31 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(word(resultScene+316) == (id == 8 ? 15u : 16u));
             bindResultMovies(links);
         };
-        unsigned windows = 0, resultFrames = 0, resultSound = 0;
+        unsigned windows = 0, resultFrames = 0, resultSound = 0, entryFrames = 0, readyFrames = 0;
+        unsigned awardFrames = 0;
+        post.resultAwards = [&] {
+            auto awards = resultAwards();
+            // Supply one presentation-only character notice after rank up.
+            if (rankTrace) awards.push_back({6,54,0,0,0});
+            return awards;
+        };
+        post.updateUnlock = [&](const auto &award) {
+            CHECK(rankTrace && award.row.group == 6 && award.row.id == 54);
+            ++awardFrames;
+            return updateAward(award);
+        };
+        bool resumed = false;
+        unsigned childAfterResult = UINT32_MAX;
+        OriginalProcesses::StartArea nextArea{};
+        post.nextBattleScene = [&](unsigned previous) {
+            const auto child = nextBattle(previous);
+            if (previous == 26) {
+                CHECK(resultReleased && !resumed);
+                resumed = true;
+                childAfterResult = child;
+            }
+            return child;
+        };
         post.startResultSound = [&] {
             CHECK(resultScene && !resultSound && word(resultScene+112) == 1);
             startResultSound();
@@ -721,11 +752,13 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             if (age < 102) {
                 CHECK(word(resultScene+80) == 0x100c2e50);
                 CHECK(word(resultScene+112) == (age == 0 ? 1u : age <= 40 ? 2u : 3u));
-            } else {
-                CHECK(word(resultScene+80) == 0x100c2d10);
+            } else if (word(resultScene+80) == 0x100c2d10) {
                 CHECK(word(resultScene+124) == age-102+1);
             }
-            CHECK(word(render.data()+748) == (age < 40 ? 40-age : 0u));
+            if (word(resultScene+80) == 0x100c2e50 || word(resultScene+80) == 0x100c2d10) ++entryFrames;
+            if (word(resultScene+80) == 0x100c2300 && word(resultScene+112) == 9) ++readyFrames;
+            if (word(resultScene+80) != 0x100c16c0)
+                CHECK(word(render.data()+748) == (age < 40 ? 40-age : 0u));
             if (age >= 60) {
                 for (unsigned side = 0; side < 2; ++side) {
                     const auto player = post.resultPlayer(side);
@@ -741,7 +774,13 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     }
                 }
             }
-            if (versusTrace || rankTrace) {
+            if (versusTrace && age >= entryFrames) {
+                std::cout << "continuation " << id;
+                for (unsigned offset : {80,104,112,116,124,128})
+                    std::cout << ' ' << word(resultScene+offset);
+                std::cout << ' ' << unsigned(resultScene[120]) << '\n';
+            }
+            if ((versusTrace || rankTrace) && age < entryFrames) {
                 std::cout << "result " << id << ' ' << age;
                 for (unsigned offset : {80,104,112,116,124,128})
                     std::cout << ' ' << word(resultScene+offset);
@@ -810,6 +849,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 CHECK(keys[i] == "bpm_as_0"+std::to_string(tempo/scale%10));
             }
             auto controls = bindResultControls(music,keys);
+            nextArea = controls.buttons[0];
             for (const auto &area : controls.buttons) CHECK(area.bounds[1] > 0 && area.bounds[3] > 0);
             return controls;
         };
@@ -1057,7 +1097,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             }
         };
         menu = {};
-        menu.apply = [](unsigned row) { CHECK(row == 2); };
+        menu.apply = [](unsigned row) { CHECK(row == 2 || row == 6); };
         const auto free = tasks.freeCount();
         test::ProcessRig::startBattle(flow,id,[&](size_t n) {
             auto block = std::make_unique<uint8_t[]>(n);
@@ -1083,6 +1123,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                                             int(area.ty+area.b*x+area.d*y),false};
                 };
                 if (guideTicks == 20) press(genreArea,62);
+                if (id == 8 && readyFrames == 4) press(nextArea,9601);
                 if (inputTicks >= 4 && inputTicks < 9)
                     sample.contacts[0] = {70,true,inputTicks == 4,false,575-80*int(inputTicks-4),944,false};
                 if (inputTicks == 15) press(levelArea,71);
@@ -1124,11 +1165,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     CHECK(tasks.wait(word(resultScene+68)) == 0);
                     resultJoined = true;
                 }
-                if (select && selectionTicks >= 156 && word(select+88)) {
+                if (select && selectionTicks >= (id == 8 ? 156u : 86u) && word(select+88)) {
                     exitMethods.push_back(word(select+88));
                     if (id == 7 && exitMethods.size() == 1) {
                         const auto &record = network.record();
-                        CHECK(word(record.data()+12904) == 156 && word(record.data()+32) == 157);
+                        CHECK(word(record.data()+12904) == 86 && word(record.data()+32) == 87);
                         CHECK(select[504] && record[13368]);
                     }
                 }
@@ -1151,7 +1192,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 bm.appendResult(frame);
                 if (resultScene && resultSound) {
                     CHECK(!frame.sprites.empty() && !frame.glyphs.empty());
-                    CHECK(frame.glyphBeforeSprite > 0 && frame.glyphBeforeSprite <= frame.sprites.size());
+                    if (resultFrames < entryFrames)
+                        CHECK(frame.glyphBeforeSprite > 0 && frame.glyphBeforeSprite <= frame.sprites.size());
                     ++resultFrames;
                 }
                 bm.appendTutorial(frame);
@@ -1174,6 +1216,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     previewStarted = false;
                 }
                 flow.finishFrame();
+                if (resumed) break;
                 // Give the real worker its original 16 ms admission interval
                 // in this host test, which otherwise runs without a display.
                 if (audio.musicPending()) {
@@ -1193,11 +1236,22 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " objects=" << stageCreated << " processed=" << stageProcessed
                   << " hits=" << stageHits << "/" << stageTouches << " end=" << endFrames
                   << " ms=" << songPosition << '\n';
-        if (boundary != "Result continuation 100C2300 unavailable")
+        if (!boundary.empty())
             throw Error("Unexpected music selection boundary: "+boundary);
-        CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
-        std::cerr << "result frames=" << resultFrames << "\n";
-        CHECK(windows == 2 && plate && entryDispatched && resultFrames == (rankTrace ? 108u : 222u) && resultSound == 1);
+        CHECK(guideTicks == (id == 8 ? 68u : 0u));
+        CHECK(inputTicks >= 38 && moved && switched && cardSelected);
+        std::cerr << "result frames=" << entryFrames << " displayed=" << resultFrames
+                  << " ready=" << readyFrames << " child=" << childAfterResult << "\n";
+        CHECK(resumed && childAfterResult == 25 && resultFrames > entryFrames);
+        CHECK(network.record()[12864] && network.record()[12865]);
+        CHECK(!network.record()[12916] && !network.record()[12917]);
+        CHECK(!word(network.record().data()+13243));
+        CHECK(readyFrames == (id == 8 ? 6u : 1801u) && !menu.timerEnabled);
+        CHECK(data.battle().round == 1 && request.index == unsigned(id == 7));
+        CHECK(rankTrace ? awardFrames >= 340 : awardFrames == 0);
+        post.updateUnlock = updateAward;
+        post.resultAwards = resultAwards;
+        CHECK(windows == 2 && plate && entryDispatched && entryFrames == (rankTrace ? 108u : 222u) && resultSound == 1);
         CHECK(bankRestored && stageReleased && post.stageResultReady);
         CHECK(resultJoined && resultBound && resultReleased && !resultScene && scorePanels == 2 && resultLabels == 2);
         std::vector<unsigned> expected{40,41,38,39,10,75,59,60,61,66,9,13,14,10,62};
@@ -1212,8 +1266,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(played && stageCreated == int(played->objects.size()) && stageProcessed > 0);
         CHECK(songPosition > 1000 && songStarts == startsBefore+1 && actors.expired());
         CHECK(id == 8 ? stageHits == 117 && stageTouches == stageHits : !stageTouches && !stageHits);
-        CHECK(guideSong != startSong && confirmedSong == tapSong && retired && versusBound);
-        CHECK(vsPackages == 5 && versusJoined && selectionTicks == (id == 7 ? 162u : 159u));
+        CHECK((!guideTicks || guideSong != startSong) && confirmedSong == tapSong && retired && versusBound);
+        CHECK(vsPackages == 5 && versusJoined && selectionTicks == (id == 7 ? 92u : 159u));
         CHECK(vsRetired && stageJoined && stagePackages == 14);
         CHECK(showedStamp == (stampCount > 0));
         if (versusTrace && id == 7) CHECK(stampCount == 12);
@@ -1232,7 +1286,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(modes.size() >= 3 && modes[modes.size()-3] == 16 &&
               modes[modes.size()-2] == 15 && modes.back() == 12);
         const auto *stages = data.block(data.owner(OriginalGameData::Kind::stageResult)).bytes;
-        const auto *stage = stages+4+1780*word(stages+10684);
+        const auto *stage = stages+4+1780*request.index;
+        CHECK(word(stages+10684) == request.index+1 && stage[297]);
         CHECK(word(stage) == (id == 7) && word(stage+8) == confirmedSong && word(stage+12) == confirmedDifficulty);
         CHECK(word(stage+16) == confirmedDifficulty && word(stage+20) == 1);
         CHECK(!stage[28] && word(stage+32) == 1 && word(stage+1176) < 16 && stage[1180]);
@@ -1251,7 +1306,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(word(config+200) == 2 && word(stage+1064) == 2);
         CHECK(stage[128] && stage[204] && !word(stage+1656) && !word(stage+1660));
         for (unsigned side = 0; side < 2; ++side) {
-            const auto &notes = data.battle().notes[0][side];
+            const auto &notes = data.battle().notes[request.index][side];
             CHECK(!notes.empty());
             unsigned hits = 0;
             for (size_t j = 0; j < notes.size(); j += 4) {
@@ -1263,11 +1318,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(events.size() == eventsBefore+unsigned(id == 7));
         if (id == 7) CHECK(events.back() == "/coin/single_local");
         CHECK(word(data.battle().setup.data()+0xf4) == 1);
-        CHECK(previewRequests >= 2 && previewPlays == previewRequests && requestedSong == tapSong);
         std::cerr << "preview flow=" << id << " requests=" << previewRequests
                   << " starts=" << previewPlays << " final=" << requestedSong << '\n';
+        CHECK(previewRequests == (id == 8 ? 2u : 1u) && previewPlays == previewRequests && requestedSong == tapSong);
         CHECK(!audio.firstStreamMilliseconds());
-        CHECK(loaded && tasks.freeCount() == free && menu.current == 2);
+        CHECK(loaded && tasks.freeCount() == free && menu.current == 6);
         CHECK(finishedLocal == (id == 7) && network.state().musicSearch.attempts == unsigned(id == 8));
         CHECK(!bm.state().primitiveBytes);
         const auto &battle = data.battle();

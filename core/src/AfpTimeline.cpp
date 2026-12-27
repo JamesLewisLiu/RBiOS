@@ -290,8 +290,14 @@ std::vector<AfpSpriteCommand> AfpTimeline::sampleExportedFrame(const AfpPackage 
         const auto &tag = *def->second;
         if (tag.sprite) {
             const auto &tl = *tag.sprite;
-            if (tl.frames.empty() || tick >= tl.frames.size())
-                throw Error("AFP frame outside symbol timeline");
+            // Nested empty clips (including the result button's script
+            // target) have no display list. Exported roots still need a frame.
+            if (tl.frames.empty() && active.size() > 1) {
+                active.erase(id);
+                return;
+            }
+            if (tick >= tl.frames.size())
+                throw Error("AFP frame outside symbol timeline " + path + " at " + std::to_string(tick) + "/" + std::to_string(tl.frames.size()));
             struct Object {
                 AfpPlacement p;
                 uint32_t born;

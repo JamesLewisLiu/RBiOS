@@ -82,6 +82,7 @@ class OriginalGameNetwork {
     bool start(Inputs, const Before & = {});
     void pollOffline(const Inputs &);
     void resetSession();
+    void leaveResult();
     void beginMusicSession(unsigned mode,unsigned side,OriginalRandom &);
     bool pollMusicSession(bool cancel,const uint8_t *account,size_t accountSize,
                           const uint8_t *profile,size_t profileSize);

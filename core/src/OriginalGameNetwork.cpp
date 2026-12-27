@@ -463,6 +463,12 @@ bool OriginalGameNetwork::start(Inputs in, const Before &before) {
 void OriginalGameNetwork::pollOffline(const Inputs &in) {
     impl_->pollOffline(in);
 }
+void OriginalGameNetwork::leaveResult() {
+    if (!impl_->main || impl_->closed) throw Error("Missing result network owner");
+    auto *p = impl_->data(impl_->main);
+    p[12916] = p[12917] = 0;
+    std::memset(p+13243,0,4);
+}
 void OriginalGameNetwork::resetSession() {
     impl_->resetSession();
 }

@@ -170,6 +170,11 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
         return data.startBattleController(tables,sheet,stream);
     };
     stopVersusSound = [&audio] { audio.stopEffect(189); };
+    resetResultSession = [&network] { network.resetSession(); };
+    leaveResult = [&network] { network.leaveResult(); };
+    resultExtra = [&data] {
+        return data.block(data.owner(OriginalGameData::Kind::playerInfo)).bytes[212] != 0;
+    };
     startResultSound = [&audio] {
         // 10051CF0 and 10053820 select variation two after stopping slot 189.
         audio.setVariationVolume(0x5b12,127);

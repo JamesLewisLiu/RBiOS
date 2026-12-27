@@ -4171,6 +4171,9 @@ struct OriginalProcesses::Impl {
             for (unsigned offset : {348,344})
                 if (word(p+offset)) releaseUnlocks(target(p+offset));
             resultAge = 0;
+            resultNext = {};
+            resultRankAge = 0;
+            resultRankOut = false;
             resultNumbers = {};
             resultControls = {};
             resultAreas = {};
@@ -8795,7 +8798,121 @@ struct OriginalProcesses::Impl {
     }
     PostCaution::ResultControls resultControls{};
     std::array<StartArea,2> resultAreas{};
-    unsigned resultAge = 0;
+    unsigned resultAge = 0, resultRankAge = 0;
+    bool resultRankOut = false;
+    Title::StartButton resultNext{};
+    void stepResultContinuation(uint8_t *scene,uint8_t *seq,const AppServices &app) {
+        if (!app.overlays || !app.overlays->menu || !following->resetResultSession ||
+            !following->resultContinueFrame || !following->leaveResult || !following->resultExtra)
+            throw Error("Missing result continuation services");
+        auto &menu = *app.overlays->menu;
+        auto *callback = scene+72;
+        const auto method = word(scene+80), state = word(scene+112), age = word(scene+128);
+        auto *nextButton = at(target(scene+300));
+        auto *awards = at(target(scene+344));
+        auto next = [&](unsigned step) { queueVs(callback,0,step); };
+        if (method == 0x100c2300) {
+            switch (state) {
+            case 0:
+                // 1007FCA0 is false for both offline guests.
+                following->resetResultSession();
+                next(1);
+                break;
+            case 1:
+                if (scene[394]) throw Error("Reflesia result animation unavailable");
+                next(3);
+                break;
+            case 3:
+                if (scene[396]) throw Error("Filtered result animation unavailable");
+                next(4);
+                break;
+            case 4:
+                if (!scene[393]) next(7);
+                else if (age > 30) next(5);
+                break;
+            case 5:
+                if (!age) {
+                    put(scene+380,0);
+                    musicFloat(scene+376,-8.466666f);
+                } else if (age == 15) {
+                    following->play(0x6740);
+                    resultRankAge = 1;
+                    next(6);
+                }
+                break;
+            case 6:
+                if (age >= 240 || lastInput.firstPanelPress()) {
+                    musicFloat(scene+376,8.466666f);
+                    put(scene+380,0);
+                    resultRankAge = 1;
+                    resultRankOut = true;
+                    next(7);
+                }
+                break;
+            case 7:
+                if (!age && word(awards+276) == word(awards+272)) next(8);
+                if (age == 60) {
+                    put(awards+36,0x1012fe70);
+                    put(awards+44,0);
+                    awards[48] = 1;
+                }
+                if (age > 60 && awards[293]) next(8);
+                if (age >= 60 && !awards[293]) stepUnlockPanel(awards);
+                break;
+            case 8:
+                next(9);
+                break;
+            case 9:
+                if (!age) {
+                    menu.timerEnabled = !following->eventMode;
+                    nextButton[12] = 1;
+                    scene[391] = 0;
+                }
+                // 100C11B0 samples the new contact after 100C2300.
+                if (resultNext.ready() || (menu.timerEnabled && menu.countdown <= 0)) {
+                    following->play(0x6470);
+                    next(13);
+                }
+                break;
+            case 13:
+                menu.timerEnabled = false;
+                at(target(scene+304))[12] = at(target(scene+304))[44] = 0;
+                queueVs(callback,0x100c1830,0);
+                break;
+            default: throw Error("Unsupported guest result state");
+            }
+            float slope = 0;
+            std::memcpy(&slope,scene+376,4);
+            if (slope != 0) {
+                auto tick = word(scene+380);
+                int volume = int(double(tick)*slope+(slope > 0 ? 0 : 127));
+                if ((slope > 0 && volume >= 127) || (slope < 0 && volume <= 0)) {
+                    put(scene+376,0);
+                    tick = 0;
+                }
+                following->setTutorialLevel(0x5b12,int16_t(std::clamp(volume,0,127)));
+                put(scene+380,tick+1);
+            }
+        } else if (method == 0x100c1830) {
+            if (!state) next(word(scene+364) == 3 && following->resultExtra() ? 1 : 2);
+            else if (state == 1) throw Error("Extra stage announcement 100C18A8 unavailable");
+            else queueVs(callback,0x100c16c0,0);
+        } else if (method == 0x100c16c0) {
+            auto *render = following->render.data;
+            render[741] = 0;
+            render[742] = 1;
+            put(render+744,0);
+            put(render+748,40);
+            put(render+752,40);
+            put(render+756,0);
+            following->leaveResult();
+            if (!router->pop(26,seq,0)) throw Error("Result return mailbox full");
+        } else throw Error("Unknown result callback");
+        updateMusicButton(resultNext,nextButton,resultControls.buttons[0],nextButton[12]);
+        following->resultContinueFrame(nextButton[12] != 0,resultRankAge,resultRankOut);
+        if (resultRankAge) ++resultRankAge;
+        if (menu.timerEnabled && menu.countdown > 0) --menu.countdown;
+    }
     PostCaution::ResultNumbers resultNumbers{};
     void advanceResultNumbers(uint8_t *scene) {
         for (unsigned side = 0; side < 2; ++side) {
@@ -9102,8 +9219,14 @@ struct OriginalProcesses::Impl {
             if (phase == 3) {
                 commitVs(scene+72);
                 const auto method = word(scene+80);
-                if (method != 0x100c2e50 && method != 0x100c2d10)
-                    throw Error("Result continuation 100C2300 unavailable");
+                if (method != 0x100c2e50 && method != 0x100c2d10) {
+                    stepResultContinuation(scene,seq,app);
+                    ++resultAge;
+                    tickVsClock(scene+72);
+                    advanceResultNumbers(scene);
+                    stepBaseScene(scene,seq);
+                    return;
+                }
                 auto *render = following->render.data;
                 auto next = [&](unsigned state) {
                     put(scene+116,state);
@@ -9139,6 +9262,14 @@ struct OriginalProcesses::Impl {
                     if (!following->startResultSound || !following->drawResult)
                         throw Error("Missing result playback services");
                     following->startResultSound();
+                    if (app.overlays && app.overlays->menu) {
+                        auto &menu = *app.overlays->menu;
+                        menu.requested = menu.current = 6;
+                        menu.ready = true;
+                        menu.timerEnabled = false;
+                        menu.countdown = following->eventMode ? 99*60 : 30*60;
+                        if (menu.apply) menu.apply(6);
+                    }
                     put(render+744,1);
                     put(render+748,40);
                     put(render+752,40);

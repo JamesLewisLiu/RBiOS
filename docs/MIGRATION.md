@@ -179,3 +179,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Result player labels and area controls](ORIGINAL_TEST_FLOW.md#result-player-labels-and-area-controls) covers the player text bindings, companion texture atlas and ghost number before the award window.
 - [Guest result award windows](ORIGINAL_TEST_FLOW.md#guest-result-award-windows) covers both release windows, grade items, the screen plate and entry callback state zero.
 - [Result entry and outcome playback](ORIGINAL_TEST_FLOW.md#result-entry-and-outcome-playback) covers the guest result transition, score digits, original clear and failure movies and touch skip.
+- [Guest result continuation](ORIGINAL_TEST_FLOW.md#guest-result-continuation) covers rank and award playback, NEXT, expiry and the battle parent's next selection request.
