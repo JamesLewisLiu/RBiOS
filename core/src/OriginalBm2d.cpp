@@ -141,6 +141,7 @@ struct OriginalBm2d::Impl {
     std::map<unsigned,std::unique_ptr<AfpPackage>> postPackages;
     std::unique_ptr<AfpPackage> characterPackage, smallCharacterPackage;
     std::vector<LogoLayer> postLayers, modeLayers, unlockLayers, tutorialLayers;
+    std::array<std::vector<LogoLayer>,2> resultUnlockLayers;
     OriginalProcesses::PostCaution::SelectedMusic selectedMusic{};
     std::array<std::array<std::array<int,2>,2>,2> captionPoints{};
     std::array<std::array<unsigned,2>,2> captionWidths{};
@@ -344,6 +345,7 @@ struct OriginalBm2d::Impl {
         modeAreas = {};
         hideUnlock();
         unlockLayers.clear();
+        for (auto &layers : resultUnlockLayers) layers.clear();
         largeJacket.reset();
         jacketKey.clear();
         tutorialSubmitted = false;
@@ -3749,14 +3751,14 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
 
         stage.timelines = std::move(timelines);
     };
-    services.bindUnlocks = [this] {
+    auto unlockSet = [this](unsigned base) {
         const auto &package = *impl_->postPackages.at(13);
         const auto &descriptors = OriginalProcesses::PostCaution::unlockMovies;
         std::vector<Impl::LogoLayer> layers(descriptors.size());
         for (size_t i = 0; i < layers.size(); ++i) {
             auto &layer = layers[i];
             layer.name = descriptors[i].name;
-            layer.level = descriptors[i].level;
+            layer.level = base+(descriptors[i].level-18);
             layer.playing = descriptors[i].play;
             layer.source = &package;
             layer.packageId = 13;
@@ -3768,7 +3770,26 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
                 if (tag.sprite && tag.id == symbol) layer.frames = uint32_t(tag.sprite->frames.size());
             if (!layer.frames) throw Error("Empty unlock movie: " + layer.name);
         }
-        impl_->unlockLayers = std::move(layers);
+        return layers;
+    };
+    services.bindUnlocks = [this,unlockSet] { impl_->unlockLayers = unlockSet(18); };
+    services.bindResultUnlocks = [this,unlockSet](unsigned slot) {
+        impl_->resultUnlockLayers.at(slot) = unlockSet(26);
+    };
+    services.bindResultPlate = [this] {
+        auto &s = *impl_;
+        if (!s.afp || !s.info.reset || s.background.record) throw Error("Invalid result plate");
+        try {
+            auto &hidden = s.postLayers.at(0).options.hiddenObjects;
+            for (const char *marker : {"stamp","stamp_huki_you","stamp_huki_rival"}) hidden.insert(marker);
+            auto handle = s.createUserLayer(s.background,8,120,3,32);
+            s.info.afp = s.afp->stats();
+            s.info.counters = s.memory->counters();
+            return handle;
+        } catch (...) {
+            s.releaseBackground();
+            throw;
+        }
     };
     services.hideUnlock = [this] { impl_->hideUnlock(); };
     services.drawUnlockLabels = [this](std::vector<BootLabel> &out) {
@@ -4073,7 +4094,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
     };
     services.release = [this](unsigned id) {
         if (id == 25) impl_->releaseMemoryLayers();
-        if (id == 27 || id == 23 || id == 25 || id == 37) impl_->releaseBackground();
+        if (id == 27 || id == 23 || id == 25 || id == 26 || id == 37) impl_->releaseBackground();
         impl_->releasePost();
     };
 }

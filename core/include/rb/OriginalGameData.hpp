@@ -285,6 +285,8 @@ class OriginalGameData {
     OriginalProcesses::PostCaution::StageRequest stageRequest(const OriginalGameTables &,const Clock &) const;
     std::shared_ptr<OriginalStageController> startBattleController(
         const OriginalGameTables &,const MusicSheet &,OriginalRandom &) const;
+    std::vector<OriginalProcesses::PostCaution::Unlock> resultAwards(const OriginalGameTables &);
+    void resultGradeItems(const OriginalGameTables &,const Clock &);
     void collectStageUnlocks(const OriginalGameTables &,const Clock &);
     void updateStageRecord(const OriginalStageController &,const Clock &);
     const std::array<uint32_t,256> &updateGuestStageCounters(

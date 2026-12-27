@@ -668,6 +668,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     const auto requestBank = post.requestStageMusic;
     const auto loadSheet = post.loadStageSheet;
     const auto makeActors = post.stageController;
+    const auto bindResultWindows = post.bindResultUnlocks;
+    const auto bindPlate = post.bindResultPlate;
     const auto bindResultMovies = post.bindResultMovies;
     const auto bindResultPlayer = post.bindResultPlayer;
     const auto bindResultPlayerLabels = post.bindResultPlayerLabels;
@@ -703,6 +705,20 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(links[4].child == (id == 8 ? 12u : 13u));
             CHECK(word(resultScene+316) == (id == 8 ? 15u : 16u));
             bindResultMovies(links);
+        };
+        unsigned windows = 0;
+        bool plate = false, entryDispatched = false;
+        post.bindResultUnlocks = [&](unsigned slot) {
+            CHECK(slot == windows && resultScene && slot < 2);
+            CHECK(word(resultScene+344+4*slot) && word(resultScene+172) == 32+slot);
+            bindResultWindows(slot);
+            ++windows;
+        };
+        post.bindResultPlate = [&] {
+            CHECK(windows == 2 && word(resultScene+172) == 34 && !word(resultScene+352));
+            const auto handle = bindPlate();
+            plate = handle != 0;
+            return handle;
         };
         unsigned scorePanels = 0, resultLabels = 0;
         post.bindResultPlayerLabels = [&](const auto &player) {
@@ -1032,6 +1048,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     if (readyTicks == 15 && stampCount) press(vsLayout.stamp,77);
                     if (readyTicks == 24 && id == 8) press(vsLayout.controls[0],78);
                 }
+                if (resultScene && plate && resultScene[120] && word(resultScene+116) == 1) {
+                    CHECK(word(resultScene+80) == 0x100c2e50 && word(resultScene+172) == 35);
+                    CHECK(word(resultScene+344) && word(resultScene+348) &&
+                          word(resultScene+344) != word(resultScene+348));
+                    CHECK(word(resultScene+356) && !word(resultScene+112));
+                    CHECK(word(resultScene+124) == 1 && word(resultScene+128) == 1);
+                    entryDispatched = true;
+                }
                 if (game && word(game+16) == 4) {
                     const auto live = actors.lock();
                     CHECK(live && drained && word(game+12) == (forceRetire ? 3u : 2u));
@@ -1116,9 +1140,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " objects=" << stageCreated << " processed=" << stageProcessed
                   << " hits=" << stageHits << "/" << stageTouches << " end=" << endFrames
                   << " ms=" << songPosition << '\n';
-        if (boundary != "Result award window 100C4A71 unavailable")
+        if (boundary != "Result opening playback 100C2E50 state 1 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
+        CHECK(windows == 2 && plate && entryDispatched);
         CHECK(bankRestored && stageReleased && post.stageResultReady);
         CHECK(resultJoined && resultBound && resultReleased && !resultScene && scorePanels == 2 && resultLabels == 2);
         std::vector<unsigned> expected{40,41,38,39,10,75,59,60,61,66,9,13,14,10,62};

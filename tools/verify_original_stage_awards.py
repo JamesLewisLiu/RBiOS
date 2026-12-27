@@ -25,6 +25,9 @@ def cases():
             for hit in (0, 1):
                 yield (song, diff, mode, 1, 27, prior, 2 + hit, 89 + hit,
                        available, cards.get(song, 0), 8 + hit, 0)
+    # Round four and the chart clear both request song 864. The
+    # subsequent result window must keep a single notice for this pair.
+    yield (864, 3, 0, 4, 27, 945, 3, 90, 0, 0, 0, 0)
     for phase in (1, 2, 3, 10, 11):
         for song, diff, prior in [(852, 0, 945), (864, 3, 945), (212, 0, 834), (212, 0, 833)]:
             yield (song, diff, 0, 2, phase, prior, 3, 90, 0, 0, 0, 0)

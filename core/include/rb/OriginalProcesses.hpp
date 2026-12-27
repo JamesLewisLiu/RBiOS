@@ -857,6 +857,10 @@ class OriginalProcesses {
             {"reflesia_music_cover_08",20,true}
         }};
         std::function<void()> bindUnlocks;
+        std::function<void(unsigned)> bindResultUnlocks;
+        std::function<std::vector<Unlock>()> resultAwards;
+        std::function<uint32_t()> bindResultPlate;
+        std::function<void()> resultGradeItems;
         std::function<float()> captionSpace;
         std::function<void(unsigned)> bind, release;
         std::function<void()> openingSelect;

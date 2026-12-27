@@ -177,3 +177,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Result captions and controls](ORIGINAL_TEST_FLOW.md#result-captions-and-controls) covers character level art, title and artist bindings, three control regions and both sets of tempo digits.
 - [Guest score panels](ORIGINAL_TEST_FLOW.md#guest-score-panels) covers both panel owners, side selection, card and rank movies and 23 counter targets per side.
 - [Result player labels and area controls](ORIGINAL_TEST_FLOW.md#result-player-labels-and-area-controls) covers the player text bindings, companion texture atlas and ghost number before the award window.
+- [Guest result award windows](ORIGINAL_TEST_FLOW.md#guest-result-award-windows) covers both release windows, grade items, the screen plate and entry callback state zero.

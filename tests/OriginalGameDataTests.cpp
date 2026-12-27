@@ -714,6 +714,33 @@ void stageAwards(const char *path,bool packages = false,bool skill = false,bool 
         put(rule+76+4*diff,10);
         data.collectStageUnlocks(tables,clock);
         const auto &batch = data.battle().awards[index];
+        const auto notices = data.resultAwards(tables);
+        std::vector<std::pair<unsigned,unsigned>> unique;
+        for (const auto &award : batch) {
+            const auto key = std::make_pair(award.group,award.id);
+            if (std::find(unique.begin(),unique.end(),key) == unique.end()) unique.push_back(key);
+        }
+        CHECK(notices.size() == unique.size());
+        for (size_t i = 0; i < notices.size(); ++i) {
+            CHECK(notices[i].group == unique[i].first && notices[i].id == unique[i].second);
+            CHECK(!notices[i].flags);
+        }
+        CHECK(tables.itemCounts[3] >= 6);
+        for (unsigned grade : {0,11,12,23,24,35,36,47,48,59,60,63}) {
+            put(get(Kind::playerInfo)+24,grade);
+            for (unsigned j = 1; j <= 5; ++j) {
+                auto *p = item(3)+24*j;
+                put(p+12,0);
+                p[20] = 0;
+                p[21] = j == 3;
+            }
+            data.resultGradeItems(tables,clock);
+            for (unsigned j = 1; j <= 5; ++j) {
+                const auto *p = item(3)+24*j;
+                const bool eligible = j != 3 && j <= (grade < 60 ? grade/12+1 : 1);
+                CHECK(p[12] == (eligible ? 2 : 0) && p[20] == eligible);
+            }
+        }
         std::cout << data.chartState(song,diff) << ' ' << batch.size();
         for (const auto &award : batch) {
             CHECK(award.id < tables.itemCounts[award.group]);

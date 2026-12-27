@@ -2507,7 +2507,7 @@ x86 vector at stage +1752. Its contents survive the stage actor cleanup.
 python tools/verify_original_stage_awards.py <module> <rboriginalgamedata>
 ```
 
-The isolated original selectors ran in order for 124 cases. All 81
+The isolated original selectors ran in order for 125 cases. All 83
 requests matched the native list in order. The PE test captures the
 vector insertions at 100087B0 before application. The native side also
 checks the resulting chart state, item ownership and notification bits.
@@ -2680,6 +2680,31 @@ include the display-only rank fixture. These checks do not establish
 pixel-for-pixel label placement or the behavior of area presses.
 
 After the two panels, 100C486E constructs the four-digit ghost counter
-at scene +312 using the count from +384. The next guest call is the
-award window allocation at 100C4A71 followed by 1012DE50. The visible
-result callback and next-stage input remain open.
+at scene +312 using the count from +384. The next allocation is the first guest award window.
+
+## Guest result award windows
+
+100C4A71 and 1012DE50 construct two independent 308-byte release
+windows at scene +344 and +348. Each has its own proxy, list, 11 main
+movies and nine cover movies. The shared 1012DFB0 binder uses level 26
+for each result window and retains level 18 for mode entry.
+
+100C1BA0 visits the current stage's status-two awards for the first
+window. 1012DD40 validates IDs and 1012D8E0 rejects duplicate group
+and item pairs while retaining the first notice. The original account
+and non-guest branches remain unsupported. The second guest window
+begins empty. The hidden 1012D560 plate at +356 owns a one-quad layer
+at priority 32. The initial control flags disable the guest share and
+list buttons. Grade bands select up to five eligible group-three items.
+
+Both mounted routes check two different owners, a 35-entry component
+list, a nonzero plate handle, dispatch of 100C2E50 and release of the
+scene. The stage award verifier now includes a pair of overlapping
+grants for 864. The PE comparisons cover the stage requests. The
+host separately checks notice deduplication and grade grants at both
+edges of each band, including a disabled item.
+
+The first update plays command 5B12 and queues state one. The current
+boundary is the second update of 100C2E50 before opening playback.
+Animation submission, result input and the return to the next stage
+remain open. The isolated host fixtures do not alter device admission.

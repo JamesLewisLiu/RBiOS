@@ -2543,6 +2543,39 @@ const std::array<uint32_t,256> &OriginalGameData::updateGuestStageCounters(
     return params;
 }
 
+std::vector<OriginalProcesses::PostCaution::Unlock> OriginalGameData::resultAwards(const Tables &t) {
+    auto &d = *impl_;
+    if (!d.battle.active || d.bytes(Kind::account)[24])
+        throw Error("Result awards require an offline guest");
+    const auto index = word(d.bytes(Kind::stageResult)+10684);
+    std::vector<OriginalProcesses::PostCaution::Unlock> out;
+    // 100C1BA0 -> 1012DD40 -> 1012D8E0. The stage list contains
+    // status-two grants. Avoid applying the already committed grants twice.
+    for (const auto &entry : d.battle.awards[index <= 5 ? index : 0]) {
+        if ((entry.group == 0 && entry.id >= songCount) || (entry.group == 6 && entry.id >= 86) ||
+            (entry.group == 8 && entry.id >= 40) ||
+            (entry.group == 13 && (entry.id >= songCount || entry.parameter > 8))) continue;
+        if (entry.group == 7 && entry.id < t.titleSides.size()) {
+            const auto side = t.titleSides[entry.id];
+            auto *config = d.bytes(Kind::playerConfig);
+            if (side < 2 && config[20+side]) put(config+12+4*side,entry.id);
+        }
+        if (std::none_of(out.begin(),out.end(),[&](const auto &prior) {
+                return prior.group == entry.group && prior.id == entry.id;
+            })) out.push_back({entry.group,entry.id,entry.parameter,entry.extra,0});
+    }
+    return out;
+}
+
+void OriginalGameData::resultGradeItems(const Tables &t,const Clock &clock) {
+    auto &d = *impl_;
+    if (!d.battle.active || !clock) throw Error("Missing grade grant context");
+    const auto grade = int32_t(word(d.bytes(Kind::playerInfo)+24));
+    const unsigned last = grade < 0 || grade >= 60 ? 1 : unsigned(grade)/12+1;
+    for (unsigned id = 1; id <= last; ++id)
+        if (d.canGrant(t,3,id)) d.grant(t,clock,{3,id,0,0,0});
+}
+
 void OriginalGameData::collectStageUnlocks(const Tables &t,const Clock &clock) {
     auto &d = *impl_;
     if (!d.battle.active || !clock) throw Error("Missing stage award context");

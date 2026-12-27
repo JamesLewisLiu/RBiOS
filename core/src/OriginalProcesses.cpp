@@ -3933,12 +3933,13 @@ struct OriginalProcesses::Impl {
         dropPanelList(p,0x44);
         release(sub);
     }
-    void bindUnlocks(uint32_t sub) {
-        // 1012DFB0 receives level 18 on the mode path.
-        if (!following->bindUnlocks || !following->captionSpace)
+    void bindUnlocks(uint32_t sub,unsigned slot = 2) {
+        const unsigned priority = slot < 2 ? 26 : 18;
+        if (!(slot < 2 ? bool(following->bindResultUnlocks) : bool(following->bindUnlocks)) ||
+            !following->captionSpace)
             throw Error("Missing unlock graphics services");
         auto *p = at(sub);
-        put(p+16,18);
+        put(p+16,priority);
         auto add = [&](unsigned offset,unsigned size) {
             const auto id = create(size);
             link(sub,offset,id);
@@ -3950,7 +3951,8 @@ struct OriginalProcesses::Impl {
             put(p+field+4,count);
             for (unsigned i = 0; i < count; ++i) put(at(table,4*i),i+1);
         }
-        following->bindUnlocks();
+        if (slot < 2) following->bindResultUnlocks(slot);
+        else following->bindUnlocks();
         for (unsigned i = 0; i < 9; ++i) {
             const auto effect = add(0x74+4*i,0x5c);
             auto *e = at(effect);
@@ -3992,13 +3994,13 @@ struct OriginalProcesses::Impl {
         for (unsigned i = 0; i < 2; ++i) {
             const auto id = target(p+(i ? 0xdc : 0x98));
             put(at(id,0xd4),3);
-            modeJackets[i] = id;
+            if (slot == 2) modeJackets[i] = id;
         }
         auto initText = [&](uint32_t block,unsigned movie,const char *name,unsigned style) {
             auto *q = at(block);
             put(q,0x102939c8);
             q[12] = q[13] = q[0x4b0] = 1;
-            put(q+16,19);
+            put(q+16,priority+1);
             put(q+20,style);
             for (unsigned off : {0x424,0x428,0x438,0x4ac}) put(q+off,0x3f800000);
             put(q+0x45c,movie);
@@ -4017,7 +4019,7 @@ struct OriginalProcesses::Impl {
             put(q+0x64,1);
             put(q+0x68,14);
             put(q+0x78,0x3f800000);
-            put(q+0x7c,19);
+            put(q+0x7c,priority+1);
             put(q+0x98,UINT32_MAX);
             const float advance = following->captionSpace();
             std::memcpy(q+0xa4,&advance,4);
@@ -4163,6 +4165,8 @@ struct OriginalProcesses::Impl {
     }
     void releaseFollowing(unsigned id,uint8_t *p) {
         if (id == 26) {
+            for (unsigned offset : {348,344})
+                if (word(p+offset)) releaseUnlocks(target(p+offset));
             resultControls = {};
             resultAreas = {};
             dropPanelList(p,144);
@@ -8786,6 +8790,62 @@ struct OriginalProcesses::Impl {
     }
     PostCaution::ResultControls resultControls{};
     std::array<StartArea,2> resultAreas{};
+    void finishResultScene(uint8_t *scene) {
+        // 100C4A71 constructs two distinct CReleaseItemWindow owners.
+        // 100C1BA0 only visits the first one on the guest route.
+        if (!following->resultAwards || !following->resultGradeItems || !following->bindResultPlate)
+            throw Error("Missing result award services");
+        for (unsigned slot = 0; slot < 2; ++slot) {
+            const auto id = create(0x134);
+            link(followingOwner,344+4*slot,id);
+            auto *p = at(id);
+            put(p,0x1028f17c);
+            p[12] = p[13] = p[49] = p[292] = 1;
+            initPanelList(id,68);
+            const auto proxy = create(4);
+            link(id,260,proxy);
+            link(proxy,0,id,260);
+            put(p+296,UINT32_MAX);
+            put(p+300,UINT32_MAX);
+            bindUnlocks(id,slot);
+            appendPanelObject(followingOwner,144,id);
+            if (slot) continue;
+            const auto awards = following->resultAwards();
+            if (awards.empty()) continue;
+            if (awards.size() > 65535/20) throw Error("Invalid result award count");
+            const auto size = uint32_t(awards.size()*20);
+            const auto entries = create(size);
+            link(id,272,entries);
+            std::memcpy(at(entries),awards.data(),size);
+            put(p+276,word(p+272)+size);
+            put(p+280,word(p+276));
+        }
+        // 1012D6A0 -> 1012D560 uses a hidden one-quad screen plate.
+        const auto overlay = selectChild(followingOwner,356,72);
+        auto *shade = at(overlay);
+        put(shade,0x1028f1bc);
+        shade[13] = 1;
+        put(shade+16,32);
+        put(shade+20,0x10293ecc);
+        put(shade+24,0x3f800000);
+        put(shade+32,0x3f800000);
+        const auto primitive = selectChild(overlay,68,32);
+        put(at(primitive),0x1018a0ec);
+        put(at(primitive,12),1);
+        const auto handle = following->bindResultPlate();
+        if (!handle) throw Error("Missing result plate");
+        put(at(primitive,4),handle);
+        appendPanelObject(followingOwner,144,overlay);
+        for (unsigned offset : {300,304,308}) {
+            auto *button = at(target(scene+offset));
+            button[12] = 0;
+            if (offset != 300) button[44] = 0;
+        }
+        following->resultGradeItems();
+        link(followingOwner,72,followingOwner);
+        put(scene+80,0x100c2e50);
+        scene[121] = 1;
+    }
     void setupResultPlayer(unsigned side) {
         if (!following->resultPlayer || !following->bindResultPlayer || !following->bindResultPlayerLabels)
             throw Error("Missing result panel services");
@@ -9008,7 +9068,17 @@ struct OriginalProcesses::Impl {
                 if (goal) put(q+780,goal < 10 ? uint32_t(1.f/(float(goal)/10.f)) : 1);
                 q[792] = 1;
                 appendPanelObject(followingOwner,144,ghost);
-                throw Error("Result award window 100C4A71 unavailable");
+                finishResultScene(scene);
+            }
+            if (phase == 3) {
+                commitVs(scene+72);
+                if (word(scene+80) != 0x100c2e50 || word(scene+112))
+                    throw Error("Result opening playback 100C2E50 state 1 unavailable");
+                if (!following->play) throw Error("Missing result sound service");
+                following->play(0x5b12);
+                put(scene+116,1);
+                scene[120] = 1;
+                tickVsClock(scene+72);
             }
             stepBaseScene(scene,seq);
             return;

@@ -149,6 +149,8 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
     prepareStageNotes = [&data,clock] { data.prepareStageNotes(clock); };
     finishVersus = [&data,&stream](const VersusFrame &frame) { data.finishVersus(frame,stream); };
     stagePackages = [&data] { return data.stagePackages(); };
+    resultAwards = [&data,&tables] { return data.resultAwards(tables); };
+    resultGradeItems = [&data,&tables,clock] { data.resultGradeItems(tables,clock); };
     resultPlayer = [&data,&tables,&network](unsigned side) {
         const auto &record = network.record();
         return data.resultPlayer(tables,side,record.size() > 12865 && !record[12865]);
