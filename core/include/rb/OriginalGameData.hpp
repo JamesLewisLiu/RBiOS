@@ -276,6 +276,7 @@ class OriginalGameData {
     void prepareStageNotes(const Clock &);
     void finishVersus(const OriginalProcesses::PostCaution::VersusFrame &,OriginalRandom &);
     std::array<unsigned,14> stagePackages() const;
+    OriginalProcesses::PostCaution::ResultMusic resultMusic(const OriginalGameTables &) const;
     float prepareResultSkill(const OriginalGameTables &,AvsArenaSpan scene);
     void loadStageResultPackages(const std::function<bool(unsigned)> &) const;
     OriginalProcesses::PostCaution::StageRequest stageRequest(const OriginalGameTables &,const Clock &) const;

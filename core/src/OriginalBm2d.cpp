@@ -251,6 +251,31 @@ struct OriginalBm2d::Impl {
         if (!layer.frames) throw Error("Empty music panel movie: "+layer.name);
         return layer;
     }
+    void placePostLayer(unsigned parent,unsigned child,const char *marker) {
+        auto &layers = postLayers;
+        auto &root = layers.at(parent);
+        auto &layer = layers.at(child);
+        const auto &t = *root.timeline;
+        for (const auto &tag : t.root->tags) {
+            if (!tag.sprite || tag.id != t.exports.at(root.name)) continue;
+            const auto &first = tag.sprite->frames.front();
+            for (unsigned i = first.first; i < first.first+first.count; ++i) {
+                const auto &item = tag.sprite->tags.at(i);
+                if (item.kind != 0x7f) continue;
+                auto p = t.placement(item);
+                if (p.instanceName != marker) continue;
+                auto m = p.matrix;
+                m.tx -= m.a*p.originX+m.c*p.originY;
+                m.ty -= m.b*p.originX+m.d*p.originY;
+                layer.placement = Impl::composePlacement(root.placement,m);
+                layer.opacity = root.opacity*p.multiply[3];
+                layer.afpBlend = p.blend ? p.blend : root.afpBlend;
+                root.options.hiddenObjects.insert(marker);
+                return;
+            }
+        }
+        throw Error("Missing AFP placement "+root.name+"/"+marker);
+    }
     static unsigned stagePackageId(const std::string &name) {
         if (name == "gmobject") return 33;
         if (name == "gmparts") return 34;
@@ -790,7 +815,8 @@ struct OriginalBm2d::Impl {
                 part.texture = layer.portrait;
                 part.solidColor.reset();
             }
-            if (source && (packageId == 42 || packageId == 38) && part.instancePath == "main/mj") {
+            if (source && (((packageId == 42 || packageId == 38) && part.instancePath == "main/mj") ||
+                           (packageId == 40 && part.instancePath == "music_main/mj"))) {
                 if (!largeJacket) throw Error("Unbound selection jacket");
                 source = largeJacket.get();
                 packageId = 104;
@@ -2125,6 +2151,31 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             (void)layer->timeline->sampleExportedFrame(*layer->source,layer->name,layer->tick,layer->options);
         return labels;
     };
+    services.bindResultImages = [this,&files](const auto &music,const auto &keys) {
+        auto &s = *impl_;
+        s.loadLargeJacket(files,music.jacket);
+        auto &main = s.postLayers.at(1).options.textureOverrides;
+        auto &diff = s.postLayers.at(9).options.textureOverrides;
+        main["main_mj_base"] = keys[1];
+        main["main_dif"] = keys[2];
+        main["main_kazari_ball_up"] = keys[9];
+        main["main_kazari_ball_down"] = keys[10];
+        diff["main_dif_base"] = keys[11];
+        diff["main_dif_title"] = keys[12];
+        diff["main_difas"] = keys[13];
+    };
+    services.bindResultMovies = [this](const OriginalProcesses::PostCaution::ResultBindings &bindings) {
+        using Post = OriginalProcesses::PostCaution;
+        auto &s = *impl_;
+        if (!s.postLayers.empty()) throw Error("Stale result movie table");
+        for (const auto &movie : Post::resultMovies)
+            s.postLayers.push_back(s.makeMusicLayer(movie));
+        s.postLayers.at(4).userParams[0] = 0x80000001u;
+        for (const auto &binding : bindings)
+            s.placePostLayer(binding.parent,binding.child,binding.marker);
+        for (const char *name : {"main_dif_m","main_dif_h","main_dif_wh"})
+            s.postLayers.at(1).options.hiddenObjects.insert(name);
+    };
     services.bindVersus = [this,&tables,&files](const OriginalProcesses::PostCaution::VersusSetup &setup) {
         using Post = OriginalProcesses::PostCaution;
         auto &s = *impl_;
@@ -2146,28 +2197,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         result.captionSpace = float(space->advance);
         layers.reserve(26+setup.stamps.size());
         auto place = [&](unsigned parent,unsigned child,const char *marker) {
-            auto &root = layers.at(parent);
-            auto &layer = layers.at(child);
-            const auto &t = *root.timeline;
-            for (const auto &tag : t.root->tags) {
-                if (!tag.sprite || tag.id != t.exports.at(root.name)) continue;
-                const auto &first = tag.sprite->frames.front();
-                for (unsigned i = first.first; i < first.first+first.count; ++i) {
-                    const auto &item = tag.sprite->tags.at(i);
-                    if (item.kind != 0x7f) continue;
-                    auto p = t.placement(item);
-                    if (p.instanceName != marker) continue;
-                    auto m = p.matrix;
-                    m.tx -= m.a*p.originX+m.c*p.originY;
-                    m.ty -= m.b*p.originX+m.d*p.originY;
-                    layer.placement = Impl::composePlacement(root.placement,m);
-                    layer.opacity = root.opacity*p.multiply[3];
-                    layer.afpBlend = p.blend ? p.blend : root.afpBlend;
-                    root.options.hiddenObjects.insert(marker);
-                    return;
-                }
-            }
-            throw Error("Missing VS placement "+root.name+"/"+marker);
+            s.placePostLayer(parent,child,marker);
         };
         auto area = [&](unsigned parent,const char *marker) {
             const auto &root = layers.at(parent);

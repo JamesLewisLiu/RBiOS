@@ -453,6 +453,32 @@ class OriginalProcesses {
         };
         // 100B7E50 and the 16 descriptors passed to 10066D20 at 100B8352.
         static constexpr std::array<unsigned,5> versusPackages{38,39,10,11,68};
+        // 100C348A -> 10066D20, unfiltered normal and local guests.
+        static constexpr std::array<MusicPanelMovie,25> resultMovies{{
+            {40,"result",40,true,false},{40,"music_main",39,true,false},
+            {40,"bpm_00",37,true,false},{40,"bpm_01",37,true,false},
+            {40,"result_next_bt",37,true,false},{40,"result_next_bt_on",36,false,false},
+            {40,"result_next_bt_off",36,false,false},{40,"playshare_bt",21,true,false},
+            {40,"mylist_bt",37,true,false},{40,"music_main_dif",37,true,false},
+            {40,"main_dif_select_eff",35,false,false},{0,"wait",24,true,false},
+            {40,"clear_01",37,false,false},{40,"failed_01",37,false,false},
+            {40,"clear_00",33,true,false},{40,"failed_00",33,true,false},
+            {66,"extra",17,true,false},{40,"characard_rankup",33,true,false},
+            {40,"characard_rankup_00",24,true,false},{40,"clear_reflesia",33,true,false},
+            {40,"clear_reflesia_00",32,true,false},{40,"failed_reflesia",33,true,false},
+            {40,"clear_extra",33,true,false},{40,"failed_extra",33,true,false},
+            {40,"failed_ghost",33,true,false}
+        }};
+        struct ResultBinding { unsigned parent, child; const char *marker; };
+        using ResultBindings = std::array<ResultBinding,8>;
+        struct ResultMusic {
+            bool variableBpm;
+            unsigned difficulty, level;
+            std::string jacket;
+        };
+        std::function<ResultMusic()> resultMusic;
+        std::function<void(const ResultBindings &)> bindResultMovies;
+        std::function<void(const ResultMusic &,const std::array<std::string,19> &)> bindResultImages;
         static constexpr std::array<MusicPanelMovie,16> versusMovies{{
             {38,"gmvs",24,true,true},{38,"main",24,true,false},
             {38,"main_dif",23,true,false},{38,"main_dif_select_eff",22,false,false},

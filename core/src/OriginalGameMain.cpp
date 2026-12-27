@@ -149,6 +149,7 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
     prepareStageNotes = [&data,clock] { data.prepareStageNotes(clock); };
     finishVersus = [&data,&stream](const VersusFrame &frame) { data.finishVersus(frame,stream); };
     stagePackages = [&data] { return data.stagePackages(); };
+    resultMusic = [&data,&tables] { return data.resultMusic(tables); };
     prepareResultSkill = [&data,&tables](AvsArenaSpan scene) { return data.prepareResultSkill(tables,scene); };
     loadStageResultPackages = [&data](const auto &load) { data.loadStageResultPackages(load); };
     stageRequest = [&data,&tables,clock] { return data.stageRequest(tables,clock); };

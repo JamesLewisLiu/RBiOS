@@ -4164,6 +4164,8 @@ struct OriginalProcesses::Impl {
     void releaseFollowing(unsigned id,uint8_t *p) {
         if (id == 26) {
             dropPanelList(p,144);
+            for (auto it = selectBlocks.rbegin(); it != selectBlocks.rend(); ++it) release(*it);
+            selectBlocks.clear();
         } else if (id == 37) {
             activeSession.reset();
             activeController.reset();
@@ -8775,13 +8777,73 @@ struct OriginalProcesses::Impl {
             put(game+16,game[177] ? 3 : 4);
         if (!tutorial && word(game+12) == 3 && game[176]) put(game+16,4);
     }
+    void setupResultMovies(uint8_t *scene) {
+        if (!following->resultMusic || !following->bindResultImages || !following->bindResultMovies || !selectBlocks.empty())
+            throw Error("Missing result movie services");
+        if (word(scene+368) > 1 || scene[396]) throw Error("Unsupported result variant");
+        const auto count = unsigned(PostCaution::resultMovies.size());
+        const auto movies = selectChild(followingOwner,176,4*count);
+        put(scene+180,count);
+        for (unsigned i = 0; i < count; ++i) put(at(movies,4*i),i+1);
+        const auto music = following->resultMusic();
+        const unsigned bpm = music.variableBpm ? 3 : 2;
+        const bool failed = word(scene+360) != 0;
+        put(scene+316,failed ? 16 : 15);
+        // 100C3C26 creates eight 92-byte CULComposition objects.
+        // The third marker is replaced by main_dif_b before its first update.
+        const PostCaution::ResultBindings links{{
+            {0,1,"music"},{1,bpm,"bpm"},{1,9,"main_dif_b"},{9,10,"main_dif_select_eff"},
+            {1,failed ? 13u : 12u,"clear"},{17,18,"rankup_te"},{19,20,"clear_te"},{4,6,"bt_cmp"}
+        }};
+        for (unsigned i = 0; i < links.size(); ++i) {
+            const auto &binding = links[i];
+            const auto id = selectComposition(binding.parent+1,binding.child+1,true,false);
+            link(followingOwner,184+4*i,id);
+            selectCompositionName(id,binding.marker);
+            appendPanelObject(followingOwner,144,id);
+        }
+        following->bindResultMovies(links);
+        // 100C3F90 appends the image records to the same list in order.
+        struct Image { unsigned parent; const char *name; const char *key = nullptr; };
+        const Image images[] = {
+            {1,"mj"},{1,"main_mj_base"},{1,"main_dif"},
+            {bpm,"bpma_001"},{bpm,"bpma_010"},{bpm,"bpma_100"},
+            {bpm,"bpmb_001"},{bpm,"bpmb_010"},{bpm,"bpmb_100"},
+            {1,"main_kazari_ball_up"},{1,"main_kazari_ball_down"},
+            {9,"main_dif_base"},{9,"main_dif_title"},{9,"main_difas"},
+            {17,"characard_rankup_as_00"},{17,"characard_rankup_as_10"},
+            {17,"characard_rankup_base","characard_rankup_base_01"},
+            {17,"characard"},{19,"characard"}
+        };
+        // 100C4026 selects the large jacket and seven difficulty textures.
+        std::array<std::string,19> keys{};
+        keys[0] = music.jacket;
+        for (unsigned i = 0; i < 4; ++i)
+            keys[i < 2 ? i+1 : i+7] = PostCaution::difficultyImage(i,music.difficulty);
+        const std::string suffix = music.difficulty == 3 ? "wh" : music.difficulty == 2 ? "h" :
+                                   music.difficulty == 1 ? "m" : "b";
+        keys[11] = "main_dif_base_"+suffix;
+        keys[12] = "main_dif_title_"+suffix;
+        keys[13] = "main_difas_"+suffix+"_"+std::to_string(100+music.level).substr(1);
+        for (unsigned i = 0; i < std::size(images); ++i) {
+            const auto &image = images[i];
+            const auto id = selectChild(followingOwner,216+4*i,216);
+            if (keys[i].size() >= 32) throw Error("Result image name too long");
+            selectImage(at(id),image.parent+1,image.name,keys[i].empty() ? image.key : keys[i].c_str(),true);
+            if (!i) put(at(id,212),3);
+            if (i == 13) { *at(id,180) = 1; put(at(id,16),34); }
+            appendPanelObject(followingOwner,144,id);
+        }
+        following->bindResultImages(music,keys);
+    }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
         if (followingId == 26) {
             if (phase == 1) {
                 if (!following->prepareResultSkill) throw Error("Missing result skill service");
                 following->resultSkill = following->prepareResultSkill({scene,blocks.at(followingOwner).size});
-                throw Error("Result movie setup 100C348A unavailable");
+                setupResultMovies(scene);
+                throw Error("Result rank presentation 100C427B unavailable");
             }
             stepBaseScene(scene,seq);
             return;

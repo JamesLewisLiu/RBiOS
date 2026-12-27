@@ -668,6 +668,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     const auto requestBank = post.requestStageMusic;
     const auto loadSheet = post.loadStageSheet;
     const auto makeActors = post.stageController;
+    const auto bindResultMovies = post.bindResultMovies;
+    const auto bindResultImages = post.bindResultImages;
     const auto writeResult = post.writeStageResult;
     const auto restoreBank = post.restoreStageBank;
     const auto bindMovies = post.bindTutorialMovies;
@@ -688,7 +690,24 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         const auto eventsBefore = events.size();
         size_t vsPackages = 0, stagePackages = 0;
         uint8_t *resultScene = nullptr;
-        bool resultJoined = false, resultReleased = false;
+        bool resultJoined = false, resultReleased = false, resultBound = false;
+        post.bindResultMovies = [&](const auto &links) {
+            CHECK(resultJoined && resultScene && word(resultScene+180) == 25);
+            CHECK(word(resultScene+172) == 8 && links.size() == 8);
+            const auto &song = tables.catalog[confirmedSong];
+            CHECK(links[1].child == (song.minimumBpm == song.maximumBpm ? 2u : 3u));
+            CHECK(links[4].child == (id == 8 ? 12u : 13u));
+            CHECK(word(resultScene+316) == (id == 8 ? 15u : 16u));
+            bindResultMovies(links);
+        };
+        post.bindResultImages = [&](const auto &music,const auto &keys) {
+            CHECK(resultScene && word(resultScene+172) == 27 && !resultBound);
+            CHECK(music.difficulty == confirmedDifficulty && music.level < 15);
+            CHECK(keys[0] == tables.unlockSongs.at(confirmedSong).jacket[confirmedDifficulty]);
+            CHECK(keys[13].find("main_difas_") == 0);
+            bindResultImages(music,keys);
+            resultBound = true;
+        };
         std::vector<unsigned> resultPackages;
         bool vsRetired = false, stageJoined = false;
         OriginalProcesses::PostCaution::VersusFrame vsFrame{};
@@ -1045,11 +1064,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " objects=" << stageCreated << " processed=" << stageProcessed
                   << " hits=" << stageHits << "/" << stageTouches << " end=" << endFrames
                   << " ms=" << songPosition << '\n';
-        if (boundary != "Result movie setup 100C348A unavailable")
+        if (boundary != "Result rank presentation 100C427B unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
         CHECK(bankRestored && stageReleased && post.stageResultReady);
-        CHECK(resultJoined && resultReleased && !resultScene);
+        CHECK(resultJoined && resultBound && resultReleased && !resultScene);
         std::vector<unsigned> expected{40,41,38,39,10,75,59,60,61,66,9,13,14,10,62};
         const bool alternate = word(data.block(data.owner(OriginalGameData::Kind::phase)).bytes+52) >= 2;
         expected.push_back(alternate ? 80 : 78);
@@ -1797,6 +1816,12 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--result-movies") {
+            for (const auto &movie : OriginalProcesses::PostCaution::resultMovies)
+                std::cout << movie.package << ' ' << movie.name << ' ' << movie.level << ' '
+                          << movie.play << ' ' << movie.visible << '\n';
+            return 0;
+        }
         if (argc == 3 && (std::string(argv[1]) == "--tutorial" || std::string(argv[1]) == "--versus")) {
             versusTrace = std::string(argv[1]) == "--versus";
             run(fs::canonical(argv[2]), nullptr,true);

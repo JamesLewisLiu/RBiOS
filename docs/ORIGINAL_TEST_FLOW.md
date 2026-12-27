@@ -2579,6 +2579,34 @@ dirty byte. Changes stay in session memory.
 
 The unfiltered guest reads the counter at player +208 into scene +384.
 Filtered result writes, change indicators and panel bindings remain
-open. The next guest instruction is 100C348A, which begins choosing
-the 25 movie descriptors before 10066D20. Visible results and the
-100C2E50 callback are pending.
+open. The guest path continues into the result layer set.
+
+## Guest result movie setup
+
+The unfiltered guest route reads the active 1,780-byte stage row and
+the current catalog entry after skill and character progression.
+The stage worker still supplies the original mounted AFP packages.
+
+| Address | State and binding |
+| --- | --- |
+| 100C348A to 100C392E | Populate the 25-entry layer set at scene +176 and count +180. The guest uses package 0 for wait and 66 for extra. The other 23 movies come from package 40. Slot four receives the original button parameter. |
+| 100C3954 to 100C3D31 | Select one BPM movie or the range movie by comparing the two catalog tempo fields. Choose the clear or failure pair from scene +360. Store the corresponding secondary clip at +316. Bind eight 92-byte compositions from +184. Resolve the main_dif_b attachment and suppress the other difficulty markers. |
+| 100C3F90 | Append 19 image owners from +216. These share the existing component list at +144. Native references replace the x86 pointers. |
+| 100C4026 to 100C427B | Resolve the jacket from catalog +320 plus 32 times difficulty. Use the large jacket owner and seven difficulty-specific texture overrides. The numeral uses the active level override and layer 34. |
+
+The shared AFP placement routine accounts for registration points and
+inherited opacity. Component nodes, marker strings and layer references
+are released on scene teardown. The two mounted guest runs assert the
+25 movie slots, 8 then 27 list nodes, the clear and failed branches and
+the current song jacket. The host instruction test executes the guest
+descriptor builder up to its call to 10066D20 and compares every name,
+package, level, playback flag and visibility flag.
+
+```text
+python tools/verify_original_result_movies.py <module> <rboriginalresident>
+```
+
+The current stop is 100C427B. Rank-up art, caption controls, tempo digit
+updates, results panels, visible playback and return are still pending.
+Filtered, class and Reflesia variants have separate selection logic and
+are outside this guest comparison. The Release device check is unchanged.

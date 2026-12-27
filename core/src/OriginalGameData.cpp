@@ -2646,6 +2646,18 @@ void OriginalGameData::collectStageUnlocks(const Tables &t,const Clock &clock) {
         if (d.canGrant(t,u.group,u.id)) d.grant(t,clock,u);
 }
 
+OriginalProcesses::PostCaution::ResultMusic OriginalGameData::resultMusic(const Tables &t) const {
+    const auto *rows = impl_->bytes(Kind::stageResult);
+    const auto index = word(rows+10684);
+    const auto *stage = rows+4+stageStride*(index <= 5 ? index : 0);
+    const auto song = word(stage+8), diff = word(stage+12);
+    if (!impl_->battle.active || song >= songCount || diff >= 4) throw Error("Invalid result chart");
+    const auto &entry = t.catalog[song];
+    const auto level = battleLevel(impl_->bytes(Kind::musicInfo),entry,diff);
+    if (level < 0) throw Error("Missing result chart level");
+    return {entry.minimumBpm != entry.maximumBpm,diff,unsigned(level),t.unlockSongs.at(song).jacket[diff]};
+}
+
 float OriginalGameData::prepareResultSkill(const Tables &t,AvsArenaSpan scene) {
     auto &d = *impl_;
     if (!d.battle.active || !scene.data || scene.size < 400) throw Error("Invalid result scene");
