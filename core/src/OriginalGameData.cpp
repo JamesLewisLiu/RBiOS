@@ -2646,6 +2646,27 @@ void OriginalGameData::collectStageUnlocks(const Tables &t,const Clock &clock) {
         if (d.canGrant(t,u.group,u.id)) d.grant(t,clock,u);
 }
 
+void OriginalGameData::loadStageResultPackages(const std::function<bool(unsigned)> &load) const {
+    auto &d = *impl_;
+    if (!d.battle.active || !load) throw Error("Missing result package context");
+    const auto *stages = d.bytes(Kind::stageResult);
+    const auto index = word(stages+10684);
+    const auto *row = stages+4+stageStride*(index <= 5 ? index : 0);
+    // 100C1B00, 1012FE20 and the tail call to 100FDE60 each stop
+    // their own loop on a zero return. Package 10 occurs in both lists.
+    for (unsigned id : {40,41,38,39,10,75,59,60,61})
+        if (!load(id)) break;
+    load(word(row) == 2 ? 67 : 66);
+    for (unsigned id : {9,13,14,10,62})
+        if (!load(id)) break;
+    // 100FDDE0 reads the seven parameter indices at 102746D8.
+    const bool alternate = int32_t(word(d.bytes(Kind::phase)+52)) >= 2 &&
+        std::any_of(d.guestParameters.begin()+61,d.guestParameters.begin()+68,
+                    [](uint32_t n) { return int32_t(n) < 10; });
+    const unsigned first = alternate ? 80 : 78;
+    if (load(first)) load(first+1);
+}
+
 void OriginalGameData::finishVersus(const OriginalProcesses::PostCaution::VersusFrame &frame,
                                     OriginalRandom &stream) {
     auto &d = *impl_;

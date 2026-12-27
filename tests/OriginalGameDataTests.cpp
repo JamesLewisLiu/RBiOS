@@ -516,7 +516,7 @@ void musicFolders(const char *path = nullptr,bool restore = false) {
         }
     }
 }
-void stageAwards(const char *path) {
+void stageAwards(const char *path,bool packages = false) {
     const auto tables = OriginalGameTables::read(readFile(path));
     auto services = offline();
     std::vector<uint8_t *> blocks;
@@ -538,6 +538,21 @@ void stageAwards(const char *path) {
     };
     auto *records = get(Kind::musicRecord), *stages = get(Kind::stageResult);
     auto *music = get(Kind::musicInfo), *cards = get(Kind::charaCard);
+    if (packages) {
+        unsigned type,phase,fail;
+        put(stages+10684,0);
+        while (std::cin >> type >> phase >> fail) {
+            put(stages+4,type);
+            put(get(Kind::phase)+52,phase);
+            unsigned calls = 0;
+            data.loadStageResultPackages([&](unsigned id) {
+                std::cout << id << ' ';
+                return ++calls != fail;
+            });
+            std::cout << '\n';
+        }
+        return;
+    }
     unsigned song,diff,type,round,phase,prior,clear,hits,available,character,uses,played;
     while (std::cin >> song >> diff >> type >> round >> phase >> prior >> clear >> hits >>
            available >> character >> uses >> played) {
@@ -1276,6 +1291,20 @@ void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStag
         row[28] = 1;
         rejects([&] { data.updateGuestStageCounters(tables,stage,clock); });
         row[28] = 0;
+        std::vector<unsigned> loads;
+        store(phase+52,1);
+        data.loadStageResultPackages([&](unsigned id) {
+            loads.push_back(id);
+            return id != 38 && id != 13;
+        });
+        CHECK(loads == std::vector<unsigned>({40,41,38,66,9,13,78,79}));
+        loads.clear();
+        store(phase+52,2);
+        data.loadStageResultPackages([&](unsigned id) {
+            loads.push_back(id);
+            return id != 66 && id != 80;
+        });
+        CHECK(loads == std::vector<unsigned>({40,41,38,39,10,75,59,60,61,66,9,13,14,10,62,80}));
         store(row+1468,10);
         store(row+1496,1);
         store(row+1508,9000);
@@ -1845,6 +1874,10 @@ int main(int argc, char **argv) {
         }
         if (argc == 3 && std::string(argv[1]) == "--music-choice") {
             battleData(argv[2],true);
+            return 0;
+        }
+        if (argc == 3 && std::string(argv[1]) == "--result-packages") {
+            stageAwards(argv[2],true);
             return 0;
         }
         if (argc == 3 && std::string(argv[1]) == "--stage-awards") {

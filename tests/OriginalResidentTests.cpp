@@ -687,6 +687,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         bool retired = false, versusJoined = false, versusBound = false, finishedLocal = false;
         const auto eventsBefore = events.size();
         size_t vsPackages = 0, stagePackages = 0;
+        uint8_t *resultScene = nullptr;
+        bool resultJoined = false, resultReleased = false;
+        std::vector<unsigned> resultPackages;
         bool vsRetired = false, stageJoined = false;
         OriginalProcesses::PostCaution::VersusFrame vsFrame{};
         uint8_t *game = nullptr;
@@ -868,7 +871,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         };
         std::vector<unsigned> exitMethods;
         post.load = [&](unsigned row) {
-            if (vsRetired) {
+            if (stageReleased) resultPackages.push_back(row);
+            else if (vsRetired) {
                 CHECK(row == data.stagePackages().at(stagePackages));
                 ++stagePackages;
             } else if (retired) {
@@ -896,6 +900,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             } else if (child == 37) {
                 game = playing = nullptr;
                 stageReleased = true;
+            } else if (child == 26) {
+                resultScene = nullptr;
+                resultReleased = true;
             }
             releaseSelection(child);
         };
@@ -915,7 +922,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             auto block = std::make_unique<uint8_t[]>(n);
             if (!retired && n == 0x220 && !select) select = block.get();
             if (retired && !vsRetired && n == 0x1b8 && !versus) versus = block.get();
-            if (vsRetired && n == 0x4c && !playing) playing = block.get();
+            if (stageReleased && n == 0x190 && !resultScene) resultScene = block.get();
+            if (vsRetired && !stageReleased && n == 0x4c && !playing) playing = block.get();
             if (playing && n == 0xe4 && !game) game = block.get();
             return block;
         });
@@ -957,6 +965,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 const auto drawnBefore = selectionTicks, vsBefore = vsTicks;
                 CHECK(flow.update(services,sample));
                 if (resume) bm.advanceBootFrame(1.f/60.f);
+                if (resultScene && resultScene[66] && !resultJoined) {
+                    CHECK(word(resultScene) == 0x10291f24 && resultScene[121]);
+                    CHECK(word(resultScene+144) == 0x1028d6b4 && word(resultScene+168));
+                    CHECK(word(resultScene+364) == 8 && word(resultScene+368) == UINT32_MAX);
+                    CHECK(word(resultScene+372) == UINT32_MAX && !word(resultScene+384));
+                    CHECK(tasks.wait(word(resultScene+68)) == 0);
+                    resultJoined = true;
+                }
                 if (select && selectionTicks >= 156 && word(select+88)) {
                     exitMethods.push_back(word(select+88));
                     if (id == 7 && exitMethods.size() == 1) {
@@ -1020,12 +1036,18 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " objects=" << stageCreated << " processed=" << stageProcessed
                   << " hits=" << stageHits << "/" << stageTouches << " end=" << endFrames
                   << " ms=" << songPosition << '\n';
-        if (boundary != "Unbound game process factory for ID 26")
+        if (boundary != "Result scene initialization 100C3070 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
         CHECK(bankRestored && stageReleased && post.stageResultReady);
+        CHECK(resultJoined && resultReleased && !resultScene);
+        std::vector<unsigned> expected{40,41,38,39,10,75,59,60,61,66,9,13,14,10,62};
+        const bool alternate = word(data.block(data.owner(OriginalGameData::Kind::phase)).bytes+52) >= 2;
+        expected.push_back(alternate ? 80 : 78);
+        expected.push_back(alternate ? 81 : 79);
+        CHECK(resultPackages == expected);
         CHECK(!game && !playing && data.battle().awards[request.index].empty());
-        std::cerr << "handoff flow=" << id << " bank=restored released=37 requested=26\n";
+        std::cerr << "handoff flow=" << id << " bank=restored released=37 requested=26 packages=17\n";
         CHECK(resultWritten && drained && sawNotes && stageTicks > 150 && stageDraws == stageTicks+endFrames);
         CHECK(endFrames == (forceRetire ? 121u : 0u));
         CHECK(played && stageCreated == int(played->objects.size()) && stageProcessed > 0);

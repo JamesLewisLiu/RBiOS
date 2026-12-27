@@ -2515,8 +2515,31 @@ This comparison does not cover the original vector allocator.
 
 The two mounted guest fixtures each restored the real dummy bank, retired
 the live actors and stage resources, resumed their battle root and
-requested scene 26. The harness now registers the original scene 26
-factory from the table at 1036C570. The next unbound call is 10001BD0,
-which allocates 400 bytes and invokes 100C1290. Result screen rendering
-and the return to another stage remain open. Neither mounted fixture
-changes the default Release boot or hardware checks.
+requested scene 26. The harness registers the original scene 26
+factory from the table at 1036C570. Neither mounted fixture changes the
+default Release boot or hardware checks.
+
+## Result scene admission
+
+The battle parent enters scene 26 only after its existing 100ED331
+continuation check. The scene uses the shared AVS task and the original
+layer-four process route.
+
+| Original call | Restored behavior |
+| --- | --- |
+| 10001BD0 and 100C1290 | Create the 400-byte CStageResultScene with tag 10291F24. Initialize the callback at +72 and the component list at +144, including its proxy and sentinel. Retain the default 8 at +364 and the -1 fields at +368 and +372. |
+| 100C1B00 | Request 40, 41, 38, 39, 10, 75, 59, 60 and 61 in order. Independently request 66, or 67 for a type-two stage. |
+| 1012FE20 | Request 9, 13, 14, 10 and 62. The repeated entry is deliberate. A zero return stops only this loop. |
+| 100FDE60 and 100FDDE0 | Read phase +52 and the seven key-zero words 61 through 67. Select 80 and 81 when the phase is at least two and any of these words is below ten. Otherwise request 78 and 79. |
+
+The stage award verifier also runs the original worker with controlled
+package replies and the existing guest page. All 108 resource sequences
+matched. Cases include both phase branches, three stage types, success
+and failure at each request position. Testing the type-two package choice
+does not enable a network match.
+
+Both mounted guest routes issued all seventeen requests, joined the
+worker, checked the constructor fields and released the scene on unwind.
+The next unbound function is 100C3070. That initializer owns the result
+panels and sets the first callback to 100C2E50. Visible presentation,
+result input and the return to the next stage remain open.

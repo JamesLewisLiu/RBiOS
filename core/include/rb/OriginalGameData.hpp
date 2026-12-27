@@ -275,6 +275,7 @@ class OriginalGameData {
     void prepareStageNotes(const Clock &);
     void finishVersus(const OriginalProcesses::PostCaution::VersusFrame &,OriginalRandom &);
     std::array<unsigned,14> stagePackages() const;
+    void loadStageResultPackages(const std::function<bool(unsigned)> &) const;
     OriginalProcesses::PostCaution::StageRequest stageRequest(const OriginalGameTables &,const Clock &) const;
     std::shared_ptr<OriginalStageController> startBattleController(
         const OriginalGameTables &,const MusicSheet &,OriginalRandom &) const;

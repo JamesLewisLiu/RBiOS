@@ -495,6 +495,7 @@ class OriginalProcesses {
         std::function<void()> stopVersusSound;
         std::function<void(unsigned)> fadeVersusSound;
         std::function<std::array<unsigned,14>()> stagePackages;
+        std::function<void(const std::function<bool(unsigned)> &)> loadStageResultPackages;
         struct StageRequest {
             unsigned index = 0, song = 0, difficulty = 0, side = 0, type = 0, round = 0;
             uint32_t stamp = 0, speed = 0, firstOption = 0, secondOption = 0, scoreOption = 0;

@@ -4147,7 +4147,9 @@ struct OriginalProcesses::Impl {
         release(game);
     }
     void releaseFollowing(unsigned id,uint8_t *p) {
-        if (id == 37) {
+        if (id == 26) {
+            dropPanelList(p,144);
+        } else if (id == 37) {
             activeSession.reset();
             activeController.reset();
             activeSheet.reset();
@@ -5760,6 +5762,9 @@ struct OriginalProcesses::Impl {
         } else if (followingId == 25) {
             load(PostCaution::musicSelect);
             following->loadSmallJackets();
+        } else if (followingId == 26) {
+            if (!following->loadStageResultPackages) throw Error("Missing result resource service");
+            following->loadStageResultPackages(following->load);
         } else if (followingId == 35) load(PostCaution::versusPackages);
         else if (followingId == 37) {
             if (!following->stagePackages) throw Error("Missing stage package service");
@@ -8757,6 +8762,11 @@ struct OriginalProcesses::Impl {
     }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
+        if (followingId == 26) {
+            if (phase == 1) throw Error("Result scene initialization 100C3070 unavailable");
+            stepBaseScene(scene,seq);
+            return;
+        }
         if (followingId == 37) {
             if (phase == 1) {
                 // 100E1880 uses the non-network CStageMain for both
@@ -9690,6 +9700,16 @@ struct OriginalProcesses::Impl {
         } else if (level == 4 && id == 25 && row->factory == 0x100019e0) {
             scene = createScene(0x220,0x1029090c);
             createMusicSelect(scene);
+        } else if (level == 4 && id == 26 && row->factory == 0x10001bd0) {
+            // 100C1290 constructs the 72-byte callback and component list
+            // before its three result panel owners are assigned.
+            scene = createScene(0x190,0x10291f24);
+            auto *p = at(scene);
+            p[72+49] = 1;
+            initPanelList(scene,144);
+            put(p+364,8);
+            put(p+368,UINT32_MAX);
+            put(p+372,UINT32_MAX);
         } else if (level == 4 && id == 37 && row->factory == 0x10002130) {
             scene = createScene(0x4c,0x10290a34);
         } else if (level == 4 && id == 35 && row->factory == 0x10002050) {
@@ -10082,7 +10102,7 @@ struct OriginalProcesses::Impl {
             put(scene+44,0);
             break;
         }
-        case 23: case 24: case 25: case 27: case 35: case 37:
+        case 23: case 24: case 25: case 26: case 27: case 35: case 37:
             startFollowing(id,scene,seq,services.app);
             break;
         case 22:
@@ -10253,7 +10273,7 @@ struct OriginalProcesses::Impl {
         case 7: case 8:
             stepBattle(id,scene,seq,argument);
             break;
-        case 23: case 24: case 25: case 27: case 35: case 37:
+        case 23: case 24: case 25: case 26: case 27: case 35: case 37:
             try { stepFollowing(scene,seq,services.app); }
             catch (...) {
                 joinBaseScene();
@@ -10586,6 +10606,7 @@ struct OriginalProcesses::Impl {
                 if (following && following->drawUnlockLabels) following->drawUnlockLabels(out.labels);
                 break;
             case 24:
+            case 26: // 100C1170 has no panel submissions during resource loading.
             case 22: // 100BE460. AFP layer submission is independent.
             case 14: // 100C6BE0 submits no immediate geometry.
             case 7: case 8:
@@ -10640,7 +10661,7 @@ struct OriginalProcesses::Impl {
         } else if ((id == 7 || id == 8) && battleServices) {
             if (id == 7) battleServices->endLocalBattle();
             battleServices = nullptr;
-        } else if ((id == 23 || id == 24 || id == 25 || id == 27 || id == 35 || id == 37) && following) {
+        } else if ((id == 23 || id == 24 || id == 25 || id == 26 || id == 27 || id == 35 || id == 37) && following) {
             joinBaseScene();
             releaseFollowing(id,at(owner));
         } else if (id == 22 && caution) {

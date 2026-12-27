@@ -11,7 +11,7 @@ import subprocess
 
 import pefile
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_EDI, UC_X86_REG_EIP, UC_X86_REG_ESP
+from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EDI, UC_X86_REG_EIP, UC_X86_REG_ESP
 from verify_original_guest import DIGEST
 
 
@@ -118,6 +118,41 @@ def verify(module, native):
         assert expected == actual, (case, expected, actual)
         total += len(awards)//3
     print(f"PASS {len(rows)} stage award cases and {total} ordered original grants")
+
+    # The result worker calls three short-circuiting loops and a single
+    # independent package request. Keep the real phase test and the
+    # original 100FDDE0 guest parameter check in the reference path.
+    requests = []
+    guest = 0x20460000
+
+    def package(cpu, ip, size, unused):
+        sp = cpu.reg_read(UC_X86_REG_ESP)
+        if ip == 0x10084d10:
+            value = guest
+        else:
+            requests.append(cpu.reg_read(UC_X86_REG_EDI))
+            value = int(len(requests) != failure)
+        cpu.reg_write(UC_X86_REG_EAX, value)
+        cpu.reg_write(UC_X86_REG_ESP, sp + 4)
+        cpu.reg_write(UC_X86_REG_EIP, word(sp))
+
+    for pc in (0x100b2a40, 0x10084d10):
+        u.hook_add(UC_HOOK_CODE, package, begin=pc, end=pc)
+    trials = [(mode, progress, fail) for mode in range(3) for progress in (1, 2) for fail in range(18)]
+    inputs = "".join(f"{mode} {progress} {fail}\n" for mode, progress, fail in trials)
+    actual = subprocess.check_output([native, "--result-packages", module], input=inputs, text=True)
+    assert len(actual.splitlines()) == len(trials)
+    for (mode, progress, failure), line in zip(trials, actual.splitlines()):
+        requests.clear()
+        put(stages + 10684, 0)
+        put(stages + 4, mode)
+        put(phase + 52, progress)
+        put(stack, end)
+        u.reg_write(UC_X86_REG_ESP, stack)
+        u.emu_start(0x100c1b00, end, count=10000)
+        assert u.reg_read(UC_X86_REG_EIP) == end and u.reg_read(UC_X86_REG_ESP) == stack + 4
+        assert requests == list(map(int, line.split())), (mode, progress, failure, requests, line)
+    print(f"PASS {len(trials)} result resource sequences including each failed request")
 
 
 if __name__ == "__main__":
