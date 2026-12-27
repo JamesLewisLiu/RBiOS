@@ -6543,6 +6543,17 @@ struct OriginalProcesses::Impl {
             if (tutorialEndButton.ready()) info.lastContact = *tutorialEndButton.captured;
         }
     }
+    PostCaution::StageRecording stageRecording(const uint8_t *game) {
+        const auto record = target(game+64);
+        auto *header = at(record);
+        const auto bytes = word(header+60);
+        AvsArenaSpan entries{};
+        if (bytes) {
+            const auto notes = target(header+64);
+            entries = {at(notes),blocks.at(notes).size};
+        }
+        return {{header,blocks.at(record).size},entries};
+    }
     void playStageTick(uint8_t *game) {
         auto &clock = following->tutorialClock;
         auto &stage = *activeController;
@@ -6558,7 +6569,18 @@ struct OriginalProcesses::Impl {
                 throw Error("Missing stage session binding");
             following->bindTutorialSession(options,stage);
             const auto observe = options.onJudgment;
-            options.onJudgment = [this,observe](const SessionJudgmentEvent &event) {
+            PostCaution::StageRecording recording{};
+            if (stage.mode != 6) {
+                recording = stageRecording(game);
+                options.gaugeMode = stage.frameOption;
+                options.onJustReflec = [recording](int16_t id) { recording.markJust(id); };
+            }
+            options.onJudgment = [this,observe,recording](const SessionJudgmentEvent &event) {
+                if (recording.header.data && event.side == 0 && event.result.scored) {
+                    const auto &source = activeSheet->objects.at(size_t(event.object)).source;
+                    const auto &judgment = event.result.normalized;
+                    recording.append(source.id,event.replayCursor,judgment.grade,judgment.reason);
+                }
                 if (observe) observe(event);
                 const auto &result = event.result.original;
                 tutorialCues.submit(event.tick,event.side,event.kind,result.grade,result.reason,
@@ -8570,7 +8592,14 @@ struct OriginalProcesses::Impl {
         auto *panel = at(target(game+0x58));
         auto *ready = at(target(panel+0x64));
         const auto requested = word(game+0x10);
-        if (!tutorial && requested == 4) throw Error("Stage results 10161BF0 unavailable");
+        if (!tutorial && requested == 4) {
+            if (!following->writeStageResult) throw Error("Missing stage results service");
+            // The first operation of 10161BF0 uses the live score owners.
+            put(game+12,4);
+            put(game+16,UINT32_MAX);
+            following->writeStageResult(*activeController,{word(game+92),word(game+96)},stageRecording(game));
+            throw Error("Stage record update 1015F3E0 unavailable");
+        }
         if (requested == 1 || requested == 2 || (!tutorial && requested == 3)) {
             // 1015EB20 queues both member callbacks before 101536F0.
             put(game+12,requested);
@@ -8668,6 +8697,10 @@ struct OriginalProcesses::Impl {
             for (unsigned off : {0x3c,0x48,0x50,0x58,0x60}) put(bank+off,0x2500);
             for (unsigned off : {0x44,0x4c,0x54,0x5c}) put(bank+off,word(bank+off)+1);
             playStageTick(game);
+            // 10160620 -> 10154B90 checks the selected life gauge.
+            const auto gauge = word(game+184);
+            if (!tutorial && gauge >= 1 && gauge <= 4 &&
+                std::ceil(activeController->battle.gauge[gauge-1]) <= 0) game[177] = 1;
         } else if (word(callback+4) == 0x1015ef50) {
             startStageTouch();
             put(callback+0x10,0x1015e6c0);

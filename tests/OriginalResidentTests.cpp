@@ -668,6 +668,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     const auto requestBank = post.requestStageMusic;
     const auto loadSheet = post.loadStageSheet;
     const auto makeActors = post.stageController;
+    const auto writeResult = post.writeStageResult;
     const auto bindMovies = post.bindTutorialMovies;
     const auto loadStage = post.load;
     const auto prepareVs = post.prepareVersus;
@@ -700,6 +701,37 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         std::shared_ptr<MusicSheet> played;
         std::weak_ptr<OriginalStageController> actors;
         OriginalProcesses::PostCaution::StageRequest request{};
+        bool resultWritten = false;
+        post.writeStageResult = [&](const OriginalStageController &stage,auto modes,auto recording) {
+            CHECK(!resultWritten && stage.song == request.song && modes[0] == 0 && modes[1] == 3);
+            for (const auto &entries : data.battle().notes[request.index])
+                for (size_t j = 0; j < entries.size(); j += 4)
+                    CHECK(word(entries.data()+j) == 0x06007fff);
+            writeResult(stage,modes,recording);
+            const auto *rows = data.block(data.owner(OriginalGameData::Kind::stageResult)).bytes;
+            const auto *row = rows+4+1780*request.index;
+            const auto *header = recording.header.data;
+            CHECK(word(header+68)>>16);
+            CHECK((word(header+12)&65535) == (word(row+1508)&65535));
+            CHECK(word(header+12)>>16 == word(row+1468));
+            const auto &notes = data.battle().notes[request.index][request.side];
+            const auto *collection = data.block(data.owner(OriginalGameData::Kind::justCollection)).bytes;
+            const auto *slot = collection+4+20488*request.index;
+            CHECK(word(slot) == request.song && slot[4] == request.difficulty && slot[20485] == request.side);
+            CHECK(!notes.empty() && !std::memcmp(slot+65,notes.data(),notes.size()));
+            for (unsigned i = 0; i < 2; ++i) {
+                const auto *p = row+1460+84*i;
+                const auto &actor = stage.players[i];
+                CHECK(word(p+44) == unsigned(actor.maxCombo));
+                CHECK(word(p+64) == unsigned(actor.performanceScore(stage.difficulty)));
+                CHECK(word(p+72) == modes[i] && (word(p+56) == 1) == forceRetire);
+            }
+            std::cerr << "result flow=" << id << " score=" << word(row+1468)
+                      << " rival=" << word(row+1552) << " rate=" << (word(row+1508)&65535)
+                      << " recorded=" << (word(header+68)>>16) << " just=" << word(row+1536+4*request.side)
+                      << " clear=" << word(row+1516) << " outcome=" << word(row+1512) << "\n";
+            resultWritten = true;
+        };
         post.stageRequest = [&] {
             request = readRequest();
             CHECK(request.song == confirmedSong && request.difficulty == confirmedDifficulty);
@@ -962,10 +994,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " objects=" << stageCreated << " processed=" << stageProcessed
                   << " hits=" << stageHits << "/" << stageTouches << " end=" << endFrames
                   << " ms=" << songPosition << '\n';
-        if (boundary != "Stage results 10161BF0 unavailable")
+        if (boundary != "Stage record update 1015F3E0 unavailable")
             throw Error("Unexpected music selection boundary: "+boundary);
         CHECK(guideTicks >= 65 && inputTicks >= 38 && moved && switched && cardSelected);
-        CHECK(drained && sawNotes && stageTicks > 150 && stageDraws == stageTicks+endFrames);
+        CHECK(resultWritten && drained && sawNotes && stageTicks > 150 && stageDraws == stageTicks+endFrames);
         CHECK(endFrames == (forceRetire ? 121u : 0u));
         CHECK(played && stageCreated == int(played->objects.size()) && stageProcessed > 0);
         CHECK(songPosition > 1000 && songStarts == startsBefore+1 && actors.expired());
@@ -1002,9 +1034,15 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(word(config+204) == vsFrame.just && word(stage+1068) == vsFrame.just);
         CHECK(word(config+200) == 2 && word(stage+1064) == 2);
         CHECK(stage[128] && stage[204] && !word(stage+1656) && !word(stage+1660));
-        for (const auto &notes : data.battle().notes[0]) {
+        for (unsigned side = 0; side < 2; ++side) {
+            const auto &notes = data.battle().notes[0][side];
             CHECK(!notes.empty());
-            for (size_t j = 0; j < notes.size(); j += 4) CHECK(word(notes.data()+j) == 0x06007fff);
+            unsigned hits = 0;
+            for (size_t j = 0; j < notes.size(); j += 4) {
+                if (side != request.side) CHECK(word(notes.data()+j) == 0x06007fff);
+                if (notes[j+3] <= 1) ++hits;
+            }
+            CHECK(hits == word(stage+1536+4*side));
         }
         CHECK(events.size() == eventsBefore+unsigned(id == 7));
         if (id == 7) CHECK(events.back() == "/coin/single_local");

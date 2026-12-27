@@ -94,6 +94,8 @@ struct StageSession::Impl {
                                            : unsigned(1 - sheet.options.localChartSide);
             scoring[side].difficulty = unsigned(sheet.options.difficulty);
             scoring[side].stageModeSix = actors.mode == 6;
+            scoring[side].gaugeMode = options.gaugeMode;
+            scoring[side].clearOption = int32_t(options.gaugeMode);
             if (live) continue;
             auto &p = players[side];
             p.side = int(side);
@@ -387,6 +389,9 @@ struct StageSession::Impl {
         s.note.special = true;
         const auto &o = sheet.objects[s.object];
         players[unsigned(o.oppositeSide)].consumeJustReflec();
+        // 10160620 upgrades the initiating local note. Sheet +12 is
+        // the signed group from PLY +10, expanded by 1014A230.
+        if (o.side && options.onJustReflec) options.onJustReflec(o.source.group);
         // Original propagates copied route to the active linked successors.
         for (auto *n = s.note.next; n; n = n->next) {
             Slot *linked = nullptr;
@@ -495,7 +500,8 @@ struct StageSession::Impl {
                 if (options.onJudgment)
                     options.onJudgment({tick, int32_t(s->object), s->note.side,
                                         s->note.judgment.kind, s->note.judgment.relativeTick,
-                                        *result, s->note.judgment.switchDirection});
+                                        *result, s->note.judgment.switchDirection,
+                                        s->note.judgment.replayCursor});
                 launchLinks(*s, *result);
                 dirty = dirty || score.dirty;
                 score.dirty = false;

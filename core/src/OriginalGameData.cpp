@@ -2178,6 +2178,211 @@ void OriginalGameData::prepareStageNotes(const Clock &clock) {
         target[72] = 1;
     }
 }
+namespace {
+using Recording = OriginalProcesses::PostCaution::StageRecording;
+uint16_t stageHalf(const Byte *p) {
+    uint16_t value;
+    std::memcpy(&value,p,2);
+    return value;
+}
+void storeStageHalf(Byte *p,uint16_t value) {
+    std::memcpy(p,&value,2);
+}
+unsigned recordingCount(Recording record) {
+    const auto *header = record.header.data;
+    if (!header || record.header.size != 76) throw Error("Missing stage recording header");
+    const unsigned count = stageHalf(header+68);
+    if (count > 32767 || stageHalf(header+70) > count || word(header+60) != count*4 ||
+        record.notes.size != count*4 || (count && !record.notes.data))
+        throw Error("Invalid stage recording bounds");
+    return count;
+}
+using StageCell = std::array<Byte,4>;
+bool beforeCell(const StageCell &a,const StageCell &b) {
+    // 1008FC60 sorts the object first, then the sub-event.
+    const auto x = stageHalf(a.data()), y = stageHalf(b.data());
+    return x != y ? x < y : a[2] < b[2];
+}
+std::vector<StageCell> sortedCells(AvsArenaSpan span) {
+    static_assert(sizeof(StageCell) == 4);
+    std::vector<StageCell> cells(span.size/4);
+    if (span.size) std::memcpy(cells.data(),span.data,span.size);
+    std::stable_sort(cells.begin(),cells.end(),beforeCell);
+    return cells;
+}
+void correctCollection(Byte *header,Bytes &notes) {
+    // 1008F820 corrects two pairs on the third chart of song 896.
+    if (stageHalf(header+6) != 896 || stageHalf(header+8) != 2) return;
+    const unsigned first = stageHalf(header+10) == 1 ? 114 : 112;
+    bool swap = false;
+    for (size_t i = 0; i < notes.size(); i += 4) {
+        const auto number = stageHalf(notes.data()+i);
+        if (number > first) break;
+        if (number == first && notes[i+2]) swap = true;
+    }
+    if (!swap) return;
+    for (size_t i = 0; i < notes.size(); i += 4) {
+        const auto number = stageHalf(notes.data()+i);
+        if (number == first || number == first+1 || number == first+86 || number == first+87)
+            storeStageHalf(notes.data()+i,uint16_t(number^1));
+    }
+}
+void mergeCollection(Byte *header,Bytes &previous,Recording current) {
+    if ((previous.size() & 3) || previous.size() != 4u*stageHalf(header+68))
+        throw Error("Invalid previous stage recording");
+    correctCollection(header,previous);
+    const auto *source = current.header.data;
+    // 100900A0 sorts both collections and compares (object, cursor).
+    bool replace = std::memcmp(header+6,source+6,6) || word(header+60) != word(source+60);
+    if (!replace) {
+        const auto a = sortedCells({previous.data(),previous.size()});
+        const auto b = sortedCells(current.notes);
+        if (!b.empty()) std::memcpy(current.notes.data,b.data(),current.notes.size);
+        std::vector<StageCell> merged;
+        size_t i = 0, j = 0;
+        while (true) {
+            const bool left = i < a.size() && stageHalf(a[i].data()) != 32767;
+            const bool right = j < b.size() && stageHalf(b[j].data()) != 32767;
+            if (!left && !right) break;
+            if (left && (!right || beforeCell(a[i],b[j]))) merged.push_back(a[i++]);
+            else if (!left || beforeCell(b[j],a[i])) merged.push_back(b[j++]);
+            else {
+                auto entry = a[i++];
+                entry[3] = std::min(entry[3],std::max<Byte>(1,b[j++][3]));
+                merged.push_back(entry);
+            }
+        }
+        replace = merged.size() > a.size();
+        if (!replace) {
+            merged.resize(a.size(),{255,127,0,6});
+            if (!merged.empty()) std::memcpy(previous.data(),merged.data(),previous.size());
+        }
+    }
+    if (replace) {
+        // 1008FD10 leaves the destination's native link intact.
+        std::memcpy(header+4,source+4,60);
+        std::memcpy(header+68,source+68,4);
+        header[72] = 1;
+        previous.resize(current.notes.size);
+        if (!previous.empty()) std::memcpy(previous.data(),current.notes.data,previous.size());
+    }
+}
+} // namespace
+
+void OriginalProcesses::PostCaution::StageRecording::append(
+    int16_t id,int8_t cursor,int grade,int reason) const {
+    // 1015F8C0 -> 1008FAD0. A full owner ignores further entries.
+    const auto capacity = recordingCount(*this);
+    const unsigned index = stageHalf(header.data+70);
+    if (index == capacity) return;
+    if (grade < 0 || grade > 4) throw Error("Invalid stage recording judgment");
+    auto *cell = notes.data+4*index;
+    storeStageHalf(cell,uint16_t(id));
+    cell[2] = cursor < 0 ? 0 : uint8_t(cursor);
+    cell[3] = uint8_t(grade == 4 ? (reason == 4 ? 5 : 6) : grade+1);
+    storeStageHalf(header.data+70,uint16_t(index+1));
+}
+void OriginalProcesses::PostCaution::StageRecording::markJust(int16_t id) const {
+    // 1008FA90 updates the first matching head only.
+    recordingCount(*this);
+    const unsigned used = stageHalf(header.data+70);
+    for (unsigned i = 0; i < used; ++i) {
+        auto *cell = notes.data+4*i;
+        if (stageHalf(cell) == uint16_t(id) && !cell[2] && cell[3] == 1) {
+            cell[3] = 0;
+            return;
+        }
+    }
+}
+
+void OriginalGameData::writeStageResult(const OriginalStageController &stage,
+    std::array<uint32_t,2> modes,Recording recording,const Clock &clock) {
+    auto &d = *impl_;
+    if (!d.battle.active || !clock) throw Error("Missing stage result context");
+    auto *stages = d.bytes(Kind::stageResult);
+    const auto rawIndex = word(stages+10684);
+    const auto index = rawIndex <= 5 ? rawIndex : 0u;
+    auto *row = stages+4+stageStride*index;
+    const auto song = word(row+8), difficulty = word(row+12), side = word(row+20);
+    const auto option = word(row+1076);
+    if (word(row) > 1 || row[28] || song >= songCount || song != stage.song ||
+        difficulty >= 4 || difficulty != stage.difficulty || side > 1)
+        throw Error("Invalid offline result owner");
+    recordingCount(recording);
+    auto *header = recording.header.data;
+    if (stageHalf(header+6) != song || stageHalf(header+8) != difficulty ||
+        stageHalf(header+10) != side) throw Error("Stage recording identity mismatch");
+    const auto &battle = stage.battle;
+    std::array<int32_t,5> gauges{};
+    for (size_t i = 0; i < gauges.size(); ++i) {
+        const double gauge = std::ceil(double(battle.gauge[i]));
+        if (!(gauge >= INT32_MIN && gauge <= INT32_MAX)) throw Error("Invalid final gauge");
+        gauges[i] = int32_t(gauge);
+    }
+    const auto cap = [](int32_t n) { return uint32_t(std::clamp(n,0,9999)); };
+    // 1015FD60 fills two 84-byte records. Keep untouched fields and
+    // use the raw scores for 10164F10 even when their displays saturate.
+    for (unsigned i = 0; i < 2; ++i) {
+        auto *dst = row+1460+84*i;
+        const auto &p = stage.players[i];
+        auto raw = p;
+        raw.overrideRate = false;
+        const auto rate = std::clamp(raw.finalRate(),0.f,1.f);
+        if (!std::isfinite(rate)) throw Error("Invalid final achievement");
+        storeStageHalf(dst+48,uint16_t(double(rate)*10000.));
+        for (unsigned j = 0; j < 5; ++j) put(dst+20+4*j,cap(p.counts[j]));
+        put(dst+16,cap(p.usedJustReflec));
+        put(dst,p.totalEvents);
+        put(dst+4,battle.parameters[i]);
+        put(dst+8,cap(battle.score[i]));
+        put(dst+40,p.streak);
+        put(dst+44,cap(p.maxCombo));
+        const auto score = p.performanceScore(difficulty);
+        put(dst+64,score);
+        put(dst+56,p.clearType(difficulty,int32_t(option)));
+        put(dst+60,p.medal(difficulty,int32_t(option)));
+        put(dst+72,modes[i]);
+        put(dst+68,battle.score[i] == battle.score[1-i] ? 2 : unsigned(battle.score[i] < battle.score[1-i]));
+        // 1015F270 uses the threshold for normal play and remaining
+        // gauge for life options. Round four has a separate failure code.
+        const bool passed = option == 0 ? score >= 7000 : option <= 4 && gauges[option-1] > 0;
+        put(dst+52,passed ? 0 : word(row+4) == 4 ? 1 : 2);
+    }
+    put(row+36,stage.controllerMode);
+    put(row+52,uint32_t(clock()/1000));
+    for (unsigned j = 0; j < gauges.size(); ++j) put(row+1732+4*j,uint32_t(gauges[j]));
+    storeStageHalf(header+12,stageHalf(row+1508));
+    storeStageHalf(header+14,stageHalf(row+1468));
+    storeStageHalf(header+16,stageHalf(row+1504));
+
+    // 10087B80 and 1008E6D0 copy bounded, session-only data to the
+    // existing game owners. No file I/O or network submission occurs.
+    const auto slot = uint8_t(rawIndex) < 7 ? uint8_t(rawIndex) : 0;
+    auto pack = [&](Byte *dst,Byte *meta,AvsArenaSpan cells,bool ghost) {
+        if (cells.size > 0x5000-60) return;
+        const auto sorted = sortedCells(cells);
+        if (!sorted.empty()) std::memcpy(cells.data,sorted.data(),cells.size);
+        put(dst,song);
+        dst[4] = uint8_t(difficulty);
+        if (ghost) std::memcpy(dst+8,row+840,8);
+        auto *payload = dst+(ghost ? 16 : 5);
+        std::memset(payload,0,0x5000);
+        std::memcpy(payload,meta+4,60);
+        if (cells.size) std::memcpy(payload+60,cells.data,cells.size);
+        payload[0x5000] = uint8_t(side);
+    };
+    if (row[296]) pack(d.bytes(Kind::ghost)+4+20500*slot,header,recording.notes,true);
+    auto *incoming = row+56+76*side;
+    if (!incoming[72] || !header[72]) return;
+    auto &notes = d.battle.notes[index][side];
+    mergeCollection(incoming,notes,recording);
+    unsigned hits = 0;
+    for (size_t i = 3; i < notes.size(); i += 4) hits += notes[i] <= 1;
+    put(row+1536+4*side,hits);
+    put(row+1536+4*!side,word(row+1656+4*!side));
+    pack(d.bytes(Kind::justCollection)+4+20488*slot,incoming,{notes.data(),notes.size()},false);
+}
+
 void OriginalGameData::finishVersus(const OriginalProcesses::PostCaution::VersusFrame &frame,
                                     OriginalRandom &stream) {
     auto &d = *impl_;

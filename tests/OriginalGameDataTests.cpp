@@ -517,7 +517,7 @@ void musicFolders(const char *path = nullptr,bool restore = false) {
     }
 }
 void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStages = false,
-                bool dumpInputs = false) {
+                bool dumpInputs = false,bool dumpResults = false) {
     auto tables = inputs();
     tables.itemCounts[0] = tables.itemCounts[13] = 945;
     tables.itemCounts[6] = 86;
@@ -560,6 +560,69 @@ void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStag
     data.collectModeUnlocks(tables,clock);
     CHECK(data.modeTitleLimit() == 8);
     if (path) tables = OriginalGameTables::read(readFile(path));
+    if (dumpResults) {
+#ifdef _WIN32
+        _setmode(_fileno(stdout),_O_BINARY);
+#endif
+        data.beginBattle(tables,false);
+        account[24] = 0;
+        store(stages+10684,0);
+        auto *row = stages+4;
+        auto send = [](const void *bytes,size_t n) {
+            std::cout.write(static_cast<const char *>(bytes),std::streamsize(n));
+        };
+        tables.unlockSongs.resize(945);
+        tables.unlockSongs[42].audioSuffix.fill(' ');
+        for (unsigned trial = 0; trial < 256; ++trial) {
+            const unsigned side = trial%2, diff = (trial/2)%4;
+            std::memset(row,0,1780);
+            store(row+4,(trial/3)%5);
+            store(row+8,42);
+            store(row+12,diff);
+            store(row+16,diff);
+            store(row+20,side);
+            store(row+1076,trial%5);
+            store(music+0x1ebe18+144*42+44+4*diff,6);
+            auto header = data.stageRequest(tables,clock).recording;
+            Bytes entries(24);
+            for (unsigned i = 0; i < 6; ++i) store(entries.data()+4*i,0x06007fff);
+            OriginalProcesses::PostCaution::StageRecording recording{
+                {header.data(),header.size()},{entries.data(),entries.size()}};
+            for (int i = 0; i < 7; ++i)
+                recording.append(int16_t(40+i/2),int8_t(i%2),int((trial+i)%5),i%2 ? 4 : 3);
+            recording.markJust(40);
+            CHECK(header[68] == 6 && header[70] == 6 && !header[71]);
+            OriginalStageController stage;
+            stage.song = 42;
+            stage.difficulty = diff;
+            for (unsigned i = 0; i < 2; ++i) {
+                auto &p = stage.players[i];
+                p.totalEvents = 100;
+                p.extraEvents = 10;
+                p.totalJustReflec = 2;
+                p.usedJustReflec = int((trial+i)%4);
+                p.streak = int(trial+500*i);
+                p.maxCombo = trial%9 == 3 ? 12000 : 70;
+                p.retired = trial%11 == i;
+                p.fullCombo = trial%4 == i;
+                const unsigned hits = trial%4 == i ? 90 : (trial*7+13*i)%90;
+                p.counts = {int(hits),0,0,10,90-int(hits)};
+                p.overrideRate = trial%13 == i;
+                p.overriddenRate = .75f;
+                stage.battle.parameters[i] = int(11+trial+i);
+                stage.battle.score[i] = int(trial%3 == 0 ? 777 : (trial*(i+4)*97)%12000)-5;
+            }
+            for (unsigned i = 0; i < 5; ++i)
+                stage.battle.gauge[i] = float(int((trial+i)%7)-3)*.75f;
+            send(row,1780);
+            send(header.data(),header.size());
+            data.writeStageResult(stage,{0,3},recording,clock);
+            send(row,1780);
+            send(header.data(),header.size());
+            send(entries.data(),entries.size());
+        }
+        return;
+    }
     if (dumpInputs) {
         // Exercise the stage service with real mounted sheets, varying only
         // synthetic RAM records. Keep both sides and all file names in the pipe.
@@ -982,6 +1045,63 @@ void battleData(const char *path = nullptr,bool dumpChoice = false,bool dumpStag
         rejects([&] { data.prepareStageNotes(clock); });
         account[24] = 1;
         rejects([&] { data.prepareStageNotes(clock); });
+
+        // Start a new guest row, then replay it without replacing the
+        // previous chart's side-specific collection.
+        account[24] = 0;
+        store(stages+10684,0);
+        std::memset(row,0,1780);
+        store(row+8,42);
+        store(row+1656+4,9);
+        store(music+0x1ebe18+144*42+44,4);
+        tables.unlockSongs[42].audioSuffix.fill(' ');
+        data.prepareStageNotes(clock);
+        auto header = data.stageRequest(tables,clock).recording;
+        Bytes cells(16);
+        OriginalProcesses::PostCaution::StageRecording record{
+            {header.data(),header.size()},{cells.data(),cells.size()}};
+        auto resetRecording = [&] {
+            store(header.data()+68,4);
+            for (unsigned i = 0; i < 4; ++i) store(cells.data()+4*i,0x06007fff);
+        };
+        OriginalStageController stage;
+        stage.song = 42;
+        stage.battle.score = {99999,-2};
+        stage.players[0].totalEvents = 4;
+        stage.players[0].counts = {4,0,0,0,0};
+        resetRecording();
+        record.append(7,-1,0,3);
+        record.append(2,1,4,4);
+        record.append(2,0,0,3);
+        record.markJust(7);
+        row[296] = 1;
+        data.writeStageResult(stage,{0,3},record,clock);
+        const auto &merged = data.battle().notes[0][0];
+        const auto *ghost = get(Kind::ghost)+4;
+        CHECK(merged == cells && merged[0] == 2 && merged[3] == 1 && merged[7] == 5 && merged[11] == 0);
+        CHECK(field(data,Kind::stageResult,4+1536) == 2 && field(data,Kind::stageResult,4+1540) == 9);
+        CHECK(field(data,Kind::stageResult,4+1468) == 9999 && !field(data,Kind::stageResult,4+1552));
+        CHECK(field(data,Kind::stageResult,4+52) == uint32_t(clock()/1000));
+        CHECK(!std::memcmp(ghost+76,cells.data(),16));
+        const auto prior = cells;
+        row[296] = 0;
+        resetRecording();
+        record.append(2,1,0,4);
+        record.append(7,0,4,3);
+        record.append(8,0,0,3);
+        data.writeStageResult(stage,{0,3},record,clock);
+        CHECK(merged[7] == 1 && merged[11] == 0 && merged[12] == 8 && merged[15] == 1);
+        CHECK(!std::memcmp(ghost+76,prior.data(),16));
+        resetRecording();
+        record.append(9,0,4,3);
+        data.writeStageResult(stage,{0,3},record,clock);
+        CHECK(merged == cells && merged[0] == 9 && merged[3] == 6);
+        record.notes.size = 12;
+        rejects([&] { record.markJust(9); });
+        rejects([&] { data.writeStageResult(stage,{0,3},record,clock); });
+        record.notes.size = 16;
+        header[6] = 43;
+        rejects([&] { data.writeStageResult(stage,{0,3},record,clock); });
     }
 }
 void modeUnlocks(bool dump = false) {
@@ -1525,6 +1645,10 @@ int main(int argc, char **argv) {
         }
         if (argc == 3 && std::string(argv[1]) == "--music-choice") {
             battleData(argv[2],true);
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--stage-results") {
+            battleData(nullptr,false,false,false,true);
             return 0;
         }
         if (argc == 3 && std::string(argv[1]) == "--stage-inputs") {

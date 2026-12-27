@@ -15,6 +15,7 @@ struct SessionJudgmentEvent {
     int32_t tick = 0, object = 0, side = 0, kind = 0, relativeTick = 0;
     SubmittedJudgment result;
     int32_t switchDirection = -1; // recovered note +372 after evaluation
+    int8_t replayCursor = -1; // +417 after the original base note mutation
 };
 struct SessionActors {
     uint32_t mode = 0;
@@ -27,6 +28,8 @@ struct SessionOptions {
     uint32_t cpuDifficulty = 0, randomSeed = 77;
     std::array<int32_t, 2> inputModes{{0, 3}}; // local manual / opponent CPU
     InputRules input;
+    unsigned gaugeMode = 0;
+    std::function<void(int16_t)> onJustReflec; // linked local object, 1008FA90
     std::function<void(const SessionJudgmentEvent &)> onJudgment;     // in-memory observer only
     std::function<void(const SessionSnapshot &)> onPresentationFrame; // exact 60 Hz, after step
     std::function<void(int32_t, const std::vector<SessionMovieBinding> &)> onNoteCreated;

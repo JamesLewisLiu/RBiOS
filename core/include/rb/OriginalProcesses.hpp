@@ -504,6 +504,14 @@ class OriginalProcesses {
             std::array<uint8_t,76> recording{};
             FieldGeometry geometry() const;
         };
+        // 1008FE30 owns one 76-byte header and a separate array of
+        // four-byte entries. The x86 link at +64 stays process-relative.
+        struct StageRecording {
+            AvsArenaSpan header, notes;
+            void append(int16_t id,int8_t cursor,int grade,int reason) const;
+            void markJust(int16_t id) const;
+        };
+        std::function<void(const OriginalStageController &,std::array<uint32_t,2>,StageRecording)> writeStageResult;
         std::function<StageRequest()> stageRequest;
         std::function<int()> stageHint;
         std::function<StartArea(unsigned,unsigned,bool)> stageHintFrame;

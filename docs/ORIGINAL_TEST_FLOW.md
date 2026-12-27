@@ -2382,8 +2382,46 @@ checks with the original mounted assets and controlled contacts. The
 separate 9,236 StageSession runs compare to the saved native baseline.
 Neither check establishes end-to-end parity with a physical cabinet.
 
-The guest boundary is now 10161BF0. Result processing and return remain
-open. Live play still uses the session drain check. Full combo-animation
-gating, clock corrections against actual audio samples, collection writes,
-all effects and physical Metal and touch verification remain outstanding.
-The default Release USB failure is independent of the isolated roots.
+Live play still uses the session drain check. Full combo-animation
+gating, clock corrections against actual audio samples, all effects and
+physical Metal and touch verification remain outstanding. The default
+Release USB failure is independent of the isolated roots.
+
+## Guest stage result records
+
+The first call in 10161BF0 now reads the stage actors before the scene
+releases them. These owners are part of the session in RAM. No player
+file, history, queued upload or outbound request is created.
+
+| Original call | Restored data and behavior |
+| --- | --- |
+| 1015F8C0 and 1008FAD0 | Record only scored local events. Each four-byte cell contains the chart object ID, the nonnegative cursor from note +417 and the grade code. Misses distinguish reason 4. A full array ignores subsequent events. |
+| 10160620 and 1008FA90 | A Just Reflec by the local player updates the initiating head. The opposite object uses the signed group at sheet +12, expanded from PLY +10 by 1014A230. A separate gauge test at 10154B90 requests retirement when the selected life gauge runs out. |
+| 1015FD60 | Write the two 84-byte results from stage +1460, the mode at +36, the AVS time in seconds at +52 and five rounded gauges from +1732. Keep the raw achievement calculation separate from player rate overrides. Score and combo use the display caps. |
+| 10164F10 and 1015F270 | Compare raw scores for the winner. Write the pass or failure code from the performance threshold or the selected gauge. Preserve the distinct round-four failure and tie codes. |
+| 1008F820, 100900A0 and 1008FD10 | Correct the two object pairs for song 896 difficulty 2. Merge sorted object and cursor pairs into the selected side. Retain previous head upgrades and replace a mismatched or overfull collection. |
+| 1008FDB0, 10087B80 and 1008E6D0 | Count head codes 0 and 1. Honor the existing ghost flag. Copy a 60-byte header and the cells within a 20,480-byte payload limit, using the original 20,500 and 20,488 byte slot strides. |
+
+The standalone instruction comparison uses a fixed clock and synthetic
+actors. It checks the entire stage row, recording header and six cells per
+trial. The comparison leaves ghost export and incoming collection links
+disabled. Separate C++ tests cover merge, overflow replacement, invalid
+bounds, per-side isolation, sorting and ghost export.
+
+```text
+python tools/verify_original_stage_results.py <module> <rboriginalgamedata>
+```
+
+All 256 trials matched the original, including 512 player summaries and
+1,536 recording cells. The two mounted tests ran with ordinary guest
+data and checked the collection payload against the resulting note array.
+
+| Guest | Score | Rival | Achievement | Recorded | Collection hits | Clear type | Result code |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Normal | 709 | 572 | 78.52% | 214 | 117 | 3 | 0 |
+| Local | 0 | 518 | 0% | 190 | 0 | 2 | 2 |
+
+The next call in 10161BF0 is the session record update at 1015F3E0.
+The remaining progression calls, visible result scene and route back to
+the next stage are open. The mounted values above describe native runs.
+An original cabinet trace covering the same contacts is still needed.
