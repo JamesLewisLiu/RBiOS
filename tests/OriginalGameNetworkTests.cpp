@@ -274,6 +274,12 @@ void offline(bool output = false) {
     CHECK(s.heartbeat == packet && s.heartbeatResult == int32_t(0x80080009u) &&
           s.heartbeatAttempts == 1);
     CHECK(s.serviceState == 5 && net.publication()[4] == 5 && !net.endpoint()[4152]);
+    const auto publication = net.publication(), endpoint = net.endpoint();
+    for (unsigned i = 0; i < 2; ++i) {
+        CHECK(!net.beginGuest());
+        CHECK(net.guestStatus() == 4 && !net.guestResult());
+        CHECK(f.calls == calls && publication == net.publication() && endpoint == net.endpoint());
+    }
     if (output) {
         for (unsigned i = 0; i < 6; ++i) {
             if (i)

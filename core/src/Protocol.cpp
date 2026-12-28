@@ -53,6 +53,44 @@ std::vector<Property> playerReadScoreFields(const std::string &referenceID) {
     stringCapacity(referenceID, 16, "rid");
     return {str("rid", referenceID)};
 }
+const ProtocolMethod &playerStartMethod() {
+    static const ProtocolMethod method{"local2", "player", "rb6_player_start", 0x1009B940};
+    return method;
+}
+std::vector<Property> PlayerStartRequest::fields() const {
+    stringCapacity(referenceID, 16, "rid");
+    // AVS 1000CF00 expands type 47 with element type 3 into an unsigned byte array.
+    const auto bytes = [](const char *name, const auto &source) {
+        Property p;
+        p.name = name;
+        p.type = 3;
+        p.array = true;
+        p.value.assign(source.begin(), source.end());
+        return p;
+    };
+    Property port;
+    port.name = "gp";
+    port.type = 5;
+    port.value = {uint8_t(globalPort >> 8), uint8_t(globalPort)};
+    return {str("rid", referenceID), bytes("ga", globalAddress), port,
+            bytes("la", localAddress), bytes("pnid", endpoint)};
+}
+bool XrpcCallbackState::prepare(uint32_t serviceState) {
+    if (pending) return false;
+    *this = {};
+    return serviceState == 0;
+}
+bool XrpcCallbackState::submitted(int32_t admission) {
+    pending = admission >= 0;
+    return admission == 0;
+}
+void XrpcCallbackState::complete(int32_t first, int32_t second, int32_t code, int32_t detail) {
+    callback0 = first;
+    callback1 = second;
+    callback2 = code;
+    callback3 = detail;
+    pending = false;
+}
 int32_t XrpcCallbackState::originalStatus() const {
     if (pending)
         return 3;

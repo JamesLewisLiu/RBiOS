@@ -4651,6 +4651,7 @@ struct OriginalProcesses::Impl {
             release(child);
             put(p+0x48,0);
         }
+        interruptScene = {};
         if (following) following->release(id);
         if (id == 31 && retired) {
             following->postCoinEnd();
@@ -6120,6 +6121,7 @@ struct OriginalProcesses::Impl {
         if (sceneTask || following || !s || !s->tasks || !s->load || !s->bind || !s->release ||
             !s->render.data || s->render.size < 760)
             throw Error("Missing post-caution services");
+        interruptScene = [release=s->release,id] { release(id); };
         following = s;
         followingSelection = app.selection;
         openingButtons = {};
@@ -10130,6 +10132,7 @@ struct OriginalProcesses::Impl {
             !c->incrementCounter || !c->extraCounter)
             throw Error("Caution services unavailable");
         // 100BE680 loads the two packages synchronously before the base task.
+        interruptScene = c->release;
         seq[4] = 0;
         caution = c;
         cautionSelection = app.selection;
@@ -10160,6 +10163,7 @@ struct OriginalProcesses::Impl {
             put(scene+0x50,0);
             caution = nullptr;
             cautionSelection = nullptr;
+            interruptScene = {};
             c->release();
             throw;
         }
@@ -10221,7 +10225,7 @@ struct OriginalProcesses::Impl {
         stepBaseScene(scene,seq);
     }
     std::function<bool(unsigned)> titleLoad;
-    std::function<void()> interruptTitle, interruptCard;
+    std::function<void()> interruptTitle, interruptCard, interruptScene;
     std::exception_ptr sceneLoadFailure;
     bool titleLoaded = false;
     static int32_t loadBaseScene(uintptr_t arg) {
@@ -12092,6 +12096,7 @@ struct OriginalProcesses::Impl {
                 if (word(field)) release(target(field));
             }
             cautionSelection->testEnabled = true;
+            interruptScene = {};
             caution->release();
             caution = nullptr;
             cautionSelection = nullptr;
@@ -12265,6 +12270,12 @@ struct OriginalProcesses::Impl {
         }
         devicesActive = touchActive = tutorialMultiTouch = false;
         joinBaseScene();
+        // An interrupted scene still owns its sheets. Join its loader before
+        // releasing them and leave normal return and bookkeeping to retire().
+        if (interruptScene) {
+            try { interruptScene(); } catch (...) {}
+            interruptScene = {};
+        }
         if (interruptCard) {
             try { interruptCard(); } catch (...) {}
             interruptCard = {};

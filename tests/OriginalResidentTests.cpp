@@ -23,6 +23,7 @@ using namespace rb;
 namespace fs = std::filesystem;
 using Fixture = rb::test::ResidentFixture;
 bool versusTrace = false, rankTrace = false, multiStage = false, skipEnd = false;
+bool pressGuest = false;
 using Kind = AvsFilesystemResources::Kind;
 void check(bool ok, int line) {
     if (!ok)
@@ -441,9 +442,12 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     OriginalProcesses::License appLicense{};
     OriginalProcesses::Title appTitle{};
     OriginalProcesses::CardEntry guestCard{};
+    OriginalProcesses::Caution caution{};
+    unsigned cautionFrames = 0, cautionStarts = 0;
     OriginalCabinet::Services cardOptions{};
     std::string cardRefresh;
     unsigned cardLoads = 0;
+    unsigned guestRequests = 0, guestPolls = 0, guestResults = 0, playerCues = 0, coinStarts = 0;
     bool cardReleased = false;
     int32_t titleCredits = 0;
     std::vector<unsigned> titleSounds;
@@ -484,6 +488,39 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                                        files,tasks,0,post.render,[] { return 13u; });
         guestCard.timing = [&](unsigned id,double rate) { CHECK(id == 5 && rate == 140.); };
         guestCard.price = [](const std::string &) { return -15; };
+        const auto begin = guestCard.beginGuest;
+        const auto status = guestCard.guestStatus;
+        const auto result = guestCard.guestResult;
+        guestCard.beginGuest = [&,begin] {
+            CHECK(network.state().serviceState == 5 && !guestRequests);
+            ++guestRequests;
+            begin();
+        };
+        guestCard.guestStatus = [&,status] {
+            ++guestPolls;
+            return status();
+        };
+        guestCard.guestResult = [&,result] {
+            ++guestResults;
+            return result();
+        };
+        const auto cue = guestCard.playerCue;
+        guestCard.playerCue = [&,cue](OriginalProcesses::CardEntry::PlayerPanel panel,bool leaving) {
+            CHECK((panel == OriginalProcesses::CardEntry::PlayerPanel::tutorial) == (playerCues >= 2));
+            CHECK(leaving == bool(playerCues % 2));
+            ++playerCues;
+            cue(panel,leaving);
+        };
+        guestCard.canConsume = [&](std::string_view path) {
+            CHECK(path == "/coin/start");
+            return titleCredits > 0;
+        };
+        guestCard.postCoin = [&](std::string_view path) {
+            CHECK(path == "/coin/start" && titleCredits == 1);
+            ++coinStarts;
+            --titleCredits;
+            return true;
+        };
         const auto loadCard = guestCard.load;
         guestCard.load = [&,loadCard](unsigned row) {
             CHECK(row==OriginalProcesses::CardEntry::rows.at(cardLoads));
@@ -493,6 +530,15 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         const auto releaseCard = guestCard.release;
         guestCard.release = [&,releaseCard] { releaseCard(); cardReleased = true; };
         services.app.cardEntry = &guestCard;
+        caution.tasks = &tasks;
+        caution.render = post.render;
+        caution.setDisplayMode = [](unsigned mode) { CHECK(mode == 18); };
+        caution.incrementCounter = [&](unsigned index) { CHECK(index == 0); ++cautionStarts; };
+        caution.extraCounter = [&] {
+            return data.block(data.owner(OriginalGameData::Kind::account)).bytes[28] != 0;
+        };
+        bm.bindCautionGraphics(caution,tables,files);
+        services.app.caution = &caution;
         const auto playTitle = appTitle.sound;
         appTitle.sound = [&,playTitle](unsigned id) {
             titleSounds.push_back(id);
@@ -615,6 +661,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     }
     if (multiStage) CHECK(events == std::vector<std::string>({"/coin/mode_reflesia","/coin/mode_dojo","/coin/mode_online"}));
     else CHECK(events == std::vector<std::string>({"/coin/mode_online","/coin/mode_reflesia","/coin/mode_dojo"}));
+    const auto modeTiming = post.displayTiming;
     const auto bindFriends = post.bindFriendCards;
     unsigned friendsBound = 0;
     post.bindFriendCards = [&] {
@@ -1661,6 +1708,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             guestIdentity.apply({'M','B','R','J','A','A','2','0','1','9','1','2','1','1','0','0'});
             uint8_t *loading = nullptr;
             unsigned joinedAttract = 0, introFrames = 0, timerFrames = 0;
+            unsigned modeFrames = 0;
             bool guestHit = false;
             unsigned logoFrames = 0, licenseFrames = 0, titleFrames = 0, fades = 0;
             auto parentFrame = [&](OriginalCabinetInput::Frame sample = {}) {
@@ -1714,6 +1762,17 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     }
                 }
                 if (end.contains(32) && menu.timerEnabled) ++timerFrames;
+                const auto beforeCaution = frame.sprites.size();
+                bm.appendCaution(frame);
+                if (frame.sprites.size() > beforeCaution) {
+                    CHECK(end.contains(22));
+                    ++cautionFrames;
+                }
+                if (end.contains(23)) {
+                    const auto beforeMode = frame.sprites.size();
+                    bm.appendMode(frame);
+                    if (frame.sprites.size() > beforeMode) ++modeFrames;
+                }
                 bm.appendMenuBar(frame);
                 if (end.contains(14) && !frame.sprites.empty()) ++logoFrames;
                 if (end.contains(15) && commands.labels.size() > 1) ++licenseFrames;
@@ -1917,29 +1976,83 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 parentFrame();
                 CHECK(entries.back() == 32 && end.contains(32) && cardOwner);
                 std::cerr << "title start routed through 16 -> 4 -> 2 -> 32\n";
-                for (unsigned i = 0; i < 2100 && end.contains(32); ++i) parentFrame();
+                if (pressGuest) {
+                    for (unsigned i = 0; i < 300 && introFrames < 140; ++i) parentFrame();
+                    CHECK(guestHit && menu.timerEnabled && !guestRequests);
+                    auto tap = [&](OriginalProcesses::StartArea button,uint32_t id) {
+                        const float tx = (button.bounds[0]+button.bounds[1])*.5f;
+                        const float ty = (button.bounds[2]+button.bounds[3])*.5f;
+                        CHECK(button.bounds[0] < button.bounds[1] && button.bounds[2] < button.bounds[3]);
+                        OriginalCabinetInput::Frame input{};
+                        input.contacts[0] = {id,true,true,false,int(button.tx+button.a*tx+button.c*ty),
+                                             int(button.ty+button.b*tx+button.d*ty),false};
+                        parentFrame(input);
+                    };
+                    tap(guestCard.guestArea(),9865);
+                    for (unsigned choice = 0; choice < 2; ++choice) {
+                        for (unsigned i = 0; i < 240 && (playerCues != 1+choice*2 || !menu.timerEnabled); ++i)
+                            parentFrame();
+                        CHECK(guestRequests == 1 && guestPolls == 1 && guestResults == 1);
+                        CHECK(!word(cardOwner+0xf0) && guestCard.bypassed && menu.current == 15);
+                        CHECK(playerCues == 1+choice*2 && menu.timerEnabled);
+                        tap(guestCard.playerArea(choice),9866+choice);
+                    }
+                    for (unsigned i = 0; i < 180 && end.contains(32); ++i) parentFrame();
+                } else {
+                    for (unsigned i = 0; i < 2100 && end.contains(32); ++i) parentFrame();
+                    CHECK(!guestRequests && !guestPolls && !guestResults && !coinStarts && !playerCues);
+                }
                 std::cerr << "card intro=" << introFrames << " timer=" << timerFrames
                           << " hit=" << guestHit << " packages=" << cardLoads << " options=" << cardRefresh << '\n';
                 CHECK(!loading && joinedAttract == 5 && cardReleased && !end.contains(32));
                 CHECK(cardLoads == OriginalProcesses::CardEntry::rows.size());
                 CHECK(cardRefresh == "WR" && !data.progress().cabinet.written);
                 CHECK(data.progress().cabinet.reloadResult == -15 && data.progress().cabinet.scheduleSeconds == 41);
-                CHECK(guestHit && introFrames > 1800 && timerFrames >= 1800);
-                CHECK(!guestCard.bypassed && !guestCard.cardPresent);
+                CHECK(guestHit && !guestCard.cardPresent);
                 CHECK(!data.block(data.owner(OriginalGameData::Kind::account)).bytes[24]);
-                parentFrame();
-                CHECK(end.contains(4) && entries.back() == 4 && end.contains(2));
-                CHECK(menu.current == 9 && menu.countdown == 0 && selection.testEnabled);
-                const auto beforeReturn = titleFrames;
-                observeAllocation = [&](size_t size,uint8_t *block) {
-                    if (size == 192) loading = block;
-                };
-                parentFrame();
-                parentFrame();
-                CHECK(end.contains(16) && end.contains(4));
-                for (unsigned tick=0; tick<20 && titleFrames==beforeReturn; ++tick) parentFrame();
-                CHECK(titleFrames > beforeReturn && !loading && joinedAttract == 6);
-                CHECK(!menu.current && !menu.timerEnabled);
+                if (pressGuest) {
+                    CHECK(!titleCredits && coinStarts == 1 && guestCard.followingScene == 23);
+                    CHECK(!guestCard.tutorialSelected && !selection.route27);
+                    observeAllocation = [&](size_t size,uint8_t *block) {
+                        if (size == 0x58 && !loading) loading = block;
+                    };
+                    parentFrame();
+                    CHECK(end.contains(22) && entries.back() == 22 && end.contains(2));
+                    for (unsigned i = 0; i < 260 && end.contains(22); ++i) parentFrame();
+                    CHECK(cautionFrames >= 120 && cautionStarts == 1 && !end.contains(22));
+                    CHECK(!loading && joinedAttract == 6);
+                    post.load = loadStage;
+                    post.bind = bindVersus;
+                    post.release = releaseSelection;
+                    post.play = playEnd;
+                    post.displayTiming = modeTiming;
+                    observeAllocation = [&](size_t size,uint8_t *block) {
+                        if (size == 0x138 && !loading) loading = block;
+                    };
+                    parentFrame();
+                    CHECK(end.contains(23) && entries.back() == 23 && end.contains(2));
+                    for (unsigned i = 0; i < 120 && modeFrames < 46; ++i) parentFrame();
+                    CHECK(!loading && joinedAttract == 7 && modeFrames == 46 && bm.state().modeLayer);
+                    CHECK(post.modeArea(0).bounds[1] > 0 && menu.current == 1);
+                    CHECK(guestRequests == 1 && guestPolls == 1 && guestResults == 1 && coinStarts == 1);
+                    std::cerr << "guest touch -> player 1 -> skip tutorial -> local credit -> 22 -> 23, frames="
+                              << cautionFrames << " mode=" << modeFrames << '\n';
+                } else {
+                    CHECK(introFrames > 1800 && timerFrames >= 1800 && !guestCard.bypassed);
+                    parentFrame();
+                    CHECK(end.contains(4) && entries.back() == 4 && end.contains(2));
+                    CHECK(menu.current == 9 && menu.countdown == 0 && selection.testEnabled);
+                    const auto beforeReturn = titleFrames;
+                    observeAllocation = [&](size_t size,uint8_t *block) {
+                        if (size == 192) loading = block;
+                    };
+                    parentFrame();
+                    parentFrame();
+                    CHECK(end.contains(16) && end.contains(4));
+                    for (unsigned tick=0; tick<20 && titleFrames==beforeReturn; ++tick) parentFrame();
+                    CHECK(titleFrames > beforeReturn && !loading && joinedAttract == 6);
+                    CHECK(!menu.current && !menu.timerEnabled);
+                }
             }
             std::cerr << "notice panels=" << panels << " next=" << (skipEnd ? 20 : 13) << '\n';
             if (skipEnd) {
@@ -2002,7 +2115,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             std::vector<unsigned> expectedRows{0,1,2,20,0,6,2,20,0,6,2,20,0,6,0};
             if (!skipEnd) {
                 expectedRows.push_back(9);
+                if (pressGuest) expectedRows.push_back(15);
                 expectedRows.push_back(0);
+                if (pressGuest) expectedRows.push_back(1);
             }
             CHECK(menuRows == expectedRows);
             CHECK(files.registry().mountedCount() == 1);
@@ -2724,8 +2839,10 @@ int main(int argc, char **argv) {
                           << movie.play << ' ' << movie.visible << '\n';
             return 0;
         }
-        if (argc == 3 && (std::string(argv[1]) == "--multi" || std::string(argv[1]) == "--multi-skip")) {
+        if (argc == 3 && (std::string(argv[1]) == "--multi" || std::string(argv[1]) == "--multi-skip" ||
+                          std::string(argv[1]) == "--multi-guest")) {
             skipEnd = std::string(argv[1]) == "--multi-skip";
+            pressGuest = std::string(argv[1]) == "--multi-guest";
             multiStage = true;
             run(fs::canonical(argv[2]),nullptr,true);
             return 0;

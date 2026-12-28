@@ -90,6 +90,9 @@ class OriginalGameNetwork {
     };
     void resetAuxiliary();
     const Auxiliary &auxiliary() const;
+    bool beginGuest();
+    int32_t guestStatus() const;
+    uint32_t guestResult() const;
     void resetSession();
     void leaveResult();
     void beginMusicSession(unsigned mode,unsigned side,OriginalRandom &);

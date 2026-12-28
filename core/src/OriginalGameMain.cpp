@@ -1081,6 +1081,9 @@ void OriginalGameMain::bindCardEntry(OriginalProcesses::CardEntry &card,Original
             return graphics.fonts().decode932(value);
         });
     };
+    card.beginGuest = [&network] { network.beginGuest(); };
+    card.guestStatus = [&network] { return network.guestStatus(); };
+    card.guestResult = [&network] { return network.guestResult(); };
     card.beginGuestSession = [&data,&tables,clock=cabinet.clock](uint16_t start,uint16_t extra,bool premium) {
         data.beginGuestSession(tables,start,extra,premium,clock);
     };

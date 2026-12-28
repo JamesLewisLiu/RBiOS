@@ -3,6 +3,7 @@
 #include "rb/AvsChecksum.hpp"
 #include "rb/AvsOfflineDatagram.hpp"
 #include "rb/Ea3CachePeers.hpp"
+#include "rb/Protocol.hpp"
 #include <algorithm>
 #include <cstring>
 #include <deque>
@@ -122,6 +123,9 @@ struct OriginalGameNetwork::Impl {
     uint32_t global = 0, main = 0, manager = 0, forward = 0, forwardProxy = 0;
     Facility facility;
     Auxiliary auxiliary;
+    // 10177A7E constructs player method 3 once, outside the card scene.
+    XrpcCallbackState playerStart;
+    uint32_t playerId = 0; // +596, initialized by the 56-byte clear at 10177AAC
     uint32_t modeChoice = 0; // 12477E80 +0
     bool closed = false;
     uint32_t create(uint32_t bytes) {
@@ -434,6 +438,8 @@ struct OriginalGameNetwork::Impl {
         for (auto &c : callbacks)
             c.byKey.clear();
         blocks.clear();
+        playerStart = {};
+        playerId = 0;
         broadcastAddress = {};
         info = {};
         main = global = forward = 0;
@@ -493,6 +499,22 @@ void OriginalGameNetwork::resetAuxiliary() {
 }
 const OriginalGameNetwork::Auxiliary &OriginalGameNetwork::auxiliary() const {
     return impl_->auxiliary;
+}
+bool OriginalGameNetwork::beginGuest() {
+    auto &s = *impl_;
+    if (!s.global || s.closed) throw Error("Missing guest network owner");
+    // 100B1610 -> 1009BB30. Rejection at +32 precedes endpoint lookup,
+    // request storage and every EA3 call. The caller still polls 100B15A0.
+    if (!s.playerStart.prepare(word(s.data(s.global)+4))) return false;
+    throw Error("Online player start submission 1009EAF0 unavailable");
+}
+int32_t OriginalGameNetwork::guestStatus() const {
+    if (!impl_->global || impl_->closed) throw Error("Missing guest network owner");
+    return impl_->playerStart.originalStatus();
+}
+uint32_t OriginalGameNetwork::guestResult() const {
+    if (!impl_->global || impl_->closed) throw Error("Missing guest network owner");
+    return impl_->playerId;
 }
 void OriginalGameNetwork::resetSession() {
     impl_->resetSession();

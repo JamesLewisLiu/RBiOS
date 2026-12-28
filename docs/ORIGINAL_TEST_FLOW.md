@@ -1141,6 +1141,31 @@ time, card presence, movie completion and request status are inputs.
 The comparison covers state transitions, result fields and call order.
 It does not validate network behavior or input sampling on a device.
 
+### Offline guest entry
+
+The mounted `--multi-guest` run shares the three-stage route up to title
+START. It presses the guest button on the 140th visible frame using the
+AFP bounds. The [player start guard](PROTOCOL.md#guest-player-start)
+reads the game publication independently of the test's earlier service
+notice transition. The fixture observes one request attempt, one status
+read and one result read. The account remains unsigned.
+
+The same input path chooses one player and declines the tutorial.
+10145360 checks and consumes one fixture credit. The production bindings
+use Ea3Pos. No real accounting or network operation occurs in the test.
+100ED610 sends the return through 32, 22 and 23. The run loads caution
+archives 27 and 28, renders 164 caution frames and checks the mode hit
+area after 46 new mode frames. The menu rows finish with 9, 15, 0, 1.
+Stopping during mode selection joins the loader and releases the sheets
+without posting a second game-end event. The test compares the retained
+texture count against the pre-run count plus the font atlas.
+
+The player panel captures still have empty portrait and character
+regions. Original device comparison, authenticated entry, two-player
+matching and the live submission path remain open. The fixture supplies
+the initial mode handoff, service notice change and one credit. It never
+changes cabinet self-check results.
+
 ### Card continuation and result display
 
 10143FC4 resolves the session identifier and type from the current
