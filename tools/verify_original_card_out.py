@@ -14,6 +14,7 @@ import pefile
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
 from unicorn.x86_const import (
     UC_X86_REG_ESI as SI,
+    UC_X86_REG_ECX as CX,
     UC_X86_REG_EAX as AX,
     UC_X86_REG_EIP as IP,
     UC_X86_REG_ESP as SP,
@@ -167,11 +168,63 @@ def reference(image, skip):
     return rows
 
 
+def parent_reference(image):
+    """Exercise the actual parent selector and history writes around each return."""
+    u = Uc(UC_ARCH_X86, UC_MODE_32)
+    u.mem_map(0x10000000, 0x3000000)
+    u.mem_write(0x10000000, image)
+    base = 0x20000000
+    u.mem_map(base, 0x10000)
+    stack, end, push = base + 0xF000, base + 0xF100, base + 0xF200
+
+    def put(addr, value):
+        u.mem_write(addr, struct.pack("<I", value))
+
+    def word(addr):
+        return int.from_bytes(u.mem_read(addr, 4), "little")
+
+    put(base, base + 256)
+    put(base + 256 + 40, push)
+    put(0x10A7105C, base + 512)
+    put(0x10A71078, base + 1024)
+    for address in (0x12477DD1, 0x10A57F52, 0x10A57F64, 0x12477E60, 0x102AEDC8):
+        put(address, 0)
+    entries, children = [], []
+
+    def record(cpu, pc, size, args):
+        sp = cpu.reg_read(SP)
+        if pc == push:
+            children.append(word(sp + 4))
+            assert not word(sp + 8) and not word(sp + 12)
+        else:
+            entries.append(cpu.reg_read(AX))
+        cpu.reg_write(IP, word(sp))
+        cpu.reg_write(SP, sp + (16 if pc == push else 4))
+
+    for pc in (push, 0x100ED7F0):
+        u.hook_add(UC_HOOK_CODE, record, begin=pc, end=pc)
+    # The incoming attract exit supplies 23. Mode selection explicitly
+    # returns 8, then the battle and guest exit return zero.
+    for arg in (None, None, None, 23, 8, 0, 0):
+        put(stack, end)
+        put(stack + 4, int(arg is not None))
+        put(stack + 8, arg or 0)
+        u.reg_write(SP, stack)
+        u.reg_write(CX, base)
+        u.emu_start(0x100ED970, end, count=500)
+        assert u.reg_read(IP) == end and u.reg_read(SP) == stack + 12
+    assert children == [4, 23, 8, 31, 4], children
+    assert entries == [4, 23, 23, 8, 8, 31, 4], entries
+    assert [word(base + off) for off in (44, 48, 52, 56)] == [4, 4, 31, 3]
+    print("PASS original application parent entries, children and history")
+
+
 def main():
     root = Path(sys.argv[1])
     raw = (root / "modules/reflecbeat.dll").read_bytes()
     assert hashlib.sha256(raw).hexdigest() == DIGEST
     image = pefile.PE(data=raw, fast_load=True).get_memory_mapped_image()
+    parent_reference(image)
     for skip in (False, True):
         expected = reference(image, skip)
         mode = "--multi-skip" if skip else "--multi"

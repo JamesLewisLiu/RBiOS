@@ -404,17 +404,48 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     OriginalProcesses::SceneOverlays overlays{};
     overlays.menu = &menu;
     services.app.overlays = &overlays;
-    for (unsigned index = 0; index < 3; ++index) {
-        OriginalProcesses mode;
+    std::unique_ptr<OriginalProcesses> session;
+    std::function<void(size_t,uint8_t *)> observeAllocation;
+    std::vector<unsigned> entries;
+    unsigned prepares = 0, configures = 0, resets = 0, initializations = 0;
+    OriginalProcesses::Scene4 attract{};
+    uint8_t *parent = nullptr;
+    if (multiStage) {
+        services.app.calibration = {100,200,20,40,100,200,20,40};
+        services.app.prepare = [&] { ++prepares; };
+        services.app.configure = [&] { ++configures; };
+        services.app.enter = [&](unsigned id) { entries.push_back(id); };
+        services.app.scene4 = &attract;
+        attract.reset = [&] { ++resets; };
+        attract.initializeData = [&] { ++initializations; };
+        attract.sound = [](int,bool) {};
+        services.app.auxiliaryInit = services.app.auxiliaryUpdate =
+            services.app.auxiliaryDraw = services.app.auxiliaryExit =
+            [](unsigned id,uint8_t *,size_t) { CHECK(id >= 70 && id <= 74 && id != 72); };
+        services.createFade = [&] { return bm.createFade(tables,files); };
+    }
+    for (unsigned trial = 0; trial < 3; ++trial) {
+        // Run online last for the continuous guest route.
+        const auto index = multiStage ? (trial+1)%3 : trial;
+        const bool application = multiStage && !index;
+        session = std::make_unique<OriginalProcesses>();
+        auto &mode = *session;
         uint8_t *owner = nullptr;
         menu = {};
         menu.apply = [](unsigned id) { CHECK(id == 1); };
-        test::ProcessRig::startFollowing(mode,23,[&](size_t n) {
+        observeAllocation = [&](size_t n,uint8_t *p) {
+            if (n == 0x138 && !owner) owner = p;
+            if (n == 64 && !parent && application) parent = p;
+        };
+        auto allocate = [&](size_t n) {
             auto block = std::make_unique<uint8_t[]>(n);
-            if (n == 0x138 && !owner) owner = block.get();
+            observeAllocation(n,block.get());
             return block;
-        });
+        };
+        if (application) test::ProcessRig::startGuestApplication(mode,allocate);
+        else test::ProcessRig::startFollowing(mode,23,allocate);
         unsigned draws = 0;
+        bool joined = false;
         for (unsigned tick = 0; tick < 180 && mode.state().active; ++tick) {
             bm.advanceBootFrame(1.f/60.f);
             OriginalCabinetInput::Frame sample{};
@@ -426,7 +457,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                                       int(area.ty+area.b*x+area.d*y),false};
             }
             CHECK(mode.update(services,sample));
-            if (!tick) CHECK(owner && tasks.wait(word(owner+68)) == 0);
+            // Supply only the incoming attract return. All subsequent
+            // children must be selected and resumed by process 2 itself.
+            if (application && mode.state().currentScene == 4 && mode.contains(4))
+                CHECK(mode.returnProcess(4,23));
+            if (!joined && owner && owner[66]) {
+                CHECK(tasks.wait(word(owner+68)) == 0);
+                joined = true;
+            }
             auto commands = mode.draw({},{});
             auto display = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
             bm.appendMode(display);
@@ -434,11 +472,19 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             display.advanceTransition(post.render);
             sink->source->render(left.data(),right.data(),735);
             mode.finishFrame();
+            if (application && joined && !mode.contains(23)) break;
         }
-        CHECK(draws == 110 && !mode.state().active && !bm.state().modeLayer);
-        mode.stop();
+        CHECK(draws == 110 && joined && !bm.state().modeLayer);
+        if (application) {
+            CHECK(mode.contains(2) && mode.contains(72) && !mode.contains(23));
+            CHECK(entries == std::vector<unsigned>({4,23,23}));
+        } else {
+            CHECK(!mode.state().active);
+            mode.stop();
+        }
     }
-    CHECK(events == std::vector<std::string>({"/coin/mode_online","/coin/mode_reflesia","/coin/mode_dojo"}));
+    if (multiStage) CHECK(events == std::vector<std::string>({"/coin/mode_reflesia","/coin/mode_dojo","/coin/mode_online"}));
+    else CHECK(events == std::vector<std::string>({"/coin/mode_online","/coin/mode_reflesia","/coin/mode_dojo"}));
     const auto bindFriends = post.bindFriendCards;
     unsigned friendsBound = 0;
     post.bindFriendCards = [&] {
@@ -702,7 +748,6 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     const auto drawResult = post.drawResult;
     const auto startResultSound = post.startResultSound;
     // The allocator persists across all scene changes in a single battle.
-    std::unique_ptr<OriginalProcesses> session;
     uint8_t *select = nullptr, *versus = nullptr, *resultScene = nullptr, *game = nullptr, *playing = nullptr;
     bool retired = false, vsRetired = false, stageReleased = false;
     unsigned roundsPlayed = 0;
@@ -712,7 +757,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     for (unsigned pass = 0; pass < (multiStage ? 6u : 2u); ++pass) {
         const bool continuing = multiStage && pass;
         const unsigned id = !multiStage && pass ? 7u : 8u;
-        if (!continuing) session = std::make_unique<OriginalProcesses>();
+        if (!multiStage) session = std::make_unique<OriginalProcesses>();
         auto &flow = *session;
         retired = vsRetired = stageReleased = false;
         select = pendingSelection;
@@ -1137,14 +1182,17 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             menu.apply = [](unsigned row) { CHECK(row == 2 || row == 6); };
         }
         const auto free = tasks.freeCount();
-        if (!continuing) test::ProcessRig::startBattle(flow,id,[&](size_t n) {
+        observeAllocation = [&](size_t n,uint8_t *block) {
+            if (expectingSelection && n == 0x220 && !pendingSelection) pendingSelection = block;
+            else if (!retired && n == 0x220 && !select) select = block;
+            if (retired && !vsRetired && n == 0x1b8 && !versus) versus = block;
+            if (stageReleased && n == 0x190 && !resultScene) resultScene = block;
+            if (vsRetired && !stageReleased && n == 0x4c && !playing) playing = block;
+            if (playing && n == 0xe4 && !game) game = block;
+        };
+        if (!multiStage) test::ProcessRig::startBattle(flow,id,[&](size_t n) {
             auto block = std::make_unique<uint8_t[]>(n);
-            if (expectingSelection && n == 0x220 && !pendingSelection) pendingSelection = block.get();
-            else if (!retired && n == 0x220 && !select) select = block.get();
-            if (retired && !vsRetired && n == 0x1b8 && !versus) versus = block.get();
-            if (stageReleased && n == 0x190 && !resultScene) resultScene = block.get();
-            if (vsRetired && !stageReleased && n == 0x4c && !playing) playing = block.get();
-            if (playing && n == 0xe4 && !game) game = block.get();
+            observeAllocation(n,block.get());
             return block;
         });
         std::string boundary;
@@ -1397,14 +1445,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             }
             CHECK(!pendingSelection);
         }
-        flow.stop();
+        if (!terminal) flow.stop();
         if (terminal) {
-            // The isolated battle root has no process 2. Exercise its
-            // live selector and pass the returned child to a fresh rig,
-            // retaining all game data, AVS, sound and graphics owners.
-            const auto child = selection.next(id,false);
-            CHECK(child == 31);
-            OriginalProcesses end;
+            CHECK(flow.contains(2) && !flow.contains(8) && !flow.contains(31));
+            CHECK(entries == std::vector<unsigned>({4,23,23,8,8}));
+            auto &end = flow;
             menu.apply = [](unsigned row) { CHECK(row == 0); };
             const auto endMusic = post.startEndMusic;
             unsigned musicCalls = 0, endFrames = 0, gameFrames = 0, fadeFrames = 0;
@@ -1417,8 +1462,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 endCues.push_back(id);
                 playEnd(id);
             };
-            auto switchLayer = bm.createFade(tables,files);
-            services.createFade = [&] { return std::move(switchLayer); };
+            CHECK(end.contains(72));
             selection.testEnabled = false;
             post.startEndMusic = [&] {
                 endMusic();
@@ -1452,11 +1496,21 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 releaseSelection(scene);
                 released = true;
             };
-            test::ProcessRig::startFollowing(end,child,[&](size_t size) {
-                auto block = std::make_unique<uint8_t[]>(size);
-                if (size == 232 && !owner) owner = block.get();
-                return block;
-            });
+            observeAllocation = [&](size_t size,uint8_t *block) {
+                if (size == 232 && !owner) owner = block;
+            };
+            auto parentFrame = [&] {
+                CHECK(end.update(services,{}));
+                bm.advanceBootFrame(1.f/60.f);
+                const auto commands = end.draw({},{});
+                auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
+                bm.appendFade(frame);
+                frame.advanceTransition(post.render);
+                sink->source->render(left.data(),right.data(),735);
+                end.finishFrame();
+            };
+            parentFrame();
+            CHECK(end.contains(31) && owner && entries.back() == 31);
             std::string stopped;
             try {
                 for (unsigned i = 0; i < 1100 && !released; ++i) {
@@ -1526,6 +1580,15 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(durations == std::vector<uint32_t>{41} && !data.battle().active);
             for (const auto &stage : data.battle().notes)
                 for (const auto &side : stage) CHECK(side.empty());
+            CHECK(end.contains(2) && !end.contains(31) && !end.contains(4));
+            parentFrame();
+            CHECK(entries == std::vector<unsigned>({4,23,23,8,8,31,4}));
+            CHECK(end.contains(4) && parent && word(parent+44) == 4);
+            CHECK(word(parent+48) == 4 && word(parent+52) == 31);
+            parentFrame();
+            CHECK(end.state().currentScene == 4 && resets == 2 && initializations == 2);
+            CHECK(prepares == 1 && configures == 1 && end.contains(72));
+            std::cerr << "app return 23 -> 8 -> 31 -> 4, parent retained\n";
             end.stop();
             CHECK(files.registry().mountedCount() == 1);
             break;

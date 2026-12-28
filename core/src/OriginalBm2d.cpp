@@ -171,6 +171,21 @@ struct OriginalBm2d::Impl {
     std::vector<unsigned> resultActive;
     bool guestEndSubmitted = false, gameOverSubmitted = false;
     struct ScreenFade;
+    // Switch textures outlive any group-9 scene, including the last
+    // frame posted by scene 31. Either device shutdown or process 72
+    // retirement can release them first.
+    struct FadeTextures {
+        explicit FadeTextures(Bm2dDevice &owner) : gpu(&owner) {}
+        Bm2dDevice *gpu;
+        std::map<std::string,uint32_t> handles;
+        void release() noexcept {
+            for (const auto &entry : handles) gpu->bmReleaseSheet(entry.second);
+            handles.clear();
+            gpu = nullptr;
+        }
+        ~FadeTextures() { release(); }
+    };
+    std::weak_ptr<FadeTextures> fadeTextures;
     std::weak_ptr<LogoLayer> fadeSubmission;
     OriginalProcesses::PostCaution::ResultNumbers resultNumbers{};
     unsigned resultBpm = 2, resultOutcome = 14, outcomeTick = 0, outcomeAge = 0;
@@ -475,12 +490,18 @@ struct OriginalBm2d::Impl {
         logoPackage.reset();
     }
     uint32_t movieTexture(const std::string &key, bool title, unsigned card,const AfpPackage *source = nullptr) {
-        auto &textures = source || card == 69 ? postTextures : card == 27 ? cautionTextures : card ? cardTextures : title ? titleTextures : logoTextures;
+        const bool isSwitch = source && card == 2;
+        const auto layer = isSwitch ? fadeTextures.lock() : nullptr;
+        if (isSwitch && (!layer || !layer->gpu)) throw Error("Switch texture owner unavailable");
+        auto &textures = layer ? layer->handles : source || card == 69 ? postTextures :
+                         card == 27 ? cautionTextures : card ? cardTextures : title ? titleTextures : logoTextures;
         const auto *package = source ? source : (card == 69 ? postPackages.at(69) : card == 27 ? cautionPackage : card ? cardPackages.at(card) : title ? titlePackage : logoPackage).get();
         const auto cacheKey = card ? std::to_string(card)+"/"+key : key;
         auto found = textures.find(cacheKey);
         if (found != textures.end()) return found->second;
-        const auto handle = (source || card == 69 ? 0x74000000u : card == 27 ? 0x73000000u : card ? 0x72000000u : title ? 0x71000000u : 0x70000000u) + uint32_t(textures.size());
+        const auto base = layer ? 0x75000000u : source || card == 69 ? 0x74000000u :
+                          card == 27 ? 0x73000000u : card ? 0x72000000u : title ? 0x71000000u : 0x70000000u;
+        const auto handle = base + uint32_t(textures.size());
         auto bitmap = key.empty() ? AfpBitmap{{},1,1,{255,255,255,255}} : package->bitmap(key);
         if (!device->bmUploadSheet(handle,bitmap.width,bitmap.height,bitmap.bgra.data()))
             throw Error("Movie texture upload failed");
@@ -1457,6 +1478,8 @@ struct OriginalBm2d::Impl {
         releaseTitle();
         releaseLogo();
         rippleFrames.clear();
+        if (auto layer = fadeTextures.lock()) layer->release();
+        fadeTextures.reset();
         fadeSubmission.reset();
         residents.reset();
         blocks.reset();
@@ -4335,11 +4358,15 @@ void OriginalBm2d::appendMode(BootFrame &frame) {
 // borrowed by the compositor, independently of the underlying scene.
 struct OriginalBm2d::Impl::ScreenFade final : OriginalProcesses::FadeLayer {
     Impl &bm;
+    std::shared_ptr<FadeTextures> textures;
     std::unique_ptr<AfpPackage> packageData;
     std::vector<std::shared_ptr<LogoLayer>> movies;
     bool bound = false;
     ScreenFade(Impl &owner,std::unique_ptr<AfpPackage> source)
-        : bm(owner), packageData(std::move(source)) {}
+        : bm(owner), textures(std::make_shared<FadeTextures>(*owner.device)), packageData(std::move(source)) {
+        if (!bm.fadeTextures.expired()) throw Error("Duplicate switch layer");
+        bm.fadeTextures = textures;
+    }
     void bindMovie(unsigned slot,unsigned package,std::string_view name,int32_t priority) override {
         if (bound || slot != movies.size() || slot >= 11 || package != 2 || name != "switch_00")
             throw Error("Invalid switch movie descriptor");

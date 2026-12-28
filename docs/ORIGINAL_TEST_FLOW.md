@@ -2804,11 +2804,15 @@ The test compares every earlier 1,780-byte stage row after each return,
 checks the play counter and checks both changes of card level. The
 listed scores describe native fixture runs, not a cabinet trace.
 
-The isolated battle fixture has no process 2. After the terminal return,
-the test invokes the actual 100ED610 selector with the guest state. It
-then admits the selected scene 31 in a fresh dispatcher using the same
-session owners. This does not exercise the application mailbox between
-the battle parent and the card-out scene.
+The mounted fixture starts process 2 with recording platform services.
+The fixture supplies one explicit return from process 4 to 23, before
+any stage is selected. A touch in the mode panel confirms online mode
+against the offline local test services. Process 23 posts target 8, which
+100ED970 sends through both explicit-target entry calls. The same parent
+then receives the terminal battle return. 100ED610 selects 31 for the
+guest, using a zero return argument. No separate guest dispatcher or
+direct selector call is used. Real process 72 and the native cabinet
+touch owner remain active across all of these frames.
 
 10001E90 and 100BC940 create a 232-byte CCardOutScene with tag 102921A4.
 100BE020 snapshots the account flag. The 100BDFE0 worker requests rows
@@ -2820,10 +2824,10 @@ The result movie verifier also compares all ten card-out descriptors
 with the original instruction range ending at 100BD72F.
 
 100832A0 resets two callback records and clears three pending queues.
-The isolated guest scene plays slot 189 variation 4 and draws the
+The guest scene plays slot 189 variation 4 and draws the
 regional UTF-16 message at the animated base_guest marker. The host
 fixture checks 359 displayed frames on timeout and 89 with a press at
-tick 90. Neither path establishes a live application handoff.
+tick 90. Both paths continue through the same application parent.
 
 ## Guest game over and switch playback
 
@@ -2855,6 +2859,23 @@ on timeout and 358 on touch. The mounted fixture checks both early presses,
 The test clock is fixed at 41000 ms with a zero entry timestamp. This is a
 controlled bookkeeping input, not a measurement of gameplay duration.
 
-The fixture still hands the selected scene to a separate dispatcher. Parent
-resume, signed-in scene 30, the optional online owner and uninterrupted
-return to attract mode remain open. Release device admission is unchanged.
+## Return to the attract parent
+
+The scene 31 return removes the child before the next parent update.
+100ED610 selects 4, and 100ED970 writes 4 to +44 and +48 and 31 to
++52 on the original 64-byte parent. The fixture observes 4, 23, 23, 8,
+8, 31, 4 at its entry recorder and runs the first update of process 4.
+The host PE verifier executes the same returns through 100ED970 and
+100ED610 with entry side effects and the virtual push intercepted. It
+checks the same entry sequence, five pushes and final parent history.
+The mounted run includes the application mailbox, the 100EDBE0 touch and
+cabinet owners and the group-4 screen switch. Switch sheets now use a
+separate lifetime so scene 31 teardown cannot evict them while the
+cover is active. Retiring the dispatcher releases them even without
+another group-9 scene. The GPU recorder checks the retained sheet count.
+
+The first return to mode selection is supplied by the fixture. Platform
+prepare, configure, child entry, non-switch auxiliary services and
+attract setup are recorded. This does not verify the complete service
+side effects or title loop. Signed-in scene 30, the optional online
+owner and real device admission remain open.
