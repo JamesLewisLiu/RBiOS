@@ -337,6 +337,33 @@ struct OriginalSystemSound::Impl {
         sample->volume(scaled(72), scaled(80));
         return 0;
     }
+    void musicGain(Sample &sample,unsigned i) {
+        const auto *stream = streams[i]->bytes.data();
+        const auto db = musicVolume(get<float>(at(329488)),get<float>(at(329492+4*i)),
+                                    float(128-half(stream+46)));
+        auto scale = [&](unsigned off) { return int((db+10000.)*get<double>(stream+off)-10000.); };
+        sample.volume(scale(88),scale(96));
+    }
+    void cabinetGain(uint8_t level) {
+        // 10052910, 10050C10. The primary effect bypasses the attract trim.
+        at(329517)[0] = level;
+        const double trim = at(329516)[0] ? names.attract.at(level) : 1.;
+        const auto front = names.front.at(at(329518)[0]);
+        const auto rear = names.rear.at(at(329519)[0]);
+        for (auto &stream : streams) {
+            put(stream->bytes.data()+88,front*trim);
+            put(stream->bytes.data()+96,rear*trim);
+        }
+        // Only slot zero is reapplied immediately on the original branch.
+        put(at(329492),127.f);
+        if (sounds[Table::effects]) musicGain(*sounds[Table::effects],0);
+        for (uint16_t i = 0; i < Table::effects; ++i) {
+            auto *r = record(i).bytes.data();
+            put(r+72,i ? front*trim : front);
+            put(r+80,i ? rear*trim : rear);
+            volume(i,i ? half(control(i)) : 127);
+        }
+    }
     bool loadEffect(uint16_t index, uint32_t key) {
         const auto found = names.names.find(key);
         if (found == names.names.end())
@@ -438,7 +465,8 @@ struct OriginalSystemSound::Impl {
         file.reset();
         for (size_t i = 0; i < Table::music && streams[i]->bytes[80]; ++i) {
             replace(Table::effects + i, nullptr);
-            *streams[i] = Stream{};
+            // Reload the bank without resetting the device gain pair.
+            std::fill_n(streams[i]->bytes.data()+4,84,uint8_t(0));
         }
         info.musicEntries = 0;
         put(at(329484), 0u);
@@ -472,9 +500,7 @@ struct OriginalSystemSound::Impl {
                 put(stream + 60, 176400u);
                 put(stream + 64, 0x00100004u);
                 stream[80] = 1;
-                const auto db = musicVolume(get<float>(at(329488)), get<float>(at(329492 + 4 * i)),
-                                            float(128 - half(stream + 46)));
-                sample->volume(db, db);
+                musicGain(*sample,unsigned(i));
                 replace(Table::effects + i, std::move(sample));
                 put(at(329484), ++info.musicEntries);
             }
@@ -572,7 +598,12 @@ struct OriginalSystemSound::Impl {
         if (index && variant != get<uint16_t>(at(selectionBase + 2 * index))) {
             put(at(selectionBase + 2 * index), variant);
             replace(index, nullptr);
+            auto &recordBytes = record(index).bytes;
+            const auto front = get<double>(recordBytes.data()+72);
+            const auto rear = get<double>(recordBytes.data()+80);
             record(index) = Record{};
+            put(recordBytes.data()+72,front);
+            put(recordBytes.data()+80,rear);
             if (!info.headerReady || !selectEffect(index, true))
                 return 1;
         }
@@ -677,6 +708,16 @@ OriginalSystemSound::State OriginalSystemSound::state() const {
 }
 bool OriginalSystemSound::musicPending() const noexcept {
     return impl_->pendingMusic.load();
+}
+void OriginalSystemSound::setAttractVolume(int level,bool enabled) {
+    auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(s.gate);
+    if (!s.info.reset || s.closing) throw Error("Missing attract sound owner");
+    // 100EBA60 and 100EB9E0 apply the level before enabling the trim.
+    // 100EBA40 disables the trim while retaining the last level.
+    if (enabled) s.cabinetGain(uint8_t(std::clamp(level,0,10)));
+    s.at(329516)[0] = uint8_t(enabled);
+    s.cabinetGain(s.at(329517)[0]);
 }
 void OriginalSystemSound::fadeEffect(uint16_t slot,uint32_t milliseconds) {
     auto &s = *impl_;

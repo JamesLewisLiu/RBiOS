@@ -317,6 +317,10 @@ Ea3PrimaryClient::Notices Ea3PrimaryClient::notices() const {
     }
     view.trackerReady = get(impl_->machines.at(size_t(Kind::tracker)).record.get()+312)==1;
     view.halted = impl_->work.get()[128]!=0;
+    if (const auto *events = impl_->machines.at(size_t(Kind::events)).record.get()) {
+        view.eventFlag344 = events[344] != 0;
+        view.eventFlag345 = events[345] != 0;
+    }
     return view;
 }
 void Ea3PrimaryClient::resumeServices() {

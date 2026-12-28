@@ -433,6 +433,11 @@ void Ea3Bootstrap::clearGameDeadline(unsigned command) {
         throw Error("Unknown EA3 deadline command");
     gameDeadlines_[command - 3] = 0;
 }
+int32_t Ea3Bootstrap::gameStatus() const {
+    if (!primary_ || !status_) return -1;
+    const auto snapshot = status_->state();
+    return Ea3ServiceStatus::gameStatus(snapshot,primary_->notices());
+}
 Ea3ServiceStatus::State Ea3Bootstrap::statusSnapshot() const {
     if (!status_) throw Error("EA3 status owner unavailable");
     return status_->state();

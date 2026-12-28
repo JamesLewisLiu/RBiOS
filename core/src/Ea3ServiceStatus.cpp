@@ -231,6 +231,16 @@ Ea3ServiceStatus::Ea3ServiceStatus(AvsDescriptors &d, AvsMutexes &m, AvsTasks &t
     impl_->start();
 }
 Ea3ServiceStatus::~Ea3ServiceStatus() = default;
+int32_t Ea3ServiceStatus::gameStatus(const State &s,const Snapshot &machines) {
+    // Ordinal 15, 1000A8C0 -> 1000A8D8. The primary owner stores the
+    // event machine at +0x8c and the APS machine at +0x98.
+    if (!machines.machines[size_t(Kind::events)].present) return -1;
+    if (!s.boot.phase) return 0;
+    if (s.boot.code) return s.boot.code == 2015 || s.boot.code == 2017 ? 1 : 2;
+    if (machines.machines[size_t(Kind::aps)].present && s.live.phase != 3)
+        return int32_t(s.live.phase);
+    return machines.eventFlag344 || machines.eventFlag345 ? 2 : 3;
+}
 Ea3ServiceStatus::State Ea3ServiceStatus::state() const {
     std::lock_guard<AvsServiceMutex> guard(impl_->mutex);
     return impl_->info;

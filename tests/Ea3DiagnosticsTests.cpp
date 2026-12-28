@@ -144,6 +144,30 @@ void client(Fixture &r) {
 }
 void transitions() {
     Status::Snapshot view;
+    Status::State state{};
+    CHECK(Status::gameStatus(state,view) == -1);
+    view.machines[size_t(Kind::events)].present = true;
+    CHECK(Status::gameStatus(state,view) == 0);
+    state.boot = {1,2002,0};
+    CHECK(Status::gameStatus(state,view) == 2);
+    for (unsigned code : {2015,2017}) {
+        state.boot = {2,code,0};
+        CHECK(Status::gameStatus(state,view) == 1);
+    }
+    state.boot = {2,0,0};
+    CHECK(Status::gameStatus(state,view) == 3);
+    view.machines[size_t(Kind::aps)].present = true;
+    CHECK(Status::gameStatus(state,view) == 0);
+    state.live.phase = 2;
+    CHECK(Status::gameStatus(state,view) == 2);
+    state.live.phase = 3;
+    CHECK(Status::gameStatus(state,view) == 3);
+    view.eventFlag344 = true;
+    CHECK(Status::gameStatus(state,view) == 2);
+    view.eventFlag344 = false;
+    view.eventFlag345 = true;
+    CHECK(Status::gameStatus(state,view) == 2);
+    view.eventFlag345 = false;
     for (auto &machine : view.machines)
         machine = {3, 0, true};
     Status::Control flow;

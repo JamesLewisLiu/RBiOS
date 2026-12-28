@@ -51,6 +51,7 @@ class Ea3ServiceStatus {
         int pending = -1;
         bool entered = false, failed = false;
     };
+    static int32_t gameStatus(const State &,const Snapshot &);
     static Result evaluate(const Snapshot &, Options, int from = 0);
     // Pure worker decisions can be compared with the original instruction
     // stream independently of host scheduling. Each tick is 500 ms.

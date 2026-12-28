@@ -13,6 +13,28 @@
 #include <utility>
 
 namespace rb {
+void OriginalProcesses::Scene4::bind(OriginalGameData &data,const OriginalGameTables &tables,
+        OriginalSystemSound &audio,AppSelection &selection,unsigned region,
+        OriginalGameData::Clock clock,OriginalGameData::Location location,
+        std::function<std::optional<int32_t>()> credits) {
+    if (!clock || !location || !credits) throw Error("Missing attract flow services");
+    reset = [&data,&tables,clock,location] { data.resetSession(tables,clock,location); };
+    initializeData = [this,&data] {
+        data.resetContinuation();
+        const auto cabinet = data.block(data.owner(OriginalGameData::Kind::cabinet));
+        if (cabinet.size < 204) throw Error("Short attract cabinet record");
+        uint32_t mode;
+        uint16_t free;
+        std::memcpy(&mode,cabinet.bytes+4,4);
+        std::memcpy(&free,cabinet.bytes+60,2);
+        std::memcpy(&volume,cabinet.bytes+200,4);
+        eventMode = mode == 1;
+        freePlay = free == 1;
+    };
+    sound = [&audio](int level,bool enabled) { audio.setAttractVolume(level,enabled); };
+    checkA5E60 = [&selection,region] { return selection.attractNotice(region); };
+    startCoins = std::move(credits);
+}
 void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,const OriginalGameTables &tables,
                                                      OriginalGameNetwork &network,OriginalSystemSound &audio,
                                                      OriginalRandom &stream,
@@ -789,6 +811,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                                      AvsTasks &tasks, Ea3Packages &packages, AvsBootClock &avsClock,
                                      Ea3Bookkeeping &books, Ea3Eacoin &coin, Ea3Pos &pos, const Ea3ClientSetup &facility,
                                      OriginalLauncher &launcher,
+                                     const std::function<int32_t()> &gameStatus,
                                      const std::function<void(unsigned)> &resetDeadline,
                                      const BeforeFrame &before, const std::function<void()> &cancel,
                                      const std::function<bool(const State &)> &publish) {
@@ -855,6 +878,17 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     title.render = {app.textures.get(),0x2f8};
     services.app.title = &title;
     app.selection.mode = s.info.regionSetting;
+    app.selection.gameStatus = gameStatus;
+    license.checkA5DF0 = [&app] { return app.selection.serviceNotice(); };
+    OriginalProcesses::Scene4 attract{};
+    attract.bind(*app.gameData,tables,*s.sound,app.selection,s.info.region,
+        [&] { return avsClock.milliseconds(1); },app.location,
+        [&pos]() -> std::optional<int32_t> {
+            const auto available = pos.canConsume("/coin/start");
+            if (!available) return std::nullopt;
+            return *available ? 1 : 0;
+        });
+    services.app.scene4 = &attract;
     const auto cabinetBlock = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::cabinet));
     if (cabinetBlock.size < 252) throw Error("Missing cabinet startup fields");
     uint32_t language;

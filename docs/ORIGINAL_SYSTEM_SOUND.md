@@ -56,3 +56,18 @@ The guest fixture covers effect fades and stream overlap. Queued stream
 fade flags at 1006B3A0, other mixer mode changes, speaker mapping, route
 changes and measured iPad latency remain open. No synthetic audio is
 played at startup.
+
+## Attract mix
+
+100EBA60 and 100EB9E0 clamp cabinet +200 to 0 through 10, apply
+10052910 and enable the trim at library +329516. 100EBA40 disables
+the trim and retains +329517. The original gain curves at 101A3120,
+101A3178 and 101A3270 are read directly from the checked image.
+
+The primary effect uses the front and rear factors without attract trim.
+The other 233 effects and all six stream records receive the trimmed
+factors. Slot zero of the stream bank changes immediately. 10050C10
+applies each factor to the attenuation offset from -10000. The synthetic
+sound test covers silence, lower and upper limits, primary exemption,
+separate front and rear output, and gain restoration. The mounted guest
+fixture also checks the enable byte on entry, exit and re-entry.

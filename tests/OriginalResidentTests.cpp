@@ -417,9 +417,17 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         services.app.configure = [&] { ++configures; };
         services.app.enter = [&](unsigned id) { entries.push_back(id); };
         services.app.scene4 = &attract;
-        attract.reset = [&] { ++resets; };
-        attract.initializeData = [&] { ++initializations; };
-        attract.sound = [](int,bool) {};
+        selection.gameStatus = [] { return 2; };
+        attract.bind(data,tables,audio,selection,0,[] { return 41000ull; },
+            [&] { ++resets; return std::nullopt; },[]() -> std::optional<int32_t> {
+                throw Error("Notice branch must not read credits");
+            });
+        const auto init = attract.initializeData;
+        attract.initializeData = [&,init] {
+            CHECK(resets == initializations+1);
+            init();
+            ++initializations;
+        };
         services.app.auxiliaryInit = services.app.auxiliaryUpdate =
             services.app.auxiliaryDraw = services.app.auxiliaryExit =
             [](unsigned id,uint8_t *,size_t) { CHECK(id >= 70 && id <= 74 && id != 72); };
@@ -460,8 +468,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(mode.update(services,sample));
             // Supply only the incoming attract return. All subsequent
             // children must be selected and resumed by process 2 itself.
-            if (application && mode.state().currentScene == 4 && mode.contains(4))
+            if (application && mode.state().currentScene == 4 && mode.contains(4)) {
+                CHECK(audio.library()[329516] && attract.first() == 20);
                 CHECK(mode.returnProcess(4,23));
+            }
             if (!joined && owner && owner[66]) {
                 CHECK(tasks.wait(word(owner+68)) == 0);
                 joined = true;
@@ -480,6 +490,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         if (application) {
             CHECK(mode.contains(2) && mode.contains(72) && !mode.contains(23));
             CHECK(entries == std::vector<unsigned>({4,23,23}));
+            CHECK(!audio.library()[329516]);
         } else {
             CHECK(!mode.state().active);
             mode.stop();
@@ -1593,6 +1604,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             parentFrame();
             CHECK(end.state().currentScene == 4 && resets == 2 && initializations == 2);
             CHECK(prepares == 1 && configures == 1 && end.contains(72));
+            CHECK(audio.library()[329516] && attract.first() == 20);
+            CHECK(audio.library()[329517] == std::clamp(attract.volume,0,10));
             std::cerr << "app return 23 -> 8 -> 31 -> 4, parent retained\n";
             end.stop();
             CHECK(files.registry().mountedCount() == 1);

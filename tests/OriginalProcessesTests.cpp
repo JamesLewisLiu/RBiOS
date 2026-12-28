@@ -1,6 +1,7 @@
 #include "WindowsFontDevice.hpp"
 #include "OriginalProcessRig.hpp"
 #include "rb/Assets.hpp"
+#include "rb/Ea3Diagnostics.hpp"
 #include "rb/CPU.hpp"
 #include "rb/AvsTasks.hpp"
 #include "rb/AvsConfigImport.hpp"
@@ -3173,6 +3174,30 @@ void appSelection() {
     CHECK(!Prompt::select(0,1,1).layer);
     CHECK(Prompt::select(-1,0,0).cost == 1 && Prompt::select(0,0,9).layer == 4);
     CHECK(Prompt::select(0,0,10).layer == 3 && Prompt::select(0,0,100).cost == 99);
+    Dispatch::AppSelection notice;
+    unsigned reads = 0;
+    int32_t code = 2;
+    notice.gameStatus = [&] { ++reads; return code; };
+    CHECK(notice.attractNotice(0) && !notice.attractNotice(2));
+    code = 0;
+    CHECK(notice.attractNotice(1));
+    for (int32_t status : {-1,1,3}) {
+        code = status;
+        CHECK(!notice.attractNotice(0));
+    }
+    CHECK(reads == 6);
+    notice.ownerState = 3;
+    CHECK(notice.attractNotice(0) && !notice.attractNotice(2));
+    notice.ownerState = 0;
+    notice.ownerCode = 2014;
+    CHECK(notice.attractNotice(2));
+    notice.ownerCode = 2015;
+    CHECK(notice.serviceNotice() && !notice.attractNotice(2));
+    notice.route12 = true;
+    CHECK(!notice.serviceNotice());
+    notice.route12 = false;
+    notice.mode = 3;
+    CHECK(!notice.attractNotice(3) && reads == 6);
     Dispatch::AppSelection first;
     first.enable28 = true;
     CHECK(first.first() == 4);
@@ -3798,6 +3823,40 @@ int main(int argc, char **argv) {
     try {
         if (argc == 1) musicPreviewTrace(false);
         if (argc == 2) {
+            if (std::string_view(argv[1]) == "--attract") {
+                Ea3ServiceStatus::State state{};
+                unsigned events,aps,flags,mode,region,route,owner,code,event,free;
+                int coins;
+                while (std::cin >> events >> aps >> flags >> state.boot.phase >> state.boot.code
+                       >> state.live.phase >> mode >> region >> route >> owner >> code >> event >> free >> coins) {
+                    Ea3ServiceStatus::Snapshot snapshot{};
+                    snapshot.machines[size_t(Ea3PrimaryClient::Kind::events)].present = events;
+                    snapshot.machines[size_t(Ea3PrimaryClient::Kind::aps)].present = aps;
+                    snapshot.eventFlag344 = flags & 1;
+                    snapshot.eventFlag345 = flags & 2;
+                    Dispatch::AppSelection s;
+                    s.mode = mode;
+                    s.route12 = route;
+                    s.ownerState = owner;
+                    s.ownerCode = code;
+                    const auto status = Ea3ServiceStatus::gameStatus(state,snapshot);
+                    unsigned polls = 0, queries = 0;
+                    s.gameStatus = [&] { ++polls; return status; };
+                    Dispatch::Scene4 flow{};
+                    flow.eventMode = event == 1;
+                    flow.freePlay = free == 1;
+                    flow.checkA5E60 = [&] { return s.attractNotice(region); };
+                    flow.startCoins = [&]() -> std::optional<int32_t> {
+                        ++queries;
+                        if (coins < 0) return std::nullopt;
+                        return coins;
+                    };
+                    const auto notice = s.serviceNotice();
+                    const auto target = flow.first();
+                    std::cout << status << ' ' << notice << ' ' << target << ' ' << polls << ' ' << queries << '\n';
+                }
+                return 0;
+            }
             if (std::string_view(argv[1]) == "--music-previews") {
                 musicPreviewTrace(true);
                 return 0;

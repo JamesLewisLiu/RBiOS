@@ -113,8 +113,31 @@ the volume and enable operations together. Exit at 100EBA40 disables it.
 100EB740 selects 20 on the first gate, 16 for a positive /coin/start
 outside event and free play, and 13 otherwise. 100EB9E0 reapplies sound
 for 13. 100EB4F0 maps returns through the nine entries at 100EB544.
-The draw slot is 1006ABE0. The host test uses isolated bindings and checks
-requests only. Production service bindings and child rendering remain open.
+The draw slot is 1006ABE0. The mounted guest test uses the same session,
+continuation and sound bindings as the application. On every entry,
+10090650 resets 25 owners and 10091180 resets the continuation record.
+The cabinet value at +200 controls the [attract mix](ORIGINAL_SYSTEM_SOUND.md#attract-mix).
+
+### Attract service selection
+
+EA3 ordinal 15 dispatches 1000A8C0 to 1000A8D8. Read the current
+service worker publication and machine presence. A missing event
+machine returns -1. Initial checking returns 0. With a boot error,
+2015 and 2017 return 1 and other codes return 2. A successful boot uses
+the live phase when APS is present and the phase differs from 3.
+Otherwise, event machine bytes 344 and 345 select 2 or 3.
+
+100A5DF0 and 100A5E60 short-circuit on the route flag, machine state
+and codes 2014 or 2015. 100A5E60 also checks mode 3 and the region-2
+exception. The zeroed owner fields reflect the initial 10187BC0 state.
+Later online changes to the owner are not verified. 100EB740 consults
+the local POS rule only when the notice test fails.
+
+Run `tools/verify_original_attract.py <root> <process-test-executable>`.
+The verifier runs the local EA3 and game images with controlled status,
+lock and POS providers. It compares 2,208 cases including query counts.
+The mounted Japanese guest fixture injects EA3 status 2 and observes
+target 20 before and after the battle. No external requests are made.
 
 ## Network data update scene 13
 
@@ -2875,7 +2898,7 @@ cover is active. Retiring the dispatcher releases them even without
 another group-9 scene. The GPU recorder checks the retained sheet count.
 
 The first return to mode selection is supplied by the fixture. Platform
-prepare, configure, child entry, non-switch auxiliary services and
-attract setup are recorded. This does not verify the complete service
+prepare, configure, child entry and non-switch auxiliary services are
+recorded. The attract owner resets data and applies the live volume. This does not verify the complete service
 side effects or title loop. Signed-in scene 30, the optional online
 owner and real device admission remain open.

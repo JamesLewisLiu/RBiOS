@@ -1,10 +1,21 @@
 #include "rb/Assets.hpp"
 #include "rb/OriginalGameData.hpp"
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 
 namespace rb {
 OriginalSoundTable OriginalSoundTable::read(const Bytes &pe) {
     OriginalSoundTable table;
+    auto gains = [&](auto &values,uint32_t rva) {
+        const auto bytes = values.size()*sizeof(double);
+        std::memcpy(values.data(),pe.data()+gameTableOffset(pe,rva,bytes),bytes);
+        for (double v : values)
+            if (!std::isfinite(v) || v < 0. || v > 1.) throw Error("Invalid cabinet gain table");
+    };
+    gains(table.attract,0x1a3120);
+    gains(table.front,0x1a3178);
+    gains(table.rear,0x1a3270);
     constexpr size_t stride = 81;
     Reader source(pe, gameTableOffset(pe, 0x1907fc, (effects * stride - 1) * 4));
     Reader flags(pe, gameTableOffset(pe, 0x1a3020, effects));

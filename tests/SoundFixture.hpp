@@ -109,6 +109,9 @@ struct SoundFixture {
     }
     static OriginalSoundTable table() {
         OriginalSoundTable out;
+        for (unsigned i = 0; i <= 10; ++i) out.attract[i] = i/10.;
+        out.front.fill(1.);
+        out.rear.fill(.9);
         for (uint32_t i = 0; i < 234; ++i)
             out.names.emplace(i * 80, "sample" + std::to_string(i));
         out.large[189] = 1;

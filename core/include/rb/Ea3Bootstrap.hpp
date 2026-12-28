@@ -94,6 +94,7 @@ class Ea3Bootstrap {
     void finishBoot();
     bool bootReturned() const;
     Ea3ServiceStatus::State statusSnapshot() const;
+    int32_t gameStatus() const;
     void clearGameDeadline(unsigned command);
     const Ea3ClientSetup &clientSetup() const {
         return setup_;

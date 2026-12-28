@@ -24,6 +24,7 @@ class Ea3PrimaryClient {
     struct Notices {
         std::array<Notice, 6> machines{};
         bool trackerReady = false, halted = false;
+        bool eventFlag344 = false, eventFlag345 = false;
     };
     struct State {
         uint32_t event, worker, wake, completion, rpcMutex, coreMutex, eventMutex;

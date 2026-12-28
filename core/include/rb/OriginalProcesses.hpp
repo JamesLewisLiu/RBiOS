@@ -16,6 +16,7 @@ namespace rb {
 class AvsTasks;
 class OriginalSystemSound;
 class OriginalGameData;
+struct OriginalGameTables;
 class OriginalGameNetwork;
 struct MusicSheet;
 struct OriginalStageController;
@@ -126,6 +127,10 @@ class OriginalProcesses {
         bool startupTest = false, enable28 = false; // 10A57F52, 103706C4
         uint32_t mode = 0, cabinet248 = 0;
         std::optional<uint32_t> ownerState; // 12477E60 +4 when present
+        uint32_t ownerCode = 0; // 12477E60 +16, cleared by 10187BC0
+        std::function<int32_t()> gameStatus;
+        bool serviceNotice() const;
+        bool attractNotice(unsigned region) const;
         uint32_t first();
         bool testRequested = false, testEnabled = false; // 10A57F64, 10A57F53
         bool route12 = false, route27 = false; // 12477DD1, 10A71068 +112
@@ -146,6 +151,10 @@ class OriginalProcesses {
         std::function<std::optional<int32_t>()> startCoins;
         uint32_t first() const;
         static uint32_t next(uint32_t child);
+        void bind(OriginalGameData &,const OriginalGameTables &,OriginalSystemSound &,
+                  AppSelection &,unsigned region,std::function<uint64_t()> clock,
+                  std::function<std::optional<std::string>()> location,
+                  std::function<std::optional<int32_t>()> credits);
     };
     struct NetworkUpdate {
         bool alternateRoute = false; // 124A3F24

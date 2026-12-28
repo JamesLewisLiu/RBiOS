@@ -742,6 +742,11 @@ void OriginalGameData::cancelCardSession() {
     if (d.info.initialized != count) throw Error("Card exit requires initialized game data");
     auto *cabinet = d.bytes(Kind::cabinet);
     put(cabinet+16,word(cabinet+48));
+    resetContinuation();
+}
+void OriginalGameData::resetContinuation() {
+    auto &d = *impl_;
+    if (d.info.initialized != count) throw Error("Continuation reset without game data");
     // 10091180 forwards to 100911D0. The padding byte at +39 survives.
     auto *continuation = d.bytes(Kind::continuation);
     std::memset(continuation+4,0,35);

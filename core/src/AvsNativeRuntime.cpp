@@ -1033,6 +1033,7 @@ struct AvsNativeRuntime::Impl {
                                     report.bootLog=logger->flush();
                                     enter(Stage::gamePump);
                                     game->runBootFrames(tables,*backend,tasks,packages,clock,books,coin,pos,ea3->clientSetup(),*launcher,
+                                        [&]{ return ea3->gameStatus(); },
                                         [&](unsigned n){ea3->clearGameDeadline(n);},[&](OriginalGameMain::FramePart part){
                                             static constexpr Stage stages[]={Stage::gameFrameErrors,Stage::gameFrameNetwork,
                                                 Stage::gameFrameGraphics,Stage::gameFrameProcesses,Stage::gameSceneEnter,

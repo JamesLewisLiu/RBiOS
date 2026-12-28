@@ -406,6 +406,17 @@ void OriginalProcesses::SceneOverlays::selectBackground() {
     if (!bg.enable) throw Error("Card background visibility unavailable");
     bg.enable(true);
 }
+bool OriginalProcesses::AppSelection::serviceNotice() const {
+    // 100A5DF0. Read the service on demand, never reuse a stale boot phase.
+    if (route12) return false;
+    if (ownerState == 3 || ownerCode == 2014 || ownerCode == 2015) return true;
+    if (!gameStatus) throw Error("Missing EA3 service status");
+    const auto status = gameStatus();
+    return status == 0 || status == 2;
+}
+bool OriginalProcesses::AppSelection::attractNotice(unsigned region) const {
+    return mode != 3 && serviceNotice() && (region != 2 || ownerCode == 2014);
+}
 uint32_t OriginalProcesses::Scene4::first() const {
     if (!checkA5E60) throw Error("Missing 100A5E60 decision");
     if (checkA5E60()) return 20;
