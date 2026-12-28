@@ -458,6 +458,29 @@ int32_t OriginalProcesses::ClosingWatch::sample(uint32_t seconds,uint32_t offset
     state = !enabled || remaining > 1800 ? 0 : remaining > 600 ? 1 : remaining > 0 ? 2 : 3;
     return remaining;
 }
+std::string OriginalProcesses::Application::creditText(bool eventMode,bool freePlay,
+        unsigned conversion,int32_t credits,int32_t coins) {
+    if (eventMode) return "EVENT MODE";
+    if (freePlay) return "FREE PLAY";
+    const auto denominator = conversion == 3 || conversion == 4 ? 2u :
+                             conversion >= 5 && conversion <= 12 ? conversion-2 : 1u;
+    auto text = "CREDIT: "+std::to_string(std::clamp(credits,0,99));
+    if (denominator > 1) text += "   COIN: "+std::to_string(coins)+" / "+std::to_string(denominator);
+    return text;
+}
+void OriginalProcesses::Application::drawCredits(std::vector<BootLabel> &labels) const {
+    // 10168560 -> 101683C0. The offline EACOIN provider has no
+    // ready worker. Ordinal 68 returns 2 and 10168200 emits no line.
+    if (creditMode == 2) return;
+    if (!creditSettings || !slotBalance || !ratio) throw Error("Missing credit display services");
+    const auto settings = creditSettings();
+    const auto values = settings[0] || settings[1] ? std::array<int32_t,2>{} : slotBalance();
+    if (!settings[0] && !settings[1] && creditMode > 1) return;
+    auto line = creditText(settings[0],settings[1],ratio(),values[0],values[1]);
+    BootLabel label{754,1340,0xffffffffu,std::move(line),false,5};
+    label.rightAligned = label.cabinetLayer = true;
+    labels.push_back(std::move(label));
+}
 void OriginalProcesses::Application::resetCoin(uint8_t *coin) {
     // 1005CF00 zeroes the stock baseline and pending sound count.
     put(coin+8,0);
@@ -10450,6 +10473,7 @@ struct OriginalProcesses::Impl {
         flow->sound(std::clamp(flow->volume, 0, 10), true);
         flow4 = flow;
     }
+    Application *creditOwner = nullptr;
     AppServices::AuxiliaryCallback auxiliaryUpdate, auxiliaryDraw, auxiliaryExit;
 
     void startFade(const BootServices &services) {
@@ -11213,6 +11237,8 @@ struct OriginalProcesses::Impl {
             auxiliaryExit = services.app.auxiliaryExit;
             break;
         case 70:
+            creditOwner = services.app.runtime;
+            if (creditOwner) creditOwner->creditMode = 2;
             // 101681F0 updates the credit mode and activates the 44-byte owner.
             put(scene + 40, 1);
             break;
@@ -11574,6 +11600,10 @@ struct OriginalProcesses::Impl {
                 }
                 return true;
             }
+            if (word(row) == 70 && creditOwner) {
+                creditOwner->drawCredits(out.labels);
+                return true;
+            }
             if (word(row) == 70 || word(row) == 71 || word(row) == 73 || word(row) == 74) {
                 if (!auxiliaryDraw)
                     throw Error("Application auxiliary draw provider unavailable for ID " + std::to_string(word(row)));
@@ -11751,6 +11781,8 @@ struct OriginalProcesses::Impl {
             fade.reset();
             if (fadeBlock != emptyId) release(fadeBlock);
             fadeBlock = emptyId;
+        } else if (id == 70 && creditOwner) {
+            creditOwner = nullptr;
         } else if (id == 70 || id == 71 || id == 73 || id == 74) {
             if (auxiliaryExit) auxiliaryExit(id, at(owner), blocks.at(owner).size);
         } else if (id == OriginalTestFlow::id) {

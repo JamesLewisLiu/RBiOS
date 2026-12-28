@@ -104,6 +104,19 @@ uint32_t Ea3Pos::credits(unsigned player) {
     std::lock_guard<AvsServiceMutex> guard(mutex_);
     return creditsLocked(player);
 }
+std::optional<Ea3Pos::Balance> Ea3Pos::balance(std::string_view path) {
+    // 100233B7 and 1002346A query the same slot via 10023510.
+    // Credits span the player, fractional pulses belong to the slot.
+    std::lock_guard<AvsServiceMutex> guard(mutex_);
+    if (freeplay_) return Balance{};
+    for (const auto &rule : rules_) {
+        if (rule.path != path || rule.kind != Rule::Kind::coin || !rule.slotCount) continue;
+        auto *p = slots_.get()+24*rule.slots[0];
+        if (!p[22]) return Balance{};
+        return Balance{creditsLocked(p[22]),slotWord(p)+slotWord(p+4)};
+    }
+    return std::nullopt;
+}
 std::optional<bool> Ea3Pos::canConsume(std::string_view path) {
     // Ordinal 32 selector 3 -> 100230E7 -> 100235A0.
     std::lock_guard<AvsServiceMutex> guard(mutex_);

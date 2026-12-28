@@ -58,6 +58,8 @@ struct BootLabel {
     // 10129060 binds the original AFP caption width, in logical pixels.
     unsigned captionWidth = 0, captionAge = 0;
     std::u16string wideText{}; // Predecoded original regional strings.
+    bool rightAligned = false; // 100265E0, horizontal alignment 2
+    bool cabinetLayer = false;
 };
 struct BootPanel {
     std::string image;
@@ -1063,6 +1065,11 @@ class OriginalProcesses {
         std::function<void()> coinSound;
         std::function<uint32_t()> ratio;
         std::function<void()> refreshClock;
+        std::function<std::array<int32_t,2>()> slotBalance;
+        std::function<std::array<bool,2>()> creditSettings;
+        static std::string creditText(bool eventMode,bool freePlay,unsigned conversion,
+                                      int32_t credits,int32_t coins);
+        void drawCredits(std::vector<BootLabel> &) const;
         void bind(AppServices &,OriginalGameData &,const OriginalGameTables &,
                   OriginalGameNetwork &,OriginalSystemSound &,AvsArenaSpan display,
                   unsigned region,std::function<uint64_t(unsigned)> clock,

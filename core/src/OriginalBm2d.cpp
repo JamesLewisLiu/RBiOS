@@ -77,6 +77,22 @@ std::array<uint32_t, 6> Bm2dMemory::counters() const {
     return counts_;
 }
 
+void BootFrame::appendCabinetText() {
+    if (cabinetGlyphBegin == SIZE_MAX) return;
+    if (cabinetGlyphBegin > glyphs.size() || (glyphs.size()-cabinetGlyphBegin)%6)
+        throw Error("Invalid cabinet glyph boundary");
+    // Keep the normal single glyph pass when it is already above the
+    // scene. Only split when scene captions must be below a later movie.
+    if (glyphBeforeSprite < sprites.size()) {
+        for (size_t i = cabinetGlyphBegin; i < glyphs.size(); i += 6) {
+            auto &quad = sprites.emplace_back();
+            quad.sheet = OriginalFonts::textureId;
+            std::copy_n(glyphs.data()+i,6,quad.vertices.begin());
+        }
+        glyphs.resize(cabinetGlyphBegin);
+    }
+    cabinetGlyphBegin = SIZE_MAX;
+}
 void BootFrame::advanceTransition(AvsArenaSpan render) {
     // 10077C20 snapshots a scene, then blends it over later frames.
     if (!render.data || render.size < 760) throw Error("Missing screen transition owner");
@@ -1436,7 +1452,7 @@ struct OriginalBm2d::Impl {
         frame.clearOnly = clearOnly;
         for (size_t i = 0; i < count; ++i)
             submitPanel(panels[i], frame, dialog);
-        frame.glyphs = fonts->compose(lines, blocks[1].get());
+        frame.glyphs = fonts->compose(lines,blocks[1].get(),&frame.cabinetGlyphBegin);
         ++info.submissions;
         return frame;
     }

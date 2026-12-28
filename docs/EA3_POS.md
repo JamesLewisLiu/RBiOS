@@ -40,3 +40,12 @@ Run `python -B tools/verify_ea3_pos.py --game-root <root> --dependencies <pefile
 The 81 size comparisons, 178 synthetic POS cases and one selected-cabinet comparison include 88 matched rejections. They cover storage boundaries, nested events, duplicate and missing links, conversion indexes, table growth, disabled PCB events, and conflicting slots. The native tests also check partial cleanup and name-table exhaustion. The comparison is not a general AVS property allocator proof. Active cabinet input, live transactions, full EA3 boot and device play remain unverified.
 
 External Official IDA MCP records include `official-ea3-pos-boot.json`, `official-ea3-pos-config.json`, `official-ea3-pos-tree.json`, `official-ea3-pos-parameters.json`, `official-ea3-pos-rules.json`, `official-ea3-pos-event-release.json`, `official-avs-pos-stat.json`, `official-avs-pos-property.json`, `official-avs-pos-property-counts.json`, `official-avs-pos-workspace.json` and `official-avs-pos-private-realloc.json`. Original input files and local captures are not in Git.
+
+## Display reads
+
+100233B7 and 1002346A call 10023510 for selectors 2 and 1.
+The native balance query reads both under the same service mutex.
+Credits at +8 span the player account across matching cabinet slots.
+The coin and service counts at +0 and +4 belong to the selected slot.
+A missing coin rule has no balance. The free play path returns zero.
+Reading the display does not consume a credit or update bookkeeping.

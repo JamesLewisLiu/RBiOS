@@ -110,10 +110,34 @@ Process 70 initialization at `101681F0` sets the global credit mode to 2 and
 marks owner offset 40 active. Its update callback is a null operation. Its draw
 callback enters `101683C0` only when the global mode and availability flags permit
 it, then formats EVENT MODE, FREE PLAY or CREDIT text through the original text
-renderer. Process 71 initialization calls `10166570`, which creates the original
+renderer. The offline application binds this path using slot-one values.
+See [credit display](#credit-display). Process 71 initialization calls
+`10166570`, which creates the original
 menu graph and background object. Its update and draw callbacks forward to two
 global graphic objects. These callbacks remain provider-bound. No UIKit placeholder
 is inserted into the formal process path.
+
+## Credit display
+
+101681F0 initializes process 70 in hidden mode 2. Attract mode selects
+0 and TEST selects 2. The normal 10168560 draw runs 101683C0. The
+cabinet event flag takes precedence over free play. In normal operation,
+EA3 POS selectors 2 and 1 supply credits and unconverted pulses. The
+display clamps credits to 0 through 99. 100AF300 selects the required
+coin denominator for the cabinet setting. 10183AE0 initializes the
+white style-5 text at (754,1340), using right alignment and layer 8.
+
+The composer tracks the first overlay vertex. When another movie
+covers the scene captions, the credit quads use the original font atlas
+above that movie and below the switch. This leaves the result and
+game-over text ordering intact. The offline EACOIN path emits no paid
+balance. Live wallet and uploader capture states remain unverified.
+
+Run `tools/verify_original_credit_display.py <root> <process-test-executable>`
+to compare the offline 10168560 path with controlled POS inputs.
+The test covers 3,360 credit cases, including negative query replies,
+the credit clamp, all conversion settings and hidden modes. The mounted
+fixture checks the atlas output, positions and separate TEST presentation.
 
 ## Application child return
 

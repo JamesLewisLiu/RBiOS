@@ -440,7 +440,7 @@ void OriginalFonts::beginFrame() {
     s.drawCursor = 1;
 }
 std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &labels,
-                                               uint8_t *flags) {
+                                               uint8_t *flags,size_t *cabinetBegin) {
     auto &s = *impl_;
     if (s.drawCursor != 1 || !flags)
         throw Error("Missing font frame reset");
@@ -485,6 +485,8 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
                 scaleX = float(label.captionWidth)/float(advance);
         }
         const auto start = s.drawCursor;
+        if (cabinetBegin && label.cabinetLayer && *cabinetBegin == SIZE_MAX)
+            *cabinetBegin = 6u*(start-1);
         for (size_t i = 0; i < codes.size(); ++i) {
             const auto c = codes[i];
             // Only the PE's formatted captions interpret color runs. Ordinary
@@ -561,10 +563,10 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
             }
             pen += float(g->advance)*scaleX;
         }
-        if (label.centered) {
+        if (label.centered || label.rightAligned) {
             // Apply the signed integer offset *after* per-glyph rounding,
             // including blank glyph advance (10026E30 -> 100265E0).
-            const auto shift = int32_t((double(pen) - label.x) * -0.5);
+            const auto shift = int32_t((double(pen) - label.x) * (label.rightAligned ? -1. : -0.5));
             for (uint32_t k = start; k < s.drawCursor; ++k) {
                 for (unsigned v = 0; v < 6; ++v) {
                     auto *point = s.blocks[0].get() + 168 * k + v * sizeof(FontVertex);

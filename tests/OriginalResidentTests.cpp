@@ -429,6 +429,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             [] { return std::nullopt; },[&](unsigned n) { deadlines.push_back(n); },
             [&](std::string_view path) { appEvents.emplace_back(path); },
             [&](unsigned mode,double rate) { CHECK(mode == 20 && rate == 1.); ++appTiming; });
+        runtime.slotBalance = [] { return std::array<int32_t,2>{0,0}; };
         const auto prepare = services.app.prepare, configure = services.app.configure;
         const auto enter = services.app.enter;
         services.app.prepare = [&,prepare] { ++prepares; prepare(); };
@@ -501,6 +502,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             auto display = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
             bm.appendMode(display);
             if (!display.sprites.empty()) ++draws;
+            display.appendCabinetText();
             display.advanceTransition(post.render);
             sink->source->render(left.data(),right.data(),735);
             audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
@@ -1333,6 +1335,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 }
                 if (vsTicks != vsBefore) CHECK(!frame.glyphs.empty() && frame.sprites.size() > 40);
                 if (selectionTicks != drawnBefore) CHECK(!frame.glyphs.empty() && frame.sprites.size() > 50);
+                if (multiStage && resultScene && resultSound) {
+                    CHECK(frame.cabinetGlyphBegin < frame.glyphs.size());
+                    CHECK(commands.labels.back().rightAligned);
+                }
+                frame.appendCabinetText();
                 frame.advanceTransition(post.render);
                 sink->source->render(left.data(),right.data(),735);
                 audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
@@ -1551,6 +1558,15 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 bm.advanceBootFrame(1.f/60.f);
                 const auto commands = end.draw(tables.bootText,{});
                 auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
+                if (noticeOwner && !commands.sprites.empty()) {
+                    const auto &label = commands.labels.back();
+                    CHECK(label.cabinetLayer && label.rightAligned && label.style == 5);
+                    CHECK(label.x == 754 && label.y == 1340);
+                    CHECK(frame.cabinetGlyphBegin < frame.glyphs.size());
+                    for (size_t i = frame.cabinetGlyphBegin; i < frame.glyphs.size(); ++i)
+                        CHECK(frame.glyphs[i].x <= 756 && frame.glyphs[i].x >= 450);
+                }
+                frame.appendCabinetText();
                 bm.appendFade(frame);
                 if (end.state().currentScene == 38 && !commands.labels.empty()) {
                     CHECK(!frame.glyphs.empty());
@@ -1573,11 +1589,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     if (selection.ownerCode == 2014) {
                         CHECK(commands.sprites[0].image == "error_line1");
                         CHECK(commands.labels[1].text == "5-2014-0042");
-                        CHECK(commands.labels.size() == 4);
+                        CHECK(commands.labels.size() == 5);
                     } else {
                         CHECK(commands.sprites[0].image == "error_line2");
                         CHECK(commands.labels[0].x == 43 && commands.labels[0].y == 587);
-                        CHECK(commands.labels[1].y == 618 && commands.labels.size() == 2);
+                        CHECK(commands.labels[1].y == 618 && commands.labels.size() == 3);
                     }
                     ++panels;
                 }
@@ -1610,6 +1626,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     const auto commands = end.draw({},{});
                     auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
                     bm.appendGuestEnd(frame);
+                    frame.appendCabinetText();
                     const auto beforeFade = frame.sprites.size();
                     bm.appendFade(frame);
                     if (word(owner+80) == 0x100bcb40) {
@@ -1623,10 +1640,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     } else if (word(owner+112) == 2) {
                         if (endFrames) {
                             CHECK(!frame.sprites.empty() && !frame.glyphs.empty());
-                            CHECK(commands.labels.size() == 1 && commands.labels[0].wideText == tables.fonts.phrases[77].text);
+                            CHECK(commands.labels.size() == 2 && commands.labels[0].wideText == tables.fonts.phrases[77].text);
                             CHECK(commands.labels[0].x == 384);
                             if (endFrames >= 10) CHECK((commands.labels[0].color>>24) == 255);
-                        } else CHECK(commands.labels.empty());
+                        } else CHECK(commands.labels.size() == 1 && commands.labels.back().cabinetLayer);
                         ++endFrames;
                         CHECK(word(owner+128) == endFrames);
                     }

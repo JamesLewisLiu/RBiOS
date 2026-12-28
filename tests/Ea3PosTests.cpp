@@ -110,8 +110,11 @@ void checks(Fixture &r) {
         CHECK(!pos.canConsume("/coin/input").has_value());
         CHECK(!pos.canConsume("/coin/absent").has_value());
         CHECK(!pos.postLocal("/coin/start") && !pos.postLocal("/coin/absent"));
+        CHECK(!pos.balance("/coin/start") && !pos.balance("/coin/absent"));
         CHECK(pos.postLocal("/coin/input") && !pos.credits(1));
+        CHECK(pos.balance("/coin/input")->coins == 1 && !pos.balance("/coin/input")->credits);
         CHECK(pos.postLocal("/coin/service") && pos.credits(1) == 1);
+        CHECK(!pos.balance("/coin/input")->coins && pos.balance("/coin/input")->credits == 1);
         CHECK(!pos.postLocal("/coin/start") && pos.credits(1) == 1);
         CHECK(pos.postLocal("/coin/input") && pos.postLocal("/coin/input"));
         CHECK(pos.credits(1) == 2 && pos.canConsume("/coin/start") == true);
@@ -152,6 +155,7 @@ void checks(Fixture &r) {
         Ea3Pos pos(r.descriptors,r.mutexes,r.heap,client,root,1,10240,
                    [&](AvsArenaSpan){ return free; });
         CHECK(pos.canConsume("/coin/start") == true && pos.postLocal("/coin/start"));
+        CHECK(pos.postLocal("/coin/input") && !pos.balance("/coin/input")->coins);
         CHECK(!pos.credits(1));
     }
     r.clean();

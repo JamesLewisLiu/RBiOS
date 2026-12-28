@@ -22,6 +22,8 @@ struct BootFrame {
     // The result overlay sits above captions. Other scenes retain the
     // default final glyph pass.
     size_t glyphBeforeSprite = SIZE_MAX;
+    size_t cabinetGlyphBegin = SIZE_MAX;
+    void appendCabinetText();
     TestGeometry geometry;
     uint32_t clearColor = 0xff000000u;
     bool clearOnly = false;

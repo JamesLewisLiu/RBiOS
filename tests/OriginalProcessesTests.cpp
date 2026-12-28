@@ -3224,7 +3224,45 @@ void operatingHours(bool trace) {
     runtime.sampleCoin(coin,true,true);
     CHECK(slot == 1 && service == 1 && sounds == 2 && !coin[36]);
 }
+void creditDisplay(bool trace) {
+    Dispatch::Application runtime;
+    unsigned eventMode = 0, freePlay = 0, conversion = 0, reads = 0;
+    int32_t credits = 0, coins = 0;
+    runtime.creditSettings = [&] { return std::array<bool,2>{eventMode==1,freePlay==1}; };
+    runtime.ratio = [&] { return conversion; };
+    runtime.slotBalance = [&] { ++reads; return std::array<int32_t,2>{credits,coins}; };
+    auto checkLine = [&]() {
+        std::vector<BootLabel> lines;
+        reads = 0;
+        runtime.drawCredits(lines);
+        CHECK(lines.size() <= 1);
+        if (lines.empty()) return std::string("-");
+        const auto &line = lines.front();
+        CHECK(line.cabinetLayer && line.rightAligned && line.x == 754 && line.y == 1340);
+        CHECK(line.style == 5 && line.color == 0xffffffffu);
+        return line.text;
+    };
+    if (trace) {
+        while (std::cin >> runtime.creditMode >> eventMode >> freePlay >> conversion >> credits >> coins) {
+            const auto line = checkLine();
+            std::cout << reads << ' ' << line << '\n';
+        }
+        return;
+    }
+    CHECK(checkLine() == "-" && reads == 0);
+    runtime.creditMode = 0;
+    CHECK(checkLine() == "CREDIT: 0" && reads == 1);
+    credits = 121;
+    coins = 2;
+    conversion = 5;
+    CHECK(checkLine() == "CREDIT: 99   COIN: 2 / 3");
+    freePlay = 1;
+    CHECK(checkLine() == "FREE PLAY" && reads == 0);
+    eventMode = 1;
+    CHECK(checkLine() == "EVENT MODE" && reads == 0);
+}
 void appSelection() {
+    creditDisplay(false);
     operatingHours(false);
     using Prompt = Dispatch::Title::Prompt;
     CHECK(Prompt::select(1,1,10).layer == 2);
@@ -3881,6 +3919,10 @@ int main(int argc, char **argv) {
     try {
         if (argc == 1) musicPreviewTrace(false);
         if (argc == 2) {
+            if (std::string_view(argv[1]) == "--credit-display") {
+                creditDisplay(true);
+                return 0;
+            }
             if (std::string_view(argv[1]) == "--operating-hours") {
                 operatingHours(true);
                 return 0;

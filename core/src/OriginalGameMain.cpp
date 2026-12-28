@@ -33,6 +33,9 @@ void OriginalProcesses::Application::bind(AppServices &app,OriginalGameData &dat
     event = std::move(post);
     coinSound = [&audio] { audio.play(0x2000); };
     ratio = [field] { return field(64); };
+    creditSettings = [field] {
+        return std::array<bool,2>{field(4)==1,uint16_t(field(60))==1};
+    };
     refreshClock = [this,field,clock] { shop.sample(uint32_t(clock(0)/1000),field(56)); };
     app.prepare = [this,&network] {
         // 100837F0 is idempotent for the application lifetime.
@@ -1083,6 +1086,11 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     application.bind(services.app,*app.gameData,tables,s.localNetwork,*s.sound,title.render,
         s.info.region,[&avsClock](unsigned selector) { return avsClock.milliseconds(selector); },
         app.location,resetDeadline,[&pos](std::string_view path) { pos.postLocal(path); },cardEntry.timing);
+    application.slotBalance = [&pos] {
+        const auto balance = pos.balance("/coin/slot1");
+        if (!balance) return std::array<int32_t,2>{-1,-1};
+        return std::array<int32_t,2>{int32_t(balance->credits),int32_t(balance->coins)};
+    };
     OriginalProcesses::ServiceNotice notice{};
     notice.bind(*app.gameData,*s.sound,s.graphics,tasks,title.render,cardEntry.timing);
     services.app.notice = &notice;
@@ -1245,6 +1253,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             s.graphics.appendResult(frame);
             s.graphics.appendGuestEnd(frame);
             s.graphics.appendTutorial(frame);
+            frame.appendCabinetText();
             s.graphics.appendTouchEffects(frame, commands);
             s.graphics.appendFade(frame);
             std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);

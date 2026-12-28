@@ -96,7 +96,8 @@ class OriginalFonts {
     const std::vector<uint32_t> &pixels() const;
     std::u16string decode932(std::string_view) const;
     void beginFrame();
-    std::vector<FontVertex> compose(const std::vector<BootLabel> &, uint8_t *flags);
+    std::vector<FontVertex> compose(const std::vector<BootLabel> &, uint8_t *flags,
+                                    size_t *cabinetBegin = nullptr);
     // 10026170 and 10026730 use this scan order, including strict edge tests.
     static std::optional<std::array<int32_t, 2>> locate(const Rect *, uint32_t used, int32_t w,
                                                         int32_t h);

@@ -41,6 +41,8 @@ class Ea3Pos {
     std::optional<bool> canConsume(std::string_view path);
     bool postLocal(std::string_view path);
     uint32_t credits(unsigned player);
+    struct Balance { uint32_t credits, coins; };
+    std::optional<Balance> balance(std::string_view path);
     const AvsPropertyStat &configStat() const {
         return stat_;
     }
