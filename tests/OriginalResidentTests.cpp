@@ -437,6 +437,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     OriginalProcesses::Scene4 attract{};
     OriginalProcesses::Application runtime{};
     OriginalProcesses::Logo appLogo{};
+    OriginalProcesses::NetworkUpdate appUpdate{};
+    OriginalProcesses::License appLicense{};
+    OriginalProcesses::Title appTitle{};
+    int32_t titleCredits = 0;
+    std::vector<unsigned> titleSounds;
     std::vector<unsigned> deadlines;
     std::vector<std::string> appEvents;
     unsigned appTiming = 0;
@@ -454,7 +459,19 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             [] { return std::nullopt; },[&](unsigned n) { deadlines.push_back(n); },
             [&](std::string_view path) { appEvents.emplace_back(path); },
             [&](unsigned mode,double rate) { CHECK(mode == 20 && rate == 1.); ++appTiming; });
-        runtime.slotBalance = [] { return std::array<int32_t,2>{0,0}; };
+        runtime.slotBalance = [&] { return std::array<int32_t,2>{titleCredits,0}; };
+        services.app.license = &appLicense;
+        services.app.title = &appTitle;
+        runtime.bindAttract(services.app,appUpdate,data,tables,bm,audio,files,tasks,random,
+            0,0,post.render,[] { return 41000ull; },[&](unsigned display,double rate) {
+                CHECK((display == 20 && rate == 1.) || (display == 0 && rate == 70.) ||
+                      (display == 16 && rate == 750.) || display == 1 || display == 2);
+            });
+        const auto playTitle = appTitle.sound;
+        appTitle.sound = [&,playTitle](unsigned id) {
+            titleSounds.push_back(id);
+            playTitle(id);
+        };
         const auto prepare = services.app.prepare, configure = services.app.configure;
         const auto enter = services.app.enter;
         services.app.prepare = [&,prepare] { ++prepares; prepare(); };
@@ -466,8 +483,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         });
         services.app.notice = &serviceNotice;
         attract.bind(data,tables,audio,selection,0,[] { return 41000ull; },
-            [&] { ++resets; return std::nullopt; },[]() -> std::optional<int32_t> {
-                throw Error("Notice branch must not read credits");
+            [&] { ++resets; return std::nullopt; },[&]() -> std::optional<int32_t> {
+                if (serviceStatus != 3) throw Error("Notice branch must not read credits");
+                return titleCredits;
             });
         const auto init = attract.initializeData;
         attract.initializeData = [&,init] {
@@ -1613,15 +1631,28 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             unsigned panels = 0;
             bool joinedNotice = false;
             bool testDrawn = false;
+            OriginalEntryIdentity guestIdentity;
+            guestIdentity.apply({'M','B','R','J','A','A','2','0','1','9','1','2','1','1','0','0'});
+            uint8_t *loading = nullptr;
+            unsigned joinedAttract = 0;
+            unsigned logoFrames = 0, licenseFrames = 0, titleFrames = 0, fades = 0;
             auto parentFrame = [&](OriginalCabinetInput::Frame sample = {}) {
+                bm.advanceBootFrame(1.f/60.f);
                 CHECK(end.update(services,sample));
+                if (loading && loading[66]) {
+                    // Synchronize only after the native scene has admitted
+                    // its actual worker. The test clock has no display wait.
+                    CHECK(tasks.wait(word(loading+68)) == 0);
+                    loading = nullptr;
+                    ++joinedAttract;
+                }
                 if (noticeOwner && noticeOwner[66] && !joinedNotice) {
                     CHECK(tasks.wait(word(noticeOwner+68)) == 0);
                     joinedNotice = true;
                 }
-                bm.advanceBootFrame(1.f/60.f);
-                const auto commands = end.draw(tables.bootText,{});
+                const auto commands = end.draw(tables.bootText,guestIdentity);
                 auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
+                frame.clearColor = word(post.render.data+736);
                 if (noticeOwner && !commands.sprites.empty()) {
                     const auto &label = commands.labels.back();
                     CHECK(label.cabinetLayer && label.rightAligned && label.style == 5);
@@ -1631,9 +1662,24 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                         CHECK(frame.glyphs[i].x <= 756 && frame.glyphs[i].x >= 450);
                 }
                 bm.appendMenuBackground(frame);
+                bm.appendLogo(frame);
+                bm.appendTitle(frame);
                 bm.appendMenuBar(frame);
+                if (end.contains(14) && !frame.sprites.empty()) ++logoFrames;
+                if (end.contains(15) && commands.labels.size() > 1) ++licenseFrames;
+                if (end.contains(16) && !frame.sprites.empty()) {
+                    CHECK(!commands.labels.empty() && commands.labels.front().text=="MBR:J:A:A:2019121100");
+                    ++titleFrames;
+                }
                 frame.appendCabinetText();
+                const auto beforeShade = frame.sprites.size();
                 bm.appendFade(frame);
+                if (end.state().fadeOpacity > 0.f) {
+                    CHECK(frame.sprites.size()==beforeShade+1 && !frame.clearOnly);
+                    const auto tint = frame.sprites.back().vertices[0].color;
+                    CHECK((tint>>24)==unsigned(end.state().fadeOpacity*255));
+                    ++fades;
+                }
                 if (end.state().currentScene == 38 && !commands.labels.empty()) {
                     CHECK(!frame.glyphs.empty());
                     for (const auto &line : commands.labels)
@@ -1778,8 +1824,45 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 noticeOwner = nullptr;
                 CHECK(!end.contains(20) && word(post.render.data+736) == 0xffffffffu);
                 CHECK(!bm.state().progressLayers[0] && selection.testEnabled);
+                observeAllocation = [&](size_t bytes,uint8_t *p) {
+                    if (bytes == 0x1098 || bytes == 92 || bytes == 160 || bytes == 192) {
+                        CHECK(!loading);
+                        loading = p;
+                    }
+                };
                 parentFrame();
                 CHECK(end.contains(13) && end.contains(4));
+                bool sawLogo = false, sawLicense = false;
+                for (unsigned tick = 0; tick < 9000 && titleFrames < 710; ++tick) {
+                    parentFrame();
+                    sawLogo |= end.contains(14);
+                    sawLicense |= end.contains(15);
+                }
+                std::cerr << "attract logo=" << logoFrames << " license=" << licenseFrames
+                          << " title=" << titleFrames << " fades=" << fades << "\n";
+                CHECK(sawLogo && sawLicense && logoFrames > 900 && licenseFrames && titleFrames == 710);
+                CHECK(!loading && joinedAttract == 4 && fades > 200);
+                CHECK(end.contains(16) && end.contains(2) && end.contains(4));
+                CHECK(titleSounds == std::vector<unsigned>({87,189}));
+                CHECK(!appTitle.startArea().bounds[1]);
+                titleCredits = 1;
+                for (unsigned tick = 0; tick < 12 && !appTitle.startArea().bounds[1]; ++tick) parentFrame();
+                const auto area = appTitle.startArea();
+                const auto x = (area.bounds[0]+area.bounds[1])*.5f;
+                const auto y = (area.bounds[2]+area.bounds[3])*.5f;
+                CHECK(area.bounds[1] > area.bounds[0] && area.bounds[3] > area.bounds[2]);
+                OriginalCabinetInput::Frame start{};
+                start.contacts[0] = {9864,true,true,false,int(area.tx+area.a*x+area.c*y),
+                                      int(area.ty+area.b*x+area.d*y),false};
+                parentFrame(start);
+                for (unsigned tick = 0; tick < 80 && end.contains(16); ++tick) parentFrame();
+                CHECK(!end.contains(16) && titleSounds.size()==4 && titleSounds[2]==190);
+                CHECK(titleSounds[3] >= 88 && titleSounds[3] <= 91);
+                parentFrame();
+                CHECK(!end.contains(4) && end.contains(2));
+                parentFrame();
+                CHECK(entries.back() == 32 && end.contains(32));
+                std::cerr << "title start routed through 16 -> 4 -> 2 -> 32\n";
             }
             std::cerr << "notice panels=" << panels << " next=" << (skipEnd ? 20 : 13) << '\n';
             if (skipEnd) {

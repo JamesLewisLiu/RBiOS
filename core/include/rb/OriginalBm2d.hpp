@@ -146,6 +146,7 @@ class OriginalBm2d {
                            uint32_t language);
     void bindLogoGraphics(OriginalProcesses::Logo &, const OriginalGameTables &, AvsNativeFilesystem &);
     void appendLogo(BootFrame &);
+    void clearTemporarySprites();
     void advanceTitle();
     void appendTitle(BootFrame &);
     void appendCardIntro(BootFrame &);

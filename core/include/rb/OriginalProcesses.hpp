@@ -128,12 +128,15 @@ class OriginalProcesses {
     // The AFP backend owns the movie handles and the layer until destruction.
     struct FadeLayer {
         virtual ~FadeLayer() = default;
+        static float opacity(unsigned mode,unsigned duration,unsigned age);
         virtual void bindMovie(unsigned slot, unsigned package, std::string_view name, int32_t priority) = 0;
         virtual void createLayer(unsigned layer, unsigned option) = 0;
         virtual bool ready() const = 0;
         virtual void play(unsigned slot, float time) = 0;
         virtual void attribute(unsigned slot, unsigned key, bool value) = 0;
         virtual bool cover(unsigned, unsigned) { throw Error("Missing screen cover timeline"); }
+        virtual bool reveal(unsigned, unsigned) { throw Error("Missing switch reveal timeline"); }
+        virtual void shade(unsigned,float) { throw Error("Missing fade layer"); }
         virtual void begin() = 0;
         virtual void end() = 0;
     };
@@ -395,7 +398,17 @@ class OriginalProcesses {
         struct Prompt {
             unsigned layer = 0, cost = 0;
             static Prompt select(int32_t credits, uint32_t timeState, int32_t cost);
+            static int32_t price(unsigned startIndex,unsigned conversion,int32_t credits,int32_t coins,
+                                 bool eventMode,bool freePlay);
         };
+        struct Indicators {
+            bool epass = false, phone = false, free = false;
+            unsigned payment = 2;
+            static Indicators select(bool allowed,unsigned region,unsigned closing,bool freeFirst,
+                                     bool eventMode,bool freePlay,int32_t wallet);
+        };
+        std::function<Indicators()> indicators;
+        std::function<void(Indicators)> applyIndicators;
         std::function<void(Prompt)> prompt;
         std::function<int32_t()> startCost;
         AvsArenaSpan render{};
@@ -1093,6 +1106,13 @@ class OriginalProcesses {
         ClosingWatch shop;
         uint32_t creditMode = 2, started = 0;
         bool prepared = false, configured = false, coinBlocked = true;
+        bool coinActive = false, panelHeld = false, panelPressed = false, readerActive = false;
+        bool fadeDone = true;
+        unsigned fadeMode = 8, pendingFadeTicks = 0;
+        void bindAttract(AppServices &,NetworkUpdate &,OriginalGameData &,const OriginalGameTables &,
+                         OriginalBm2d &,OriginalSystemSound &,AvsNativeFilesystem &,AvsTasks &,
+                         OriginalRandom &,unsigned region,unsigned language,AvsArenaSpan,
+                         std::function<uint64_t()> clock,std::function<void(unsigned,double)> timing);
         std::function<void(std::string_view)> event;
         std::function<void()> coinSound;
         std::function<PhotoWindow::Inputs()> photoInputs;
@@ -1100,6 +1120,7 @@ class OriginalProcesses {
         std::function<uint32_t()> ratio;
         std::function<void()> refreshClock;
         std::function<std::array<int32_t,2>()> slotBalance;
+        std::function<int32_t()> walletAvailability;
         std::function<std::array<bool,2>()> creditSettings;
         static std::string creditText(bool eventMode,bool freePlay,unsigned conversion,
                                       int32_t credits,int32_t coins);
@@ -1165,6 +1186,8 @@ class OriginalProcesses {
         uint32_t photoWindowTicks = 0;
         bool photoCaptureRequested = false, photoCaptureUnavailable = false;
         uint32_t photoServiceTicks = 0;
+        unsigned fadeMode = 8;
+        float fadeOpacity = 0;
         OriginalPhotoService::State photoService{};
         OriginalCabinetInput::Masks ioKeys;
         bool errorReady = false, errorVisible = false, tableValid = false, admitted = false;

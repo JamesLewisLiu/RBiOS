@@ -218,6 +218,7 @@ struct OriginalBm2d::Impl {
     };
     std::weak_ptr<FadeTextures> fadeTextures;
     std::weak_ptr<LogoLayer> fadeSubmission;
+    uint32_t fadeColor = 0;
     OriginalProcesses::PostCaution::ResultNumbers resultNumbers{};
     unsigned resultBpm = 2, resultOutcome = 14, outcomeTick = 0, outcomeAge = 0;
     unsigned resultRankAge = 0;
@@ -1582,6 +1583,12 @@ OriginalFonts &OriginalBm2d::fonts() {
         throw Error("BM2D font manager is not bound");
     return *impl_->fonts;
 }
+void OriginalBm2d::clearTemporarySprites() {
+    auto &s = *impl_;
+    for (auto &sprite : s.temporary)
+        if (sprite.record)
+            put(s.afp->view(sprite.record).data + 28,0);
+}
 void OriginalBm2d::advanceBootFrame(float seconds) {
     auto &s = *impl_;
     if (!s.info.reset || !s.residents || !s.fonts || s.info.advances != s.info.submissions ||
@@ -1590,9 +1597,7 @@ void OriginalBm2d::advanceBootFrame(float seconds) {
     // Advance before process updates so a newly started title shows frame zero.
     advanceTitle();
     // 1002AB80 hides, but does not destroy, the previous temporary sprite.
-    for (auto &sprite : s.temporary)
-        if (sprite.record)
-            put(s.afp->view(sprite.record).data + 28, 0);
+    clearTemporarySprites();
     s.info.elapsed += seconds;
     s.resetNames();
     std::memset(s.blocks[1].get(), 0, 202);
@@ -4610,7 +4615,29 @@ struct OriginalBm2d::Impl::ScreenFade final : OriginalProcesses::FadeLayer {
         }
         return movie.tick >= timeline.resolveExportedLabelFrame(movie.name,"cover",0);
     }
-    void begin() override { bm.fadeSubmission.reset(); }
+    unsigned revealStart = 0;
+    bool reveal(unsigned slot,unsigned age) override {
+        auto &movie = *movies.at(slot);
+        const auto &t = *movie.timeline;
+        if (!age) {
+            const auto cover = t.resolveExportedLabelFrame(movie.name,"cover",0);
+            const auto stop = t.resolveExportedLabelFrame(movie.name,"stop",0);
+            revealStart = movie.tick >= cover && movie.tick <= stop ? movie.tick : cover;
+            movie.playing = movie.visible = true;
+        }
+        movie.tick = t.playFromIndex(movie.name,revealStart,age);
+        movie.options.playbackTicks = age;
+        if (movie.tick+1 < movie.frames) return false;
+        movie.visible = movie.playing = false;
+        return true;
+    }
+    void shade(unsigned mode,float alpha) override {
+        if (alpha <= 0) return;
+        const uint32_t rgb = mode < 2 ? 0u : mode < 4 ? 0xffffffu : 0xf6eb00u;
+        bm.fadeColor = (uint32_t(std::clamp(alpha,0.f,1.f)*255.f)<<24)|rgb;
+        bm.fadeSubmission = movies.front();
+    }
+    void begin() override { bm.fadeSubmission.reset(); bm.fadeColor = 0; }
     void end() override {
         for (const auto &movie : movies)
             if (movie->visible) bm.fadeSubmission = movie;
@@ -4630,7 +4657,16 @@ void OriginalBm2d::appendFade(BootFrame &frame) {
     const auto movie = s.fadeSubmission.lock();
     if (!movie) return;
     if (frame.glyphBeforeSprite == SIZE_MAX) frame.glyphBeforeSprite = frame.sprites.size();
-    s.appendMovie(frame,*movie,false);
+    if (s.fadeColor) {
+        // 10077100/10077180/10077080 use a full-screen solid primitive.
+        const auto sheet = s.movieTexture("",false,2,movie->source);
+        auto v = [&](float x,float y) {
+            return FontVertex{x-.5f,y-.5f,0,1,s.fadeColor,.5f,.5f};
+        };
+        frame.sprites.push_back({sheet,{v(0,0),v(768,0),v(0,1360),v(768,0),v(0,1360),v(768,1360)}});
+        frame.clearOnly = false;
+        s.fadeColor = 0;
+    } else s.appendMovie(frame,*movie,false);
     s.fadeSubmission.reset();
 }
 void OriginalBm2d::appendGuestEnd(BootFrame &frame) {
@@ -4788,7 +4824,45 @@ void OriginalBm2d::bindTitleGraphics(OriginalProcesses::Title &title, const Orig
         impl_->prompt = value;
         impl_->titleLayers[1].playing = value.layer == 2;
     };
+    title.applyIndicators = [this](OriginalProcesses::Title::Indicators value) {
+        auto &options = impl_->titleLayers[0].options;
+        auto set = [&](const std::string &key,const std::string &texture) {
+            if (texture.empty()) {
+                options.hiddenObjects.insert(key);
+                options.textureOverrides.erase(key);
+            } else {
+                options.hiddenObjects.erase(key);
+                options.textureOverrides[key] = texture;
+            }
+        };
+        unsigned slot = 0;
+        if (value.phone) {
+            set("icon_00","icon_phone");
+            ++slot;
+            if (value.payment == 0) {
+                set("icon_01","icon_paseli");
+                ++slot;
+            }
+        }
+        if (value.free) set("icon_0"+std::to_string(slot++),"icon_free");
+        for (; slot < 3; ++slot) set("icon_0"+std::to_string(slot),"");
+        set("paseli",value.payment == 0 ? "paseli_ok" : value.payment == 1 ? "paseli_ng" : "");
+        if (value.epass) options.hiddenObjects.erase("epass_info");
+        else options.hiddenObjects.insert("epass_info");
+    };
     title.startArea = [this] { return impl_->startArea; };
+    title.updateObjects = [this] {
+        auto &s = *impl_;
+        if (!s.prompt || !s.prompt->layer) {
+            s.startArea = {};
+            return;
+        }
+        auto &main = s.titleLayers[0];
+        if (s.prompt->layer == 2) {
+            const auto loop = main.timeline->resolveExportedLabelFrame(main.name,"loop",0);
+            if (main.tick < loop) main.tick = loop;
+        } else s.startArea = {};
+    };
     title.drawObjects = [this] { impl_->titleSubmitted = true; };
     title.play = [this] {
         auto &layer = impl_->titleLayers[0];

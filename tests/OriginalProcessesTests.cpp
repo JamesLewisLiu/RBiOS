@@ -3344,6 +3344,20 @@ void appSelection() {
     photoWindow(false);
     using Prompt = Dispatch::Title::Prompt;
     CHECK(Prompt::select(1,1,10).layer == 2);
+    CHECK(Prompt::price(1,3,0,1,false,false)==3);
+    CHECK(Prompt::price(3,4,0,1,false,false)==3);
+    CHECK(Prompt::price(9,12,1,4,false,false)==86);
+    CHECK(!Prompt::price(4,1,0,0,true,false));
+    CHECK(!Prompt::price(4,1,0,0,false,true));
+    using Indicators = Dispatch::Title::Indicators;
+    const auto offline = Indicators::select(true,0,0,true,false,false,2);
+    CHECK(offline.phone && offline.epass && offline.free && offline.payment == 2);
+    const auto closing = Indicators::select(true,0,1,true,false,false,0);
+    CHECK(closing.phone && !closing.epass && closing.free && !closing.payment);
+    const auto hidden = Indicators::select(false,0,0,true,false,false,0);
+    CHECK(!hidden.phone && !hidden.epass && !hidden.free && hidden.payment==2);
+    const auto event = Indicators::select(true,1,0,true,true,false,0);
+    CHECK(!event.phone && event.epass && !event.free && event.payment==1);
     CHECK(!Prompt::select(1,2,1).layer && !Prompt::select(0,3,9).layer);
     CHECK(!Prompt::select(0,1,1).layer);
     CHECK(Prompt::select(-1,0,0).cost == 1 && Prompt::select(0,0,9).layer == 4);
@@ -3999,6 +4013,23 @@ int main(int argc, char **argv) {
         if (argc == 2) {
             if (std::string_view(argv[1]) == "--credit-display") {
                 creditDisplay(true);
+                return 0;
+            }
+            if (std::string_view(argv[1]) == "--title-fade") {
+                unsigned mode,duration,age;
+                while (std::cin >> mode >> duration >> age) {
+                    const auto opacity = Dispatch::FadeLayer::opacity(mode,duration,age);
+                    uint32_t bits;
+                    std::memcpy(&bits,&opacity,4);
+                    std::cout << bits << '\n';
+                }
+                return 0;
+            }
+            if (std::string_view(argv[1]) == "--title-price") {
+                unsigned index,conversion,event,free;
+                int32_t credits,coins;
+                while (std::cin >> index >> conversion >> credits >> coins >> event >> free)
+                    std::cout << Dispatch::Title::Prompt::price(index,conversion,credits,coins,event,free) << '\n';
                 return 0;
             }
             if (std::string_view(argv[1]) == "--photo-window") {

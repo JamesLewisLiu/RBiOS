@@ -552,6 +552,52 @@ availability through tick 120. It compares the vertex bytes on ticks 60
 and 120 against tick zero and exercises 15 concurrent ripple slots. This does not exercise hardware input or
 establish that the full application reaches the effect manager.
 
+## Attract recovery
+
+After a real service status change to 3, the 100C66B0 branch retires
+the network notice. Flow 4 resumes with child 13. The application binds
+the AVS clock, mounted files, graphics cleanup and loader task. The
+mounted test uses the short 100EA100 branch with a 41-second clock.
+An absent online request owner still takes the existing rejection path.
+The test supplies status changes. It does not establish a real connection
+or advance the production offline state artificially.
+
+The same dispatcher then admits scenes 14, 15 and 16 with the mounted
+archives. 100C7590 reads the phase word at +52 to choose the logo variant.
+The 100A5FA0, 100A5EF0 and 100A5FF0 checks use the shop clock, regional
+and service state, cabinet free play flags, touch hold, credits and
+the reader input byte. Slot 3 is played on the warning exit.
+The license scene reads the catalog and uses black text on the active
+white clear. The host recorder now includes the native clear color.
+
+The 10077490 fade method advances the shared process 72 clock and
+submits the 10077180 black or 10077100 white rectangle. 10077600
+reverses an outstanding outgoing fade at title entry. A covered
+switch resumes from its current cover or stop position via 100773A0.
+The title prompt is attached to the original timeline. 100AFDC0 uses
+the slot balance, cabinet +68 start index and +64 conversion before
+subtracting partial coins. The credit counter does not start the game
+without the separate button event.
+
+100C57C0 binds the phone, wallet and free-play indicators in order.
+100C5720 hides the card hint during shop closing. 100C5680 hides the
+payment strip when no payment service is available. The offline
+profile has no tracker grant. 100C5DD0 emits the software identity
+at (19,12) with style 3. The diagnostic gesture clock is tracked,
+but the diagnostic identifiers and other title service messages are
+not yet rendered.
+
+Run `tools/verify_original_title_controls.py <root> <process-test-executable>`.
+The controlled PE run checks 15,680 title price cases and 942 fade
+values, including zero duration and the endpoints. The mounted
+`--multi` run additionally checks 1,195 logo submissions, the license
+page, 710 title frames, the title cue pair and the previous frame's
+START bounds. A controlled positive credit and a fresh panel press
+return through 16, 4 and 2 to the admission of scene 32. The fixture
+does not execute scene 32 in this pass. The initial transition from
+4 to 23 remains supplied by the test. The alternate error path
+continues to validate TEST entry.
+
 ## Logo scene 14
 
 10001A50 creates a 92-byte layer-4 scene with tag 10291DA4 and a
@@ -593,8 +639,9 @@ or renderer teardown. This differs from full native AFPU sheet allocation.
 The read-only OriginalResidentTests --inspect path exercises all 12 exports
 over 1000 frames, including the 200-frame konami variants, and checks
 sheet lifetime. The recording device does not establish Metal pixel parity.
-The earlier application services, logo fade, variant source, sound and
-session gates still prevent full production playback.
+The mounted recovery path now binds the application services, phase
+variant, sound, gate queries and fade provider. Device playback remains
+unverified. See [attract recovery](#attract-recovery).
 
 ## License scene 15
 
@@ -684,8 +731,9 @@ start_coin_as_10 and start_coin_as_01 resolve the corresponding textures.
 
 The resident fixture checks both languages at the skip label. Changing
 27 to 28 changes only the units sheet at (355.5,1048.5) in screen vertex
-coordinates. Live credit and cost inputs, button hit testing, remaining
-title bindings and exact playback on the device still require validation.
+coordinates. The application now reads the POS consume condition and
+slot balance. Real cabinet inputs, title system messages and device
+playback still require validation.
 
 ## Title START hit testing
 

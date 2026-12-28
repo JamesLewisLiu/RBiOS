@@ -119,6 +119,117 @@ void OriginalProcesses::Application::bind(AppServices &app,OriginalGameData &dat
         }
     };
 }
+void OriginalProcesses::Application::bindAttract(AppServices &app,NetworkUpdate &update,
+        OriginalGameData &data,const OriginalGameTables &tables,OriginalBm2d &graphics,
+        OriginalSystemSound &audio,AvsNativeFilesystem &files,AvsTasks &tasks,OriginalRandom &random,
+        unsigned region,unsigned language,AvsArenaSpan display,OriginalGameData::Clock clock,
+        std::function<void(unsigned,double)> timing) {
+    if (!app.logo || !app.title || !app.license || !app.scene4 || !app.selection ||
+        !slotBalance || !timing || !clock) throw Error("Incomplete attract bindings");
+    auto &logo = *app.logo;
+    auto &license = *app.license;
+    auto &title = *app.title;
+    auto &selection = *app.selection;
+    auto &flow = *app.scene4;
+    update.files = &files.registry();
+    update.render = display;
+    update.milliseconds = clock;
+    update.tasks = &tasks;
+    // The offline branch has no online request owner. Its admission
+    // failure is handled by 100E9A30 without inventing a response.
+    update.exit = [&graphics] { graphics.clearTemporarySprites(); };
+    app.networkUpdate = &update;
+    const auto phase = data.block(data.owner(OriginalGameData::Kind::phase));
+    std::memcpy(&logo.variant,phase.bytes+52,4);
+    logo.tasks = &tasks;
+    logo.region = region;
+    graphics.bindLogoGraphics(logo,tables,files);
+    auto releaseLogo = logo.exit;
+    logo.exit = [releaseLogo,&audio,&graphics] {
+        audio.stopSceneVoices();
+        releaseLogo();
+        graphics.clearTemporarySprites();
+    };
+    logo.prepare = [&app,timing] {
+        timing(20,1.);
+        if (app.overlays) app.overlays->hide();
+    };
+    logo.finishWarning = [&audio] { audio.play(0x2000+3*80); };
+    logo.fade = [this,timing](unsigned mode,unsigned frames) {
+        if (!frames) throw Error("Empty attract fade");
+        pendingFadeTicks = frames;
+        fadeMode = mode;
+        fadeDone = false;
+        // 10077600 only reverses a fade during title entry. Keep the
+        // independent 70 BPM title display mode in that case.
+        if (frames != 10) timing((mode&1) ? 2 : 1,frames);
+    };
+    logo.checkA5FA0 = [this,&selection] {
+        return shop.state != 2 && shop.state != 3 && selection.checkAF000() &&
+               !selection.ownerState.value_or(0) && !selection.serviceNotice();
+    };
+    logo.checkA5FF0 = [this,&logo] { return logo.checkA5FA0() && readerActive; };
+    logo.checkA5EF0 = [this,&flow] {
+        return flow.eventMode || flow.freePlay ? panelHeld : flow.startCoins().value_or(0)>0;
+    };
+    logo.advanceServices = [this,&flow,&logo,clock] {
+        // 100EB5D0 retains separate gesture and inactivity counters.
+        auto &state = flow.counterA;
+        auto &ticks = flow.counterB;
+        if (state == 0 && panelPressed) {
+            if (ticks >= 180 && slotBalance() == std::array<int32_t,2>{0,0}) state = 1;
+            ticks = 1;
+        } else if (state == 1 || state == 2) {
+            if (ticks >= 60) state = 0;
+            else if (panelPressed) ++state;
+            ++ticks;
+        } else if (state == 3 && (!panelHeld || ticks >= 120)) {
+            state = panelHeld ? 4 : 0;
+            ticks = 1;
+        } else if (state == 4 && (panelPressed || ticks >= 1200)) {
+            state = 0;
+            ticks = 181;
+        } else ++ticks;
+        if (coinActive || logo.checkA5FF0() || panelPressed) started = uint32_t(clock()/1000);
+    };
+    license.checkA5DF0 = [&selection] { return selection.serviceNotice(); };
+    license.load = [&data,&tables,&files] {
+        const auto common = data.block(data.owner(OriginalGameData::Kind::common));
+        const auto music = data.block(data.owner(OriginalGameData::Kind::musicInfo));
+        return License::read(files,tables,[&](uint32_t id) {
+            uint32_t value;
+            std::memcpy(&value,music.bytes+0x1ebe30+144*id,4);
+            return value;
+        },common.bytes[6]!=0);
+    };
+    title.tasks = &tasks;
+    title.render = display;
+    title.random = &random;
+    title.timing = timing;
+    title.sound = [&audio](unsigned slot) { audio.play(int32_t(0x2000+slot*80)); };
+    title.stopSound = [&audio] { audio.stopSceneVoices(); };
+    title.touchSound = [&audio] { audio.setAttractVolume(0,false); };
+    title.coinActive = [this] { return coinActive; };
+    title.fadeDone = [this] { return fadeDone; };
+    title.indicators = [this,&logo,&data,&flow,region] {
+        const auto phase = data.block(data.owner(OriginalGameData::Kind::phase));
+        const auto cabinet = data.block(data.owner(OriginalGameData::Kind::cabinet));
+        uint16_t flag;
+        std::memcpy(&flag,cabinet.bytes+62,2);
+        const bool free = !flag && (region == 0 ? phase.bytes[160] : region == 1 ? phase.bytes[172] : 0);
+        const bool allowed = logo.checkA5FA0();
+        return Title::Indicators::select(allowed,region,shop.state,free,flow.eventMode,flow.freePlay,
+                                        allowed && walletAvailability ? walletAvailability() : 2);
+    };
+    title.startCost = [this,&data,&flow] {
+        const auto cabinet = data.block(data.owner(OriginalGameData::Kind::cabinet));
+        uint32_t index;
+        std::memcpy(&index,cabinet.bytes+68,4);
+        const auto value = slotBalance();
+        return Title::Prompt::price(index,ratio(),value[0],value[1],flow.eventMode,flow.freePlay);
+    };
+    graphics.bindTitleGraphics(title,tables,files,language);
+}
 void OriginalProcesses::ServiceNotice::bind(OriginalGameData &data,OriginalSystemSound &audio,
         OriginalBm2d &graphics,AvsTasks &worker,AvsArenaSpan display,
         std::function<void(unsigned,double)> timing) {
@@ -983,34 +1094,16 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     OriginalProcesses::BootServices services;
     services.controlTable = &app.controlTable;
     OriginalProcesses::Logo logo{};
-    logo.tasks = &tasks;
-    logo.region = s.info.region;
-    s.graphics.bindLogoGraphics(logo, tables, files);
-    services.app.logo = &logo;
     OriginalProcesses::License license{};
-    services.app.license = &license;
-    license.load = [&] {
-        const auto common = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::common));
-        const auto music = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::musicInfo));
-        return OriginalProcesses::License::read(files,tables,[&](uint32_t id) {
-            uint32_t value;
-            std::memcpy(&value,music.bytes + 0x1ebe30 + 144*id,4);
-            return value;
-        },common.bytes[6] != 0);
-    };
-    services.app.selection = &app.selection;
     OriginalProcesses::Title title{};
-    title.tasks = &tasks;
-    title.random = &app.stream;
-    title.sound = [&s](unsigned slot) {
-        s.sound->play(int32_t(0x2000u + slot * OriginalSoundTable::variations));
-    };
-    title.stopSound = [&s] { s.sound->stopSceneVoices(); };
-    title.render = {app.textures.get(),0x2f8};
+    OriginalProcesses::NetworkUpdate update{};
+    services.app.logo = &logo;
+    services.app.license = &license;
     services.app.title = &title;
+    services.app.selection = &app.selection;
+    title.render = {app.textures.get(),0x2f8};
     app.selection.mode = s.info.regionSetting;
     app.selection.gameStatus = gameStatus;
-    license.checkA5DF0 = [&app] { return app.selection.serviceNotice(); };
     OriginalProcesses::Scene4 attract{};
     attract.bind(*app.gameData,tables,*s.sound,app.selection,s.info.region,
         [&] { return avsClock.milliseconds(1); },app.location,
@@ -1024,7 +1117,6 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     if (cabinetBlock.size < 252) throw Error("Missing cabinet startup fields");
     uint32_t language;
     std::memcpy(&language, cabinetBlock.bytes + 36, 4);
-    s.graphics.bindTitleGraphics(title, tables, files, language);
     OriginalProcesses::CardEntry cardEntry{};
     cardEntry.tasks = &tasks;
     cardEntry.fonts = &tables.cardFonts;
@@ -1098,11 +1190,16 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     application.bind(services.app,*app.gameData,tables,s.localNetwork,*s.sound,title.render,
         s.info.region,[&avsClock](unsigned selector) { return avsClock.milliseconds(selector); },
         app.location,resetDeadline,[&pos](std::string_view path) { pos.postLocal(path); },cardEntry.timing);
+    // The offline owner has no tracker grant at +320. Leave the
+    // wallet provider absent so the title follows ordinal 68 status 2.
     application.slotBalance = [&pos] {
         const auto balance = pos.balance("/coin/slot1");
         if (!balance) return std::array<int32_t,2>{-1,-1};
         return std::array<int32_t,2>{int32_t(balance->credits),int32_t(balance->coins)};
     };
+    application.bindAttract(services.app,update,*app.gameData,tables,s.graphics,*s.sound,
+        files,tasks,app.stream,s.info.region,language,title.render,
+        [&] { return avsClock.milliseconds(1); },cardEntry.timing);
     OriginalProcesses::ServiceNotice notice{};
     notice.bind(*app.gameData,*s.sound,s.graphics,tasks,title.render,cardEntry.timing);
     services.app.notice = &notice;

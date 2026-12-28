@@ -304,6 +304,34 @@ OriginalProcesses::Title::Prompt OriginalProcesses::Title::Prompt::select(
     return {value < 10 ? 4u : 3u,value};
 }
 
+OriginalProcesses::Title::Indicators OriginalProcesses::Title::Indicators::select(
+        bool allowed,unsigned region,unsigned closing,bool freeFirst,
+        bool eventMode,bool freePlay,int32_t wallet) {
+    // 100C57C0, 100C5720 and 100C5680. The icon and strip gates differ.
+    Indicators value;
+    if (!allowed || closing == 2 || closing == 3) return value;
+    value.epass = closing == 0;
+    value.phone = region == 0;
+    value.free = freeFirst && !eventMode && !freePlay;
+    if (!wallet) value.payment = eventMode || freePlay ? 1 : 0;
+    else if (wallet == 1) value.payment = 1;
+    return value;
+}
+float OriginalProcesses::FadeLayer::opacity(unsigned mode,unsigned duration,unsigned age) {
+    if (mode > 7 || !duration) return 0.f;
+    const auto ratio = double(std::min(age,duration))/duration;
+    return float((mode&1) ? ratio : 1.-ratio);
+}
+int32_t OriginalProcesses::Title::Prompt::price(unsigned startIndex,unsigned conversion,
+        int32_t credits,int32_t coins,bool eventMode,bool freePlay) {
+    // 100AFDC0(0). Convert the missing credits before subtracting partial coins.
+    const int64_t missing = (startIndex <= 9 ? 1+startIndex : 1)-int64_t(credits);
+    if (eventMode || freePlay || missing <= 0) return 0;
+    const int64_t perGroup = conversion == 1 ? 2 : conversion == 2 || conversion == 4 ? 3 : 1;
+    const int64_t cost = conversion == 3 || conversion == 4 ? 2 :
+                         conversion >= 5 && conversion <= 12 ? conversion-2 : 1;
+    return int32_t(std::clamp<int64_t>(cost*((missing+perGroup-1)/perGroup)-coins,INT32_MIN,INT32_MAX));
+}
 uint32_t OriginalProcesses::CardFonts::style(unsigned pool, uint32_t language) const {
     const auto &row = styles.at(pool);
     const auto value = row[language < row.size() ? language : 0];
@@ -1367,7 +1395,15 @@ struct OriginalProcesses::Impl {
         put(switches + 8, OriginalCabinetInput::translate(frame.driver.pressed));
         put(switches + 12, OriginalCabinetInput::translate(frame.driver.held));
         put(switches + 16, OriginalCabinetInput::translate(frame.driver.repeated));
-        if (runtime) runtime->sampleCoin(at(devices[0]),frame.coinPulse,(word(switches+8)&0x8000u)!=0);
+        if (runtime) {
+            auto *coin = at(devices[0]);
+            runtime->sampleCoin(coin,frame.coinPulse,(word(switches+8)&0x8000u)!=0);
+            runtime->coinActive = coin[36] != 0;
+            runtime->readerActive = *at(devices[4],16) != 0;
+            runtime->panelPressed = frame.firstPanelPress().has_value();
+            runtime->panelHeld = std::any_of(lastInput.contacts.begin(),lastInput.contacts.end(),
+                [](const auto &p) { return p.active && !p.pressed && !p.claimed; });
+        }
     }
     void releaseDevices() {
         if (!devicesActive) return;
@@ -1376,6 +1412,7 @@ struct OriginalProcesses::Impl {
     }
     License::Pages licensePages;
     Logo *logo = nullptr;
+    Logo *activeLogo = nullptr;
     AppSelection *logoSelection = nullptr;
     void startLogo(uint8_t *scene, uint8_t *seq, const AppServices &app) {
         auto *l = app.logo;
@@ -3412,7 +3449,11 @@ struct OriginalProcesses::Impl {
             if (!tick) {
                 t.play();
                 t.timing(0,70);
-                if (fade && word(at(fadeBlock,56)) != 8) l->fade(2,10);
+                if (fade && word(at(fadeBlock,56)) != 8) {
+                    // 10077600 reverses the most recent outgoing fade.
+                    const auto mode = word(at(fadeBlock,56));
+                    if (mode == 1 || mode == 3 || mode == 5 || mode == 7) l->fade(mode-1,10);
+                }
                 if (word(t.render.data+748)) transition(true);
             }
             if (!start()) {
@@ -10673,8 +10714,17 @@ struct OriginalProcesses::Impl {
         put(p + 48, 10);
         fade->createLayer(10, 3);
     }
-    void updateFade() {
+    void updateFade(Application *app) {
         auto *p = at(fadeBlock);
+        if (app && app->pendingFadeTicks) {
+            put(p+52,app->pendingFadeTicks);
+            put(p+56,app->fadeMode);
+            put(p+16,app->fadeMode == 4 ? 0x100773a0 : 0x10077490);
+            put(p+24,0);
+            p[28] = 1;
+            p[68] = 0;
+            app->pendingFadeTicks = 0;
+        }
         if (!p[29]) return;
         // 10008D60 commits the pending method before advancing either clock.
         if (word(p+16)) {
@@ -10690,7 +10740,25 @@ struct OriginalProcesses::Impl {
             put(p+44,0);
             p[28] = 0;
         }
-        if (word(p+4) == 0x10076fa0) {
+        if (word(p+4) == 0x10077490) {
+            const auto age = word(p+32), duration = word(p+52);
+            if (!age) {
+                for (unsigned i = 0; i < word(p+112); ++i) {
+                    fade->play(i,0);
+                    fade->attribute(i,1,false);
+                }
+            }
+            const auto alpha = FadeLayer::opacity(word(p+56),duration,age);
+            std::memcpy(p+64,&alpha,sizeof(alpha));
+            if (age >= duration) p[68] = 1;
+        } else if (word(p+4) == 0x100773a0) {
+            if (!word(p+32)) { p[68] = 0; p[69] = 1; }
+            if (fade->reveal(word(p+60),word(p+32))) {
+                p[68] = p[28] = 1;
+                put(p+16,0x10077040);
+                put(p+24,0);
+            }
+        } else if (word(p+4) == 0x10076fa0) {
             if (!word(p+32)) p[68] = p[69] = 0;
             if (fade->cover(word(p+60),word(p+32))) p[68] = 1;
         } else if (!word(p + 32)) {
@@ -10703,6 +10771,12 @@ struct OriginalProcesses::Impl {
         }
         put(p + 32, word(p + 32) + 1);
         put(p + 36, word(p + 36) + 1);
+        info.fadeMode = word(p+56);
+        info.fadeOpacity = word(p+4)==0x10077490 ? musicFloat(p+64) : 0.f;
+        if (app) {
+            app->fadeDone = p[68] != 0;
+            app->fadeMode = info.fadeMode;
+        }
     }
     // Individual owners survive a dispatcher purge in layer/slot order,
     // including when the parent is removed before its last child.
@@ -11208,8 +11282,7 @@ struct OriginalProcesses::Impl {
         put(cb + 56, ++info.stepTicks);
         return true;
     }
-    std::vector<BootLabel> drawBoot(const OriginalBootText &text,
-                                    const OriginalEntryIdentity &identity) {
+    static std::string versionText(const OriginalEntryIdentity &identity) {
         const auto &id = identity.bytes;
         std::string version;
         for (unsigned pos : {0, 4, 6, 8, 10}) {
@@ -11222,6 +11295,11 @@ struct OriginalProcesses::Impl {
         }
         if (version.size() > 20)
             throw Error("Game version label too long");
+        return version;
+    }
+    std::vector<BootLabel> drawBoot(const OriginalBootText &text,
+                                    const OriginalEntryIdentity &identity) {
+        const auto version = versionText(identity);
         constexpr std::array<uint32_t, 8> colors{0xffffffff, 0xff00ff00, 0xffffff00, 0xffff0000,
                                                  0xffffff00, 0xffffff00, 0xffffff00, 0xffffff00};
         std::vector<BootLabel> lines{{35, 35, 0xffffffff, version},
@@ -11330,11 +11408,13 @@ struct OriginalProcesses::Impl {
             break;
         }
         case 16:
+            if (overlayOwner) overlayOwner->hide();
             if (sceneTask || !services.app.title || !services.app.title->tasks ||
                 !services.app.title->load || !services.app.title->bind || !services.app.title->release)
                 throw Error("Title services unavailable");
             startButton = {};
             title = services.app.title;
+            activeLogo = services.app.runtime ? services.app.logo : nullptr;
             titleLoad = title->load;
             titleLoaded = false;
             sceneLoadFailure = nullptr;
@@ -11735,7 +11815,7 @@ struct OriginalProcesses::Impl {
         const bool ok = walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
             if (word(row) == 72) {
                 if (state == 1) startFade(services);
-                if (state <= 4 && (row[8] & 1)) updateFade();
+                if (state <= 4 && (row[8] & 1)) updateFade(services.app.runtime);
                 return true;
             }
             if (word(row) == 70) {
@@ -11823,8 +11903,9 @@ struct OriginalProcesses::Impl {
             if (word(row) == 72) {
                 // 10077220 sends modes 4, 5 and 8 through the AFP layer.
                 const auto mode = fade ? word(at(fadeBlock,56)) : 0u;
-                if (fade && fade->ready() && (mode == 4 || mode == 5 || mode == 8)) {
+                if (fade && fade->ready()) {
                     fade->begin();
+                    if (mode < 4 || mode == 6 || mode == 7) fade->shade(mode,info.fadeOpacity);
                     fade->end();
                 }
                 return true;
@@ -11877,7 +11958,13 @@ struct OriginalProcesses::Impl {
                 }
                 break;
             case 16:
+                if (title->indicators && title->applyIndicators)
+                    title->applyIndicators(title->indicators());
                 title->drawObjects();
+                if (activeLogo) {
+                    out.labels.push_back({19,12,0xffffffff,versionText(identity),false,3});
+                    activeLogo->advanceServices();
+                }
                 break;
             case 15:
                 if (scene[152]) {
@@ -11984,6 +12071,7 @@ struct OriginalProcesses::Impl {
             title->release();
             titleLoad = {};
             title = nullptr;
+            activeLogo = nullptr;
         } else if ((id == 14 || id == 15) && logo) {
             licensePages.clear();
             logo->exit();
