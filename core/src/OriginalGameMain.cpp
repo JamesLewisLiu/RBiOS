@@ -13,6 +13,98 @@
 #include <utility>
 
 namespace rb {
+void OriginalProcesses::Application::bind(AppServices &app,OriginalGameData &data,
+        const OriginalGameTables &tables,OriginalGameNetwork &network,OriginalSystemSound &audio,
+        AvsArenaSpan display,unsigned region,std::function<uint64_t(unsigned)> clock,
+        OriginalGameData::Location location,std::function<void(unsigned)> clearDeadline,
+        std::function<void(std::string_view)> post,std::function<void(unsigned,double)> timing) {
+    if (!app.selection || !app.selection->gameStatus || !display.data || display.size < 760 ||
+        !clock || !location || !clearDeadline || !post || !timing)
+        throw Error("Incomplete application services");
+    auto &selection = *app.selection;
+    const auto cabinet = data.block(data.owner(OriginalGameData::Kind::cabinet));
+    if (cabinet.size < 252) throw Error("Missing application cabinet fields");
+    const auto field = [cabinet](unsigned offset) {
+        uint32_t value;
+        std::memcpy(&value,cabinet.bytes+offset,4);
+        return value;
+    };
+    app.runtime = this;
+    event = std::move(post);
+    coinSound = [&audio] { audio.play(0x2000); };
+    ratio = [field] { return field(64); };
+    refreshClock = [this,field,clock] { shop.sample(uint32_t(clock(0)/1000),field(56)); };
+    app.prepare = [this,&network] {
+        // 100837F0 is idempotent for the application lifetime.
+        if (!prepared) network.resetAuxiliary();
+        prepared = true;
+    };
+    app.configure = [this,&selection,&audio,field,display,clock] {
+        if (!prepared) throw Error("Application devices not prepared");
+        shop.configure(uint32_t(clock(0)/1000),field(56),field(44),field(40)==1);
+        // 100A6EE0 samples before publishing the enable flag. 100A6FD0
+        // samples again and supplies the live closing state.
+        refreshClock();
+        refreshClock();
+        audio.configureCabinet(int32_t(field(204)),int32_t(field(208)));
+        const uint32_t white = 0xffffffffu;
+        std::memcpy(display.data+736,&white,4);
+        started = uint32_t(clock(1)/1000);
+        selection.testRequested = false;
+        selection.testEnabled = true;
+        configured = true;
+    };
+    selection.afterTest = [this] { shop.testing = false; };
+    selection.checkAF000 = [&selection,field] { return selection.mode != 3 || field(248) == 1; };
+    selection.checkA08F0 = [&selection] { return selection.ownerState == 6 && selection.enable28; };
+    if (app.logo) app.logo->timeState = [this] { return shop.state; };
+    app.enter = [this,&app,&selection,&data,&tables,&network,&audio,region,clock,location,
+                 clearDeadline,timing](unsigned child) {
+        if (!configured) throw Error("Application entry before configuration");
+        // 100ED7F0 only assigns work to these seven jump-table entries.
+        switch (child) {
+        case 1: case 28:
+            creditMode = 2;
+            break;
+        case 4:
+            clearDeadline(3);
+            clearDeadline(4);
+            creditMode = 0;
+            started = uint32_t(clock(1)/1000);
+            data.setAlternateMode(selection.serviceNotice() && region == 2);
+            break;
+        case 32:
+            data.setAlternateMode(selection.serviceNotice() && region == 2);
+            data.resetSession(tables,[clock] { return clock(1); },location);
+            break;
+        case 3: case 38:
+            network.resetAuxiliary();
+            if (app.cardEntry && app.cardEntry->releaseSessionOwner)
+                app.cardEntry->releaseSessionOwner();
+            timing(20,1.);
+            data.cancelCardSession();
+            creditMode = 2;
+            audio.stopSceneVoices();
+            break;
+        case 31: {
+            const auto account = data.block(data.owner(OriginalGameData::Kind::account));
+            const auto common = data.block(data.owner(OriginalGameData::Kind::common));
+            if (selection.mode == 3 || common.bytes[4] || account.bytes[28]) break;
+            const bool premium = account.bytes[23] != 0;
+            // 100A0660, ordinal 34 with count one. The local POS provider
+            // owns the result and has no score submission transport.
+            if (!selection.mode)
+                event(premium ? "/coin/pp_event_p_play" :
+                      account.bytes[22] ? "/coin/pp_event_p_n_play" : "/coin/pp_event_play");
+            else if (selection.mode == 1)
+                event(premium ? "/coin/pp_a_event_p_play" : "/coin/pp_a_event_play");
+            else if (selection.mode == 2)
+                event(premium ? "/coin/pt_event_p_play" : "/coin/pt_event_play");
+            break;
+        }
+        }
+    };
+}
 void OriginalProcesses::ServiceNotice::bind(OriginalGameData &data,OriginalSystemSound &audio,
         OriginalBm2d &graphics,AvsTasks &worker,AvsArenaSpan display,
         std::function<void(unsigned,double)> timing) {
@@ -987,6 +1079,10 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
         cardEntry.displayStarted = app.ticks();
     };
     title.timing = cardEntry.timing;
+    OriginalProcesses::Application application{};
+    application.bind(services.app,*app.gameData,tables,s.localNetwork,*s.sound,title.render,
+        s.info.region,[&avsClock](unsigned selector) { return avsClock.milliseconds(selector); },
+        app.location,resetDeadline,[&pos](std::string_view path) { pos.postLocal(path); },cardEntry.timing);
     OriginalProcesses::ServiceNotice notice{};
     notice.bind(*app.gameData,*s.sound,s.graphics,tasks,title.render,cardEntry.timing);
     services.app.notice = &notice;

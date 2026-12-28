@@ -108,6 +108,7 @@ class OriginalSystemSound {
     int32_t primeEffect(uint32_t id);
     int32_t setVariationVolume(uint32_t id,int16_t level);
     int32_t setEffectVolume(uint16_t index, int16_t value);
+    void configureCabinet(int front,int rear);
     void setAttractVolume(int level,bool enabled);
     void fadeEffect(uint16_t slot,uint32_t milliseconds);
     void updateFrame(const std::array<uint32_t,4> &ids,const std::array<uint8_t,128> &curve);

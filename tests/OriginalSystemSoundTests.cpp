@@ -161,8 +161,24 @@ void cold(Rig &rig) {
     CHECK(left[12] == left[0] && right[12] == -left[12]);
     sound.stopEffect(3);
     CHECK(!pull(8));
+    CHECK(sound.loopEffect(effect(3)) == 234);
+    sound.configureCabinet(-4,42);
+    CHECK(sound.library()[329518] == 0 && sound.library()[329519] == 30);
+    CHECK(sound.effect(0).attenuation == -10000 && !pull(8));
+    sound.configureCabinet(30,30);
+    CHECK(sound.effect(0).attenuation > -10000);
     CHECK(sound.requestMusic("/data/sound/sys_sd_rb6/next.2dx", false) == 0);
     CHECK(sound.state().musicEntries == 2 && sound.state().musicResult == 0);
+    // 100523C0 reapplies all slots using the previous factors. 10052BA0
+    // updates both factor records but only reapplies slot zero immediately.
+    sound.configureCabinet(0,30);
+    CHECK(!sound.play(1,50) && pull(8) && !left[0] && rearL[0] > 0);
+    CHECK(!sound.play(2,0) && pull(8) && left[0] > 0);
+    sound.configureCabinet(30,30);
+    CHECK(!sound.play(1,50) && pull(8) && left[0] > 0);
+    CHECK(!sound.play(2,0) && pull(8) && !left[0] && rearL[0] > 0);
+    sound.configureCabinet(30,30);
+    CHECK(!sound.play(2,0) && pull(8) && left[0] > 0);
     const auto primaryGain = sound.effect(0).attenuation;
     sound.setAttractVolume(-2,true);
     CHECK(sound.library()[329516] && sound.library()[329517] == 0);

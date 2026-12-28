@@ -442,6 +442,59 @@ void OriginalProcesses::SceneOverlays::selectBackground() {
     if (!bg.enable) throw Error("Card background visibility unavailable");
     bg.enable(true);
 }
+void OriginalProcesses::ClosingWatch::configure(uint32_t seconds,uint32_t offset,
+                                                uint32_t minutes,bool on) {
+    // 100A6EE0 adds a day only for a negative difference. The target
+    // equals "now" when the configured minute starts exactly now.
+    const uint32_t local = seconds+offset;
+    const uint32_t delta = minutes*60u-local%86400u;
+    deadline = local+delta+(int32_t(delta) < 0 ? 86400u : 0u);
+    enabled = on;
+    active = true;
+    sample(seconds,offset);
+}
+int32_t OriginalProcesses::ClosingWatch::sample(uint32_t seconds,uint32_t offset) {
+    const auto remaining = int32_t(deadline-seconds-offset);
+    state = !enabled || remaining > 1800 ? 0 : remaining > 600 ? 1 : remaining > 0 ? 2 : 3;
+    return remaining;
+}
+void OriginalProcesses::Application::resetCoin(uint8_t *coin) {
+    // 1005CF00 zeroes the stock baseline and pending sound count.
+    put(coin+8,0);
+    std::memset(coin+16,0,20);
+    event("/coin/reset");
+}
+void OriginalProcesses::Application::gate(uint8_t *coin,bool allow) {
+    const bool open = allow && (shop.state != 2 && shop.state != 3);
+    coin[12] = coin[38] = uint8_t(open);
+    coinBlocked = !open;
+}
+void OriginalProcesses::Application::sampleCoin(uint8_t *coin,bool pulse,bool service) {
+    if (!configured || !coin[4]) return;
+    // 1005D160 consumes the previous SERVICE edge, then 101695D0
+    // queues the next one. No physical counter or remote post is implied.
+    const auto pending = word(coin+20)-word(coin+24);
+    const bool inserted = pulse && !coinBlocked;
+    if (inserted) event("/coin/slot1");
+    if (pending) event("/coin/service");
+    const uint32_t count = unsigned(inserted)+pending;
+    coin[36] = count != 0;
+    const auto type = ratio();
+    const uint32_t denominator = type == 3 || type == 4 ? 2 : type >= 5 && type <= 12 ? type-2 : 1;
+    const uint32_t numerator = type == 1 ? 2 : type == 2 || type == 4 ? 3 : 1;
+    const auto units = count+word(coin+32);
+    put(coin+28,word(coin+28)+numerator*(units/denominator));
+    put(coin+32,units%denominator);
+    put(coin+24,word(coin+20));
+    auto sounds = coin[12] ? word(coin+8)+count : 0u;
+    if (sounds) { coinSound(); --sounds; }
+    put(coin+8,sounds);
+    if (service && coin[38]) put(coin+20,word(coin+20)+1);
+    if (shop.active) {
+        refreshClock();
+        if (!shop.testing && !coinBlocked && shop.state >= 2) gate(coin,false);
+    }
+}
 bool OriginalProcesses::AppSelection::machineNotice() const {
     return !route12 && (ownerState == 3 || ownerCode == 2014 || ownerCode == 2015);
 }
@@ -779,6 +832,7 @@ struct OriginalProcesses::Impl {
     Scene4 *flow4 = nullptr;
     std::optional<ServiceNotice> notice;
     AppSelection *noticeSelection = nullptr;
+    Application *noticeRuntime = nullptr;
     AppSelection *activeSelection = nullptr;
     // 1005BCB0 creates all five owners before calling virtual +4.
     std::array<uint32_t, 5> devices{};
@@ -1135,7 +1189,7 @@ struct OriginalProcesses::Impl {
         put(reader + 8, 0);
         devicesActive = true;
     }
-    void sampleDevices(const OriginalCabinetInput::Frame &frame) {
+    void sampleDevices(const OriginalCabinetInput::Frame &frame,Application *runtime) {
         if (!devicesActive) return;
         auto *switches = at(devices[1]);
         if (!switches[4]) return;
@@ -1143,6 +1197,7 @@ struct OriginalProcesses::Impl {
         put(switches + 8, OriginalCabinetInput::translate(frame.driver.pressed));
         put(switches + 12, OriginalCabinetInput::translate(frame.driver.held));
         put(switches + 16, OriginalCabinetInput::translate(frame.driver.repeated));
+        if (runtime) runtime->sampleCoin(at(devices[0]),frame.coinPulse,(word(switches+8)&0x8000u)!=0);
     }
     void releaseDevices() {
         if (!devicesActive) return;
@@ -10311,7 +10366,7 @@ struct OriginalProcesses::Impl {
             put(p+24,0);
             p[28] = 1;
         }
-        if (devicesActive) *at(devices[0],28) = 1;
+        if (app.runtime) app.runtime->coinBlocked = true;
         const bool machine = selection->machineNotice();
         // The second comparison performs a separate live status query.
         if (machine || selection->gameStatus() == 0 || selection->gameStatus() == 2) {
@@ -10328,6 +10383,7 @@ struct OriginalProcesses::Impl {
         put(scene+80,400);
         notice = *n;
         noticeSelection = selection;
+        noticeRuntime = app.runtime;
     }
     void stepNotice(uint8_t *scene,uint8_t *seq) {
         // 100C68E0 steps the base loader first, including on the return frame.
@@ -10357,6 +10413,30 @@ struct OriginalProcesses::Impl {
             out.sprites.push_back(panel);
         }
         for (unsigned off : {100,132}) put(scene+off+24,word(scene+off+16));
+    }
+    void enterApplication(const AppServices &app,uint32_t child) {
+        if (app.runtime && devicesActive) {
+            auto &runtime = *app.runtime;
+            auto *coin = at(devices[0]);
+            if (child == 4) {
+                runtime.gate(coin,true);
+            } else if (child == 1 || child == 28) {
+                runtime.gate(coin,false);
+            } else if (child == 3 || child == 38) {
+                runtime.gate(coin,false);
+                runtime.resetCoin(coin);
+                runtime.shop.testing = true;
+                auto *tower = at(devices[2]);
+                put(tower+12,0);
+                tower[16] = tower[18] = tower[19] = tower[20] = tower[36] = 0;
+                auto *reader = at(devices[4]);
+                reader[13] = reader[14] = 0;
+                reader[15] = 1;
+            } else if (child == 32) {
+                *at(devices[2],36) = 0;
+            }
+        }
+        app.enter(child);
     }
     void startScene4(Scene4 *flow) {
         if (!flow || !flow->reset || !flow->initializeData || !flow->sound)
@@ -11124,6 +11204,7 @@ struct OriginalProcesses::Impl {
             startTouch(services.app.calibration);
             try { startDevices(); }
             catch (...) { releaseTouch(); throw; }
+            if (services.app.runtime) services.app.runtime->resetCoin(at(devices[0]));
             for (uint32_t child = 70; child <= 74; ++child)
                 router->outgoing.append({2, child, 0});
             services.app.configure();
@@ -11346,7 +11427,7 @@ struct OriginalProcesses::Impl {
                 uint32_t selected = argument;
                 if (argument) {
                     put(scene + 44, selected);
-                    services.app.enter(selected);
+                    enterApplication(services.app,selected);
                     if (selected == emptyId) {
                         router->unwind(id, seq, emptyId, 0);
                         break;
@@ -11354,11 +11435,20 @@ struct OriginalProcesses::Impl {
                 } else {
                     if (!services.app.selection)
                         throw Error("Application return selector unavailable");
+                    if (word(scene+44) == 3 && services.app.runtime && devicesActive &&
+                        !(services.app.selection->testRequested && services.app.selection->testEnabled)) {
+                        auto &runtime = *services.app.runtime;
+                        runtime.resetCoin(at(devices[0]));
+                        runtime.gate(at(devices[0]),true);
+                        put(at(devices[2],32),0);
+                        *at(devices[2],28) = 1;
+                        *at(devices[4],15) = 0;
+                    }
                     selected = services.app.selection->next(word(scene + 44), scene[60] != 0);
                     if (selected == 0x80000000u) selected = word(scene + 52);
                     put(scene + 44, selected);
                 }
-                services.app.enter(selected);
+                enterApplication(services.app,selected);
                 put(scene + 52, word(scene + 48));
                 put(scene + 48, selected);
                 router->push(id, seq, selected, 0, false);
@@ -11373,7 +11463,7 @@ struct OriginalProcesses::Impl {
                 const auto child = services.app.selection->first();
                 if (child == 28) scene[60] = 1;
                 put(scene + 44, child);
-                services.app.enter(child);
+                enterApplication(services.app,child);
                 router->push(id, seq, child, 0, false);
                 put(scene + 48, child);
                 put(scene + 52, child);
@@ -11433,7 +11523,7 @@ struct OriginalProcesses::Impl {
             sampleTouch(lastInput.contacts, services.app.multiTouch || tutorialMultiTouch);
             advanceEffects(services.app.effectsEnabled && !tutorialMultiTouch);
         }
-        sampleDevices(frame);
+        sampleDevices(frame,services.app.runtime);
         activeSelection = services.app.selection;
         const bool ok = walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
             if (word(row) == 72) {
@@ -11636,7 +11726,8 @@ struct OriginalProcesses::Impl {
             // 100C6850 restores the logical coin gate. No physical device
             // acknowledgement is synthesized by the iPad adapter.
             put(notice->render.data+736,0xffffffffu);
-            if (devicesActive) *at(devices[0],28) = 0;
+            if (noticeRuntime) noticeRuntime->coinBlocked = false;
+            noticeRuntime = nullptr;
             noticeSelection->testEnabled = true;
             notice->release();
             joinBaseScene();

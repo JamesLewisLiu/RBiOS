@@ -410,17 +410,30 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     std::vector<unsigned> entries;
     unsigned prepares = 0, configures = 0, resets = 0, initializations = 0;
     OriginalProcesses::Scene4 attract{};
+    OriginalProcesses::Application runtime{};
+    OriginalProcesses::Logo appLogo{};
+    std::vector<unsigned> deadlines;
+    std::vector<std::string> appEvents;
+    unsigned appTiming = 0;
     OriginalProcesses::ServiceNotice serviceNotice{};
     int serviceStatus = 2;
     unsigned noticeStarts = 0;
     uint8_t *parent = nullptr;
     if (multiStage) {
         services.app.calibration = {100,200,20,40,100,200,20,40};
-        services.app.prepare = [&] { ++prepares; };
-        services.app.configure = [&] { ++configures; };
-        services.app.enter = [&](unsigned id) { entries.push_back(id); };
         services.app.scene4 = &attract;
         selection.gameStatus = [&] { return serviceStatus; };
+        services.app.logo = &appLogo;
+        runtime.bind(services.app,data,tables,network,audio,post.render,0,
+            [](unsigned index) { CHECK(index <= 1); return 41000ull; },
+            [] { return std::nullopt; },[&](unsigned n) { deadlines.push_back(n); },
+            [&](std::string_view path) { appEvents.emplace_back(path); },
+            [&](unsigned mode,double rate) { CHECK(mode == 20 && rate == 1.); ++appTiming; });
+        const auto prepare = services.app.prepare, configure = services.app.configure;
+        const auto enter = services.app.enter;
+        services.app.prepare = [&,prepare] { ++prepares; prepare(); };
+        services.app.configure = [&,configure] { ++configures; configure(); };
+        services.app.enter = [&,enter](unsigned id) { entries.push_back(id); enter(id); };
         serviceNotice.bind(data,audio,bm,tasks,post.render,[&](unsigned display,double rate) {
             CHECK(display == 20 && rate == 1.);
             ++noticeStarts;
@@ -498,6 +511,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         if (application) {
             CHECK(mode.contains(2) && mode.contains(72) && !mode.contains(23));
             CHECK(entries == std::vector<unsigned>({4,23,23}));
+            CHECK(runtime.configured && runtime.started == 41 && runtime.shop.active);
+            CHECK(appEvents == std::vector<std::string>({"/coin/reset"}));
+            CHECK(appLogo.timeState() == runtime.shop.state);
+            CHECK(deadlines == std::vector<unsigned>({3,4}));
             CHECK(!audio.library()[329516]);
         } else {
             CHECK(!mode.state().active);
@@ -1644,6 +1661,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(end.contains(2) && !end.contains(31) && !end.contains(4));
             parentFrame();
             CHECK(entries == std::vector<unsigned>({4,23,23,8,8,31,4}));
+            CHECK(deadlines == std::vector<unsigned>({3,4,3,4}));
+            CHECK(appEvents == std::vector<std::string>({"/coin/reset","/coin/pp_event_play"}));
             CHECK(end.contains(4) && parent && word(parent+44) == 4);
             CHECK(word(parent+48) == 4 && word(parent+52) == 31);
             parentFrame();
@@ -1721,6 +1740,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 CHECK(!end.contains(4) && end.contains(2));
                 parentFrame();
                 CHECK(end.contains(3) && !selection.testRequested && entries.back() == 3);
+                CHECK(appEvents.size() == 3 && appEvents.back() == "/coin/reset");
+                CHECK(runtime.shop.testing && runtime.coinBlocked && runtime.creditMode == 2 && appTiming == 1);
                 for (unsigned n = 0; n < 12 && !testDrawn; ++n) parentFrame();
                 CHECK(end.contains(38) && end.state().testActive && testDrawn && wait.starts == 1);
                 std::cerr << "TEST from service notice via 20 -> 4 -> 2 -> 3 -> 38\n";

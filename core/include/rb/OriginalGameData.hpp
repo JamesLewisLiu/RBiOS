@@ -320,6 +320,7 @@ class OriginalGameData {
     std::shared_ptr<TutorialController> startTutorialController(
         const OriginalGameTables &,const MusicSheet &,OriginalRandom &) const;
     uint32_t prepareTutorialStage(const OriginalGameTables &,const Clock &,OriginalRandom &,uint32_t area);
+    void setAlternateMode(bool enabled);
     void resetContinuation();
     void cancelCardSession();
     void completeGuestSession(bool tutorialOrPartner);

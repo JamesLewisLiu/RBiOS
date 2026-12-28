@@ -45,9 +45,47 @@ The last invokes `10056060` and sets byte 89. No upload is initiated.
 `OriginalProcessesTests` checks admission order, layer assignment, sizes and
 the first two updates of offset 56. The third update in `100ED970` selects
 a child on the third tick and copies its ID to offsets 44, 48 and 52. The native
-counter now preserves the observed 0 -> 1 -> 2 -> 3 progression. Production startup services, selection, return handling
-and auxiliary callbacks other than idle fade remain unbound. The fixture
-stops at the first missing callback and never forces a TEST request.
+counter now preserves the observed 0 -> 1 -> 2 -> 3 progression. The application bindings now use the AVS clock, live cabinet data, native
+sound owner, local POS events and actual selection callbacks. Non-switch
+auxiliary providers remain open. The isolated admission fixture can record
+those callbacks without changing the Release branch.
+
+## Application clock and coin gate
+
+100837F0 prepares the auxiliary owner before touch and device creation.
+1005D060 calls 1005CF00, zeroing the pending coin data and requesting
+/coin/reset. After all five auxiliary requests, 100EDBE0 sets the shop
+watch active, configures the sound pairs and clears the scene to white.
+The initial timestamp uses AVS selector 1. The TEST request and enable
+flags become false and true respectively.
+
+100A7040 and 100A6EE0 read wall time from AVS selector 0. Cabinet +56
+is the UTC offset in seconds, +44 is the closing minute and +40 enables
+the watch only at 1. A negative local difference adds one day. The
+exact closing minute at second zero is already closed. 100A6E70 treats
+the difference as signed after the original 32-bit subtraction. The
+three inclusive thresholds are 1800, 600 and 0 seconds.
+
+1005D160 posts slot and SERVICE pulses, accumulates pending cues at
+coin +8 and computes the converted amount and remainder at +28 and +32.
+101695D0 admits a new SERVICE press after that update. 100A6FD0 closes
+the logical gate at states 2 and 3 unless TEST owns the devices.
+The driver blocker byte is independent of the converted amount.
+1005BE60 and 1005BDD0 perform the TEST entry and return changes.
+
+The 100ED7F0 entry dispatcher handles the original cases 1, 3, 4, 28,
+31, 32 and 38. The card-out branch reads account flags +22, +23 and
++28 before 100A0660. The local POS provider only acts on rules present
+in its configuration. No external payment, authentication or result is
+generated. The physical coin mechanism, optional session owner, alternate
+music data and unrelated live server transitions are not verified.
+
+Run `tools/verify_original_operating_hours.py <root> <process-test-executable>`.
+The offline verifier compares 5,460 frames with the supplied PE, including
+all thirteen conversion settings, midnight, exact close, offsets, wrapped
+clocks, TEST inhibition, SERVICE delay and overlapping coin cues. The
+mounted application test uses the production prepare, configure and
+entry callbacks with controlled clock, status and event providers.
 
 ## Screen fade process 72
 
@@ -289,15 +327,15 @@ unit owners in that order. Their sizes are 40, 20, 40, 8 and 72 bytes.
 The native records mirror the no-driver fields from 1005D060, 1005C180,
 1005B1F0, 1005BB00 and 1005D7D0. The card constructor 1005D880 seeds
 state 4 before 1005D7B0 clears it. Activation bytes describe software
-owners only. Physical outputs, card polling and the /coin/reset command
-are unavailable.
+owners only. The application now requests /coin/reset through the local
+POS provider. Physical outputs and card polling remain unavailable.
 
 The dispatcher samples the existing driver before the process walk.
 1005C0D0 maps the three low bits to pressed, held and repeated masks at
 offsets 8, 12 and 16. The application fixture checks allocation order,
 initial values, exclusion of bit 3 and neutral input on the next tick.
-The earlier touch manager preparation and post-device configuration
-hooks still require production bindings.
+The production prepare and configure hooks bracket touch and device
+admission as described in the application clock section.
 
 ## Application touch records
 
@@ -2933,8 +2971,8 @@ separate lifetime so scene 31 teardown cannot evict them while the
 cover is active. Retiring the dispatcher releases them even without
 another group-9 scene. The GPU recorder checks the retained sheet count.
 
-The first return to mode selection is supplied by the fixture. Platform
-prepare, configure, child entry and non-switch auxiliary services are
-recorded. The attract owner resets data and applies the live volume. This does not verify the complete service
+The fixture supplies the first return to mode selection and records
+non-switch auxiliary services. Prepare, configure and child entry execute
+the application bindings while their calls are observed. The attract owner resets data and applies the live volume. This does not verify the complete service
 side effects or title loop. Signed-in scene 30, the optional online
 owner and real device admission remain open.

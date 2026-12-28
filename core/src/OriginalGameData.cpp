@@ -744,6 +744,11 @@ void OriginalGameData::cancelCardSession() {
     put(cabinet+16,word(cabinet+48));
     resetContinuation();
 }
+void OriginalGameData::setAlternateMode(bool enabled) {
+    auto &d = *impl_;
+    if (d.info.initialized != count) throw Error("Missing common mode record");
+    d.bytes(Kind::common)[4] = uint8_t(enabled);
+}
 void OriginalGameData::resetContinuation() {
     auto &d = *impl_;
     if (d.info.initialized != count) throw Error("Continuation reset without game data");

@@ -3167,7 +3167,65 @@ void titleButtonEvents() {
     button.update({},points);
     CHECK(!button.captured && !button.ready() && button.age == -1);
 }
+void operatingHours(bool trace) {
+    Dispatch::Application runtime;
+    runtime.configured = true;
+    unsigned slot = 0, service = 0, sounds = 0;
+    uint32_t now = 0, offset = 0, ratio = 0;
+    runtime.ratio = [&] { return ratio; };
+    runtime.refreshClock = [&] { runtime.shop.sample(now,offset); };
+    runtime.coinSound = [&] { ++sounds; };
+    runtime.event = [&](std::string_view path) {
+        if (path == "/coin/slot1") ++slot;
+        else if (path == "/coin/service") ++service;
+        else CHECK(path == "/coin/reset");
+    };
+    uint8_t coin[40]{};
+    coin[4] = coin[37] = 1;
+    if (trace) {
+        uint32_t start,minutes,on,testing,frames;
+        while (std::cin >> start >> offset >> minutes >> on >> testing >> ratio >> frames) {
+            runtime.resetCoin(coin);
+            runtime.shop.configure(start,offset,minutes,on==1);
+            runtime.shop.testing = testing != 0;
+            runtime.gate(coin,true);
+            slot = service = sounds = 0;
+            for (unsigned tick = 0; tick < frames; ++tick) {
+                unsigned pulse,press;
+                CHECK(std::cin >> now >> pulse >> press);
+                runtime.sampleCoin(coin,pulse,press);
+                std::cout << runtime.shop.deadline << ' ' << runtime.shop.state << ' '
+                          << runtime.coinBlocked << ' ' << slot << ' ' << service << ' ' << sounds
+                          << ' ' << unsigned(coin[12]) << ' ' << unsigned(coin[38]) << ' ' << unsigned(coin[36]);
+                for (unsigned k : {8,20,24,28,32}) std::cout << ' ' << word(coin+k);
+                std::cout << '\n';
+            }
+        }
+        return;
+    }
+    auto &shop = runtime.shop;
+    shop.configure(86399,0,30,true);
+    CHECK(shop.deadline == 88200 && !shop.state);
+    CHECK(shop.sample(86400,0) == 1800 && shop.state == 1);
+    CHECK(shop.sample(87600,0) == 600 && shop.state == 2);
+    CHECK(shop.sample(88200,0) == 0 && shop.state == 3);
+    shop.configure(0,32400,540,true);
+    CHECK(shop.state == 3);
+    shop.configure(0,32400,540,false);
+    CHECK(!shop.state);
+    ratio = 4;
+    runtime.resetCoin(coin);
+    runtime.gate(coin,true);
+    runtime.sampleCoin(coin,true,true);
+    CHECK(slot == 1 && !service && sounds == 1 && word(coin+32) == 1);
+    runtime.sampleCoin(coin,false,false);
+    CHECK(service == 1 && sounds == 2 && !word(coin+32) && word(coin+28) == 3);
+    runtime.gate(coin,false);
+    runtime.sampleCoin(coin,true,true);
+    CHECK(slot == 1 && service == 1 && sounds == 2 && !coin[36]);
+}
 void appSelection() {
+    operatingHours(false);
     using Prompt = Dispatch::Title::Prompt;
     CHECK(Prompt::select(1,1,10).layer == 2);
     CHECK(!Prompt::select(1,2,1).layer && !Prompt::select(0,3,9).layer);
@@ -3823,6 +3881,10 @@ int main(int argc, char **argv) {
     try {
         if (argc == 1) musicPreviewTrace(false);
         if (argc == 2) {
+            if (std::string_view(argv[1]) == "--operating-hours") {
+                operatingHours(true);
+                return 0;
+            }
             if (std::string_view(argv[1]) == "--attract") {
                 Ea3ServiceStatus::State state{};
                 unsigned events,aps,flags,mode,region,route,owner,code,event,free;

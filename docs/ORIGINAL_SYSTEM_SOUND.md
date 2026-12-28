@@ -71,3 +71,15 @@ applies each factor to the attenuation offset from -10000. The synthetic
 sound test covers silence, lower and upper limits, primary exemption,
 separate front and rear output, and gain restoration. The mounted guest
 fixture also checks the enable byte on entry, exit and re-entry.
+
+## Application sound configuration
+
+100EDBE0 configures the master at 50 and reads the front and rear cabinet
+settings at +204 and +208. 10052BA0 clamps each to 0 through 30. All six
+stream records receive the two factors. The original immediate 100521B0
+call selects stream zero. Later slots receive the stored factor on
+their next master update or bank load. Effect zero and the remaining
+233 effects receive their own pair. The host sound test checks cold
+configuration, asymmetric channel settings and repeated reconfiguration
+with a loaded two-stream bank. The Windows physical mixer call remains
+unavailable on iPadOS. The application never changes system volume.

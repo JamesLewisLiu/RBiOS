@@ -709,6 +709,30 @@ OriginalSystemSound::State OriginalSystemSound::state() const {
 bool OriginalSystemSound::musicPending() const noexcept {
     return impl_->pendingMusic.load();
 }
+void OriginalSystemSound::configureCabinet(int front,int rear) {
+    auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(s.gate);
+    if (!s.info.reset || s.closing) throw Error("Missing application sound owner");
+    // 100EDBE0 -> 100523C0, 10052BA0. The Windows mixer call at
+    // 10051870 has no physical counterpart on the iPad.
+    s.info.master = 50;
+    put(s.at(329488),50.f);
+    for (unsigned i = 0; i < Table::music; ++i)
+        if (s.sounds[Table::effects+i]) s.musicGain(*s.sounds[Table::effects+i],i);
+    for (unsigned pair = 0; pair < 2; ++pair) {
+        const auto level = uint8_t(std::clamp(pair ? rear : front,0,30));
+        s.at(329518)[pair] = level;
+        double factor = (pair ? s.names.rear : s.names.front)[level];
+        if (*s.at(329516)) factor *= s.names.attract.at(*s.at(329517));
+        for (auto &stream : s.streams) put(stream->bytes.data()+88+pair*8,factor);
+        if (s.sounds[Table::effects]) s.musicGain(*s.sounds[Table::effects],0);
+        for (uint16_t i = 0; i < Table::effects; ++i) {
+            put(s.record(i).bytes.data()+72+pair*8,factor);
+            s.volume(i,i ? half(s.control(i)) : 127);
+        }
+    }
+    for (auto &voice : s.sounds) if (voice) voice->halt();
+}
 void OriginalSystemSound::setAttractVolume(int level,bool enabled) {
     auto &s = *impl_;
     std::lock_guard<std::mutex> lock(s.gate);

@@ -1048,7 +1048,34 @@ class OriginalProcesses {
         std::function<void(unsigned)> setDisplayMode, incrementCounter;
         std::function<bool()> extraCounter;
     };
+    struct ClosingWatch {
+        uint32_t deadline = 0, state = 0;
+        bool active = false, enabled = false, testing = false;
+        void configure(uint32_t seconds,uint32_t offset,uint32_t minutes,bool on);
+        int32_t sample(uint32_t seconds,uint32_t offset);
+    };
+    struct AppServices;
+    struct Application {
+        ClosingWatch shop;
+        uint32_t creditMode = 2, started = 0;
+        bool prepared = false, configured = false, coinBlocked = true;
+        std::function<void(std::string_view)> event;
+        std::function<void()> coinSound;
+        std::function<uint32_t()> ratio;
+        std::function<void()> refreshClock;
+        void bind(AppServices &,OriginalGameData &,const OriginalGameTables &,
+                  OriginalGameNetwork &,OriginalSystemSound &,AvsArenaSpan display,
+                  unsigned region,std::function<uint64_t(unsigned)> clock,
+                  std::function<std::optional<std::string>()> location,
+                  std::function<void(unsigned)> clearDeadline,
+                  std::function<void(std::string_view)> post,
+                  std::function<void(unsigned,double)> timing);
+        void resetCoin(uint8_t *coin);
+        void gate(uint8_t *coin,bool allow);
+        void sampleCoin(uint8_t *coin,bool pulse,bool service);
+    };
     struct AppServices {
+        Application *runtime = nullptr;
         Caution *caution = nullptr;
         PostCaution *postCaution = nullptr;
         CardEntry *cardEntry = nullptr;

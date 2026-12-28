@@ -112,6 +112,7 @@ struct SoundFixture {
         for (unsigned i = 0; i <= 10; ++i) out.attract[i] = i/10.;
         out.front.fill(1.);
         out.rear.fill(.9);
+        out.front[0] = out.rear[0] = 0.;
         for (uint32_t i = 0; i < 234; ++i)
             out.names.emplace(i * 80, "sample" + std::to_string(i));
         out.large[189] = 1;
