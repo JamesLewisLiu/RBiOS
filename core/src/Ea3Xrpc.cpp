@@ -124,8 +124,10 @@ bool Ea3Xrpc::match(size_t list, std::string_view value) const {
             return true;
     return false;
 }
-void Ea3Xrpc::addModule(const Module &spec) {
+void Ea3Xrpc::addModule(const Module &spec,bool reuse) {
     std::lock_guard<AvsServiceMutex> guard(*mutex_);
+    if (reuse && std::any_of(modules_.begin(),modules_.end(),
+                              [&](const auto &entry) { return entry.module == &spec; })) return;
     if (!protocol_ || !validName(spec.name) || !spec.methods || spec.count >= 64 ||
         std::any_of(modules_.begin(), modules_.end(),
                     [&](const auto &v) { return v.module->name == spec.name; }))
@@ -199,15 +201,31 @@ void Ea3Xrpc::registerDiagnostics() {
     static constexpr Module module{"traceroute", false, &method, 1};
     addModule(module);
 }
+void Ea3Xrpc::registerUploader() {
+    // 10053FD0 -> ordinal 17. Table 103780F0 is terminated by a null name.
+    static constexpr Method methods[] = {
+        {"declareUpload",Binding::declareUpload,0},
+        {"commitUpload",Binding::commitUpload,0}
+    };
+    static constexpr Module uploader{"uploader",false,methods,std::size(methods)};
+    // A later application lifetime can reuse the same EA3 registry.
+    addModule(uploader,true);
+}
+size_t Ea3Xrpc::moduleCount() const {
+    std::lock_guard<AvsServiceMutex> guard(*mutex_);
+    return modules_.size();
+}
 const Ea3Xrpc::ServiceListInput &Ea3Xrpc::serviceListInput() const {
     if (!serviceInput_.bufferSize)
         throw Error("EA3 service arguments are not available");
     return serviceInput_;
 }
 const Ea3Xrpc::Module &Ea3Xrpc::module(size_t index) const {
+    std::lock_guard<AvsServiceMutex> guard(*mutex_);
     return *modules_.at(index).module;
 }
 Ea3Xrpc::Filters Ea3Xrpc::filters(size_t index, size_t method) const {
+    std::lock_guard<AvsServiceMutex> guard(*mutex_);
     const auto &entry = modules_.at(index);
     if (method >= entry.module->count)
         throw std::out_of_range("XRPC method index");

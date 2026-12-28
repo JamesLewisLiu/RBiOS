@@ -57,7 +57,9 @@ class Ea3Xrpc {
         coinOperatorCheckin,
         coinOperatorCheckout,
         coinGetLog,
-        diagnosticsSend
+        diagnosticsSend,
+        declareUpload,
+        commitUpload
     };
     struct Method {
         std::string_view name;
@@ -90,6 +92,7 @@ class Ea3Xrpc {
     void registerDownloadStatus();
     void registerEacoin();
     void registerDiagnostics();
+    void registerUploader();
     uint32_t mutexToken() const {
         return mutex_->token();
     }
@@ -108,9 +111,7 @@ class Ea3Xrpc {
     bool http11() const {
         return http11_;
     }
-    size_t moduleCount() const {
-        return modules_.size();
-    }
+    size_t moduleCount() const;
     const Module &module(size_t index) const;
     Filters filters(size_t module, size_t method) const;
     const Method *lookup(std::string_view module, std::string_view method) const;
@@ -122,7 +123,7 @@ class Ea3Xrpc {
         const Module *module;
         AvsBlockHeap::Lease work;
     };
-    void addModule(const Module &);
+    void addModule(const Module &,bool reuse = false);
     bool match(size_t, std::string_view) const;
     AvsBlockHeap &heap_;
     const Ea3Bootstrap &owner_;

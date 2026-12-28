@@ -317,6 +317,12 @@ void xrpc(Host &host) {
             CHECK(x.filters(3, 0)[0] && !x.filters(1, 0)[0] && x.filters(6, 1)[1]);
             CHECK(!x.filters(6, 0)[1] && x.filters(6, 4)[0]);
             CHECK(x.serviceListInput().url == "http://example.invalid/");
+            x.registerUploader();
+            x.registerUploader();
+            CHECK(x.moduleCount() == 8);
+            CHECK(x.lookup("uploader","declareUpload")->binding == Ea3Xrpc::Binding::declareUpload);
+            CHECK(x.lookup("uploader","commitUpload")->binding == Ea3Xrpc::Binding::commitUpload);
+            CHECK(!x.lookup("uploader","upload"));
         }
         boot.shutdown();
         boot.shutdown();

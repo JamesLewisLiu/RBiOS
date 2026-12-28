@@ -10621,6 +10621,7 @@ struct OriginalProcesses::Impl {
         flow->sound(std::clamp(flow->volume, 0, 10), true);
         flow4 = flow;
     }
+    std::unique_ptr<OriginalPhotoService> photoService;
     uint32_t photoOwner = emptyId;
     std::optional<PhotoWindow> photoWindow;
     void startPhotoWindow() {
@@ -11741,6 +11742,30 @@ struct OriginalProcesses::Impl {
                 if (state == 1) initialize(70, scene, nullptr, services);
                 return true;
             }
+            if (word(row) == 74 && services.app.photoService) {
+                if (state == 1) {
+                    if (photoService) throw Error("Duplicate photo service");
+                    photoService = std::make_unique<OriginalPhotoService>(*services.app.photoService);
+                    // 10056660 initializes the 72-byte sequence in the 128-byte owner.
+                    const auto owner = target(row+12);
+                    link(owner,40,owner);
+                    put(scene+48,0x10056630);
+                    scene[89] = 1;
+                    info.photoServiceTicks = 0;
+                }
+                if (state <= 4 && (row[8]&1)) {
+                    info.photoService = photoService->state();
+                    if (info.photoService.failed) throw Error("Uploader worker failed");
+                    auto *cb = scene+40;
+                    commitVs(cb);
+                    if (word(cb+8) != 0x10056630)
+                        throw Error("Photo transaction callback unavailable");
+                    if (info.photoCaptureRequested) info.photoCaptureUnavailable = true;
+                    tickVsClock(cb);
+                    ++info.photoServiceTicks;
+                }
+                return true;
+            }
             if (word(row) == 73 && services.app.runtime) {
                 auto &runtime = *services.app.runtime;
                 if (!runtime.photoInputs || !runtime.photoCue) throw Error("Missing photo window services");
@@ -11804,6 +11829,8 @@ struct OriginalProcesses::Impl {
                 }
                 return true;
             }
+            // 10055F20 draws jacket replacements only for a real capture.
+            if (word(row) == 74 && photoService) return true;
             if (word(row) == 73 && photoWindow) {
                 photoWindow->draw(text,out.labels);
                 return true;
@@ -11993,6 +12020,9 @@ struct OriginalProcesses::Impl {
             fade.reset();
             if (fadeBlock != emptyId) release(fadeBlock);
             fadeBlock = emptyId;
+        } else if (id == 74 && photoService) {
+            photoService.reset();
+            info.photoService = {};
         } else if (id == 73 && photoWindow) {
             stopPhotoWindow();
         } else if (id == 71 && overlayOwner) {
@@ -12110,6 +12140,7 @@ struct OriginalProcesses::Impl {
         }
         devicesActive = touchActive = tutorialMultiTouch = false;
         joinBaseScene();
+        photoService.reset();
         if (photoWindow) {
             try { stopPhotoWindow(); } catch (...) { photoWindow.reset(); }
         }

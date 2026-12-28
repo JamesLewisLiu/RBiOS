@@ -941,6 +941,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                                      AvsTasks &tasks, Ea3Packages &packages, AvsBootClock &avsClock,
                                      Ea3Bookkeeping &books, Ea3Eacoin &coin, Ea3Pos &pos, const Ea3ClientSetup &facility,
                                      OriginalLauncher &launcher,
+                                     const OriginalPhotoService::Context &photoService,
                                      const std::function<int32_t()> &gameStatus,
                                      const std::function<void(unsigned)> &resetDeadline,
                                      const BeforeFrame &before, const std::function<void()> &cancel,
@@ -1105,6 +1106,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     OriginalProcesses::ServiceNotice notice{};
     notice.bind(*app.gameData,*s.sound,s.graphics,tasks,title.render,cardEntry.timing);
     services.app.notice = &notice;
+    services.app.photoService = &photoService;
     caution.setDisplayMode = [&](unsigned mode) { cardEntry.timing(mode,1.); };
     caution.incrementCounter = [&books](unsigned index) {
         using Command = Ea3BookkeepingData::Command;

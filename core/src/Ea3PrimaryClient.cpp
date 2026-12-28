@@ -160,6 +160,23 @@ class RpcWorker {
     bool entered_ = false, failed_ = false;
 };
 } // namespace
+struct Ea3StandaloneClient::Impl : RpcWorker {
+    using RpcWorker::RpcWorker;
+};
+Ea3StandaloneClient::Ea3StandaloneClient(AvsDescriptors &d,AvsMutexes &m,AvsResourcePool &events,
+        AvsTasks &tasks,AvsBlockHeap &heap,uint32_t capacity,std::string_view encoding) {
+    Ea3ClientSetup::Arguments args{};
+    args.words[12] = capacity;
+    args.text[10] = encoding;
+    impl_ = std::make_unique<Impl>(tasks,heap,args);
+    impl_->start(d,m,events,0);
+}
+Ea3StandaloneClient::~Ea3StandaloneClient() = default;
+Ea3PrimaryClient::State Ea3StandaloneClient::state() const {
+    Ea3PrimaryClient::State value{};
+    impl_->describe(value);
+    return value;
+}
 uint32_t Ea3PrimaryClient::format(std::string_view encoding) {
     // AVS 1006B960, EA3 1000E5E0. Unknown names have the same zero
     // encoding value as "none"; 1000E470 always adds the low format bits.

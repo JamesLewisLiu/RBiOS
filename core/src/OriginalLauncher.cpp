@@ -228,6 +228,12 @@ void OriginalLauncher::releaseBootDocuments() {
     app_ = {};
     ea3_ = {};
 }
+std::optional<PropertyDocument> OriginalLauncher::readUploader() const {
+    auto bytes = read("/prop/uploader.xml");
+    if (!bytes) return std::nullopt;
+    if (bytes->size() > 0x100000) throw Error("Uploader configuration exceeds AVS workspace");
+    return parse(*bytes);
+}
 std::optional<PropertyDocument> OriginalLauncher::readShareConfig(std::string_view path) const {
     auto data = read(path);
     if (!data) return std::nullopt;

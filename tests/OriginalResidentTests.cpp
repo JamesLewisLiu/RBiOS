@@ -401,6 +401,28 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(account[20] && !account[21] && word(account+160) == 41000 && !word(account+164));
             durations.push_back(seconds);
         });
+    // Isolated providers record registration and keep discovery unavailable.
+    // The service, its two workers and both AVS heaps run normally.
+    AvsArena photoPrivate(0x600000),photoStandard(0x400000);
+    AvsBlockHeap rpcHeap(thread.descriptors,thread.mutexes,photoPrivate.tail(),AvsBlockHeap::Kind::privateHeap);
+    AvsBlockHeap buffers(thread.descriptors,thread.mutexes,photoStandard.tail(),AvsBlockHeap::Kind::standardHeap);
+    unsigned moduleRegistrations = 0;
+    OriginalPhotoService::Context photoContext{
+        thread.descriptors,thread.mutexes,sync.event(),tasks,rpcHeap,buffers,
+        [] {
+            PropertyDocument doc;
+            doc.root.name = "config";
+            auto &group = doc.root.children.emplace_back();
+            group.name = "uploader";
+            auto &enable = group.children.emplace_back();
+            enable.name = "enable";
+            enable.type = 3;
+            enable.value = {1};
+            return doc;
+        },
+        [&] { ++moduleRegistrations; },[] { return false; }
+    };
+    const auto beforeApplication = tasks.freeCount();
     OriginalProcesses::SceneOverlays::Menu menu{};
     OriginalProcesses::SceneOverlays::Background background{};
     std::vector<unsigned> menuRows;
@@ -453,9 +475,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             init();
             ++initializations;
         };
-        services.app.auxiliaryInit = services.app.auxiliaryUpdate =
-            services.app.auxiliaryDraw = services.app.auxiliaryExit =
-            [](unsigned id,uint8_t *,size_t) { CHECK(id == 74); };
+        services.app.photoService = &photoContext;
         services.createFade = [&] { return bm.createFade(tables,files); };
     }
     for (unsigned trial = 0; trial < 3; ++trial) {
@@ -1544,6 +1564,15 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             };
             CHECK(end.contains(72) && end.contains(73));
             CHECK(end.state().photoWindowTicks > 18000 && !end.state().photoCaptureRequested);
+            const auto &uploader = end.state().photoService;
+            CHECK(end.contains(74) && end.state().photoWindowTicks == end.state().photoServiceTicks);
+            CHECK(uploader.enabled && uploader.waiting && !uploader.idle && !uploader.failed);
+            CHECK(uploader.rpcTask && uploader.worker && uploader.worker != uploader.rpcTask);
+            CHECK(uploader.capacity == 0x200000 && uploader.event && uploader.mutex && uploader.statusMutex);
+            CHECK(!end.state().photoCaptureUnavailable && moduleRegistrations == 1);
+            CHECK(tasks.freeCount()+2 == beforeApplication);
+            std::cerr << "photo service ticks=" << end.state().photoServiceTicks
+                      << " workers=2 offline waiting registered=" << moduleRegistrations << "\n";
             selection.testEnabled = false;
             post.startEndMusic = [&] {
                 endMusic();
@@ -1803,7 +1832,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 std::cerr << "TEST from service notice via 20 -> 4 -> 2 -> 3 -> 38\n";
                 end.stop();
             } else end.stop();
-            CHECK(!bm.state().progressLayers[0] && tasks.freeCount() == free);
+            CHECK(!bm.state().progressLayers[0] && tasks.freeCount() == beforeApplication);
+            CHECK(!rpcHeap.usage().usedBytes && !buffers.usage().usedBytes);
             std::cerr << "menu layers=" << barFrames << " clock=" << clockChanges << " rows";
             for (auto row : menuRows) std::cerr << ' ' << row;
             std::cerr << '\n';

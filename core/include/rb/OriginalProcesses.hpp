@@ -5,6 +5,7 @@
 #include "rb/OriginalCabinetInput.hpp"
 #include "rb/OriginalDeviceBoot.hpp"
 #include "rb/OriginalEntryIdentity.hpp"
+#include "rb/OriginalPhotoService.hpp"
 #include "rb/OriginalTestDisplay.hpp"
 #include <array>
 #include <functional>
@@ -1133,6 +1134,7 @@ class OriginalProcesses {
         Scene4 *scene4 = nullptr;
         NetworkUpdate *networkUpdate = nullptr;
         ServiceNotice *notice = nullptr;
+        const OriginalPhotoService::Context *photoService = nullptr;
         using AuxiliaryCallback = std::function<void(uint32_t, uint8_t *, size_t)>;
         AuxiliaryCallback auxiliaryInit, auxiliaryUpdate, auxiliaryDraw, auxiliaryExit;
     };
@@ -1161,7 +1163,9 @@ class OriginalProcesses {
         std::array<LampRequest, 12> lampRequests{};
         uint32_t lampRequestCount = 0;
         uint32_t photoWindowTicks = 0;
-        bool photoCaptureRequested = false;
+        bool photoCaptureRequested = false, photoCaptureUnavailable = false;
+        uint32_t photoServiceTicks = 0;
+        OriginalPhotoService::State photoService{};
         OriginalCabinetInput::Masks ioKeys;
         bool errorReady = false, errorVisible = false, tableValid = false, admitted = false;
         uint32_t registrations = 0, layers = 0, slots = 0, mailboxes = 0, messages = 0;

@@ -3,7 +3,7 @@
 #include "rb/AvsMutexes.hpp"
 
 namespace rb {
-// Native finite block allocator for the private allocation path (export 168).
+// Finite AVS private and standard heaps (exports 168 and 191).
 // Uses the supplied heap for both extent records and payload, never x86 pointers.
 class AvsBlockHeap {
 public:
@@ -21,8 +21,8 @@ public:
         ~Observer() = default;
     };
     AvsBlockHeap(AvsDescriptors &, AvsMutexes &, AvsArenaSpan, Kind, Observer * = nullptr);
-    // Private, zero-filled, first-fit allocation. This is not the general
-    // standard-malloc policy, which uses a different search direction.
+    // Private allocations allow both directions. Standard requests in
+    // export 191 pass flag one and always use the low-end search.
     enum class End { low, high }; // export 168 uses low; export 167 with flag 0 uses high
     void *allocatePrivate(int32_t bytes, End end = End::low);
     int32_t release(void *);
@@ -32,10 +32,13 @@ public:
     };
     using Lease = std::unique_ptr<uint8_t, Free>;
     Lease reservePrivate(int32_t bytes, End end = End::low);
+    // Export 191 uses flag 1 on the standard 16-byte heap.
+    Lease reserveStandard(int32_t bytes);
     Usage usage() const;
     const Layout &geometry() const { return layout_; }
     uint32_t mutexToken() const { return mutex_.token(); }
 private:
+    void *reserveBlocks(int32_t bytes,End);
     struct Run { uint32_t length, previous; };
     static constexpr uint32_t busy = 1u << 31;
     Run read(uint32_t index) const;

@@ -136,6 +136,23 @@ void heaps(Owner &host) {
     REQUIRE(heap.usage().usedBytes == 0 && heap.usage().peakBytes == 256);
     REQUIRE(heap.allocatePrivate(int32_t(heap.geometry().payloadBytes)) == one);
     REQUIRE(!heap.allocatePrivate(0) && heap.release(one) == 0);
+    {
+        AvsArena standardArena(0x2000);
+        AvsBlockHeap standard(host.descriptors,host.mutexes,standardArena.tail(),AvsBlockHeap::Kind::standardHeap);
+        auto first = standard.reserveStandard(17);
+        auto last = standard.reserveStandard(16);
+        REQUIRE(last.get() == first.get()+32 && standard.usage().usedBytes == 48);
+        first.get()[0] = 42;
+        auto *base = first.get();
+        first.reset();
+        auto reused = standard.reserveStandard(1);
+        REQUIRE(reused.get() == base && !reused.get()[0] && standard.usage().usedBytes == 32);
+        reused.reset();
+        last.reset();
+        REQUIRE(!standard.usage().usedBytes);
+        auto all = standard.reserveStandard(int32_t(standard.geometry().payloadBytes));
+        REQUIRE(all.get() == base);
+    }
     bool failed = false;
     try { AvsStandardStreams broken(host.descriptors,heap,{stdin, nullptr, stderr}); }
     catch (const std::runtime_error &) { failed = true; }

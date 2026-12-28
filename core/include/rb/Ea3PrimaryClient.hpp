@@ -65,4 +65,16 @@ class Ea3PrimaryClient {
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+// EA3 ordinal 2 creates a standalone XRPC transport owner. It has no
+// primary service machines, identifiers or implicit request.
+class Ea3StandaloneClient {
+  public:
+    Ea3StandaloneClient(AvsDescriptors &,AvsMutexes &,AvsResourcePool &,AvsTasks &,
+                        AvsBlockHeap &,uint32_t capacity,std::string_view encoding);
+    ~Ea3StandaloneClient();
+    Ea3PrimaryClient::State state() const;
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
 } // namespace rb

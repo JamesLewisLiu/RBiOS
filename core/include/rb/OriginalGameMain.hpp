@@ -191,6 +191,7 @@ class OriginalGameMain {
                     const BeforeFinal &);
     void runBootFrames(const OriginalGameTables &, AvsNativeFilesystem &, AvsTasks &, Ea3Packages &,
                        AvsBootClock &, Ea3Bookkeeping &, Ea3Eacoin &, Ea3Pos &, const Ea3ClientSetup &, OriginalLauncher &,
+                       const OriginalPhotoService::Context &photoService,
                        const std::function<int32_t()> &gameStatus,
                        const std::function<void(unsigned)> &resetDeadline, const BeforeFrame &,
                        const std::function<void()> &cancel,

@@ -44,6 +44,7 @@ public:
     bool writeGameOptions(OriginalCabinet::Prices);
     bool writeTestBook(const OriginalCabinet::BookRecord &);
     std::optional<PropertyDocument> readShareConfig(std::string_view path) const;
+    std::optional<PropertyDocument> readUploader() const;
     const Results &results() const { return results_; }
     const OriginalEntryIdentity &identity() const { return identity_; }
     const std::array<uint8_t,16> &softwareId() const { return code_; }

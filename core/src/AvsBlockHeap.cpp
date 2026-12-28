@@ -44,9 +44,20 @@ void AvsBlockHeap::linkNext(uint32_t i, uint32_t blocks) {
 }
 void *AvsBlockHeap::allocatePrivate(int32_t bytes, End end) {
     if (layout_.blockSize != 64) throw std::logic_error("Private allocation requires the AVS private heap");
+    return reserveBlocks(bytes,end);
+}
+AvsBlockHeap::Lease AvsBlockHeap::reserveStandard(int32_t bytes) {
+    if (layout_.blockSize != 16) throw std::logic_error("Standard allocation requires the AVS standard heap");
+    if (bytes <= 0) throw std::length_error("Invalid AVS standard allocation size");
+    auto *p = static_cast<uint8_t *>(reserveBlocks(bytes,End::low));
+    if (!p) throw std::runtime_error("AVS standard heap allocation failed");
+    return Lease(p,Free{this});
+}
+void *AvsBlockHeap::reserveBlocks(int32_t bytes, End end) {
     if (bytes < 0) return nullptr;
     const uint32_t request = uint32_t(std::max(bytes, 1));
-    const uint32_t blocks = (request + 63) / 64;
+    const auto stride = layout_.blockSize;
+    const uint32_t blocks = (request + stride - 1) / stride;
     std::lock_guard<AvsServiceMutex> lock(mutex_);
     uint32_t index = layout_.blocks;
     for (uint32_t i = 0; i < layout_.blocks;) {
@@ -73,11 +84,11 @@ void *AvsBlockHeap::allocatePrivate(int32_t bytes, End end) {
     }
     write(index, {blocks | busy, previous});
     ++usage_.allocations;
-    usage_.usedBytes += blocks * 64;
+    usage_.usedBytes += blocks * stride;
     usage_.peakBytes = std::max(usage_.peakBytes, usage_.usedBytes);
     usage_.largestRequest = std::max(usage_.largestRequest, request);
     if (observer_) observer_->allocated(index, uint32_t(bytes));
-    return std::memset(payload_ + index * 64, 0, blocks * 64);
+    return std::memset(payload_ + index * stride, 0, blocks * stride);
 }
 AvsBlockHeap::Lease AvsBlockHeap::reservePrivate(int32_t bytes, End end) {
     auto *data = static_cast<uint8_t *>(allocatePrivate(bytes, end));

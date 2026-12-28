@@ -46,8 +46,9 @@ The last invokes `10056060` and sets byte 89. No upload is initiated.
 the first two updates of offset 56. The third update in `100ED970` selects
 a child on the third tick and copies its ID to offsets 44, 48 and 52. The native
 counter now preserves the observed 0 -> 1 -> 2 -> 3 progression. The application bindings now use the AVS clock, live cabinet data, native
-sound owner, local POS events and actual selection callbacks. Non-switch
-auxiliary providers remain open. The isolated admission fixture can record
+sound owner, local POS events and actual selection callbacks. All five
+auxiliary owners now have bindings for the offline guest route.
+Photo capture and remote transfers remain open. The isolated admission fixture can record
 those callbacks without changing the Release branch.
 
 ## Application clock and coin gate
@@ -188,6 +189,21 @@ outcomes are controlled inputs only in this comparator. The mounted
 guest route runs the actual process 73 for more than 18,000 ticks and
 does not request capture. This does not test a signed-in user, JPEG
 encoding, a server transaction or final on-device presentation.
+
+## Photo service process 74
+
+10056660 initializes the sequence at +40 of the 128-byte owner. The
+idle callback is 10056630. Its clock advances with 1000DEC0. The
+application now creates a separate XRPC client and the service worker
+through the same AVS descriptors, event pool, task table and heaps as
+the other services. See [photo service lifecycle](ORIGINAL_PHOTO_SERVICE.md).
+
+The three-stage host fixture records registration and holds discovery
+unavailable. It asserts both task tokens and the live service wait
+while the guest passes through all three stages. Ordinary dispatcher
+shutdown returns both tasks, standard-heap leases and transport work.
+An original capture request is reported as unavailable until frame
+capture, encoding and a real provider are connected.
 
 ## Credit display
 
@@ -3067,8 +3083,9 @@ separate lifetime so scene 31 teardown cannot evict them while the
 cover is active. Retiring the dispatcher releases them even without
 another group-9 scene. The GPU recorder checks the retained sheet count.
 
-The fixture supplies the first return to mode selection and records
-process 74. Processes 70 through 73 use native bindings. Prepare, configure and child entry execute
+The fixture supplies the first return to mode selection. Processes 70
+through 74 use native owners. Photo service discovery and configuration
+are controlled inputs in this run. Prepare, configure and child entry execute
 the application bindings while their calls are observed. The attract owner resets data and applies the live volume. This does not verify the complete service
 side effects or title loop. Signed-in scene 30, the optional online
 owner and real device admission remain open.

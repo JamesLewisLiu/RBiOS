@@ -1032,7 +1032,14 @@ struct AvsNativeRuntime::Impl {
                                     report.trace.push_back("CApp initialized; main loop entered and first performance counter sampled");
                                     report.bootLog=logger->flush();
                                     enter(Stage::gamePump);
+                                    OriginalPhotoService::Context photoService{
+                                        descriptors,mutexes,synchronization.event(),tasks,heap,standard,
+                                        [&] { return launcher->readUploader(); },
+                                        [&] { xrpc.registerUploader(); },
+                                        [&] { return services.lookup("uploader").has_value(); }
+                                    };
                                     game->runBootFrames(tables,*backend,tasks,packages,clock,books,coin,pos,ea3->clientSetup(),*launcher,
+                                        photoService,
                                         [&]{ return ea3->gameStatus(); },
                                         [&](unsigned n){ea3->clearGameDeadline(n);},[&](OriginalGameMain::FramePart part){
                                             static constexpr Stage stages[]={Stage::gameFrameErrors,Stage::gameFrameNetwork,

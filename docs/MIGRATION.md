@@ -190,3 +190,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Credit display](ORIGINAL_TEST_FLOW.md#credit-display) covers process 70, the two local POS display reads and cabinet text ordering.
 - [Process 71 playback](ORIGINAL_TEST_FLOW.md#process-71-playback) covers the mounted menu, real background, round selection, animated clock and layer lifetime.
 - [Photo window process 73](ORIGINAL_TEST_FLOW.md#photo-window-process-73) covers the result eligibility checks, embedded callback, cooldown, message changes and timeout.
+- [Photo service process 74](ORIGINAL_PHOTO_SERVICE.md) covers the mounted configuration, standard heap, standalone XRPC owner, service wait and ordered exit.
