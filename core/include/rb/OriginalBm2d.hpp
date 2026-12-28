@@ -132,6 +132,7 @@ class OriginalBm2d {
     void appendMusic(BootFrame &);
     void appendVersus(BootFrame &);
     void appendResult(BootFrame &);
+    void appendGuestEnd(BootFrame &);
     void appendTutorial(BootFrame &);
     void bindTitleGraphics(OriginalProcesses::Title &, const OriginalGameTables &, AvsNativeFilesystem &,
                            uint32_t language);

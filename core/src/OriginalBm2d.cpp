@@ -169,6 +169,7 @@ struct OriginalBm2d::Impl {
     OriginalProcesses::PostCaution::VersusSetup versusSetup{};
     std::vector<BootLabel> versusLabels, resultLabels;
     std::vector<unsigned> resultActive;
+    bool guestEndSubmitted = false;
     OriginalProcesses::PostCaution::ResultNumbers resultNumbers{};
     unsigned resultBpm = 2, resultOutcome = 14, outcomeTick = 0, outcomeAge = 0;
     unsigned resultRankAge = 0;
@@ -332,6 +333,7 @@ struct OriginalBm2d::Impl {
         versusActive.clear();
         versusLabels.clear();
         resultLabels.clear();
+        guestEndSubmitted = false;
         resultActive.clear();
         resultRecords = {};
         outcomeTick = outcomeAge = resultRankAge = 0;
@@ -1914,6 +1916,31 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             labels[i] = {phrase.style,phrase.text};
         }
         return labels;
+    };
+    services.drawGuestEnd = [this,labels=services.cardOutText](unsigned age,std::vector<BootLabel> &out) {
+        auto &s = *impl_;
+        for (unsigned slot : {0,2}) {
+            auto &movie = s.postLayers.at(slot);
+            movie.visible = true;
+            movie.tick = movie.timeline->playFromIndex(movie.name,0,age);
+            movie.options.playbackTicks = age;
+        }
+        auto &guest = s.postLayers[2];
+        // Frame zero has no text anchor. Follow the moving marker and
+        // inherited alpha on the subsequent frames of the entrance.
+        const auto parts = guest.timeline->sampleExportedFrame(*guest.source,guest.name,guest.tick);
+        guest.options.hiddenObjects.insert("te_gameend");
+        for (const auto &part : parts) {
+            if (part.instancePath != "base_guest/te_gameend") continue;
+            const auto pos = part.matrix.project((part.bounds[0]+part.bounds[1])*.5f,part.bounds[2]);
+            const auto alpha = uint32_t(std::lround(std::clamp(part.multiply[3],0.f,1.f)*255));
+            const auto label = labels()[1];
+            BootLabel text{int(pos[0]),int(pos[1]),alpha<<24,"",true,uint8_t(label.style)};
+            text.wideText = label.text;
+            out.push_back(std::move(text));
+            break;
+        }
+        s.guestEndSubmitted = true;
     };
     services.bind = [this](unsigned id) {
         if (id == 31) {
@@ -4292,6 +4319,12 @@ void OriginalBm2d::appendMode(BootFrame &frame) {
     for (unsigned level : {21u,20u,19u,18u})
         for (const auto &layer : s.unlockLayers)
             if (layer.visible && layer.level == level) s.appendMovie(frame,layer,false);
+}
+void OriginalBm2d::appendGuestEnd(BootFrame &frame) {
+    auto &s = *impl_;
+    if (!s.guestEndSubmitted) return;
+    s.guestEndSubmitted = false;
+    for (unsigned slot : {0,2}) s.appendMovie(frame,s.postLayers.at(slot),false);
 }
 void OriginalBm2d::appendResult(BootFrame &frame) {
     auto &s = *impl_;

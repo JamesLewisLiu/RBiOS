@@ -5762,9 +5762,14 @@ struct OriginalProcesses::Impl {
             if (app.overlays && app.overlays->menu) {
                 auto &menu = *app.overlays->menu;
                 menu.requested = 0;
-                menu.ready = menu.timerEnabled = menu.timerPending = false;
+                menu.timerEnabled = menu.timerPending = false;
                 menu.ticks = 0;
                 menu.callback = 0x101678f0;
+                if (menu.apply) {
+                    menu.apply(0);
+                    menu.current = 0;
+                    menu.ready = true;
+                } else menu.ready = false;
             }
         } else if (id == 25) {
             enterMusicSelect(scene,app);
@@ -9264,9 +9269,40 @@ struct OriginalProcesses::Impl {
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
         if (followingId == 31) {
-            if (phase == 1) {
-                setupCardOut(scene);
-                throw Error("Card-out auxiliary reset 100832A0 unavailable");
+            if (phase == 1) setupCardOut(scene);
+            if (phase == 3) {
+                auto *callback = scene+72;
+                commitVs(callback);
+                if (word(scene+80) != 0x100bd3c0)
+                    throw Error("Guest game-over processing 100BCB40 unavailable");
+                if (!following->stopVersusSound || !following->startEndMusic || !following->drawGuestEnd ||
+                    !following->play || !app.overlays || !app.overlays->menu)
+                    throw Error("Missing card-out playback services");
+                switch (word(scene+112)) {
+                case 0:
+                    following->stopVersusSound();
+                    queueVs(callback,0,1);
+                    break;
+                case 1:
+                    if (!word(scene+128)) following->startEndMusic();
+                    if (app.overlays->menu->ready) {
+                        auto *render = following->render.data;
+                        put(render+744,1);
+                        put(render+748,40);
+                        put(render+752,40);
+                        put(render+756,0);
+                        queueVs(callback,0,2);
+                    }
+                    break;
+                case 2:
+                    if (!word(scene+128)) following->play(0x2000+213*80);
+                    else if (word(scene+124) >= 360 ||
+                             (word(scene+124) >= 90 && lastInput.firstPanelPress()))
+                        queueVs(callback,0x100bcb40,0);
+                    break;
+                default: throw Error("Invalid guest card-out state");
+                }
+                tickVsClock(callback);
             }
             stepBaseScene(scene,seq);
             return;
@@ -11217,8 +11253,11 @@ struct OriginalProcesses::Impl {
                 if (following && resultAge)
                     following->drawResult(resultAge-1,resultNumbers,out.labels);
                 break;
+            case 31:
+                if (following && word(scene+112) == 2 && word(scene+128))
+                    following->drawGuestEnd(word(scene+128)-1,out.labels);
+                break;
             case 24:
-            case 31: // 100BC670 submits no components during the worker phase.
             case 22: // 100BE460. AFP layer submission is independent.
             case 14: // 100C6BE0 submits no immediate geometry.
             case 7: case 8:

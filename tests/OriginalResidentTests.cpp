@@ -22,7 +22,7 @@ namespace {
 using namespace rb;
 namespace fs = std::filesystem;
 using Fixture = rb::test::ResidentFixture;
-bool versusTrace = false, rankTrace = false, multiStage = false;
+bool versusTrace = false, rankTrace = false, multiStage = false, skipEnd = false;
 using Kind = AvsFilesystemResources::Kind;
 void check(bool ok, int line) {
     if (!ok)
@@ -1396,6 +1396,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             const auto child = selection.next(id,false);
             CHECK(child == 31);
             OriginalProcesses end;
+            menu.apply = [](unsigned row) { CHECK(row == 0); };
+            const auto endMusic = post.startEndMusic;
+            unsigned musicCalls = 0, endFrames = 0;
+            post.startEndMusic = [&] {
+                endMusic();
+                CHECK(audio.effect(189).variant == 4);
+                ++musicCalls;
+            };
             uint8_t *owner = nullptr;
             bool joined = false, bound = false, timed = false, released = false;
             std::vector<unsigned> loads;
@@ -1426,19 +1434,41 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             });
             std::string stopped;
             try {
-                for (unsigned i = 0; i < 10; ++i) {
-                    CHECK(end.update(services,{}));
+                for (unsigned i = 0; i < 500; ++i) {
+                    OriginalCabinetInput::Frame sample{};
+                    if (owner && (word(owner+124) == 89 || (skipEnd && word(owner+124) == 90)))
+                        sample.contacts[0] = {i+1,true,true,false,384,680,false};
+                    CHECK(end.update(services,sample));
                     CHECK(owner && word(owner) == 0x102921a4 && owner[121]);
                     if (owner[66] && !joined) {
                         CHECK(tasks.wait(word(owner+68)) == 0);
                         joined = true;
                     }
-                    end.draw({},{});
+                    bm.advanceBootFrame(1.f/60.f);
+                    const auto commands = end.draw({},{});
+                    auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
+                    bm.appendGuestEnd(frame);
+                    if (word(owner+112) == 2) {
+                        if (endFrames) {
+                            CHECK(!frame.sprites.empty() && !frame.glyphs.empty());
+                            CHECK(commands.labels.size() == 1 && commands.labels[0].wideText == tables.fonts.phrases[77].text);
+                            CHECK(commands.labels[0].x == 384);
+                            if (endFrames >= 10) CHECK((commands.labels[0].color>>24) == 255);
+                        } else CHECK(commands.labels.empty());
+                        ++endFrames;
+                        CHECK(word(owner+128) == endFrames);
+                    }
+                    frame.advanceTransition(post.render);
+                    sink->source->render(left.data(),right.data(),735);
                     end.finishFrame();
                 }
             } catch (const Error &e) { stopped = e.what(); }
             std::cerr << "card-out packages=" << loads.size() << " next=" << stopped << '\n';
-            if (stopped != "Card-out auxiliary reset 100832A0 unavailable") throw Error(stopped);
+            if (stopped != "Guest game-over processing 100BCB40 unavailable") throw Error(stopped);
+            std::cerr << "guest display frames=" << endFrames << " music=" << musicCalls << "\n";
+            CHECK(endFrames == (skipEnd ? 89u : 359u) && musicCalls == 1);
+            const auto *aux = network.auxiliary().image.data();
+            CHECK(word(aux+4) == 0x10083200 && word(aux+52) == 0x10083160 && !aux[96] && !aux[97]);
             CHECK(joined && bound && timed && released && tasks.freeCount() == free);
             CHECK(loads == std::vector<unsigned>({21,22,57,58}));
             const auto *account = data.block(data.owner(OriginalGameData::Kind::account)).bytes;
@@ -2130,7 +2160,8 @@ int main(int argc, char **argv) {
                           << movie.play << ' ' << movie.visible << '\n';
             return 0;
         }
-        if (argc == 3 && std::string(argv[1]) == "--multi") {
+        if (argc == 3 && (std::string(argv[1]) == "--multi" || std::string(argv[1]) == "--multi-skip")) {
+            skipEnd = std::string(argv[1]) == "--multi-skip";
             multiStage = true;
             run(fs::canonical(argv[2]),nullptr,true);
             return 0;

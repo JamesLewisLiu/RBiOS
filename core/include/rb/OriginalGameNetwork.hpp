@@ -81,6 +81,15 @@ class OriginalGameNetwork {
     OriginalGameNetwork &operator=(const OriginalGameNetwork &) = delete;
     bool start(Inputs, const Before & = {});
     void pollOffline(const Inputs &);
+    // 12477E7C keeps two idle callbacks and three independent lists.
+    // The native lists replace the x86 sentinel addresses at +208, +236, +264.
+    struct Auxiliary {
+        std::array<uint8_t,188> image{};
+        std::array<std::vector<Bytes>,3> pending;
+        void reset();
+    };
+    void resetAuxiliary();
+    const Auxiliary &auxiliary() const;
     void resetSession();
     void leaveResult();
     void beginMusicSession(unsigned mode,unsigned side,OriginalRandom &);

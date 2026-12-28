@@ -2817,7 +2817,13 @@ battle mode to the account owner. The first guest callback is 100BD3C0.
 The result movie verifier also compares all ten card-out descriptors
 with the original instruction range ending at 100BD72F.
 
-The current boundary is the auxiliary reset at 100832A0. Card-out
-playback, the complete end-of-session cleanup, signed-in scene 30 and
+100832A0 resets two callback records and clears three pending queues.
+The isolated guest scene plays slot 189 variation 4 and draws the
+regional UTF-16 message at the animated base_guest marker. The host
+fixture checks 359 displayed frames on timeout and 89 with a press at
+tick 90. Neither path establishes a live application handoff.
+
+The current boundary is game-over processing at 100BCB40. The
+complete end-of-session cleanup, signed-in scene 30 and
 the return to attract mode remain open. Release device admission is
 unchanged.

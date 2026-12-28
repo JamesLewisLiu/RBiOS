@@ -35,7 +35,11 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
     cardOutSignedIn = [&data] {
         return data.block(data.owner(OriginalGameData::Kind::account)).bytes[24] != 0;
     };
-    finishGuestPlay = [&data,clock] { data.finishGuestPlay(clock); };
+    finishGuestPlay = [&data,&network,clock] {
+        data.finishGuestPlay(clock);
+        network.resetAuxiliary();
+    };
+    startEndMusic = [&audio] { audio.loopEffect(0x5b14); };
     enterMusicSelect = [&data,&tables,clock] { return data.enterMusicSelect(tables,clock); };
     prepareMusicSelect = [&data] { return data.prepareMusicSelect(); };
     musicPanelRecords = [&data](uint8_t *p,size_t n) { data.musicPanelRecords(p,n); };
@@ -1068,6 +1072,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             s.graphics.appendMusic(frame);
             s.graphics.appendVersus(frame);
             s.graphics.appendResult(frame);
+            s.graphics.appendGuestEnd(frame);
             s.graphics.appendTutorial(frame);
             s.graphics.appendTouchEffects(frame, commands);
             std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);

@@ -121,6 +121,7 @@ struct OriginalGameNetwork::Impl {
     std::unique_ptr<Driver> driver;
     uint32_t global = 0, main = 0, manager = 0, forward = 0, forwardProxy = 0;
     Facility facility;
+    Auxiliary auxiliary;
     uint32_t modeChoice = 0; // 12477E80 +0
     bool closed = false;
     uint32_t create(uint32_t bytes) {
@@ -171,6 +172,7 @@ struct OriginalGameNetwork::Impl {
     }
     void construct(const Before &before) {
         main = create(0x3440);
+        auxiliary.reset();
         auto *p = data(main);
         put(p + 36, 600);
         sessionMap = collection(144);
@@ -468,6 +470,29 @@ void OriginalGameNetwork::leaveResult() {
     auto *p = impl_->data(impl_->main);
     p[12916] = p[12917] = 0;
     std::memset(p+13243,0,4);
+}
+void OriginalGameNetwork::Auxiliary::reset() {
+    // 100832A0 leaves the original padding intact. Use one-based self
+    // references for the two callback receivers, never host pointers.
+    auto *p = image.data();
+    std::memset(p,0,98);
+    for (unsigned i = 0; i < 2; ++i) {
+        auto *callback = p+48*i;
+        put(callback,1);
+        put(callback+4,i ? 0x10083160 : 0x10083200);
+        callback[29] = 1;
+    }
+    std::memset(p+100,0,25);
+    std::memset(p+126,0,13);
+    std::memset(p+140,0,46);
+    for (auto &list : pending) list.clear();
+}
+void OriginalGameNetwork::resetAuxiliary() {
+    if (!impl_->main || impl_->closed) throw Error("Missing game auxiliary owner");
+    impl_->auxiliary.reset();
+}
+const OriginalGameNetwork::Auxiliary &OriginalGameNetwork::auxiliary() const {
+    return impl_->auxiliary;
 }
 void OriginalGameNetwork::resetSession() {
     impl_->resetSession();

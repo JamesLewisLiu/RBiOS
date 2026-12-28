@@ -391,6 +391,23 @@ int main(int argc, char **argv) {
                 std::cout << run(n, mode, mask, int(fail), miss) << '\n';
             return 0;
         }
+        Net::Auxiliary aux;
+        aux.image.fill(0xcd);
+        for (auto &queue : aux.pending) queue.emplace_back(3, 0xaa);
+        aux.reset();
+        for (const auto &queue : aux.pending) CHECK(queue.empty());
+        auto expected = aux.image;
+        expected.fill(0);
+        for (unsigned offset : {98, 99, 125, 139, 186, 187}) expected[offset] = 0xcd;
+        expected[0] = expected[48] = expected[29] = expected[77] = 1;
+        expected[5] = 0x32;
+        expected[52] = 0x60;
+        expected[53] = 0x31;
+        expected[6] = expected[54] = 0x08;
+        expected[7] = expected[55] = 0x10;
+        CHECK(aux.image == expected);
+        aux.reset();
+        CHECK(aux.image == expected);
         musicSessions(false);
         musicPolls(false);
         for (int fail = 0; fail <= 8; ++fail)

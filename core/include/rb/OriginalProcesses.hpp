@@ -50,6 +50,7 @@ struct BootLabel {
     bool formatted = false;
     // 10129060 binds the original AFP caption width, in logical pixels.
     unsigned captionWidth = 0, captionAge = 0;
+    std::u16string wideText{}; // Predecoded original regional strings.
 };
 struct BootPanel {
     std::string image;
@@ -463,7 +464,8 @@ class OriginalProcesses {
         }};
         struct EndLabel { uint32_t style; std::u16string text; };
         std::function<bool()> cardOutSignedIn;
-        std::function<void()> finishGuestPlay;
+        std::function<void()> finishGuestPlay, startEndMusic;
+        std::function<void(unsigned,std::vector<BootLabel> &)> drawGuestEnd;
         std::function<std::array<EndLabel,4>()> cardOutText;
         // 100C348A -> 10066D20, unfiltered normal and local guests.
         static constexpr std::array<MusicPanelMovie,25> resultMovies{{

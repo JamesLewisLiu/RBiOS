@@ -451,9 +451,9 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
     put(s.owner.data() + 8, 0u);
     auto &first = s.lookupWork[0][0], &last = s.lookupWork[1][0];
     for (const auto &label : labels) {
-        if (label.text.empty())
+        if (label.text.empty() && label.wideText.empty())
             continue;
-        auto codes = s.device->decode932(label.text);
+        auto codes = label.wideText.empty() ? s.device->decode932(label.text) : label.wideText;
         if (codes.empty())
             throw Error("Invalid game label encoding");
         put(s.owner.data(), uint32_t(label.style));
