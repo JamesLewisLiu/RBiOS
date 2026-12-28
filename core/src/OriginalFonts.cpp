@@ -460,6 +460,7 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
         rgba(s.owner.data() + 12, label.color);
         auto color = label.color;
         float pen = float(label.x);
+        int lineY = label.y, lineHeight = 0;
         float scaleX = 1.f;
         const auto leftEdge = pen, rightEdge = pen+float(label.captionWidth);
         if (label.captionWidth) {
@@ -511,12 +512,18 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
             // 10026E30 consumes a doubled '<' as one literal character.
             if (c == u'<' && i + 1 < codes.size() && codes[i + 1] == u'<')
                 ++i;
+            if (c == u'\n') {
+                lineY += lineHeight;
+                pen = float(label.x);
+                continue;
+            }
             const auto *g = s.lookup(label.style, c);
             if (!g)
                 continue;
+            lineHeight = g->lineHeight;
             if (g->width > 0 && g->height > 0) {
                 const float x = float(int(double(pen) + g->originX*scaleX + 0.5));
-                const float y = float(int(double(label.y) + g->top + 0.5));
+                const float y = float(int(double(lineY) + g->top + 0.5));
                 if (label.captionWidth && (x >= rightEdge || x+g->width*scaleX <= leftEdge)) {
                     pen += float(g->advance)*scaleX;
                     continue;

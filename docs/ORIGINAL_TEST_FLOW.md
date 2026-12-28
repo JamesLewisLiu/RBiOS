@@ -139,6 +139,42 @@ lock and POS providers. It compares 2,208 cases including query counts.
 The mounted Japanese guest fixture injects EA3 status 2 and observes
 target 20 before and after the battle. No external requests are made.
 
+### Network notice scene 20
+
+The Japanese offline path enters process 20 through 100EB740 when
+EA3 status is 2. The 100034D0 factory and 100033E0 constructor produce
+a 240-byte owner with vtable 1028D42C. 100C6910 stops audio, selects
+display mode 20, restores a black clear, disables the switch movie and
+closes the logical coin gate. The two progress primitives at +100 and
++132 use the BM2D owner. No physical coin-blocker result is supplied.
+
+100C68E0 advances the loader, progress counter and callback beginning at
++168. Method 100C66B0 polls service status and returns to the attract
+parent on 3. A machine error instead queues 100C66A0 on the next tick.
+100C6770 selects the waiting panel or dispatches 100F4EA0. Both layers
+use the 150-tick opacity cycle. The game tables supply rows 7 through
+25, both languages, extra instructions and the two sets of positions.
+The panel and the progress primitive share the same floating opacity.
+The offline test has no active download progress. Physical output and
+the full online overlay still require verification.
+
+On normal detach 100C6850 restores the clear color, releases the
+progress layers and joins the task. The original base scene TEST
+check at 1006AB68 reads a translated driver press only after phase 3
+is reached and the application gate is enabled. The mounted test
+exercises the disabled key, a held key, release and re-press. The
+mailbox unwinds 20 and 4, resumes 2 and admits 3 followed by 38.
+The fixture uses read-only bookkeeping and an unavailable coin service.
+The normal recovery case admits 13. Both routes use controlled status
+changes, not a real server session.
+
+Run `tools/verify_original_notice.py <root> <resident-test-executable>`.
+The verifier replays the observed frame numbers because task admission
+is asynchronous. It compares the original member methods, pending
+targets, counters, selected row and both opacity values across a full
+cycle on both paths. The harness intercepts external providers and
+does not claim pixel parity.
+
 ## Network data update scene 13
 
 Factory 10001310 and constructor 10001250 allocate 0x1098 bytes on layer 4

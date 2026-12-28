@@ -34,6 +34,12 @@ struct OriginalBootText {
         std::string number, sprite;
         std::array<std::array<int32_t, 2>, 3> offsets{};
     } usb, security;
+    struct ServiceDialog {
+        Dialog base;
+        std::array<std::array<std::string,2>,2> footer{};
+        std::array<std::array<int32_t,2>,2> footerOffsets{};
+    };
+    std::array<ServiceDialog,19> service{}; // CErrorStatus rows 7 through 25
     std::string title, separator;
     std::array<std::string, 7> captions;
     std::array<std::string, 8> status;
@@ -57,6 +63,7 @@ struct BootPanel {
     std::string image;
     int32_t x = 0, y = 0;
     uint32_t level = 0;
+    uint8_t alpha = 255;
 };
 struct BootCheck {
     int32_t id = 0, status = 0, detail = 0;
@@ -87,6 +94,8 @@ class OriginalErrorStatus {
     using Decode = std::function<std::u16string(std::string_view)>;
     void usbError(const OriginalBootText::Dialog &, bool alternate, const Decode &, unsigned code = 1);
     BootPanel draw(const OriginalBootText::Dialog &, std::vector<BootLabel> &);
+    BootPanel servicePanel(const OriginalBootText &,uint32_t code,int32_t detail,bool waiting,
+                           bool alternate,bool mode3,float alpha,const Decode &,std::vector<BootLabel> &);
     const Image &image() const {
         return bytes_;
     }
@@ -94,6 +103,7 @@ class OriginalErrorStatus {
   private:
     Image bytes_{};
     std::array<std::string, 3> text_;
+    std::array<std::string, 2> footer_;
 };
 
 // The performance counter and the wrapping millisecond tick are separate
@@ -128,6 +138,8 @@ class OriginalProcesses {
         uint32_t mode = 0, cabinet248 = 0;
         std::optional<uint32_t> ownerState; // 12477E60 +4 when present
         uint32_t ownerCode = 0; // 12477E60 +16, cleared by 10187BC0
+        int32_t ownerDetail = 0;
+        bool machineNotice() const;
         std::function<int32_t()> gameStatus;
         bool serviceNotice() const;
         bool attractNotice(unsigned region) const;
@@ -155,6 +167,16 @@ class OriginalProcesses {
                   AppSelection &,unsigned region,std::function<uint64_t()> clock,
                   std::function<std::optional<std::string>()> location,
                   std::function<std::optional<int32_t>()> credits);
+    };
+    struct ServiceNotice {
+        AvsTasks *tasks = nullptr;
+        AvsArenaSpan render{};
+        OriginalErrorStatus::Decode decode;
+        std::function<void()> prepare, release;
+        std::function<bool()> alternate;
+        std::function<std::array<uint32_t,2>()> primitives;
+        void bind(OriginalGameData &,OriginalSystemSound &,class OriginalBm2d &,AvsTasks &,
+                  AvsArenaSpan,std::function<void(unsigned,double)> timing);
     };
     struct NetworkUpdate {
         bool alternateRoute = false; // 124A3F24
@@ -1043,6 +1065,7 @@ class OriginalProcesses {
         AppSelection *selection = nullptr;
         Scene4 *scene4 = nullptr;
         NetworkUpdate *networkUpdate = nullptr;
+        ServiceNotice *notice = nullptr;
         using AuxiliaryCallback = std::function<void(uint32_t, uint8_t *, size_t)>;
         AuxiliaryCallback auxiliaryInit, auxiliaryUpdate, auxiliaryDraw, auxiliaryExit;
     };

@@ -185,3 +185,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Return to the attract parent](ORIGINAL_TEST_FLOW.md#return-to-the-attract-parent) covers the mounted process 2 mailbox, touch owner, scene 31 return and switch texture lifetime.
 - [Live frame mixer](ORIGINAL_SYSTEM_SOUND.md#live-frame-mixer) covers the post-presentation update, stream overlap and per-variation effect fades.
 - [Attract service selection](ORIGINAL_TEST_FLOW.md#attract-service-selection) covers EA3 ordinal 15, scene 4 session resets, local credit checks and cabinet volume.
+- [Network notice scene 20](ORIGINAL_TEST_FLOW.md#network-notice-scene-20) covers service polling, regional error panels and the translated TEST press through the application mailbox.

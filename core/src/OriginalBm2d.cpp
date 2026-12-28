@@ -1388,7 +1388,7 @@ struct OriginalBm2d::Impl {
                               y - 0.5f + bottom * bitmap.height,
                               0,
                               1,
-                              0xffffffff,
+                              0xffffffu | (uint32_t(panel.alpha)<<24),
                               bitmap.uv[right],
                               bitmap.uv[2 + bottom]};
         };

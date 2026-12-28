@@ -13,6 +13,30 @@
 #include <utility>
 
 namespace rb {
+void OriginalProcesses::ServiceNotice::bind(OriginalGameData &data,OriginalSystemSound &audio,
+        OriginalBm2d &graphics,AvsTasks &worker,AvsArenaSpan display,
+        std::function<void(unsigned,double)> timing) {
+    if (!timing || !display.data || display.size < 760) throw Error("Invalid service notice bindings");
+    tasks = &worker;
+    render = display;
+    prepare = [&audio,timing] {
+        audio.stopSceneVoices();
+        timing(20,1.);
+    };
+    decode = [&graphics](std::string_view text) { return graphics.fonts().decode932(text); };
+    alternate = [&data] {
+        const auto cabinet = data.block(data.owner(OriginalGameData::Kind::cabinet));
+        if (cabinet.size < 16) throw Error("Missing service notice language");
+        uint32_t language;
+        std::memcpy(&language,cabinet.bytes+12,4);
+        return language != 0;
+    };
+    primitives = [&graphics] {
+        graphics.setProgressEnabled(true);
+        return graphics.state().progressLayers;
+    };
+    release = [&graphics] { graphics.setProgressEnabled(false); };
+}
 void OriginalProcesses::Scene4::bind(OriginalGameData &data,const OriginalGameTables &tables,
         OriginalSystemSound &audio,AppSelection &selection,unsigned region,
         OriginalGameData::Clock clock,OriginalGameData::Location location,
@@ -963,6 +987,9 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
         cardEntry.displayStarted = app.ticks();
     };
     title.timing = cardEntry.timing;
+    OriginalProcesses::ServiceNotice notice{};
+    notice.bind(*app.gameData,*s.sound,s.graphics,tasks,title.render,cardEntry.timing);
+    services.app.notice = &notice;
     caution.setDisplayMode = [&](unsigned mode) { cardEntry.timing(mode,1.); };
     caution.incrementCounter = [&books](unsigned index) {
         using Command = Ea3BookkeepingData::Command;

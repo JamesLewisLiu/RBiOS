@@ -13,7 +13,9 @@ struct ProcessRig {
     }
     static void startGuestApplication(OriginalProcesses &d,OriginalProcesses::Allocate allocate) {
         d.prepare({{{0,4,OriginalProcessTable::bootFactory},{2,4,0x10001380},
-                    {4,4,0x10001580},{8,4,0x10001680},{23,4,0x10001900},
+                    {4,4,0x10001580},{8,4,0x10001680},{13,4,0x10001310},
+                    {20,4,0x100034d0},{23,4,0x10001900},
+                    {3,4,OriginalProcessTable::testFlowFactory},{38,4,OriginalProcessTable::mainTestFactory},
                     {25,4,0x100019e0},{26,4,0x10001bd0},{31,4,0x10001e90},
                     {35,4,0x10002050},{37,4,0x10002130},{70,6,0x100035d0},
                     {71,6,0x100036d0},{72,6,0x10003610},{73,6,0x10003650},

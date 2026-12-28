@@ -102,6 +102,42 @@ OriginalBootText OriginalBootText::read(const Bytes &module) {
             throw Error("Unsupported security error layout");
         security.number = pattern.substr(0,marker)+"0000";
     }
+    if (number(0x273088)) {
+        const auto message = [&](uint32_t address) {
+            if (address < 0x10000000) throw Error("Invalid service text address");
+            return cstring(module,gameTableOffset(module,address-0x10000000,512),512);
+        };
+        for (unsigned row = 7; row <= 25; ++row) {
+            const auto rva = 0x272d68+32*row;
+            auto &item = out.service[row-7];
+            const auto layout = number(rva+20);
+            if (layout != unsigned(row == 25)) throw Error("Invalid service notice layout");
+            const auto position = 0x273128+80*layout;
+            item.base.sprite = layout ? text(0x10238458) : usb.sprite;
+            for (unsigned lang = 0; lang < 2; ++lang) {
+                item.base.title[lang] = message(number(rva+4*lang));
+                item.base.description[lang] = message(number(rva+12+4*lang));
+                for (unsigned j = 0; j < 2; ++j) {
+                    const auto id = number(rva+24+4*j);
+                    if (id > 3) throw Error("Invalid notice footer index");
+                    if (id) item.footer[j][lang] = message(number(0x3677e4+16*lang+4*id));
+                }
+            }
+            for (unsigned axis = 0; axis < 2; ++axis) {
+                for (unsigned i = 0; i < 3; ++i)
+                    item.base.offsets[i][axis] = int32_t(number(position+8*i+4*axis));
+                for (unsigned i = 0; i < 2; ++i)
+                    item.footerOffsets[i][axis] = int32_t(number(position+8*(8+i)+4*axis));
+            }
+            if (!layout) {
+                const auto pattern = text(number(rva+8));
+                const auto marker = pattern.find('%');
+                if (marker == std::string::npos || pattern.substr(marker) != "%04d")
+                    throw Error("Invalid network error format");
+                item.base.number = pattern.substr(0,marker);
+            }
+        }
+    }
     out.volumeIds = {number(0x2aedfc), number(0x2aee00), number(0x2aee04), number(0x2aedf0)};
     const auto curve = gameTableOffset(module,0x2aee08,out.volumeCurve.size());
     std::copy_n(module.data()+curve,out.volumeCurve.size(),out.volumeCurve.begin());
@@ -406,10 +442,13 @@ void OriginalProcesses::SceneOverlays::selectBackground() {
     if (!bg.enable) throw Error("Card background visibility unavailable");
     bg.enable(true);
 }
+bool OriginalProcesses::AppSelection::machineNotice() const {
+    return !route12 && (ownerState == 3 || ownerCode == 2014 || ownerCode == 2015);
+}
 bool OriginalProcesses::AppSelection::serviceNotice() const {
     // 100A5DF0. Read the service on demand, never reuse a stale boot phase.
     if (route12) return false;
-    if (ownerState == 3 || ownerCode == 2014 || ownerCode == 2015) return true;
+    if (machineNotice()) return true;
     if (!gameStatus) throw Error("Missing EA3 service status");
     const auto status = gameStatus();
     return status == 0 || status == 2;
@@ -566,6 +605,54 @@ BootPanel OriginalErrorStatus::draw(const OriginalBootText::Dialog &dialog,
     }
     return {dialog.sprite, x, y, word(base + 16) + 1};
 }
+BootPanel OriginalErrorStatus::servicePanel(const OriginalBootText &text,uint32_t code,int32_t detail,
+        bool waiting,bool alternate,bool mode3,float alpha,const Decode &decode,std::vector<BootLabel> &lines) {
+    // 100F4EA0 selects a numbered row. 100C6770 selects row 25 directly.
+    constexpr uint32_t codes[] = {2000,2002,2003,2004,2005,2006,2007,2008,2009,
+                                  2012,2013,2014,2015,2016,2017,2018,2019,2020};
+    const auto it = std::find(std::begin(codes),std::end(codes),code);
+    const auto previous = word(bytes_.data()+24);
+    const auto row = waiting ? 25u : it == std::end(codes) ? previous :
+                     7u+unsigned(it-std::begin(codes));
+    if (!bytes_[12] || row < 7 || row > 25) return {};
+    const auto &item = text.service[row-7];
+    if (item.base.sprite.empty() || !decode) throw Error("Missing service dialog");
+    if (row != previous) {
+        std::string number;
+        if (row != 25) {
+            auto digits = std::to_string(detail);
+            if (digits.size() < 4) digits.insert(detail < 0 ? 1 : 0,4-digits.size(),'0');
+            number = item.base.number+digits;
+        }
+        text_ = {item.base.title[alternate],number,item.base.description[alternate]};
+        footer_ = {item.footer[0][alternate],item.footer[1][alternate]};
+        for (unsigned i : {0,1,2,8,9}) {
+            const auto &line = i < 3 ? text_[i] : footer_[i-8];
+            const auto wide = line.empty() ? std::u16string{} : decode(line);
+            if (wide.size() >= 512 || (!line.empty() && wide.empty())) throw Error("Invalid service text");
+            std::memcpy(bytes_.data()+32+i*stride+28,wide.c_str(),(wide.size()+1)*2);
+        }
+        put(bytes_.data()+20,uint32_t(row == 25));
+        put(bytes_.data()+24,row);
+    }
+    const auto x = int32_t(word(bytes_.data()+4)), y = int32_t(word(bytes_.data()+8));
+    const auto level = word(bytes_.data()+16);
+    const auto opacity = uint8_t(std::clamp(alpha,0.f,1.f)*255.f);
+    for (unsigned i : {0,1,2,8,9}) {
+        if ((row == 25 && i == 1) || (i == 9 && !mode3)) continue;
+        const auto &line = i < 3 ? text_[i] : footer_[i-8];
+        if (line.empty()) continue;
+        const auto &offset = i < 3 ? item.base.offsets[i] : item.footerOffsets[i-8];
+        const auto left = x+offset[0],top = y+offset[1]+(i == 9 && !footer_[0].empty() ? 22 : 0);
+        auto *child = bytes_.data()+32+i*stride;
+        put(child+1052,uint32_t(left));
+        put(child+1056,uint32_t(top));
+        put(child+16,level);
+        std::memcpy(child+1080,&alpha,4);
+        if (child[12]) lines.push_back({left,top,0xffffffu|(uint32_t(opacity)<<24),line});
+    }
+    return {item.base.sprite,x,y,level+1,opacity};
+}
 void OriginalFrameClock::reset(uint64_t counterFrequency) {
     if (!uint32_t(counterFrequency))
         throw Error("Invalid game performance counter frequency");
@@ -690,6 +777,9 @@ struct OriginalProcesses::Impl {
     std::unique_ptr<FadeLayer> fade;
     uint32_t fadeBlock = emptyId;
     Scene4 *flow4 = nullptr;
+    std::optional<ServiceNotice> notice;
+    AppSelection *noticeSelection = nullptr;
+    AppSelection *activeSelection = nullptr;
     // 1005BCB0 creates all five owners before calling virtual +4.
     std::array<uint32_t, 5> devices{};
     bool devicesActive = false;
@@ -9920,6 +10010,14 @@ struct OriginalProcesses::Impl {
             put(scene + 44, word(scene + 48));
             put(scene + 60, 0);
         }
+        // 1006AA90 reads the translated physical press after the phase
+        // commit. Propagate to process 2 through every suspended parent.
+        if (word(scene+44) >= 3 && devicesActive && activeSelection &&
+            activeSelection->testEnabled && (word(at(devices[1],8)) & 0x4000u)) {
+            activeSelection->testRequested = true;
+            if (!router->unwind(word(scene+12),seq,2,0))
+                throw Error("TEST return mailbox full");
+        }
     }
     static BootLabel drawNetworkUpdate(uint8_t *scene) {
         // 100EA2C0 uses the current callback, never the pending target.
@@ -10177,6 +10275,88 @@ struct OriginalProcesses::Impl {
             put(c + 56, word(c + 56) + 1);
         }
         stepBaseScene(scene, seq);
+    }
+    void startNotice(uint8_t *scene,uint8_t *seq,const AppServices &app) {
+        // 100C6910. Never convert a missing service provider into a ready state.
+        auto *n = app.notice;
+        auto *selection = app.selection;
+        if (sceneTask || notice || !selection || !selection->gameStatus || !n || !n->tasks ||
+            !n->prepare || !n->release || !n->alternate || !n->decode || !n->primitives ||
+            !n->render.data || n->render.size < 760)
+            throw Error("Incomplete service notice bindings");
+        seq[4] = 0;
+        sceneTasks = n->tasks;
+        sceneLoadFailure = nullptr;
+        n->prepare();
+        put(n->render.data+736,0xff000000u);
+        if (app.overlays) {
+            if (auto *bg = app.overlays->background) {
+                if (bg->mode != 5) {
+                    bg->mode = 5;
+                    bg->enabled = false;
+                    if (bg->enable) bg->enable(false);
+                }
+            }
+            if (auto *menu = app.overlays->menu) {
+                menu->timerEnabled = menu->timerPending = false;
+                menu->ticks = 0;
+            }
+        }
+        if (fadeBlock != emptyId) {
+            auto *p = at(fadeBlock);
+            put(p+52,10);
+            put(p+56,8);
+            p[68] = 0;
+            put(p+16,0x10077040);
+            put(p+24,0);
+            p[28] = 1;
+        }
+        if (devicesActive) *at(devices[0],28) = 1;
+        const bool machine = selection->machineNotice();
+        // The second comparison performs a separate live status query.
+        if (machine || selection->gameStatus() == 0 || selection->gameStatus() == 2) {
+            link(target(find(20)+12),168,target(find(20)+12));
+            put(scene+176,machine ? 0x100c66a0 : 0x100c66b0);
+        } else if (!router->pop(20,seq,0)) throw Error("Service notice return mailbox full");
+        const auto handles = n->primitives();
+        for (unsigned i = 0; i < 2; ++i) {
+            auto *primitive = scene+100+32*i;
+            put(primitive+4,handles[i]);
+            put(primitive+12,i ? 4096 : 1024);
+            put(primitive+20,i+1);
+        }
+        put(scene+80,400);
+        notice = *n;
+        noticeSelection = selection;
+    }
+    void stepNotice(uint8_t *scene,uint8_t *seq) {
+        // 100C68E0 steps the base loader first, including on the return frame.
+        stepBaseScene(scene,seq);
+        put(scene+92,word(scene+92)+1);
+        auto *cb = scene+168;
+        commitVs(cb);
+        if (!word(cb+8)) return;
+        if (word(cb+8) == 0x100c66b0) {
+            if (noticeSelection->machineNotice()) queueVs(cb,0x100c66a0,0);
+            else if (noticeSelection->gameStatus() == 3 && !router->pop(20,seq,0))
+                throw Error("Service notice resume mailbox full");
+        }
+        tickVsClock(cb);
+    }
+    void drawNotice(uint8_t *scene,const OriginalBootText &text,Draw &out) {
+        // 100C6770 fades both the dialog and its text on a 150-tick period.
+        auto &s = *noticeSelection;
+        const auto status = s.gameStatus();
+        const auto phase = int(word(scene+52)%150);
+        const float alpha = float((std::abs(phase-75)+25)/100.);
+        std::memcpy(scene+96,&alpha,4);
+        panel = errors.servicePanel(text,s.ownerCode,s.ownerDetail,!s.ownerCode && status != 3,
+                                    notice->alternate(),s.mode == 3,alpha,notice->decode,out.labels);
+        if (!panel.image.empty()) {
+            std::memset(notice->render.data+744,0,16);
+            out.sprites.push_back(panel);
+        }
+        for (unsigned off : {100,132}) put(scene+off+24,word(scene+off+16));
     }
     void startScene4(Scene4 *flow) {
         if (!flow || !flow->reset || !flow->initializeData || !flow->sound)
@@ -10487,6 +10667,14 @@ struct OriginalProcesses::Impl {
         } else if (id == 14 && level == 4 && row->factory == 0x10001a50) {
             scene = createScene(92, 0x10291da4);
             link(scene, 80, scene, 72);
+        } else if (id == 20 && level == 4 && row->factory == 0x100034d0) {
+            scene = createScene(240,0x1028d42c);
+            auto *progress = at(scene,72);
+            component(progress,0x1028f0b4);
+            put(progress+24,0x3f800000);
+            put(progress+28,0x1018a0ec);
+            put(progress+60,0x1018a094);
+            *at(scene,217) = 1;
         } else if (id == 13 && level == 4 && row->factory == 0x10001310) {
             // 10001250 clears the embedded 4096-byte workspace.
             scene = createScene(0x1098, 0x1028cdb4);
@@ -10902,6 +11090,9 @@ struct OriginalProcesses::Impl {
         case 14:
             startLogo(scene, seq, services.app);
             break;
+        case 20:
+            startNotice(scene,seq,services.app);
+            break;
         case 13: {
             // 100EA210 binds a member callback before base scene setup.
             if (!services.app.selection)
@@ -11118,6 +11309,9 @@ struct OriginalProcesses::Impl {
         case 14:
             stepLogo(scene, seq);
             break;
+        case 20:
+            stepNotice(scene,seq);
+            break;
         case 13:
             stepNetworkUpdate(scene, seq);
             break;
@@ -11240,6 +11434,7 @@ struct OriginalProcesses::Impl {
             advanceEffects(services.app.effectsEnabled && !tutorialMultiTouch);
         }
         sampleDevices(frame);
+        activeSelection = services.app.selection;
         const bool ok = walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
             if (word(row) == 72) {
                 if (state == 1) startFade(services);
@@ -11302,6 +11497,9 @@ struct OriginalProcesses::Impl {
                 out.labels = drawBoot(text, identity);
                 out.boot = true;
                 out.dialog = panel;
+                break;
+            case 20:
+                drawNotice(scene,text,out);
                 break;
             case 13:
                 out.labels.push_back(drawNetworkUpdate(scene));
@@ -11434,6 +11632,16 @@ struct OriginalProcesses::Impl {
             joinBaseScene();
             logo = nullptr;
             logoSelection = nullptr;
+        } else if (id == 20 && notice) {
+            // 100C6850 restores the logical coin gate. No physical device
+            // acknowledgement is synthesized by the iPad adapter.
+            put(notice->render.data+736,0xffffffffu);
+            if (devicesActive) *at(devices[0],28) = 0;
+            noticeSelection->testEnabled = true;
+            notice->release();
+            joinBaseScene();
+            notice.reset();
+            noticeSelection = nullptr;
         } else if (id == 13 && update13) {
             selection13->testEnabled = true;
             update13->exit();
@@ -11560,6 +11768,11 @@ struct OriginalProcesses::Impl {
         }
         devicesActive = touchActive = tutorialMultiTouch = false;
         joinBaseScene();
+        if (notice) {
+            try { notice->release(); } catch (...) {}
+            notice.reset();
+            noticeSelection = nullptr;
+        }
         // Native interruption releases the dependent scene before its mailbox
         // and allocator. It does not synthesize a normal game exit callback.
         io = {};

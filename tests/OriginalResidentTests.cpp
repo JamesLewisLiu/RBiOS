@@ -410,6 +410,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     std::vector<unsigned> entries;
     unsigned prepares = 0, configures = 0, resets = 0, initializations = 0;
     OriginalProcesses::Scene4 attract{};
+    OriginalProcesses::ServiceNotice serviceNotice{};
+    int serviceStatus = 2;
+    unsigned noticeStarts = 0;
     uint8_t *parent = nullptr;
     if (multiStage) {
         services.app.calibration = {100,200,20,40,100,200,20,40};
@@ -417,7 +420,12 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         services.app.configure = [&] { ++configures; };
         services.app.enter = [&](unsigned id) { entries.push_back(id); };
         services.app.scene4 = &attract;
-        selection.gameStatus = [] { return 2; };
+        selection.gameStatus = [&] { return serviceStatus; };
+        serviceNotice.bind(data,audio,bm,tasks,post.render,[&](unsigned display,double rate) {
+            CHECK(display == 20 && rate == 1.);
+            ++noticeStarts;
+        });
+        services.app.notice = &serviceNotice;
         attract.bind(data,tables,audio,selection,0,[] { return 41000ull; },
             [&] { ++resets; return std::nullopt; },[]() -> std::optional<int32_t> {
                 throw Error("Notice branch must not read credits");
@@ -1513,12 +1521,49 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             observeAllocation = [&](size_t size,uint8_t *block) {
                 if (size == 232 && !owner) owner = block;
             };
-            auto parentFrame = [&] {
-                CHECK(end.update(services,{}));
+            uint8_t *noticeOwner = nullptr;
+            unsigned panels = 0;
+            bool joinedNotice = false;
+            bool testDrawn = false;
+            auto parentFrame = [&](OriginalCabinetInput::Frame sample = {}) {
+                CHECK(end.update(services,sample));
+                if (noticeOwner && noticeOwner[66] && !joinedNotice) {
+                    CHECK(tasks.wait(word(noticeOwner+68)) == 0);
+                    joinedNotice = true;
+                }
                 bm.advanceBootFrame(1.f/60.f);
-                const auto commands = end.draw({},{});
+                const auto commands = end.draw(tables.bootText,{});
                 auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
                 bm.appendFade(frame);
+                if (end.state().currentScene == 38 && !commands.labels.empty()) {
+                    CHECK(!frame.glyphs.empty());
+                    for (const auto &line : commands.labels)
+                        if (line.text == tables.test.title) testDrawn = true;
+                }
+                if (noticeOwner && !commands.sprites.empty()) {
+                    const auto tick = word(noticeOwner+52);
+                    std::cout << "notice-frame " << tick << ' ' << serviceStatus << ' '
+                              << selection.ownerCode << ' ' << selection.ownerDetail;
+                    for (unsigned off : {96,176,200,220,224}) std::cout << ' ' << word(noticeOwner+off);
+                    std::cout << ' ' << word(end.errors().image().data()+24) << '\n';
+                    CHECK(word(noticeOwner+92) == tick && word(noticeOwner+80) == 400);
+                    CHECK(word(post.render.data+736) == 0xff000000u);
+                    const unsigned opacity = unsigned(float((std::abs(int(tick%150)-75)+25)/100.)*255);
+                    CHECK(commands.sprites.size() == 1 && frame.sprites.size() == 1);
+                    CHECK(!frame.glyphs.empty() && commands.labels.size() >= 2);
+                    CHECK((commands.labels[0].color>>24) == opacity);
+                    CHECK((frame.sprites[0].vertices[0].color>>24) == opacity);
+                    if (selection.ownerCode == 2014) {
+                        CHECK(commands.sprites[0].image == "error_line1");
+                        CHECK(commands.labels[1].text == "5-2014-0042");
+                        CHECK(commands.labels.size() == 4);
+                    } else {
+                        CHECK(commands.sprites[0].image == "error_line2");
+                        CHECK(commands.labels[0].x == 43 && commands.labels[0].y == 587);
+                        CHECK(commands.labels[1].y == 618 && commands.labels.size() == 2);
+                    }
+                    ++panels;
+                }
                 frame.advanceTransition(post.render);
                 sink->source->render(left.data(),right.data(),735);
                 audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
@@ -1607,7 +1652,81 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(audio.library()[329516] && attract.first() == 20);
             CHECK(audio.library()[329517] == std::clamp(attract.volume,0,10));
             std::cerr << "app return 23 -> 8 -> 31 -> 4, parent retained\n";
-            end.stop();
+            observeAllocation = [&](size_t size,uint8_t *block) {
+                if (!noticeOwner && size == 240) noticeOwner = block;
+            };
+            parentFrame();
+            CHECK(end.contains(20) && noticeOwner && word(noticeOwner) == 0x1028d42c);
+            for (unsigned i = 0; i < 156; ++i) parentFrame();
+            CHECK(joinedNotice && noticeStarts == 1 && panels >= 150 && end.contains(20));
+            CHECK(word(noticeOwner+176) == 0x100c66b0);
+            if (skipEnd) {
+                selection.ownerCode = 2014;
+                selection.ownerDetail = 42;
+                parentFrame();
+                CHECK(word(noticeOwner+200) == 0x100c66a0);
+                serviceStatus = 3;
+                parentFrame();
+                CHECK(end.contains(20) && word(noticeOwner+176) == 0x100c66a0);
+            } else {
+                serviceStatus = 3;
+                parentFrame();
+                noticeOwner = nullptr;
+                CHECK(!end.contains(20) && word(post.render.data+736) == 0xffffffffu);
+                CHECK(!bm.state().progressLayers[0] && selection.testEnabled);
+                parentFrame();
+                CHECK(end.contains(13) && end.contains(4));
+            }
+            std::cerr << "notice panels=" << panels << " next=" << (skipEnd ? 20 : 13) << '\n';
+            if (skipEnd) {
+                struct OfflineWait final : OriginalTestReadinessSource {
+                    unsigned starts = 0;
+                    void beginTestWait() override { ++starts; }
+                    int32_t readTestWaitStatus() override { return -15; }
+                } wait;
+                Ea3BookkeepingData book;
+                book.begin(41000);
+                OriginalTestBindings test{};
+                test.render = post.render;
+                test.ticks = [] { return 41000u; };
+                test.gates = [] { return OriginalTestMain::Gates{}; };
+                test.transferActive = [] { return false; };
+                test.resetNetwork = [&] { network.resetSession(); };
+                test.main = [&] {
+                    OriginalTestMain::Services local{wait,[] { return 41000ull; },
+                        [&](auto command,uint32_t a,uint32_t b) { return book.command(command,a,b,41000).value; },
+                        [](const auto &) { return false; },[] { return -15; },
+                        [&](bool enabled) { bm.setProgressEnabled(enabled); }};
+                    return std::make_unique<OriginalTestMain>(tables,0,data.testCabinet(),std::move(local));
+                };
+                const auto clock = test.ticks;
+                test.resetData = [&,clock] { data.resetSession(tables,clock,[] { return std::nullopt; }); };
+                end.bindTest(std::move(test));
+                OriginalCabinetInput::Frame press{};
+                press.driver.update(2,0);
+                selection.testEnabled = false;
+                parentFrame(press);
+                CHECK(end.contains(20) && !selection.testRequested);
+                selection.testEnabled = true;
+                press.driver.update(2,0);
+                parentFrame(press);
+                CHECK(end.contains(20) && !selection.testRequested);
+                press.driver.update(0,0);
+                parentFrame(press);
+                press.driver.update(2,0);
+                parentFrame(press);
+                noticeOwner = nullptr;
+                CHECK(!end.contains(20) && selection.testRequested && end.contains(4));
+                parentFrame();
+                CHECK(!end.contains(4) && end.contains(2));
+                parentFrame();
+                CHECK(end.contains(3) && !selection.testRequested && entries.back() == 3);
+                for (unsigned n = 0; n < 12 && !testDrawn; ++n) parentFrame();
+                CHECK(end.contains(38) && end.state().testActive && testDrawn && wait.starts == 1);
+                std::cerr << "TEST from service notice via 20 -> 4 -> 2 -> 3 -> 38\n";
+                end.stop();
+            } else end.stop();
+            CHECK(!bm.state().progressLayers[0] && tasks.freeCount() == free);
             CHECK(files.registry().mountedCount() == 1);
             break;
         }
