@@ -229,6 +229,10 @@ class OriginalProcesses {
             int32_t countdown = -1;
             bool ready = false, timerEnabled = false, timerPending = false;
             std::function<void(unsigned)> apply;
+            bool managed = false, warning = false;
+            void configureTimer(unsigned seconds,bool beep,bool eventMode);
+            bool advanceTimer();
+            unsigned displayedSeconds() const;
         };
         struct Background {
             unsigned mode = 5, package = UINT32_MAX, level = 93;
@@ -240,6 +244,8 @@ class OriginalProcesses {
         };
         Menu *menu = nullptr;
         Background *background = nullptr;
+        std::function<void()> start, advance, submit, release;
+        void hide();
         void enterCard();
         void selectBackground();
     };

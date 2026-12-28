@@ -402,6 +402,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             durations.push_back(seconds);
         });
     OriginalProcesses::SceneOverlays::Menu menu{};
+    OriginalProcesses::SceneOverlays::Background background{};
+    std::vector<unsigned> menuRows;
+    unsigned barFrames = 0, clockChanges = 0;
     OriginalProcesses::SceneOverlays overlays{};
     overlays.menu = &menu;
     services.app.overlays = &overlays;
@@ -452,7 +455,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         };
         services.app.auxiliaryInit = services.app.auxiliaryUpdate =
             services.app.auxiliaryDraw = services.app.auxiliaryExit =
-            [](unsigned id,uint8_t *,size_t) { CHECK(id >= 70 && id <= 74 && id != 72); };
+            [](unsigned id,uint8_t *,size_t) { CHECK(id == 73 || id == 74); };
         services.createFade = [&] { return bm.createFade(tables,files); };
     }
     for (unsigned trial = 0; trial < 3; ++trial) {
@@ -473,8 +476,23 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             observeAllocation(n,block.get());
             return block;
         };
-        if (application) test::ProcessRig::startGuestApplication(mode,allocate);
-        else test::ProcessRig::startFollowing(mode,23,allocate);
+        if (application) {
+            overlays.background = &background;
+            bm.bindSceneOverlays(overlays,tables,data,audio,files);
+            const auto advance = overlays.advance;
+            overlays.advance = [&,advance] {
+                const auto ticks = menu.countdown;
+                const auto prior = menu.current;
+                const bool counting = menu.timerEnabled && ticks > 0 && menu.ready && prior;
+                advance();
+                if (counting && prior == menu.current) {
+                    CHECK(menu.countdown == ticks-1);
+                    ++clockChanges;
+                }
+                if (menuRows.empty() || menuRows.back() != menu.current) menuRows.push_back(menu.current);
+            };
+            test::ProcessRig::startGuestApplication(mode,allocate);
+        } else test::ProcessRig::startFollowing(mode,23,allocate);
         unsigned draws = 0;
         bool joined = false;
         for (unsigned tick = 0; tick < 180 && mode.state().active; ++tick) {
@@ -502,6 +520,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             auto display = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
             bm.appendMode(display);
             if (!display.sprites.empty()) ++draws;
+            bm.appendMenuBackground(display);
+            const auto preBar = display.sprites.size();
+            bm.appendMenuBar(display);
+            if (application && menu.current == 1) {
+                CHECK(menu.managed && menu.ready && background.mode == 0 && background.package == 3);
+                CHECK(display.sprites.size() > preBar);
+                ++barFrames;
+            }
             display.appendCabinetText();
             display.advanceTransition(post.render);
             sink->source->render(left.data(),right.data(),735);
@@ -1217,7 +1243,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 versusBound = true;
             }
         };
-        if (!continuing) {
+        if (!multiStage) {
             menu = {};
             menu.apply = [](unsigned row) { CHECK(row == 2 || row == 6); };
         }
@@ -1314,6 +1340,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 }
                 const auto commands = flow.draw({},{});
                 auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
+                bm.appendMenuBackground(frame);
                 bm.appendMusic(frame);
                 bm.appendVersus(frame);
                 bm.appendResult(frame);
@@ -1338,6 +1365,13 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 if (multiStage && resultScene && resultSound) {
                     CHECK(frame.cabinetGlyphBegin < frame.glyphs.size());
                     CHECK(commands.labels.back().rightAligned);
+                    CHECK(data.menuRound() == (pass == 2 ? 3u : pass));
+                }
+                const auto sceneSprites = frame.sprites.size();
+                bm.appendMenuBar(frame);
+                if (multiStage && menu.current && menu.ready) {
+                    CHECK(frame.sprites.size() > sceneSprites);
+                    ++barFrames;
                 }
                 frame.appendCabinetText();
                 frame.advanceTransition(post.render);
@@ -1496,7 +1530,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(flow.contains(2) && !flow.contains(8) && !flow.contains(31));
             CHECK(entries == std::vector<unsigned>({4,23,23,8,8}));
             auto &end = flow;
-            menu.apply = [](unsigned row) { CHECK(row == 0); };
+            CHECK(menu.managed && menu.current == 6);
             const auto endMusic = post.startEndMusic;
             unsigned musicCalls = 0, endFrames = 0, gameFrames = 0, fadeFrames = 0;
             const auto eventsAtEnd = events.size();
@@ -1566,6 +1600,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     for (size_t i = frame.cabinetGlyphBegin; i < frame.glyphs.size(); ++i)
                         CHECK(frame.glyphs[i].x <= 756 && frame.glyphs[i].x >= 450);
                 }
+                bm.appendMenuBackground(frame);
+                bm.appendMenuBar(frame);
                 frame.appendCabinetText();
                 bm.appendFade(frame);
                 if (end.state().currentScene == 38 && !commands.labels.empty()) {
@@ -1625,7 +1661,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     bm.advanceBootFrame(1.f/60.f);
                     const auto commands = end.draw({},{});
                     auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
+                    bm.appendMenuBackground(frame);
                     bm.appendGuestEnd(frame);
+                    bm.appendMenuBar(frame);
                     frame.appendCabinetText();
                     const auto beforeFade = frame.sprites.size();
                     bm.appendFade(frame);
@@ -1765,6 +1803,12 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 end.stop();
             } else end.stop();
             CHECK(!bm.state().progressLayers[0] && tasks.freeCount() == free);
+            std::cerr << "menu layers=" << barFrames << " clock=" << clockChanges << " rows";
+            for (auto row : menuRows) std::cerr << ' ' << row;
+            std::cerr << '\n';
+            CHECK(barFrames > 500 && clockChanges > 0);
+            CHECK(!menu.timerEnabled && menu.current == 0);
+            CHECK(menuRows == std::vector<unsigned>({0,1,2,20,0,6,2,20,0,6,2,20,0,6,0}));
             CHECK(files.registry().mountedCount() == 1);
             break;
         }
@@ -2439,6 +2483,28 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 3 && std::string(argv[1]) == "--menu-control") {
+            const auto tables = OriginalGameTables::read(readFile(argv[2]));
+            for (const auto &row : tables.menuRows)
+                std::cout << "row " << tables.menuTitles.at(row.title) << ' ' << row.round << ' '
+                          << row.seconds << ' ' << row.option << ' ' << row.level << ' ' << row.warning << '\n';
+            for (const auto &round : tables.menuRounds) std::cout << "round " << round << '\n';
+            unsigned index,event,enabled;
+            int remaining;
+            while (std::cin >> index >> event >> enabled >> remaining) {
+                const auto &row = tables.menuRows.at(index);
+                OriginalProcesses::SceneOverlays::Menu m{};
+                m.configureTimer(row.seconds,row.warning != 0,event != 0);
+                const auto initial = m.countdown;
+                m.timerEnabled = enabled;
+                m.countdown = remaining;
+                const auto warning = m.advanceTimer();
+                const auto value = m.displayedSeconds();
+                std::cout << initial << ' ' << m.countdown << ' ' << warning << ' '
+                          << value/10 << ' ' << value%10 << '\n';
+            }
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--card-out-movies") {
             for (const auto &movie : OriginalProcesses::PostCaution::cardOutMovies)
                 std::cout << movie.package << ' ' << movie.name << ' ' << movie.level << ' '

@@ -3262,6 +3262,19 @@ void creditDisplay(bool trace) {
     CHECK(checkLine() == "EVENT MODE" && reads == 0);
 }
 void appSelection() {
+    Dispatch::SceneOverlays::Menu timer;
+    timer.configureTimer(40,true,false);
+    CHECK(timer.countdown == 2400 && !timer.timerEnabled && !timer.advanceTimer());
+    timer.timerEnabled = true;
+    unsigned cues = 0;
+    for (unsigned i = 0; i < 2420; ++i) cues += timer.advanceTimer();
+    CHECK(cues == 10 && !timer.countdown);
+    timer.timerPending = true;
+    timer.countdown = 1200;
+    timer.configureTimer(70,true,false);
+    CHECK(timer.countdown == 1200);
+    timer.configureTimer(70,true,true);
+    CHECK(timer.countdown == 5940 && timer.displayedSeconds() == 99);
     creditDisplay(false);
     operatingHours(false);
     using Prompt = Dispatch::Title::Prompt;

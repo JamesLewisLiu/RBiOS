@@ -41,6 +41,23 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     const auto table = [&](uint32_t va, size_t n) {
         return gameTableOffset(pe, va - 0x10000000, n);
     };
+    auto keys = [&](uint32_t address,auto &out) {
+        Reader names(pe,table(address,4*out.size()));
+        for (auto &key : out) {
+            const auto ptr = names.u32();
+            if (!ptr) continue; // The reduced boot fixture has no menu resources.
+            if (ptr < 0x10000000) throw Error("Invalid menu texture pointer");
+            key = cstring(pe,table(ptr,64),64);
+        }
+    };
+    keys(0x1036c3e4,tables.menuTitles);
+    keys(0x1036c414,tables.menuRounds);
+    Reader menus(pe,table(0x10286508,24*tables.menuRows.size()));
+    for (auto &row : tables.menuRows) {
+        row = {menus.u32(),menus.u32(),menus.u32(),menus.u32(),menus.u32(),menus.u32()};
+        if (row.title >= tables.menuTitles.size() || row.round > 1 || row.seconds > 99 ||
+            row.level > 99 || row.warning > 1) throw Error("Invalid menu control row");
+    }
     Reader styles(pe, table(0x1024d4d0,40));
     for (auto &row : tables.cardFonts.styles)
         for (auto &value : row) value = styles.u32();

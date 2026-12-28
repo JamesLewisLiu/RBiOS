@@ -154,6 +154,21 @@ struct OriginalBm2d::Impl {
         std::string portrait;
         unsigned jacketBank = 0, number = 0;
     };
+    struct MenuGraphics {
+        std::array<LogoLayer,4> bar;
+        std::unique_ptr<AfpPackage> archive;
+        LogoLayer background;
+        unsigned row = 0, round = 0, age = 0, backgroundAge = 0;
+        bool leaving = false, submitted = false;
+        std::map<std::string,uint32_t> textures;
+    };
+    std::unique_ptr<MenuGraphics> menuGraphics;
+    void releaseMenu() noexcept {
+        if (menuGraphics) {
+            for (const auto &entry : menuGraphics->textures) device->bmReleaseSheet(entry.second);
+            menuGraphics.reset();
+        }
+    }
     std::map<unsigned,std::unique_ptr<AfpPackage>> postPackages;
     std::unique_ptr<AfpPackage> characterPackage, smallCharacterPackage;
     std::vector<LogoLayer> postLayers, modeLayers, unlockLayers, tutorialLayers;
@@ -509,13 +524,14 @@ struct OriginalBm2d::Impl {
         const bool isSwitch = source && card == 2;
         const auto layer = isSwitch ? fadeTextures.lock() : nullptr;
         if (isSwitch && (!layer || !layer->gpu)) throw Error("Switch texture owner unavailable");
-        auto &textures = layer ? layer->handles : source || card == 69 ? postTextures :
+        const bool menu = source && card >= 3 && card <= 6 && menuGraphics;
+        auto &textures = menu ? menuGraphics->textures : layer ? layer->handles : source || card == 69 ? postTextures :
                          card == 27 ? cautionTextures : card ? cardTextures : title ? titleTextures : logoTextures;
         const auto *package = source ? source : (card == 69 ? postPackages.at(69) : card == 27 ? cautionPackage : card ? cardPackages.at(card) : title ? titlePackage : logoPackage).get();
         const auto cacheKey = card ? std::to_string(card)+"/"+key : key;
         auto found = textures.find(cacheKey);
         if (found != textures.end()) return found->second;
-        const auto base = layer ? 0x75000000u : source || card == 69 ? 0x74000000u :
+        const auto base = menu ? 0x76000000u : layer ? 0x75000000u : source || card == 69 ? 0x74000000u :
                           card == 27 ? 0x73000000u : card ? 0x72000000u : title ? 0x71000000u : 0x70000000u;
         const auto handle = base + uint32_t(textures.size());
         auto bitmap = key.empty() ? AfpBitmap{{},1,1,{255,255,255,255}} : package->bitmap(key);
@@ -1476,6 +1492,7 @@ struct OriginalBm2d::Impl {
         if (layerTable)
             afp->release(layerTable);
         fonts.reset();
+        releaseMenu();
         releasePost();
         smallJackets = {};
         releaseCaution();
@@ -4328,6 +4345,182 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         if (id == 27 || id == 23 || id == 25 || id == 26 || id == 37) impl_->releaseBackground();
         impl_->releasePost();
     };
+}
+void OriginalBm2d::bindSceneOverlays(OriginalProcesses::SceneOverlays &owner,
+        const OriginalGameTables &tables,OriginalGameData &data,OriginalSystemSound &audio,
+        AvsNativeFilesystem &files) {
+    if (!owner.menu || !owner.background) throw Error("Missing process 71 owners");
+    auto &m = *owner.menu;
+    auto &bg = *owner.background;
+    auto loadBackground = [this,&tables,&files](unsigned package) {
+        auto &s = *impl_;
+        auto &graph = *s.menuGraphics;
+        const auto &entry = tables.residents.at(package);
+        if (package < 3 || package > 5 || entry.storage != 2 || entry.group != 3 || entry.regional)
+            throw Error("Invalid menu background package");
+        auto archive = s.readTitle(files,package,entry.name);
+        if (!archive) throw Error("Missing menu background");
+        graph.background = s.makeMusicLayer({package,"bg",93,true,false},archive.get());
+        graph.archive = std::move(archive);
+        graph.backgroundAge = 0;
+    };
+    auto apply = [this,&m,&tables,&data](unsigned index) {
+        auto &graph = *impl_->menuGraphics;
+        // 10167970 restores the row-2 fallback for an out-of-range request.
+        if (index > 24) index = 2;
+        graph.age = m.ticks = 0;
+        graph.leaving = !index && m.callback == 0x101678f0 && graph.row;
+        if (!graph.leaving) graph.row = index;
+        m.current = m.requested = index;
+        m.ready = true;
+        if (!graph.leaving) m.callback = 0x101676b0;
+        if (!index) {
+            m.timerEnabled = m.timerPending = false;
+            return;
+        }
+        const auto &row = tables.menuRows.at(index);
+        const auto &title = tables.menuTitles.at(row.title);
+        if (title.empty()) throw Error("Missing menu title key");
+        graph.round = data.menuRound();
+        auto &bar = graph.bar;
+        for (auto &movie : bar) {
+            movie.tick = 0;
+            movie.visible = true;
+            movie.level = row.level+1;
+            movie.options = {};
+        }
+        bar[1].level = row.level;
+        auto &upper = bar[2].options;
+        upper.textureOverrides["menu_title"] = title;
+        if (row.round) upper.textureOverrides["menu_round"] = tables.menuRounds.at(graph.round);
+        else {
+            upper.hiddenObjects.insert("menu_round");
+            upper.hiddenObjects.insert("menu_round_line");
+        }
+        const auto cabinet = data.block(data.owner(OriginalGameData::Kind::cabinet));
+        const bool event = word(cabinet.bytes+4) == 1;
+        m.configureTimer(row.seconds,row.warning != 0,event);
+    };
+    owner.start = [this,&m,&bg,loadBackground,apply] {
+        auto &s = *impl_;
+        if (s.menuGraphics) throw Error("Duplicate process 71");
+        s.menuGraphics = std::make_unique<Impl::MenuGraphics>();
+        auto &bar = s.menuGraphics->bar;
+        // 10167EC0 uses one resident package and three CULComposition links.
+        bar[0] = s.makeMusicLayer({6,"menu",91,true,false});
+        bar[1] = s.makeMusicLayer({6,"timer",90,false,false});
+        bar[2] = s.makeMusicLayer({6,"menu_up",91,false,false});
+        bar[3] = s.makeMusicLayer({6,"menu_under",91,false,false});
+        bar[2].userParams[0] = 0x80000001u;
+        m = {};
+        m.managed = m.ready = true;
+        m.callback = 0x101676b0;
+        m.apply = apply;
+        bg = {};
+        bg.package = 3;
+        bg.load = loadBackground;
+        bg.release = [this] {
+            impl_->menuGraphics->background = {};
+            impl_->menuGraphics->archive.reset();
+        };
+        bg.enable = [this,&bg](bool enable) {
+            auto &graph = *impl_->menuGraphics;
+            bg.enabled = enable;
+            graph.background.visible = enable && bg.mode < 5;
+            graph.backgroundAge = 0;
+        };
+        bg.initialize = [&bg](unsigned mode,bool enabled,unsigned level) {
+            bg.mode = mode;
+            bg.level = level;
+            bg.enable(enabled);
+        };
+        loadBackground(3);
+        bg.initialize(5,true,93);
+    };
+    owner.advance = [this,&m,&bg,&audio,apply] {
+        auto &g = *impl_->menuGraphics;
+        auto &bar = g.bar;
+        if (!m.ready && m.callback == 0x10167d80 && !g.leaving) {
+            g.age = 0;
+            g.leaving = true;
+        }
+        if (g.leaving && g.age && bar[0].tick+1 == bar[0].frames) {
+            g.leaving = false;
+            apply(m.requested);
+        }
+        if (g.row) {
+            auto &root = bar[0];
+            root.tick = root.timeline->resolveMovieClipFrame(root.name,g.leaving ? "out" : "",g.age);
+            root.options.playbackTicks = g.age;
+            for (unsigned index : {1,2,3}) {
+                auto &layer = bar[index];
+                layer.tick = layer.timeline->playFromIndex(layer.name,0,g.age);
+                layer.options.playbackTicks = g.age;
+            }
+            if (!g.leaving && m.advanceTimer()) audio.play(0x5d90);
+            const auto value = m.displayedSeconds();
+            auto &digits = bar[1].options.textureOverrides;
+            digits["timer_01"] = "timer_as_0"+std::to_string(value%10);
+            digits["timer_10"] = "timer_as_0"+std::to_string(value/10);
+            ++g.age;
+            ++m.ticks;
+        }
+        if (g.background.visible) {
+            auto &layer = g.background;
+            layer.tick = layer.timeline->resolveMovieClipFrame(layer.name,bg.mode==1 ? "change" : "",g.backgroundAge);
+            layer.options.playbackTicks = g.backgroundAge++;
+        }
+    };
+    owner.submit = [this] { impl_->menuGraphics->submitted = true; };
+    owner.release = [this] { impl_->releaseMenu(); };
+}
+
+void OriginalBm2d::appendMenuBackground(BootFrame &frame) {
+    auto &s = *impl_;
+    if (!s.menuGraphics || !s.menuGraphics->submitted || !s.menuGraphics->background.visible) return;
+    auto &layer = s.menuGraphics->background;
+    // 10167300 submits the backing rectangle below the group-3 movie.
+    BootFrame back;
+    const auto white = s.movieTexture("",false,layer.packageId,layer.source);
+    auto corner = [](float x,float y) {
+        return FontVertex{x-.5f,y-.5f,0,1,0xffffffffu,0.5f,0.5f};
+    };
+    back.sprites.push_back({white,{corner(0,0),corner(768,0),corner(0,1360),
+                                   corner(768,0),corner(0,1360),corner(768,1360)}});
+    s.appendMovie(back,layer,false);
+    if (frame.glyphBeforeSprite != SIZE_MAX) frame.glyphBeforeSprite += back.sprites.size();
+    frame.sprites.insert(frame.sprites.begin(),back.sprites.begin(),back.sprites.end());
+    frame.clearOnly = false;
+}
+
+void OriginalBm2d::appendMenuBar(BootFrame &frame) {
+    auto &s = *impl_;
+    if (!s.menuGraphics || !s.menuGraphics->submitted) return;
+    auto &g = *s.menuGraphics;
+    g.submitted = false;
+    if (!g.row) return;
+    auto &bar = g.bar;
+    // Re-evaluate the parent marker each frame. The out sequence removes
+    // it, which suppresses the child even when its playhead is still live.
+    auto attach = [&](unsigned parent,unsigned child,const std::string &marker) {
+        auto &root = bar[parent];
+        auto &item = bar[child];
+        item.visible = false;
+        if (!root.visible) return;
+        const auto parts = root.timeline->sampleExportedFrame(*root.source,root.name,root.tick);
+        for (const auto &part : parts) {
+            if (part.instancePath != root.name+"/"+marker) continue;
+            item.placement = Impl::composePlacement(root.placement,part.matrix);
+            item.opacity = root.opacity*part.multiply[3];
+            item.visible = true;
+            root.options.hiddenObjects.insert(marker);
+            break;
+        }
+    };
+    attach(0,2,"menu_up");
+    attach(0,3,"menu_under");
+    attach(2,1,"timer");
+    for (unsigned i : {0,3,2,1}) s.appendMovie(frame,bar[i],false);
 }
 void OriginalBm2d::appendMode(BootFrame &frame) {
     auto &s = *impl_;

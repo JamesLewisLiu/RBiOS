@@ -188,3 +188,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Network notice scene 20](ORIGINAL_TEST_FLOW.md#network-notice-scene-20) covers service polling, regional error panels and the translated TEST press through the application mailbox.
 - [Application clock and coin gate](ORIGINAL_TEST_FLOW.md#application-clock-and-coin-gate) covers process 2 setup, child entry, TEST device changes and local credit handling. See [application sound configuration](ORIGINAL_SYSTEM_SOUND.md#application-sound-configuration).
 - [Credit display](ORIGINAL_TEST_FLOW.md#credit-display) covers process 70, the two local POS display reads and cabinet text ordering.
+- [Process 71 playback](ORIGINAL_TEST_FLOW.md#process-71-playback) covers the mounted menu, real background, round selection, animated clock and layer lifetime.

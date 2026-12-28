@@ -65,6 +65,13 @@ struct OriginalGameTables {
     OriginalProcessTable processes;
     OriginalBootText bootText;
     OriginalProcesses::CardFonts cardFonts;
+    // 10286508, one six-word row per original CMenuBar selection.
+    struct MenuRow {
+        unsigned title = 0, round = 0, seconds = 0, option = 0, level = 0, warning = 0;
+    };
+    std::array<MenuRow,25> menuRows{};
+    std::array<std::string,12> menuTitles{};
+    std::array<std::string,5> menuRounds{};
     OriginalControlTable controls;
     OriginalTestContent test;
     struct PlayerPanel {
@@ -322,6 +329,7 @@ class OriginalGameData {
     uint32_t prepareTutorialStage(const OriginalGameTables &,const Clock &,OriginalRandom &,uint32_t area);
     void setAlternateMode(bool enabled);
     void resetContinuation();
+    unsigned menuRound() const;
     void cancelCardSession();
     void completeGuestSession(bool tutorialOrPartner);
     void recordGuestRegion(uint32_t code);

@@ -945,6 +945,16 @@ void setSongFilters(Byte *dst,uint32_t low,uint32_t high) {
 
 const OriginalGameData::Battle &OriginalGameData::battle() const { return impl_->battle; }
 
+unsigned OriginalGameData::menuRound() const {
+    auto &d = *impl_;
+    if (d.info.initialized != count) throw Error("Missing menu round state");
+    const auto *stage = d.bytes(Kind::stageResult);
+    const auto mode = word(stage+10688);
+    const auto allowance = mode < 2 ? word(d.bytes(Kind::cabinet)+20+4*mode) +
+                                       unsigned(d.bytes(Kind::account)[23] != 0) : 2u;
+    return battleStageType(allowance,word(stage+10684));
+}
+
 void OriginalGameData::finishGuestPlay(const Clock &clock) {
     auto &d = *impl_;
     if (d.info.initialized != count || !clock) throw Error("Missing guest end context");

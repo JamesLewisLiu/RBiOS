@@ -131,6 +131,10 @@ class OriginalBm2d {
     void bindPostCautionGraphics(OriginalProcesses::PostCaution &,const OriginalGameTables &,AvsNativeFilesystem &);
     void appendOpening(BootFrame &);
     void appendMode(BootFrame &);
+    void bindSceneOverlays(OriginalProcesses::SceneOverlays &,const OriginalGameTables &,
+                           OriginalGameData &,OriginalSystemSound &,AvsNativeFilesystem &);
+    void appendMenuBackground(BootFrame &);
+    void appendMenuBar(BootFrame &);
     void appendMusic(BootFrame &);
     void appendVersus(BootFrame &);
     void appendResult(BootFrame &);

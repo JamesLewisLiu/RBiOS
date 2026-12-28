@@ -398,6 +398,36 @@ std::shared_ptr<MusicSheet> OriginalProcesses::PostCaution::readStageSheet(
     sheet->prepare();
     return sheet;
 }
+void OriginalProcesses::SceneOverlays::Menu::configureTimer(unsigned seconds,bool beep,bool eventMode) {
+    if (seconds > 99) throw Error("Menu countdown exceeds two digits");
+    warning = beep;
+    timerEnabled = false;
+    if (!timerPending || countdown < 0) countdown = int32_t(60*seconds);
+    if (eventMode) countdown = 99*60;
+}
+unsigned OriginalProcesses::SceneOverlays::Menu::displayedSeconds() const {
+    return unsigned(std::clamp(countdown/60,0,99));
+}
+bool OriginalProcesses::SceneOverlays::Menu::advanceTimer() {
+    if (!timerEnabled || countdown <= 0) return false;
+    --countdown;
+    return warning && countdown >= 60 && countdown <= 600 && countdown%60 == 0;
+}
+void OriginalProcesses::SceneOverlays::hide() {
+    // 101666A0 removes the current bar without playing its out sequence.
+    if (background && background->mode != 5) {
+        background->mode = 5;
+        background->enabled = false;
+        if (background->enable) background->enable(false);
+    }
+    if (menu) {
+        menu->timerEnabled = menu->timerPending = false;
+        menu->current = menu->requested = menu->ticks = 0;
+        menu->callback = 0x101676b0;
+        menu->ready = true;
+        if (menu->managed) menu->apply(0);
+    }
+}
 void OriginalProcesses::SceneOverlays::enterCard() {
     // 100BFBDA: the two owners are independently nullable.
     if (menu) {
@@ -3197,7 +3227,7 @@ struct OriginalProcesses::Impl {
         if (app.overlays && app.overlays->menu) {
             auto &menu = *app.overlays->menu;
             // 1013A3F0 runs after the card callback, once per logic tick.
-            if (menu.timerEnabled && menu.countdown > 0) {
+            if (!menu.managed && menu.timerEnabled && menu.countdown > 0) {
                 --menu.countdown;
                 if (menu.countdown >= 60 && menu.countdown <= 600 && menu.countdown%60 == 0) {
                     if (!card.playCommand) throw Error("Missing countdown sound");
@@ -4379,6 +4409,7 @@ struct OriginalProcesses::Impl {
             if (following->cleanupTutorial) following->cleanupTutorial(false);
             if (word(p+72)) dropStageMain(target(p+72));
         } else if (id == 35) {
+            if (overlayOwner) overlayOwner->hide();
             for (auto it = selectBlocks.rbegin(); it != selectBlocks.rend(); ++it) release(*it);
             selectBlocks.clear();
             vs = {};
@@ -5957,6 +5988,14 @@ struct OriginalProcesses::Impl {
                     menu.ready = true;
                 } else menu.ready = false;
             }
+            if (overlayOwner) overlayOwner->selectBackground();
+        } else if (id == 35 && overlayOwner) {
+            // 100B91B0 explicitly commits row 20 via 10167BB0.
+            auto &m = *overlayOwner->menu;
+            m.requested = 20;
+            m.timerPending = false;
+            m.apply(20);
+            overlayOwner->selectBackground();
         } else if (id == 25) {
             enterMusicSelect(scene,app);
         } else if (id == 23) {
@@ -7231,7 +7270,7 @@ struct OriginalProcesses::Impl {
         default: throw Error("Unknown mode callback");
         }
         if (menu && menu->timerEnabled && menu->countdown > 0) {
-            --menu->countdown;
+            if (!menu->managed) --menu->countdown;
             if (menu->countdown < 300) {
                 scene[0x132] = 1;
                 for (unsigned i = 0; i < 4; ++i) *at(target(scene+0x108+4*i),12) = 0;
@@ -8219,7 +8258,7 @@ struct OriginalProcesses::Impl {
         case 0x100e5150: throw Error("Event memory 100E5150 unavailable");
         default: throw Error("Unknown music selection callback");
         }
-        if (menu && menu->timerEnabled && menu->countdown > 0) --menu->countdown;
+        if (menu && !menu->managed && menu->timerEnabled && menu->countdown > 0) --menu->countdown;
     }
     void stepMusicEntry(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         auto &frame = musicPanels.frame;
@@ -8703,7 +8742,7 @@ struct OriginalProcesses::Impl {
                 break;
             }
         }
-        if (menu.timerEnabled && menu.countdown > 0) --menu.countdown;
+        if (!menu.managed && menu.timerEnabled && menu.countdown > 0) --menu.countdown;
     }
     void stepVersus(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         if (!app.overlays || !app.overlays->menu) throw Error("Missing VS overlay");
@@ -9119,7 +9158,7 @@ struct OriginalProcesses::Impl {
         updateMusicButton(resultNext,nextButton,resultControls.buttons[0],nextButton[12]);
         following->resultContinueFrame(nextButton[12] != 0,resultRankAge,resultRankOut);
         if (resultRankAge) ++resultRankAge;
-        if (menu.timerEnabled && menu.countdown > 0) --menu.countdown;
+        if (!menu.managed && menu.timerEnabled && menu.countdown > 0) --menu.countdown;
     }
     PostCaution::ResultNumbers resultNumbers{};
     void advanceResultNumbers(uint8_t *scene) {
@@ -9616,10 +9655,12 @@ struct OriginalProcesses::Impl {
                     if (app.overlays && app.overlays->menu) {
                         auto &menu = *app.overlays->menu;
                         menu.requested = menu.current = 6;
+                        menu.timerPending = false;
                         menu.ready = true;
                         menu.timerEnabled = false;
                         menu.countdown = following->eventMode ? 99*60 : 30*60;
                         if (menu.apply) menu.apply(6);
+                        if (overlayOwner) overlayOwner->selectBackground();
                     }
                     put(render+744,1);
                     put(render+748,40);
@@ -9904,7 +9945,7 @@ struct OriginalProcesses::Impl {
                     put(record+40,uint32_t(button.state));
                     if (button.ready()) info.lastContact = *button.captured;
                 }
-                if (m && m->timerEnabled && m->countdown > 0) {
+                if (m && !m->managed && m->timerEnabled && m->countdown > 0) {
                     --m->countdown;
                     if (m->countdown <= 600 && m->countdown >= 60 && !(m->countdown%60) && following->play)
                         following->play(0x5d90);
@@ -10367,19 +10408,7 @@ struct OriginalProcesses::Impl {
         sceneLoadFailure = nullptr;
         n->prepare();
         put(n->render.data+736,0xff000000u);
-        if (app.overlays) {
-            if (auto *bg = app.overlays->background) {
-                if (bg->mode != 5) {
-                    bg->mode = 5;
-                    bg->enabled = false;
-                    if (bg->enable) bg->enable(false);
-                }
-            }
-            if (auto *menu = app.overlays->menu) {
-                menu->timerEnabled = menu->timerPending = false;
-                menu->ticks = 0;
-            }
-        }
+        if (app.overlays) app.overlays->hide();
         if (fadeBlock != emptyId) {
             auto *p = at(fadeBlock);
             put(p+52,10);
@@ -10473,6 +10502,8 @@ struct OriginalProcesses::Impl {
         flow->sound(std::clamp(flow->volume, 0, 10), true);
         flow4 = flow;
     }
+    SceneOverlays *overlayOwner = nullptr;
+    std::function<void()> releaseOverlay;
     Application *creditOwner = nullptr;
     AppServices::AuxiliaryCallback auxiliaryUpdate, auxiliaryDraw, auxiliaryExit;
 
@@ -11251,6 +11282,7 @@ struct OriginalProcesses::Impl {
             break;
         case OriginalTestFlow::id:
             testFlow->enter(scene);
+            if (overlayOwner) overlayOwner->hide();
             info.testActive = true;
             break;
         case OriginalTestMain::processId:
@@ -11561,6 +11593,18 @@ struct OriginalProcesses::Impl {
                 if (state == 1) initialize(70, scene, nullptr, services);
                 return true;
             }
+            if (word(row) == 71 && services.app.overlays && services.app.overlays->start) {
+                auto *owner = services.app.overlays;
+                if (state == 1) {
+                    if (!owner->advance || !owner->submit || !owner->release || overlayOwner)
+                        throw Error("Invalid scene overlay providers");
+                    releaseOverlay = owner->release;
+                    owner->start();
+                    overlayOwner = owner;
+                }
+                if (state <= 4 && (row[8]&1)) owner->advance();
+                return true;
+            }
             if (word(row) == 71 || word(row) == 73 || word(row) == 74) {
                 const auto id = word(row);
                 if (state == 1) initialize(id, scene, nullptr, services);
@@ -11598,6 +11642,10 @@ struct OriginalProcesses::Impl {
                     fade->begin();
                     fade->end();
                 }
+                return true;
+            }
+            if (word(row) == 71 && overlayOwner) {
+                overlayOwner->submit();
                 return true;
             }
             if (word(row) == 70 && creditOwner) {
@@ -11781,6 +11829,10 @@ struct OriginalProcesses::Impl {
             fade.reset();
             if (fadeBlock != emptyId) release(fadeBlock);
             fadeBlock = emptyId;
+        } else if (id == 71 && overlayOwner) {
+            releaseOverlay();
+            releaseOverlay = {};
+            overlayOwner = nullptr;
         } else if (id == 70 && creditOwner) {
             creditOwner = nullptr;
         } else if (id == 70 || id == 71 || id == 73 || id == 74) {
@@ -11891,6 +11943,11 @@ struct OriginalProcesses::Impl {
         }
         devicesActive = touchActive = tutorialMultiTouch = false;
         joinBaseScene();
+        if (releaseOverlay) {
+            try { releaseOverlay(); } catch (...) {}
+            releaseOverlay = {};
+            overlayOwner = nullptr;
+        }
         if (notice) {
             try { notice->release(); } catch (...) {}
             notice.reset();

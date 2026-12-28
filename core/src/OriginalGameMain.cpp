@@ -1146,6 +1146,13 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     following.region = s.info.region;
     s.graphics.bindPostCautionGraphics(following,tables,files);
     services.app.postCaution = &following;
+    OriginalProcesses::SceneOverlays overlays{};
+    OriginalProcesses::SceneOverlays::Menu menu{};
+    OriginalProcesses::SceneOverlays::Background background{};
+    overlays.menu = &menu;
+    overlays.background = &background;
+    s.graphics.bindSceneOverlays(overlays,tables,*app.gameData,*s.sound,files);
+    services.app.overlays = &overlays;
     std::memcpy(services.app.calibration.data(), cabinetBlock.bytes + 212, 32);
     std::memcpy(&app.selection.cabinet248, cabinetBlock.bytes + 248, 4);
     services.regionSetting = s.info.regionSetting;
@@ -1242,6 +1249,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                              ? s.graphics.composeBootFrame(commands.labels, commands.dialog)
                              : s.graphics.composeTestFrame(commands.labels, commands.sprites,
                                                            commands.geometry);
+            s.graphics.appendMenuBackground(frame);
             s.graphics.appendLogo(frame);
             s.graphics.appendTitle(frame);
             s.graphics.appendCardIntro(frame);
@@ -1253,6 +1261,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             s.graphics.appendResult(frame);
             s.graphics.appendGuestEnd(frame);
             s.graphics.appendTutorial(frame);
+            s.graphics.appendMenuBar(frame);
             frame.appendCabinetText();
             s.graphics.appendTouchEffects(frame, commands);
             s.graphics.appendFade(frame);

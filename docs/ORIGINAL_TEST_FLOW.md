@@ -114,8 +114,49 @@ renderer. The offline application binds this path using slot-one values.
 See [credit display](#credit-display). Process 71 initialization calls
 `10166570`, which creates the original
 menu graph and background object. Its update and draw callbacks forward to two
-global graphic objects. These callbacks remain provider-bound. No UIKit placeholder
-is inserted into the formal process path.
+global graphic objects. The native BM2D bindings now supply both owners.
+See [process 71 playback](#process-71-playback).
+
+## Process 71 playback
+
+10166620 and 10166570 bind one persistent CMenuBar and CMenuBG2.
+The dispatcher admits 71 at layer 6. 10166390 advances the owners after
+the foreground scene and 10166360 submits their state. The compositor
+places the background before the scene, then the upper and lower bar
+and timer before cabinet text and the switch. The texture handles use
+a separate cache so release of a group-9 scene cannot evict the menu.
+The dispatcher retires the owners on ordinary and interrupted teardown.
+
+10167EC0 uses resident row 6. Two placements on menu attach menu_up
+and menu_under. The timer follows menu_up/timer. Visibility, transforms
+and opacity are sampled on the active parent frame, including the out
+sequence at frame 60. 101675A0 loads background row 3 in the guest
+fixture. Mode 5 hides it. Mode 0 starts bg above the white backing
+rectangle. The graphics binding accepts the other two original group-3
+rows, but this fixture does not exercise them.
+
+10167970 reads the 25 six-word rows at 10286508. The title and round
+textures come from 1036C3E4 and 1036C414. 100AF850 uses the live stage
+index, cabinet allowance and premium flag. Immediate entry and the
+delayed out transition share the same movie instances. 100B91B0
+selects row 20 for the versus scene. 100B9326 hides the bar on exit.
+Result playback binds row 6 and 100BE020 requests row 0 on card-out.
+
+The managed timer advances once in the layer-6 pass. 1013A1E0 sets the
+initial seconds, with 99 seconds for event mode. 1013A3F0 decrements
+before 1013A450 binds the two digits. Sound command 0x5D90 is requested
+only on enabled whole-second crossings from ten down to one. The
+fixture also checks the one-time first-play override and the independent
+local timers used by isolated tests without an application process.
+
+Run `tools/verify_original_menu_bar.py <root> <resident-test-executable>`
+with the offline PE dependencies. It checks all 25 menu records, five
+round keys and 2,000 timer cases against the supplied image. The mounted
+three-stage runs observed 2,037 visible bar frames and 314 single-step
+timer changes. Their row order was 0, 1, 2, 20, 0, 6, 2, 20, 0, 6,
+2, 20, 0, 6, 0. The captures use the host sprite and glyph recorder.
+Physical device output, scene-specific priority interactions outside this
+route and online transitions are still unverified.
 
 ## Credit display
 
@@ -2858,7 +2899,7 @@ per route. The skip fixture submitted 108 each. All 660 matched.
 
 The controller tests check slot 189 and every converged counter. The
 Windows captures use a diagnostic rasterizer and omit the final Metal
-transition. They do not establish pixel or audio parity. Background and menu overlay parity remain open. The next guest call is 100C2300.
+transition. They do not establish pixel or audio parity. The mounted process 71 test covers the guest menu and background. Physical parity remains open. The next guest call is 100C2300.
 The independent Release security check remains in place.
 
 ## Guest result continuation
@@ -2996,7 +3037,7 @@ cover is active. Retiring the dispatcher releases them even without
 another group-9 scene. The GPU recorder checks the retained sheet count.
 
 The fixture supplies the first return to mode selection and records
-non-switch auxiliary services. Prepare, configure and child entry execute
+processes 73 and 74. Processes 70, 71 and 72 use native bindings. Prepare, configure and child entry execute
 the application bindings while their calls are observed. The attract owner resets data and applies the live volume. This does not verify the complete service
 side effects or title loop. Signed-in scene 30, the optional online
 owner and real device admission remain open.
