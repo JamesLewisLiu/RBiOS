@@ -139,6 +139,11 @@ OriginalBootText OriginalBootText::read(const Bytes &module) {
         }
     }
     out.volumeIds = {number(0x2aedfc), number(0x2aee00), number(0x2aee04), number(0x2aedf0)};
+    if (number(0x272da8)) {
+        constexpr unsigned messages[] = {0x10286380,0x1028638c,0x10286398,0x102863a8};
+        for (unsigned i = 0; i < std::size(messages); ++i)
+            out.photoMessages[i] = text(messages[i]);
+    }
     const auto curve = gameTableOffset(module,0x2aee08,out.volumeCurve.size());
     std::copy_n(module.data()+curve,out.volumeCurve.size(),out.volumeCurve.begin());
     return out;
@@ -472,6 +477,118 @@ void OriginalProcesses::SceneOverlays::selectBackground() {
     if (!bg.enable) throw Error("Card background visibility unavailable");
     bg.enable(true);
 }
+OriginalProcesses::PhotoWindow::PhotoWindow(AvsArenaSpan block) : image(block.data) {
+    if (!image || block.size != size) throw Error("Invalid photo window owner");
+}
+void OriginalProcesses::PhotoWindow::initialize() {
+    // 101662D0 -> 10165FB0. Preserve the inherited list and vector owners.
+    put(image,0x1028d6dc);
+    image[12] = image[13] = 1;
+    put(image+16,11);
+    std::memset(image+136,0,60);
+    put(image+136,0x10165e40);
+    image[161] = 1;
+    put(image+192,0x102772ea);
+}
+void OriginalProcesses::PhotoWindow::schedule(uint32_t method) {
+    put(image+148,method);
+    put(image+156,0);
+    image[160] = 1;
+}
+void OriginalProcesses::PhotoWindow::enterResult(const Inputs &inputs) {
+    if (!inputs.eligible()) return;
+    put(image+180,uint32_t(inputs.remaining));
+    image[185] = 1;
+    schedule(0x10166110);
+}
+void OriginalProcesses::PhotoWindow::leaveResult() {
+    if (word(image+136) != 0x10165e40) schedule(0x10165f00);
+}
+bool OriginalProcesses::PhotoWindow::available() const {
+    return image[185] && int32_t(word(image+180)) > 0;
+}
+void OriginalProcesses::PhotoWindow::press() {
+    if (available()) image[187] = 1;
+}
+void OriginalProcesses::PhotoWindow::beginSave() {
+    if (word(image+136) == 0x10166080) schedule(0x10165dd0);
+}
+void OriginalProcesses::PhotoWindow::finishSave(bool success) {
+    if (word(image+136) == 0x10165dd0) schedule(success ? 0x101661d0 : 0x10166080);
+}
+unsigned OriginalProcesses::PhotoWindow::advance(const Inputs &inputs) {
+    // 10165EE0, 10008D60. An input edge is consumed once regardless of
+    // whether a pending method change or the cooldown prevented capture.
+    image[188] = 0;
+    auto *cb = image+132;
+    if (word(cb+16)) {
+        put(cb+8,word(cb+4));
+        put(cb+4,word(cb+16));
+        put(cb+16,0);
+        put(cb+32,0);
+        put(cb+40,0);
+    }
+    if (cb[28]) {
+        put(cb+20,word(cb+24));
+        put(cb+36,0);
+        put(cb+44,0);
+        cb[28] = 0;
+    }
+    const auto age = word(cb+32);
+    unsigned cue = 0;
+    switch (word(cb+4)) {
+    case 0x10165e40:
+        if (!age) put(image+180,0);
+        break;
+    case 0x10166110:
+        if (!age) image[185] = 1;
+        schedule(0x10166080);
+        break;
+    case 0x10166080:
+        image[186] = 0;
+        if (!inputs.allowShare) image[185] = 0;
+        if (int32_t(word(cb+40)) > 0) put(cb+40,word(cb+40)-1);
+        else if (image[187]) {
+            if (available()) image[188] = 1;
+            else cue = 211;
+            put(cb+40,30);
+        }
+        break;
+    case 0x10165dd0:
+        put(image+192,0x10286380+12*((age/20)%3));
+        if (age >= 600) finishSave(false);
+        break;
+    case 0x101661d0:
+        if (!age) {
+            put(image+192,0x102863a8);
+            cue = 19;
+        }
+        if (age >= 120) schedule(0x10166080);
+        break;
+    case 0x10165f00:
+        image[185] = 0;
+        schedule(0x10165e40);
+        break;
+    default: throw Error("Unknown photo window method");
+    }
+    put(cb+32,age+1);
+    put(cb+36,word(cb+36)+1);
+    image[187] = 0;
+    return cue;
+}
+void OriginalProcesses::PhotoWindow::draw(const OriginalBootText &text,std::vector<BootLabel> &out) const {
+    // 10166270 passes literal coordinates to 100767B0.
+    const auto method = word(image+136);
+    if (method != 0x10165dd0 && method != 0x101661d0) return;
+    const auto key = word(image+192);
+    const auto index = key == 0x102863a8 ? 3u : (key-0x10286380)/12;
+    const auto &message = text.photoMessages.at(index);
+    if (message.empty()) throw Error("Missing photo window message");
+    BootLabel label{990,1262,0xff000000u,message,false,6};
+    label.cabinetLayer = true;
+    out.push_back(std::move(label));
+}
+
 void OriginalProcesses::ClosingWatch::configure(uint32_t seconds,uint32_t offset,
                                                 uint32_t minutes,bool on) {
     // 100A6EE0 adds a day only for a negative difference. The target
@@ -9113,7 +9230,7 @@ struct OriginalProcesses::Impl {
                 if (!age) {
                     menu.timerEnabled = !following->eventMode;
                     nextButton[12] = 1;
-                    scene[391] = 0;
+                    scene[391] = photoWindow && photoWindow->available();
                 }
                 // 100C11B0 samples the new contact after 100C2300.
                 if (resultNext.ready() || (menu.timerEnabled && menu.countdown <= 0)) {
@@ -9123,6 +9240,7 @@ struct OriginalProcesses::Impl {
                 break;
             case 13:
                 menu.timerEnabled = false;
+                if (photoWindow) photoWindow->leaveResult();
                 at(target(scene+304))[12] = at(target(scene+304))[44] = 0;
                 queueVs(callback,0x100c1830,0);
                 break;
@@ -9605,6 +9723,7 @@ struct OriginalProcesses::Impl {
                 q[792] = 1;
                 appendPanelObject(followingOwner,144,ghost);
                 finishResultScene(scene);
+                if (photoWindow) photoWindow->enterResult(app.runtime->photoInputs());
             }
             if (phase == 3) {
                 commitVs(scene+72);
@@ -10502,6 +10621,34 @@ struct OriginalProcesses::Impl {
         flow->sound(std::clamp(flow->volume, 0, 10), true);
         flow4 = flow;
     }
+    uint32_t photoOwner = emptyId;
+    std::optional<PhotoWindow> photoWindow;
+    void startPhotoWindow() {
+        if (photoWindow) throw Error("Duplicate photo window");
+        const auto id = create(PhotoWindow::size);
+        photoOwner = id;
+        initPanelList(id,28);
+        for (unsigned field : {60u,84u,108u}) {
+            const auto proxy = create(4);
+            link(id,field,proxy);
+            link(proxy,0,id,field);
+        }
+        link(id,132,id);
+        photoWindow.emplace(AvsArenaSpan{at(id),PhotoWindow::size});
+        photoWindow->initialize();
+        info.photoWindowTicks = 0;
+        info.photoCaptureRequested = false;
+    }
+    void stopPhotoWindow() {
+        if (!photoWindow) return;
+        auto *p = at(photoOwner);
+        for (unsigned field : {108u,84u,60u}) release(target(p+field));
+        dropPanelList(p,28);
+        photoWindow.reset();
+        release(photoOwner);
+        photoOwner = emptyId;
+        info.photoCaptureRequested = false;
+    }
     SceneOverlays *overlayOwner = nullptr;
     std::function<void()> releaseOverlay;
     Application *creditOwner = nullptr;
@@ -11282,6 +11429,7 @@ struct OriginalProcesses::Impl {
             break;
         case OriginalTestFlow::id:
             testFlow->enter(scene);
+            if (photoWindow) *at(photoOwner,12) = 0; // 100EBD2F -> 10166CC0
             if (overlayOwner) overlayOwner->hide();
             info.testActive = true;
             break;
@@ -11593,6 +11741,18 @@ struct OriginalProcesses::Impl {
                 if (state == 1) initialize(70, scene, nullptr, services);
                 return true;
             }
+            if (word(row) == 73 && services.app.runtime) {
+                auto &runtime = *services.app.runtime;
+                if (!runtime.photoInputs || !runtime.photoCue) throw Error("Missing photo window services");
+                if (state == 1) startPhotoWindow();
+                if (state <= 4 && (row[8]&1)) {
+                    const auto cue = photoWindow->advance(runtime.photoInputs());
+                    if (cue) runtime.photoCue(cue);
+                    ++info.photoWindowTicks;
+                    info.photoCaptureRequested = photoWindow->captureRequested();
+                }
+                return true;
+            }
             if (word(row) == 71 && services.app.overlays && services.app.overlays->start) {
                 auto *owner = services.app.overlays;
                 if (state == 1) {
@@ -11642,6 +11802,10 @@ struct OriginalProcesses::Impl {
                     fade->begin();
                     fade->end();
                 }
+                return true;
+            }
+            if (word(row) == 73 && photoWindow) {
+                photoWindow->draw(text,out.labels);
                 return true;
             }
             if (word(row) == 71 && overlayOwner) {
@@ -11829,6 +11993,8 @@ struct OriginalProcesses::Impl {
             fade.reset();
             if (fadeBlock != emptyId) release(fadeBlock);
             fadeBlock = emptyId;
+        } else if (id == 73 && photoWindow) {
+            stopPhotoWindow();
         } else if (id == 71 && overlayOwner) {
             releaseOverlay();
             releaseOverlay = {};
@@ -11839,6 +12005,7 @@ struct OriginalProcesses::Impl {
             if (auxiliaryExit) auxiliaryExit(id, at(owner), blocks.at(owner).size);
         } else if (id == OriginalTestFlow::id) {
             testFlow->leave();
+            if (photoWindow) *at(photoOwner,12) = 1; // 100EBC37
             info.testActive = false;
         } else if (id == OriginalTestDisplay::touchPanel || id == OriginalTestDisplay::screen || id == OriginalTestDisplay::color) {
             if (id == OriginalTestDisplay::touchPanel) info.ioPage = 0;
@@ -11943,6 +12110,9 @@ struct OriginalProcesses::Impl {
         }
         devicesActive = touchActive = tutorialMultiTouch = false;
         joinBaseScene();
+        if (photoWindow) {
+            try { stopPhotoWindow(); } catch (...) { photoWindow.reset(); }
+        }
         if (releaseOverlay) {
             try { releaseOverlay(); } catch (...) {}
             releaseOverlay = {};

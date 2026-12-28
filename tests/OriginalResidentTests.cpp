@@ -455,7 +455,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         };
         services.app.auxiliaryInit = services.app.auxiliaryUpdate =
             services.app.auxiliaryDraw = services.app.auxiliaryExit =
-            [](unsigned id,uint8_t *,size_t) { CHECK(id == 73 || id == 74); };
+            [](unsigned id,uint8_t *,size_t) { CHECK(id == 74); };
         services.createFade = [&] { return bm.createFade(tables,files); };
     }
     for (unsigned trial = 0; trial < 3; ++trial) {
@@ -1542,7 +1542,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 endCues.push_back(id);
                 playEnd(id);
             };
-            CHECK(end.contains(72));
+            CHECK(end.contains(72) && end.contains(73));
+            CHECK(end.state().photoWindowTicks > 18000 && !end.state().photoCaptureRequested);
             selection.testEnabled = false;
             post.startEndMusic = [&] {
                 endMusic();

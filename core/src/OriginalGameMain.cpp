@@ -32,6 +32,17 @@ void OriginalProcesses::Application::bind(AppServices &app,OriginalGameData &dat
     app.runtime = this;
     event = std::move(post);
     coinSound = [&audio] { audio.play(0x2000); };
+    photoInputs = [&data,region] {
+        using Kind = OriginalGameData::Kind;
+        const auto phase = data.block(data.owner(Kind::phase));
+        const auto account = data.block(data.owner(Kind::account));
+        const auto player = data.block(data.owner(Kind::playerInfo));
+        int32_t count;
+        std::memcpy(&count,player.bytes+224,4);
+        return PhotoWindow::Inputs{phase.bytes[196]!=0,phase.bytes[208]!=0,
+                                   account.bytes[24]!=0,region,count};
+    };
+    photoCue = [&audio](unsigned id) { audio.play(int32_t(0x2000+80*id)); };
     ratio = [field] { return field(64); };
     creditSettings = [field] {
         return std::array<bool,2>{field(4)==1,uint16_t(field(60))==1};

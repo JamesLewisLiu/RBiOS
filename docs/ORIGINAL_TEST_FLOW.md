@@ -158,6 +158,37 @@ timer changes. Their row order was 0, 1, 2, 20, 0, 6, 2, 20, 0, 6,
 Physical device output, scene-specific priority interactions outside this
 route and online transitions are still unverified.
 
+## Photo window process 73
+
+10165DC0 calls 10165D20 to create the 196-byte CPhotoWindow with
+vtable 1028D6DC. The inherited list at +28 and vector proxies at +60,
++84 and +108 have their own native lifetimes. The embedded callback
+at +132 uses 10008D60. Layer 11, the initial empty message and the
+10165E40 handler come from 101662D0 and 10165FB0.
+
+The result entry calls 10166170. The phase flag at +196, account
+flag at +24 and region zero gate initialization. The allowance is read
+from player info +224. The ready callback independently checks phase
++208. A request consumes one press and starts a 30-tick cooldown.
+TEST hides the component. Result exit schedules the disabled state.
+
+10165DD0 changes the message key every 20 ticks and returns to ready
+after the callback at age 600. Only an explicit completion selects
+101661D0, plays slot 19 and holds the confirmation through age 120.
+10166270 supplies the original style-6 text coordinates (990,1262).
+The horizontal coordinate is outside the 768-pixel viewport. This
+binding preserves the observed command. Actual visibility during
+photo capture is unverified.
+
+Run `tools/verify_original_photo_window.py <root> <process-test-executable>`.
+It compares 1,356 updates with isolated original routines, including
+disabled and guest paths, allowance checks, cooldown, the one-frame
+request flag, callbacks, message keys, sound calls and timeout. Save
+outcomes are controlled inputs only in this comparator. The mounted
+guest route runs the actual process 73 for more than 18,000 ticks and
+does not request capture. This does not test a signed-in user, JPEG
+encoding, a server transaction or final on-device presentation.
+
 ## Credit display
 
 101681F0 initializes process 70 in hidden mode 2. Attract mode selects
@@ -3037,7 +3068,7 @@ cover is active. Retiring the dispatcher releases them even without
 another group-9 scene. The GPU recorder checks the retained sheet count.
 
 The fixture supplies the first return to mode selection and records
-processes 73 and 74. Processes 70, 71 and 72 use native bindings. Prepare, configure and child entry execute
+process 74. Processes 70 through 73 use native bindings. Prepare, configure and child entry execute
 the application bindings while their calls are observed. The attract owner resets data and applies the live volume. This does not verify the complete service
 side effects or title loop. Signed-in scene 30, the optional online
 owner and real device admission remain open.

@@ -3167,6 +3167,70 @@ void titleButtonEvents() {
     button.update({},points);
     CHECK(!button.captured && !button.ready() && button.age == -1);
 }
+void photoWindow(bool trace) {
+    using Window = Dispatch::PhotoWindow;
+    std::array<uint8_t,Window::size> image{};
+    Window window({image.data(),image.size()});
+    window.initialize();
+    Window::Inputs inputs{true,true,true,0,2};
+    OriginalBootText text{};
+    text.photoMessages = {"saving1","saving2","saving3","done"};
+    if (trace) {
+        unsigned action,flags;
+        while (std::cin >> action >> flags >> inputs.region >> inputs.remaining) {
+            inputs.enabled = flags&1;
+            inputs.allowShare = flags&2;
+            inputs.signedIn = flags&4;
+            switch (action) {
+            case 0: break;
+            case 1: window.enterResult(inputs); break;
+            case 2: window.press(); break;
+            case 3: window.beginSave(); break;
+            case 4: window.finishSave(false); break;
+            case 5: window.finishSave(true); break;
+            case 6: window.leaveResult(); break;
+            default: throw Error("Unknown window input");
+            }
+            const auto cue = window.advance(inputs);
+            std::vector<BootLabel> labels;
+            window.draw(text,labels);
+            std::cout << cue << ' ' << window.available() << ' ' << window.captureRequested();
+            for (unsigned off = 136; off < 196; off+=4) std::cout << ' ' << word(image.data()+off);
+            std::cout << ' ' << labels.size() << '\n';
+        }
+        return;
+    }
+    CHECK(!window.available() && !window.advance(inputs));
+    inputs.signedIn = false;
+    window.enterResult(inputs);
+    window.press();
+    CHECK(!window.advance(inputs) && !window.captureRequested() && !window.available());
+    inputs.signedIn = true;
+    window.enterResult(inputs);
+    CHECK(!window.advance(inputs) && !window.advance(inputs) && window.available());
+    window.press();
+    CHECK(!window.advance(inputs) && window.captureRequested());
+    window.press();
+    CHECK(!window.advance(inputs) && !window.captureRequested());
+    window.beginSave();
+    for (unsigned frame = 0; frame <= 600; ++frame) {
+        CHECK(!window.advance(inputs));
+        std::vector<BootLabel> labels;
+        window.draw(text,labels);
+        CHECK(labels.size()==1 && labels.front().text==text.photoMessages[(frame/20)%3]);
+        CHECK(labels.front().x==990 && labels.front().y==1262 && labels.front().style==6);
+    }
+    CHECK(!window.advance(inputs) && word(image.data()+136)==0x10166080);
+    window.beginSave();
+    CHECK(!window.advance(inputs));
+    window.finishSave(true);
+    CHECK(window.advance(inputs) == 19);
+    for (unsigned i = 0; i < 120; ++i) CHECK(!window.advance(inputs));
+    CHECK(!window.advance(inputs) && word(image.data()+136)==0x10166080);
+    window.leaveResult();
+    CHECK(!window.advance(inputs) && !window.available() && !window.advance(inputs));
+    CHECK(word(image.data()+136)==0x10165e40 && !word(image.data()+180));
+}
 void operatingHours(bool trace) {
     Dispatch::Application runtime;
     runtime.configured = true;
@@ -3277,6 +3341,7 @@ void appSelection() {
     CHECK(timer.countdown == 5940 && timer.displayedSeconds() == 99);
     creditDisplay(false);
     operatingHours(false);
+    photoWindow(false);
     using Prompt = Dispatch::Title::Prompt;
     CHECK(Prompt::select(1,1,10).layer == 2);
     CHECK(!Prompt::select(1,2,1).layer && !Prompt::select(0,3,9).layer);
@@ -3934,6 +3999,10 @@ int main(int argc, char **argv) {
         if (argc == 2) {
             if (std::string_view(argv[1]) == "--credit-display") {
                 creditDisplay(true);
+                return 0;
+            }
+            if (std::string_view(argv[1]) == "--photo-window") {
+                photoWindow(true);
                 return 0;
             }
             if (std::string_view(argv[1]) == "--operating-hours") {

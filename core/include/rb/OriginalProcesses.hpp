@@ -46,6 +46,7 @@ struct OriginalBootText {
     std::array<std::string, 6> animation;
     std::array<uint32_t, 4> volumeIds{};
     std::array<uint8_t,128> volumeCurve{};
+    std::array<std::string,4> photoMessages{};
     static OriginalBootText read(const Bytes &);
 };
 struct BootLabel {
@@ -1062,6 +1063,30 @@ class OriginalProcesses {
         void configure(uint32_t seconds,uint32_t offset,uint32_t minutes,bool on);
         int32_t sample(uint32_t seconds,uint32_t offset);
     };
+    // The view borrows the 196-byte CPhotoWindow owner allocated by process 73.
+    struct PhotoWindow {
+        static constexpr unsigned size = 196;
+        struct Inputs {
+            bool enabled = false, allowShare = false, signedIn = false;
+            unsigned region = 0;
+            int32_t remaining = 0;
+            bool eligible() const { return enabled && signedIn && region == 0; }
+        };
+        explicit PhotoWindow(AvsArenaSpan);
+        void initialize();
+        void enterResult(const Inputs &);
+        void leaveResult();
+        bool available() const;
+        void press();
+        void beginSave();
+        void finishSave(bool success);
+        unsigned advance(const Inputs &);
+        void draw(const OriginalBootText &,std::vector<BootLabel> &) const;
+        bool captureRequested() const { return image[188] != 0; }
+      private:
+        uint8_t *image;
+        void schedule(uint32_t method);
+    };
     struct AppServices;
     struct Application {
         ClosingWatch shop;
@@ -1069,6 +1094,8 @@ class OriginalProcesses {
         bool prepared = false, configured = false, coinBlocked = true;
         std::function<void(std::string_view)> event;
         std::function<void()> coinSound;
+        std::function<PhotoWindow::Inputs()> photoInputs;
+        std::function<void(unsigned)> photoCue;
         std::function<uint32_t()> ratio;
         std::function<void()> refreshClock;
         std::function<std::array<int32_t,2>()> slotBalance;
@@ -1133,6 +1160,8 @@ class OriginalProcesses {
         // At most seven requests on a mode change and five on exit.
         std::array<LampRequest, 12> lampRequests{};
         uint32_t lampRequestCount = 0;
+        uint32_t photoWindowTicks = 0;
+        bool photoCaptureRequested = false;
         OriginalCabinetInput::Masks ioKeys;
         bool errorReady = false, errorVisible = false, tableValid = false, admitted = false;
         uint32_t registrations = 0, layers = 0, slots = 0, mailboxes = 0, messages = 0;
