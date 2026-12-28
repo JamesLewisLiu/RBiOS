@@ -13,7 +13,7 @@ struct ProcessRig {
     }
     static void startFollowing(OriginalProcesses &d,unsigned id,OriginalProcesses::Allocate allocate) {
         d.prepare({{{0,4,OriginalProcessTable::bootFactory},{23,4,0x10001900},
-                    {24,4,0x10001970},{27,4,0x10001c40}}},std::move(allocate),{});
+                    {24,4,0x10001970},{27,4,0x10001c40},{31,4,0x10001e90}}},std::move(allocate),{});
         if (!d.admit(id,{})) throw Error("Missing post-caution scene");
     }
     static void startCaution(OriginalProcesses &d, OriginalProcesses::Allocate allocate) {

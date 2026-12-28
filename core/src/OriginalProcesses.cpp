@@ -4167,7 +4167,11 @@ struct OriginalProcesses::Impl {
         release(game);
     }
     void releaseFollowing(unsigned id,uint8_t *p) {
-        if (id == 26) {
+        if (id == 31) {
+            dropPanelList(p,144);
+            for (auto it = selectBlocks.rbegin(); it != selectBlocks.rend(); ++it) release(*it);
+            selectBlocks.clear();
+        } else if (id == 26) {
             for (unsigned offset : {348,344})
                 if (word(p+offset)) releaseUnlocks(target(p+offset));
             resultAge = 0;
@@ -5751,7 +5755,18 @@ struct OriginalProcesses::Impl {
         sceneTasks = s->tasks;
         sceneLoadFailure = nullptr;
         seq[4] = 0;
-        if (id == 25) {
+        if (id == 31) {
+            // 100BE020 snapshots the account before requesting menu close.
+            if (!s->cardOutSignedIn) throw Error("Missing card-out account");
+            scene[216] = s->cardOutSignedIn();
+            if (app.overlays && app.overlays->menu) {
+                auto &menu = *app.overlays->menu;
+                menu.requested = 0;
+                menu.ready = menu.timerEnabled = menu.timerPending = false;
+                menu.ticks = 0;
+                menu.callback = 0x101678f0;
+            }
+        } else if (id == 25) {
             enterMusicSelect(scene,app);
         } else if (id == 23) {
             if (!s->character || !s->loadCharacter || !s->displayMode)
@@ -5793,6 +5808,10 @@ struct OriginalProcesses::Impl {
         } else if (followingId == 25) {
             load(PostCaution::musicSelect);
             following->loadSmallJackets();
+        } else if (followingId == 31) {
+            // 100BDFE0 stops on the first failed member.
+            for (const auto id : PostCaution::cardOutPackages)
+                if (!following->load(id)) break;
         } else if (followingId == 26) {
             if (!following->loadStageResultPackages) throw Error("Missing result resource service");
             following->loadStageResultPackages(following->load);
@@ -9196,8 +9215,62 @@ struct OriginalProcesses::Impl {
             updateImage(6+i,keys[6+i],0);
         }
     }
+    void setupCardOut(uint8_t *scene) {
+        if (scene[216]) throw Error("Signed-in card-out initialization unavailable");
+        if (!selectBlocks.empty() || !following->cardOutText || !following->finishGuestPlay ||
+            !following->displayTiming) throw Error("Missing card-out services");
+        // 100BD560. Each bt copy owns a separate playhead.
+        following->bind(31);
+        const auto count = unsigned(PostCaution::cardOutMovies.size());
+        const auto movies = selectChild(followingOwner,176,count*4);
+        put(scene+180,count);
+        for (unsigned i = 0; i < count; ++i) put(at(movies,4*i),i+1);
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto id = selectComposition(6+i,8+i,true,false);
+            selectCompositionName(id,"bt_cmp");
+            link(followingOwner,184+4*i,id);
+            appendPanelObject(followingOwner,144,id);
+        }
+        const auto labels = following->cardOutText();
+        const char *markers[] = {"te_gameend","te_gameend","te_eapass","te_saving"};
+        constexpr unsigned parents[] = {2,3,2,4};
+        for (unsigned i = 0; i < labels.size(); ++i) {
+            const auto &label = labels[i];
+            if (label.text.size() >= 512) throw Error("Invalid card-out text length");
+            const auto id = selectChild(followingOwner,192+4*i,0x4bc);
+            auto *p = at(id);
+            put(p,0x102939c8);
+            p[12] = p[13] = p[1200] = 1;
+            put(p+16,18);
+            put(p+20,label.style);
+            put(p+24,5);
+            std::memcpy(p+28,label.text.c_str(),2*(label.text.size()+1));
+            for (unsigned offset : {1060,1064,1080,1196}) put(p+offset,0x3f800000);
+            put(p+1116,parents[i]);
+            std::memcpy(p+1120,markers[i],std::strlen(markers[i])+1);
+            appendPanelObject(followingOwner,144,id);
+        }
+        for (unsigned i = 0; i < 2; ++i) {
+            auto *button = at(selectChild(followingOwner,208+4*i,496));
+            selectButton(button,5,i ? "bt_no" : "bt_yes",6+i);
+            button[228] = 1;
+        }
+        following->finishGuestPlay();
+        link(followingOwner,72,followingOwner);
+        put(scene+80,0x100bd3c0);
+        scene[121] = 1;
+        following->displayTiming(5,140.);
+    }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
+        if (followingId == 31) {
+            if (phase == 1) {
+                setupCardOut(scene);
+                throw Error("Card-out auxiliary reset 100832A0 unavailable");
+            }
+            stepBaseScene(scene,seq);
+            return;
+        }
         if (followingId == 26) {
             if (phase == 1) {
                 if (!following->prepareResultSkill) throw Error("Missing result skill service");
@@ -10228,6 +10301,10 @@ struct OriginalProcesses::Impl {
         } else if (level == 4 && id == 25 && row->factory == 0x100019e0) {
             scene = createScene(0x220,0x1029090c);
             createMusicSelect(scene);
+        } else if (level == 4 && id == 31 && row->factory == 0x10001e90) {
+            scene = createScene(232,0x102921a4);
+            *at(scene,121) = 1;
+            initPanelList(scene,144);
         } else if (level == 4 && id == 26 && row->factory == 0x10001bd0) {
             // 100C1290 constructs the 72-byte callback and component list
             // before its three result panel owners are assigned.
@@ -10633,7 +10710,7 @@ struct OriginalProcesses::Impl {
             put(scene+44,0);
             break;
         }
-        case 23: case 24: case 25: case 26: case 27: case 35: case 37:
+        case 23: case 24: case 25: case 26: case 27: case 31: case 35: case 37:
             startFollowing(id,scene,seq,services.app);
             break;
         case 22:
@@ -10804,7 +10881,7 @@ struct OriginalProcesses::Impl {
         case 7: case 8:
             stepBattle(id,scene,seq,argument);
             break;
-        case 23: case 24: case 25: case 26: case 27: case 35: case 37:
+        case 23: case 24: case 25: case 26: case 27: case 31: case 35: case 37:
             try { stepFollowing(scene,seq,services.app); }
             catch (...) {
                 joinBaseScene();
@@ -11141,6 +11218,7 @@ struct OriginalProcesses::Impl {
                     following->drawResult(resultAge-1,resultNumbers,out.labels);
                 break;
             case 24:
+            case 31: // 100BC670 submits no components during the worker phase.
             case 22: // 100BE460. AFP layer submission is independent.
             case 14: // 100C6BE0 submits no immediate geometry.
             case 7: case 8:
@@ -11195,7 +11273,7 @@ struct OriginalProcesses::Impl {
         } else if ((id == 7 || id == 8) && battleServices) {
             if (id == 7) battleServices->endLocalBattle();
             battleServices = nullptr;
-        } else if ((id == 23 || id == 24 || id == 25 || id == 26 || id == 27 || id == 35 || id == 37) && following) {
+        } else if ((id == 23 || id == 24 || id == 25 || id == 26 || id == 27 || id == 31 || id == 35 || id == 37) && following) {
             joinBaseScene();
             releaseFollowing(id,at(owner));
         } else if (id == 22 && caution) {

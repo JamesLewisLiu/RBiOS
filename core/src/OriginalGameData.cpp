@@ -935,6 +935,17 @@ void setSongFilters(Byte *dst,uint32_t low,uint32_t high) {
 
 const OriginalGameData::Battle &OriginalGameData::battle() const { return impl_->battle; }
 
+void OriginalGameData::finishGuestPlay(const Clock &clock) {
+    auto &d = *impl_;
+    if (d.info.initialized != count || !clock) throw Error("Missing guest end context");
+    auto *account = d.bytes(Kind::account);
+    if (account[24]) throw Error("Card-backed play end unavailable");
+    // 100BDE37 stores the full AVS millisecond timestamp before the flags.
+    const uint64_t now = clock();
+    std::memcpy(account+160,&now,sizeof(now));
+    account[21] = uint8_t(word(d.bytes(Kind::stageResult)+10688));
+    account[20] = 1;
+}
 void OriginalGameData::beginBattle(const Tables &tables,bool local) {
     auto &d = *impl_;
     if (d.info.initialized != count) throw Error("Battle data unavailable");

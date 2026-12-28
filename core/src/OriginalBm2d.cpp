@@ -1847,20 +1847,31 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
 
 void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &services,
                                            const OriginalGameTables &tables,AvsNativeFilesystem &files) {
-    services.load = [this,&tables,&files](unsigned row) {
+    services.load = [this,&tables,&files,region=services.region](unsigned row) {
         if (row >= tables.residents.size()) return false;
         auto &s = *impl_;
         const auto &entry = tables.residents[row];
-        if (entry.storage != 2 || entry.regional) return false;
+        const bool localized = row == 22 || row == 58;
+        if (entry.storage != 2 || entry.regional != unsigned(localized)) return false;
         if (!entry.group) {
             const auto &loaded = residents().state().rows;
             return std::find(loaded.begin(),loaded.end(),row) != loaded.end();
         }
         if (entry.group != 9) return false;
         if (s.postPackages.count(row)) return true;
-        auto package = s.readTitle(files,row,entry.name);
+        auto read = [&](unsigned language) {
+            auto name = entry.name;
+            if (localized) {
+                const auto marker = name.find("%s");
+                if (marker == std::string::npos) throw Error("Invalid card-out language package");
+                name.replace(marker,2,language == 2 ? "ka" : "ja");
+            }
+            return s.readTitle(files,row,name);
+        };
+        auto package = read(region);
+        if (!package && localized && region == 2) package = read(0);
         if (!package) return false;
-        if (row == 14 || row == 18 || row == 30 || row == 35 || row == 39 || row == 41 || row == 43 || row == 45 ||
+        if (localized || row == 14 || row == 18 || row == 30 || row == 35 || row == 39 || row == 41 || row == 43 || row == 45 ||
             row == 47 || row == 54 || row == 65 || row == 70 || row == 72 || row == 77 ||
             row == 83 || row == 91) {
             if (!s.postPackages.count(row-1)) return false;
@@ -1894,7 +1905,28 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         impl_->characterPackage = std::move(package);
         return true;
     };
+    services.cardOutText = [&tables,region=services.region] {
+        std::array<OriginalProcesses::PostCaution::EndLabel,4> labels{};
+        constexpr unsigned ids[] = {77,77,80,78};
+        const unsigned first = region == 2 ? 89 : region == 3 ? 178 : 0;
+        for (unsigned i = 0; i < labels.size(); ++i) {
+            const auto &phrase = tables.fonts.phrases.at(first+ids[i]);
+            labels[i] = {phrase.style,phrase.text};
+        }
+        return labels;
+    };
     services.bind = [this](unsigned id) {
+        if (id == 31) {
+            auto &s = *impl_;
+            if (!s.postLayers.empty()) throw Error("Stale card-out movie table");
+            for (const auto &movie : OriginalProcesses::PostCaution::cardOutMovies)
+                s.postLayers.push_back(s.makeMusicLayer(movie));
+            for (unsigned i = 0; i < 2; ++i) {
+                s.postLayers[7+i].userParams[0] = 0x80000001u;
+                s.placePostLayer(5+i,7+i,"bt_cmp");
+            }
+            return;
+        }
         if (id == 35) {
             auto &s = *impl_;
             if (!s.postLayers.empty()) throw Error("Stale VS movie table");

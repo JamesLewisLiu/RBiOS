@@ -22,7 +22,7 @@ namespace {
 using namespace rb;
 namespace fs = std::filesystem;
 using Fixture = rb::test::ResidentFixture;
-bool versusTrace = false, rankTrace = false;
+bool versusTrace = false, rankTrace = false, multiStage = false;
 using Kind = AvsFilesystemResources::Kind;
 void check(bool ok, int line) {
     if (!ok)
@@ -692,20 +692,36 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     const auto nextBattle = post.nextBattleScene;
     const auto drawResult = post.drawResult;
     const auto startResultSound = post.startResultSound;
-    for (unsigned id : {8u,7u}) {
+    // The allocator persists across all scene changes in a single battle.
+    std::unique_ptr<OriginalProcesses> session;
+    uint8_t *select = nullptr, *versus = nullptr, *resultScene = nullptr, *game = nullptr, *playing = nullptr;
+    bool retired = false, vsRetired = false, stageReleased = false;
+    unsigned roundsPlayed = 0;
+    uint8_t *pendingSelection = nullptr;
+    bool expectingSelection = false;
+    std::vector<Bytes> priorRows;
+    for (unsigned pass = 0; pass < (multiStage ? 6u : 2u); ++pass) {
+        const bool continuing = multiStage && pass;
+        const unsigned id = !multiStage && pass ? 7u : 8u;
+        if (!continuing) session = std::make_unique<OriginalProcesses>();
+        auto &flow = *session;
+        retired = vsRetired = stageReleased = false;
+        select = pendingSelection;
+        pendingSelection = nullptr;
+        expectingSelection = false;
+        versus = resultScene = game = playing = nullptr;
         selectionTicks = guideTicks = inputTicks = 0;
         startSong = 0;
         requestedSong = UINT32_MAX;
         previewPlays = previewRequests = 0;
         moved = switched = cardSelected = false;
         genreIndex = id == 8 ? 0 : 5;
-        OriginalProcesses flow;
-        uint8_t *select = nullptr, *versus = nullptr;
+
         unsigned confirmedSong = UINT32_MAX, confirmedDifficulty = UINT32_MAX;
-        bool retired = false, versusJoined = false, versusBound = false, finishedLocal = false;
+        bool versusJoined = false, versusBound = false, finishedLocal = false;
         const auto eventsBefore = events.size();
         size_t vsPackages = 0, stagePackages = 0;
-        uint8_t *resultScene = nullptr;
+
         bool resultJoined = false, resultReleased = false, resultBound = false;
         post.bindResultMovies = [&](const auto &links) {
             CHECK(resultJoined && resultScene && word(resultScene+180) == 25);
@@ -738,6 +754,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 CHECK(resultReleased && !resumed);
                 resumed = true;
                 childAfterResult = child;
+                expectingSelection = multiStage && child == 25;
             }
             return child;
         };
@@ -862,9 +879,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             resultBound = true;
         };
         std::vector<unsigned> resultPackages;
-        bool vsRetired = false, stageJoined = false;
+        bool stageJoined = false;
         OriginalProcesses::PostCaution::VersusFrame vsFrame{};
-        uint8_t *game = nullptr;
+
         unsigned stageTicks = 0, stageHits = 0, stageTouches = 0, stageDraws = 0, songPosition = 0;
         int stageCreated = 0, stageProcessed = 0;
         unsigned endFrames = 0;
@@ -877,7 +894,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         std::shared_ptr<MusicSheet> played;
         std::weak_ptr<OriginalStageController> actors;
         OriginalProcesses::PostCaution::StageRequest request{};
-        bool resultWritten = false, bankRestored = false, stageReleased = false;
+        bool resultWritten = false, bankRestored = false;
         auto cardStats = [&](unsigned character) {
             const auto *cards = data.block(data.owner(OriginalGameData::Kind::charaCard)).bytes+4;
             for (unsigned i = 0; i < 86; ++i)
@@ -894,9 +911,19 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         };
         post.writeStageResult = [&](const OriginalStageController &stage,auto modes,auto recording) {
             CHECK(!resultWritten && stage.song == request.song && modes[0] == 0 && modes[1] == 3);
-            for (const auto &entries : data.battle().notes[request.index])
-                for (size_t j = 0; j < entries.size(); j += 4)
-                    CHECK(word(entries.data()+j) == 0x06007fff);
+            unsigned previous = unsigned(priorRows.size());
+            while (previous && (word(priorRows[previous-1].data()+8) != request.song ||
+                                word(priorRows[previous-1].data()+12) != request.difficulty)) --previous;
+            for (unsigned side = 0; side < 2; ++side) {
+                const auto &entries = data.battle().notes[request.index][side];
+                if (previous) {
+                    const auto &prior = data.battle().notes[previous-1][side];
+                    CHECK(entries == prior && entries.data() != prior.data());
+                } else {
+                    for (size_t j = 0; j < entries.size(); j += 4)
+                        CHECK(word(entries.data()+j) == 0x06007fff);
+                }
+            }
             writeResult(stage,modes,recording);
             const auto *rows = data.block(data.owner(OriginalGameData::Kind::stageResult)).bytes;
             const auto *row = rows+4+1780*request.index;
@@ -1003,7 +1030,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 if (event.side == 0 && event.result.original.grade == 0) ++stageHits;
             };
         };
-        uint8_t *playing = nullptr;
+
         OriginalProcesses::PostCaution::VersusLayout vsLayout{};
         unsigned vsTicks = 0, readyTicks = 0, stampCount = 0;
         unsigned initialSpeed = 0, initialJust = 0;
@@ -1096,12 +1123,15 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 versusBound = true;
             }
         };
-        menu = {};
-        menu.apply = [](unsigned row) { CHECK(row == 2 || row == 6); };
+        if (!continuing) {
+            menu = {};
+            menu.apply = [](unsigned row) { CHECK(row == 2 || row == 6); };
+        }
         const auto free = tasks.freeCount();
-        test::ProcessRig::startBattle(flow,id,[&](size_t n) {
+        if (!continuing) test::ProcessRig::startBattle(flow,id,[&](size_t n) {
             auto block = std::make_unique<uint8_t[]>(n);
-            if (!retired && n == 0x220 && !select) select = block.get();
+            if (expectingSelection && n == 0x220 && !pendingSelection) pendingSelection = block.get();
+            else if (!retired && n == 0x220 && !select) select = block.get();
             if (retired && !vsRetired && n == 0x1b8 && !versus) versus = block.get();
             if (stageReleased && n == 0x190 && !resultScene) resultScene = block.get();
             if (vsRetired && !stageReleased && n == 0x4c && !playing) playing = block.get();
@@ -1165,7 +1195,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     CHECK(tasks.wait(word(resultScene+68)) == 0);
                     resultJoined = true;
                 }
-                if (select && selectionTicks >= (id == 8 ? 156u : 86u) && word(select+88)) {
+                if (select && selectionTicks >= (pass == 0 ? 156u : 86u) && word(select+88)) {
                     exitMethods.push_back(word(select+88));
                     if (id == 7 && exitMethods.size() == 1) {
                         const auto &record = network.record();
@@ -1238,16 +1268,18 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " ms=" << songPosition << '\n';
         if (!boundary.empty())
             throw Error("Unexpected music selection boundary: "+boundary);
-        CHECK(guideTicks == (id == 8 ? 68u : 0u));
+        CHECK(guideTicks == (pass == 0 ? 68u : 0u));
         CHECK(inputTicks >= 38 && moved && switched && cardSelected);
         std::cerr << "result frames=" << entryFrames << " displayed=" << resultFrames
                   << " ready=" << readyFrames << " child=" << childAfterResult << "\n";
-        CHECK(resumed && childAfterResult == 25 && resultFrames > entryFrames);
+        const bool terminal = multiStage && childAfterResult == OriginalProcessTable::end;
+        CHECK(resumed && (terminal || childAfterResult == 25) && resultFrames > entryFrames);
         CHECK(network.record()[12864] && network.record()[12865]);
         CHECK(!network.record()[12916] && !network.record()[12917]);
         CHECK(!word(network.record().data()+13243));
         CHECK(readyFrames == (id == 8 ? 6u : 1801u) && !menu.timerEnabled);
-        CHECK(data.battle().round == 1 && request.index == unsigned(id == 7));
+        CHECK(data.battle().round == (multiStage ? pass+unsigned(!terminal) : 1u));
+        CHECK(request.index == pass);
         CHECK(rankTrace ? awardFrames >= 340 : awardFrames == 0);
         post.updateUnlock = updateAward;
         post.resultAwards = resultAwards;
@@ -1265,9 +1297,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(endFrames == (forceRetire ? 121u : 0u));
         CHECK(played && stageCreated == int(played->objects.size()) && stageProcessed > 0);
         CHECK(songPosition > 1000 && songStarts == startsBefore+1 && actors.expired());
-        CHECK(id == 8 ? stageHits == 117 && stageTouches == stageHits : !stageTouches && !stageHits);
+        if (continuing) CHECK(stageTouches == 130 && stageHits == stageTouches);
+        else CHECK(id == 8 ? stageHits == 117 && stageTouches == stageHits : !stageTouches && !stageHits);
         CHECK((!guideTicks || guideSong != startSong) && confirmedSong == tapSong && retired && versusBound);
-        CHECK(vsPackages == 5 && versusJoined && selectionTicks == (id == 7 ? 92u : 159u));
+        CHECK(vsPackages == 5 && versusJoined && selectionTicks == (pass == 0 ? 159u : id == 7 ? 92u : 89u));
         CHECK(vsRetired && stageJoined && stagePackages == 14);
         CHECK(showedStamp == (stampCount > 0));
         if (versusTrace && id == 7) CHECK(stampCount == 12);
@@ -1287,7 +1320,12 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
               modes[modes.size()-2] == 15 && modes.back() == 12);
         const auto *stages = data.block(data.owner(OriginalGameData::Kind::stageResult)).bytes;
         const auto *stage = stages+4+1780*request.index;
-        CHECK(word(stages+10684) == request.index+1 && stage[297]);
+        CHECK(word(stages+10684) == request.index+unsigned(!terminal) && bool(stage[297]) == !terminal);
+        if (multiStage) {
+            for (unsigned i = 0; i < priorRows.size(); ++i)
+                CHECK(!std::memcmp(priorRows[i].data(),stages+4+1780*i,1780));
+            priorRows.emplace_back(stage,stage+1780);
+        }
         CHECK(word(stage) == (id == 7) && word(stage+8) == confirmedSong && word(stage+12) == confirmedDifficulty);
         CHECK(word(stage+16) == confirmedDifficulty && word(stage+20) == 1);
         CHECK(!stage[28] && word(stage+32) == 1 && word(stage+1176) < 16 && stage[1180]);
@@ -1304,7 +1342,17 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(word(config+196) == vsFrame.speed && word(stage+1060) == vsFrame.speed);
         CHECK(word(config+204) == vsFrame.just && word(stage+1068) == vsFrame.just);
         CHECK(word(config+200) == 2 && word(stage+1064) == 2);
-        CHECK(stage[128] && stage[204] && !word(stage+1656) && !word(stage+1660));
+        CHECK(stage[128] && stage[204] && !word(stage+1656));
+        CHECK(word(stage+1660) == (multiStage && pass == 2 ? 130u : 0u));
+        if (multiStage) {
+            constexpr unsigned xp[] = {709,1493,2277};
+            CHECK(pass < 3 && terminal == (pass == 2));
+            CHECK(confirmedSong == (pass ? 646u : 700u) && !confirmedDifficulty);
+            CHECK(currentCard[0] == pass && currentCard[1] == xp[pass]);
+            const auto *record = data.block(data.owner(OriginalGameData::Kind::musicRecord)).bytes+
+                                 4+148*(confirmedSong+945*confirmedDifficulty);
+            CHECK(word(record+8) == (pass == 2 ? 2u : 1u));
+        }
         for (unsigned side = 0; side < 2; ++side) {
             const auto &notes = data.battle().notes[request.index][side];
             CHECK(!notes.empty());
@@ -1320,7 +1368,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(word(data.battle().setup.data()+0xf4) == 1);
         std::cerr << "preview flow=" << id << " requests=" << previewRequests
                   << " starts=" << previewPlays << " final=" << requestedSong << '\n';
-        CHECK(previewRequests == (id == 8 ? 2u : 1u) && previewPlays == previewRequests && requestedSong == tapSong);
+        CHECK(previewRequests == (pass == 0 ? 2u : 1u) && previewPlays == previewRequests && requestedSong == tapSong);
         CHECK(!audio.firstStreamMilliseconds());
         CHECK(loaded && tasks.freeCount() == free && menu.current == 6);
         CHECK(finishedLocal == (id == 7) && network.state().musicSearch.attempts == unsigned(id == 8));
@@ -1331,11 +1379,79 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         for (unsigned i = 0; i < battle.songs.size(); ++i)
             CHECK(bool(battle.songs[i]) == (std::count(battle.charts[i].begin(),battle.charts[i].end(),1) != 0));
         CHECK(files.registry().mountedCount() == 1);
+        ++roundsPlayed;
+        if (multiStage) {
+            std::cerr << "round " << roundsPlayed << " song=" << confirmedSong << " next=" << childAfterResult << "\n";
+            if (!terminal) {
+                CHECK(pendingSelection && word(pendingSelection) == 0x1029090c);
+                continue;
+            }
+            CHECK(!pendingSelection);
+        }
         flow.stop();
+        if (terminal) {
+            // The isolated battle root has no process 2. Exercise its
+            // live selector and pass the returned child to a fresh rig,
+            // retaining all game data, AVS, sound and graphics owners.
+            const auto child = selection.next(id,false);
+            CHECK(child == 31);
+            OriginalProcesses end;
+            uint8_t *owner = nullptr;
+            bool joined = false, bound = false, timed = false, released = false;
+            std::vector<unsigned> loads;
+            post.load = [&](unsigned row) {
+                loads.push_back(row);
+                return loadStage(row);
+            };
+            post.bind = [&](unsigned scene) {
+                CHECK(scene == 31 && owner && joined && !owner[216] && !bound);
+                bindVersus(scene);
+                bound = true;
+            };
+            post.displayTiming = [&](unsigned mode,double bpm) {
+                CHECK(mode == 5 && bpm == 140 && bound && !timed);
+                CHECK(word(owner+80) == 0x100bd3c0 && word(owner+180) == 10);
+                CHECK(word(owner+172) == 6 && word(owner+208) && word(owner+212));
+                timed = true;
+            };
+            post.release = [&](unsigned scene) {
+                CHECK(scene == 31);
+                releaseSelection(scene);
+                released = true;
+            };
+            test::ProcessRig::startFollowing(end,child,[&](size_t size) {
+                auto block = std::make_unique<uint8_t[]>(size);
+                if (size == 232 && !owner) owner = block.get();
+                return block;
+            });
+            std::string stopped;
+            try {
+                for (unsigned i = 0; i < 10; ++i) {
+                    CHECK(end.update(services,{}));
+                    CHECK(owner && word(owner) == 0x102921a4 && owner[121]);
+                    if (owner[66] && !joined) {
+                        CHECK(tasks.wait(word(owner+68)) == 0);
+                        joined = true;
+                    }
+                    end.draw({},{});
+                    end.finishFrame();
+                }
+            } catch (const Error &e) { stopped = e.what(); }
+            std::cerr << "card-out packages=" << loads.size() << " next=" << stopped << '\n';
+            if (stopped != "Card-out auxiliary reset 100832A0 unavailable") throw Error(stopped);
+            CHECK(joined && bound && timed && released && tasks.freeCount() == free);
+            CHECK(loads == std::vector<unsigned>({21,22,57,58}));
+            const auto *account = data.block(data.owner(OriginalGameData::Kind::account)).bytes;
+            CHECK(account[20] && !account[21] && word(account+160) == 41000 && !word(account+164));
+            end.stop();
+            CHECK(files.registry().mountedCount() == 1);
+            break;
+        }
     }
-    CHECK(selections >= 4 && clocks == 2);
-    CHECK(panelsBound == 2 && foldersBuilt == 2 && infoBound == 2 && friendsBound == 2);
-    CHECK(shopBound == 2 && recommendationWindows == 2 && memoryCount == 2);
+    CHECK(roundsPlayed == (multiStage ? 3u : 2u));
+    CHECK(selections >= 2*roundsPlayed && clocks == roundsPlayed);
+    CHECK(panelsBound == roundsPlayed && foldersBuilt == roundsPlayed && infoBound == roundsPlayed && friendsBound == roundsPlayed);
+    CHECK(shopBound == roundsPlayed && recommendationWindows == roundsPlayed && memoryCount == roundsPlayed);
     network.stop();
     audio.stop();
 }
@@ -2002,10 +2118,21 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--card-out-movies") {
+            for (const auto &movie : OriginalProcesses::PostCaution::cardOutMovies)
+                std::cout << movie.package << ' ' << movie.name << ' ' << movie.level << ' '
+                          << movie.play << ' ' << movie.visible << '\n';
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--result-movies") {
             for (const auto &movie : OriginalProcesses::PostCaution::resultMovies)
                 std::cout << movie.package << ' ' << movie.name << ' ' << movie.level << ' '
                           << movie.play << ' ' << movie.visible << '\n';
+            return 0;
+        }
+        if (argc == 3 && std::string(argv[1]) == "--multi") {
+            multiStage = true;
+            run(fs::canonical(argv[2]),nullptr,true);
             return 0;
         }
         if (argc == 3 && (std::string(argv[1]) == "--tutorial" || std::string(argv[1]) == "--versus" ||

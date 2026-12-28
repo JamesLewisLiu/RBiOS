@@ -259,6 +259,7 @@ class OriginalGameData {
         bool active = false;
     };
     const Battle &battle() const;
+    void finishGuestPlay(const Clock &);
     void beginBattle(const OriginalGameTables &,bool local);
     void beforeBattleScene(const OriginalGameTables &,unsigned scene);
     unsigned nextBattleScene(unsigned previous);

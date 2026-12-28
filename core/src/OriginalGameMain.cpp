@@ -32,6 +32,10 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
     beforeBattleScene = [&data,&tables](unsigned id) { data.beforeBattleScene(tables,id); };
     nextBattleScene = [&data](unsigned id) { return data.nextBattleScene(id); };
     endLocalBattle = [&network] { network.resetSession(); };
+    cardOutSignedIn = [&data] {
+        return data.block(data.owner(OriginalGameData::Kind::account)).bytes[24] != 0;
+    };
+    finishGuestPlay = [&data,clock] { data.finishGuestPlay(clock); };
     enterMusicSelect = [&data,&tables,clock] { return data.enterMusicSelect(tables,clock); };
     prepareMusicSelect = [&data] { return data.prepareMusicSelect(); };
     musicPanelRecords = [&data](uint8_t *p,size_t n) { data.musicPanelRecords(p,n); };

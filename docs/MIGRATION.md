@@ -180,3 +180,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Guest result award windows](ORIGINAL_TEST_FLOW.md#guest-result-award-windows) covers both release windows, grade items, the screen plate and entry callback state zero.
 - [Result entry and outcome playback](ORIGINAL_TEST_FLOW.md#result-entry-and-outcome-playback) covers the guest result transition, score digits, original clear and failure movies and touch skip.
 - [Guest result continuation](ORIGINAL_TEST_FLOW.md#guest-result-continuation) covers rank and award playback, NEXT, expiry and the battle parent's next selection request.
+- [Continuous guest play and card-out admission](ORIGINAL_TEST_FLOW.md#continuous-guest-play-and-card-out-admission) covers two actual returns to selection, repeat-chart collection ownership and guest scene 31 initialization.

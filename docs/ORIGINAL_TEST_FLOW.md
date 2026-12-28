@@ -2778,5 +2778,46 @@ It supplies the timer tick, button edge, graphics services and process
 mailbox. The ordinary paths match 1,827 post-outcome callback records.
 The rank and award variant is checked in the native mounted test.
 Physical input, full overlay presentation, network matches, card-only
-features, extra-stage entry, final results and a continuous playthrough
-remain unverified. The physical security check is unchanged.
+features, extra-stage entry and final results remain unverified. See the continuous guest fixture below. The physical security check is unchanged.
+
+## Continuous guest play and card-out admission
+
+Run rboriginalresident --multi with a mounted root. Unlike the earlier
+two isolated battle roots, this test creates process 8 once. The same
+dispatcher, AVS tasks, display, audio engine, network owner, application
+RNG and session data remain live for all three stages. The test follows
+the real 100ECF40 stage cursor and checks that each new selection owner
+has already been allocated when the parent yields. Only per-stage
+observers and injected inputs are renewed.
+
+| Stage | Song | Local points | Rival points | JUST contacts | XP | Card level | Child |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 700 | 709 | 572 | 117 | 709 | 0 | 25 |
+| 2 | 646 | 784 | 669 | 130 | 1493 | 1 | 25 |
+| 3 | 646 | 784 | 718 | 130 | 2277 | 2 | End |
+
+Each repeated chart receives independent copies of the two previous
+note arrays. The third run starts with 130 collected hits on side one.
+The test compares every earlier 1,780-byte stage row after each return,
+checks the play counter and checks both changes of card level. The
+listed scores describe native fixture runs, not a cabinet trace.
+
+The isolated battle fixture has no process 2. After the terminal return,
+the test invokes the actual 100ED610 selector with the guest state. It
+then admits the selected scene 31 in a fresh dispatcher using the same
+session owners. This does not exercise the application mailbox between
+the battle parent and the card-out scene.
+
+10001E90 and 100BC940 create a 232-byte CCardOutScene with tag 102921A4.
+100BE020 snapshots the account flag. The 100BDFE0 worker requests rows
+21, 22, 57 and 58, retaining localized companion atlases. 100BD560
+constructs ten movies, two button compositions, four regional text
+bindings and two buttons. 100BDE37 writes the guest end timestamp and
+battle mode to the account owner. The first guest callback is 100BD3C0.
+The result movie verifier also compares all ten card-out descriptors
+with the original instruction range ending at 100BD72F.
+
+The current boundary is the auxiliary reset at 100832A0. Card-out
+playback, the complete end-of-session cleanup, signed-in scene 30 and
+the return to attract mode remain open. Release device admission is
+unchanged.

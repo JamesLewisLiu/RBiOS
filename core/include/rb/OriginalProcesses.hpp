@@ -453,6 +453,18 @@ class OriginalProcesses {
         };
         // 100B7E50 and the 16 descriptors passed to 10066D20 at 100B8352.
         static constexpr std::array<unsigned,5> versusPackages{38,39,10,11,68};
+        static constexpr std::array<unsigned,4> cardOutPackages{21,22,57,58};
+        static constexpr std::array<MusicPanelMovie,10> cardOutMovies{{
+            {21,"bg",21,true,false},{21,"base",20,true,false},
+            {21,"base_guest",20,true,false},{21,"saving",20,true,false},
+            {21,"con",20,true,false},{21,"bt",19,true,false},
+            {21,"bt",19,true,false},{21,"bt_yes",18,false,false},
+            {21,"bt_no",18,false,false},{57,"gameover",17,true,false}
+        }};
+        struct EndLabel { uint32_t style; std::u16string text; };
+        std::function<bool()> cardOutSignedIn;
+        std::function<void()> finishGuestPlay;
+        std::function<std::array<EndLabel,4>()> cardOutText;
         // 100C348A -> 10066D20, unfiltered normal and local guests.
         static constexpr std::array<MusicPanelMovie,25> resultMovies{{
             {40,"result",40,true,false},{40,"music_main",39,true,false},
