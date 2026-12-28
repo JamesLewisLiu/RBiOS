@@ -183,3 +183,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Continuous guest play and card-out admission](ORIGINAL_TEST_FLOW.md#continuous-guest-play-and-card-out-admission) covers two actual returns to selection, repeat-chart collection ownership and guest scene 31 initialization, auxiliary reset and guest display timing.
 - [Guest game over and switch playback](ORIGINAL_TEST_FLOW.md#guest-game-over-and-switch-playback) covers session reset, duration, the game-over movie, shared RNG, switch cover and the local coin-end event.
 - [Return to the attract parent](ORIGINAL_TEST_FLOW.md#return-to-the-attract-parent) covers the mounted process 2 mailbox, touch owner, scene 31 return and switch texture lifetime.
+- [Live frame mixer](ORIGINAL_SYSTEM_SOUND.md#live-frame-mixer) covers the post-presentation update, stream overlap and per-variation effect fades.

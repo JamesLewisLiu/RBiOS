@@ -347,6 +347,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         }
         frame.advanceTransition(post.render);
         sink->source->render(left.data(),right.data(),735);
+        audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
         maximumPosition = std::max(maximumPosition,audio.firstStreamMilliseconds());
         dispatcher.finishFrame();
     }
@@ -471,6 +472,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             if (!display.sprites.empty()) ++draws;
             display.advanceTransition(post.render);
             sink->source->render(left.data(),right.data(),735);
+            audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
             mode.finishFrame();
             if (application && joined && !mode.contains(23)) break;
         }
@@ -1297,6 +1299,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 if (selectionTicks != drawnBefore) CHECK(!frame.glyphs.empty() && frame.sprites.size() > 50);
                 frame.advanceTransition(post.render);
                 sink->source->render(left.data(),right.data(),735);
+                audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
                 if (stageTicks) songPosition = std::max(songPosition,audio.firstStreamMilliseconds());
                 if (previewStarted) {
                     CHECK(audio.firstStreamMilliseconds() == 16);
@@ -1507,6 +1510,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 bm.appendFade(frame);
                 frame.advanceTransition(post.render);
                 sink->source->render(left.data(),right.data(),735);
+                audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
                 end.finishFrame();
             };
             parentFrame();
@@ -1555,6 +1559,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     }
                     frame.advanceTransition(post.render);
                     sink->source->render(left.data(),right.data(),735);
+                    audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
                     end.finishFrame();
                 }
             } catch (const Error &e) { stopped = e.what(); }

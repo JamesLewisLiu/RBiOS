@@ -195,7 +195,7 @@ struct FontFixture {
         text.security = text.usb;
         text.security.number = "B";
         text.volumeIds = {23318, 9472, 9472, 23318};
-        text.maximumVolume = 127;
+        for (unsigned i = 0; i < text.volumeCurve.size(); ++i) text.volumeCurve[i] = uint8_t(i);
         return text;
     }
     static OriginalFontTables table() {

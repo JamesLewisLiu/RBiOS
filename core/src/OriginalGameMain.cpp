@@ -202,11 +202,7 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
         audio.setVariationVolume(0x5b12,127);
         audio.loopEffect(0x5b12);
     };
-    fadeVersusSound = [&audio](unsigned tick) {
-        // 1006AE70 starts a 498 ms fade on the current variation of slot 189.
-        const auto level = std::max(0.f,127.f-float(tick)*(127.f/498.f*16.66f));
-        audio.setEffectVolume(189,int16_t(level));
-    };
+    fadeVersusSound = [&audio] { audio.fadeEffect(189,498); };
     modeInfoSeen = [&data](unsigned id) { return data.modeInfoSeen(id); };
     markModeInfo = [&data](unsigned id) { data.markModeInfo(id); };
     resetModeSession = [&network] { network.resetSceneCompletion(); };
@@ -1115,7 +1111,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             clock.arm(app.ticks());
             if (first)
                 enter(FramePart::sound);
-            s.sound->updateBootFrame(text.volumeIds, text.maximumVolume);
+            s.sound->updateFrame(text.volumeIds,text.volumeCurve);
             ++frames.soundTicks;
             app.frameFlags.fill(0);
             frames.update = s.update->state();

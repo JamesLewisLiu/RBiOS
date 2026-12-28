@@ -47,6 +47,33 @@ uint32_t read(const uint8_t *p) {
 constexpr int effect(int index, int variant = 0) {
     return 0x2000 + index * 80 + variant;
 }
+void mixTrace(Rig &rig) {
+    std::array<uint8_t,128> curve{};
+    for (auto &level : curve) {
+        unsigned n;
+        CHECK((std::cin >> n) && n <= 255);
+        level = uint8_t(n);
+    }
+    Sound sound;
+    sound.start(Generated::table(),rig.files.registry(),rig.tasks,std::make_shared<Sink>());
+    CHECK(!sound.requestMusic("/data/sound/sys_sd_rb6/next.2dx",false));
+    for (unsigned tick = 0; tick < 93; ++tick) {
+        if (tick == 1 || tick == 62 || tick == 88) CHECK(sound.loopEffect(effect(189,1)) == 234);
+        if (tick == 2) CHECK(!sound.play(1));
+        if (tick == 14) sound.stopFirstStream();
+        if (tick == 29 || tick == 63 || tick == 89) sound.fadeEffect(189,498);
+        if (tick == 65) sound.fadeEffect(189,1000);
+        if (tick == 67) sound.fadeEffect(189,166);
+        if (tick == 91) sound.stopEffect(189);
+        sound.updateFrame({23318,9472,9472,23318},curve);
+        const auto *row = sound.controls().data()+189*12;
+        const auto *values = sound.library().data()+133132+189*480;
+        for (unsigned j = 1; j < 80; ++j) CHECK(values[j*6] == values[0]);
+        std::cout << tick << ' ' << read(row) << ' ' << read(row+4) << ' ' << read(row+8)
+                  << ' ' << unsigned(*values) << '\n';
+    }
+    sound.stop();
+}
 void cold(Rig &rig) {
     const auto free = rig.tasks.freeCount();
     const auto bytes = rig.heap.usage().usedBytes;
@@ -83,12 +110,15 @@ void cold(Rig &rig) {
     }
     CHECK(sound.effect(0).copies == 1 && sound.effect(3).copies == 4 &&
           sound.effect(4).copies == 5);
-    sound.updateBootFrame({23318, 9472, 9472, 23318}, 127);
-    sound.updateBootFrame({23318, 9472, 9472, 23318}, 127);
+    std::array<uint8_t,128> curve{};
+    for (unsigned i = 0; i < curve.size(); ++i) curve[i] = uint8_t(i);
+    auto advance = [&] { sound.updateFrame({23318,9472,9472,23318},curve); };
+    advance();
+    advance();
     for (unsigned i = 0; i < 234; ++i)
         CHECK(read(sound.controls().data() + 12 * i + 8) ==
               ((i == 189 || i == 16) ? 127u : 65535u));
-    rejects([&] { sound.updateBootFrame({0, 1, 2, 3}, 127); });
+    rejects([&] { sound.updateFrame({0, 1, 2, 3}, curve); });
     CHECK(sound.effect(3).frames == 4 &&
           sound.effectSamples(3) ==
               std::vector<int16_t>({4096, -4096, 4096, -4096, 4096, -4096, 4096, -4096}));
@@ -133,6 +163,27 @@ void cold(Rig &rig) {
     CHECK(!pull(8));
     CHECK(sound.requestMusic("/data/sound/sys_sd_rb6/next.2dx", false) == 0);
     CHECK(sound.state().musicEntries == 2 && sound.state().musicResult == 0);
+    advance();
+    CHECK(sound.loopEffect(effect(189,1)) == 234);
+    CHECK(sound.play(1,50) == 0);
+    curve[119] = 91;
+    advance();
+    CHECK(read(sound.controls().data()+12*189+8) == 119);
+    auto gain = [&](unsigned variation) { return sound.library()[133132+6*(189*80+variation)]; };
+    CHECK(gain(0) == 91 && gain(1) == 91 && gain(79) == 91);
+    sound.stopFirstStream();
+    advance();
+    CHECK(gain(1) == 127);
+    rejects([&] { sound.fadeEffect(189,0); });
+    sound.fadeEffect(189,498);
+    advance();
+    CHECK(gain(1) == 122);
+    sound.fadeEffect(189,1000);
+    advance();
+    CHECK(gain(1) == 118);
+    sound.fadeEffect(189,100);
+    for (unsigned i = 0; i < 6; ++i) advance();
+    CHECK(!pull(8) && gain(1) == 127 && !read(sound.controls().data()+12*189+4));
     CHECK(sound.play(1, 50) == 0);
     CHECK(sound.firstStreamMilliseconds() == 1);
     sound.stopFirstStream();
@@ -385,6 +436,12 @@ int main(int argc, char **argv) {
         }
         if (argc == 3 && std::string(argv[1]) == "--inspect") {
             inspect(fs::canonical(argv[2]));
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--mix-trace") {
+            Temporary tmp(fs::absolute(argv[0]).parent_path() / "generated-mix-trace");
+            Rig rig(tmp.root);
+            mixTrace(rig);
             return 0;
         }
         CHECK(argc == 1);

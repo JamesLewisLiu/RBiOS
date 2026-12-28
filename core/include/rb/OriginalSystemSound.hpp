@@ -106,7 +106,8 @@ class OriginalSystemSound {
     int32_t primeEffect(uint32_t id);
     int32_t setVariationVolume(uint32_t id,int16_t level);
     int32_t setEffectVolume(uint16_t index, int16_t value);
-    void updateBootFrame(const std::array<uint32_t, 4> &ids, uint8_t volume);
+    void fadeEffect(uint16_t slot,uint32_t milliseconds);
+    void updateFrame(const std::array<uint32_t,4> &ids,const std::array<uint8_t,128> &curve);
     static int32_t musicPan(float shift, float setting, float header);
     static int32_t musicVolume(float master, float channel, float level);
     Effect effect(uint16_t index) const;

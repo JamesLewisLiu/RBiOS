@@ -220,6 +220,7 @@ struct OriginalSystemSound::Impl {
     Table names;
     Bytes image;
     std::array<uint8_t, 234 * 12> rows{};
+    unsigned mixState = 0, recoveryStep = 1;
     std::array<uint16_t, Table::effects> selections{};
     std::unique_ptr<std::array<uint32_t, 2>> manager;
     std::array<std::unique_ptr<Stream>, Table::music> streams;
@@ -677,42 +678,91 @@ OriginalSystemSound::State OriginalSystemSound::state() const {
 bool OriginalSystemSound::musicPending() const noexcept {
     return impl_->pendingMusic.load();
 }
-void OriginalSystemSound::updateBootFrame(const std::array<uint32_t, 4> &ids, uint8_t volume) {
+void OriginalSystemSound::fadeEffect(uint16_t slot,uint32_t milliseconds) {
     auto &s = *impl_;
     std::lock_guard<std::mutex> lock(s.gate);
-    if (!s.info.reset || s.closing || !s.musicPath.empty())
-        throw Error("Invalid boot sound update");
-    // 1006BCE0 and 1006B3A0 have no queued stream changes yet. 1006B4A0
-    // marks four table-selected controls dirty, which may alias one another.
-    auto row = [&](uint32_t id) {
-        const auto slot = (id - 0x2000u) / Table::variations;
-        if (slot >= Table::effects)
-            throw Error("Invalid boot sound control");
-        return s.rows.data() + 12 * slot;
+    if (!s.info.reset || s.closing || !slot || slot >= Table::effects || !milliseconds)
+        throw Error("Invalid effect fade");
+    if (!s.sounds[slot] || !s.sounds[slot]->active()) return;
+    // 1006AE70 stores a single-precision delta. A faster request keeps
+    // the current level, and a slower one cannot prolong a pending fade.
+    auto *r = s.rows.data()+12*slot;
+    const float delta = float(127./milliseconds*double(16.66f));
+    const float prior = get<float>(r+4);
+    if (!prior) put(r,127.f);
+    if (delta > prior) put(r+4,delta);
+}
+void OriginalSystemSound::updateFrame(const std::array<uint32_t,4> &ids,
+                                      const std::array<uint8_t,128> &curve) {
+    auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(s.gate);
+    if (!s.info.reset || s.closing) throw Error("Invalid sound frame lifetime");
+    std::array<unsigned,4> slots{};
+    for (unsigned i = 0; i < ids.size(); ++i) {
+        const auto slot = (ids[i]-0x2000u)/Table::variations;
+        if (slot >= Table::effects) throw Error("Invalid sound frame control");
+        slots[i] = unsigned(slot);
+    }
+    auto row = [&](unsigned slot) { return s.rows.data()+12*slot; };
+    auto mark = [&](unsigned slot,int level) {
+        auto *r = row(slot);
+        put(r+8,int16_t(level));
+        put(r+10,uint16_t(1));
     };
-    if (half(row(ids[0]) + 8) != 127) {
-        for (const auto id : ids) {
-            auto *r = row(id);
-            put(r + 8, int16_t(127));
-            put(r + 10, uint16_t(1));
+    auto active = [&](unsigned i) { return s.sounds[i] && s.sounds[i]->active(); };
+    // 1006B4A0. Both control IDs can address the same row. Snapshot
+    // both levels before writing either, so the increment occurs once.
+    const auto a = slots[0], b = slots[3];
+    const int first = half(row(a)+8), second = half(row(b)+8);
+    unsigned state = 0;
+    if (active(a) || active(b)) {
+        state = 1;
+        if (!s.pendingMusic && active(Table::effects)) {
+            const auto &sample = *s.sounds[Table::effects];
+            const auto pos = uint32_t(sample.cursor[0].load());
+            if (pos < sample.frames && uint64_t(pos)*1000/OriginalSoundSource::rate < 9700)
+                state = 2;
         }
     }
-    // 1006B220: publish all 80 variation values, not just the active voice.
+    if (!state) {
+        if (first != 127) for (auto slot : slots) mark(slot,127);
+    } else if (state == 2) {
+        if (first > 0) mark(a,std::max(0,first-8));
+        if (second > 0) mark(b,std::max(0,second-8));
+    } else if (!s.mixState) {
+        mark(a,127);
+        mark(b,127);
+    } else {
+        if (s.mixState == 2) s.recoveryStep = 8;
+        if (first < 127) mark(a,std::min(127,first+int(s.recoveryStep)));
+        if (second < 127) mark(b,std::min(127,second+8));
+    }
+    s.mixState = state;
+    // 1006B220 publishes each changed level to all 80 variations, including
+    // currently unloaded ones. The selected voice alone changes gain.
     for (uint16_t i = 0; i < Table::effects; ++i) {
-        auto *r = s.rows.data() + 12 * i;
-        if (get<float>(r + 4) != 0.f)
-            throw Error("Boot sound fade is not bound");
-        if (!half(r + 10))
-            continue;
-        put(r + 10, uint16_t(0));
-        if (half(r + 8) != 127)
-            throw Error("Unexpected boot sound level");
-        const auto level = int16_t(std::min<unsigned>(127, volume));
+        auto *r = row(i);
+        const auto delta = get<float>(r+4);
+        if (!delta && !half(r+10)) continue;
+        put(r+10,uint16_t(0));
+        int level = half(r+8);
+        if (delta) {
+            const auto remaining = std::max(0.f,get<float>(r)-delta);
+            put(r,remaining);
+            if (!active(i) || !remaining) {
+                if (!remaining && s.sounds[i]) s.sounds[i]->halt();
+                put(r+4,0.f);
+                level = 127;
+            } else {
+                level = int(double(remaining)*(level < 0 ? 127 : level)/127.);
+            }
+        }
+        if (level < 0) continue;
+        const auto volume = int16_t(std::min<unsigned>(127,curve.at(size_t(level))));
         for (unsigned j = 0; j < Table::variations; ++j) {
-            auto *control = s.control(i * Table::variations + j);
-            put(control, level);
-            if (control[4])
-                s.volume(i, level);
+            auto *control = s.control(i*Table::variations+j);
+            put(control,volume);
+            if (control[4]) s.volume(i,volume);
         }
     }
 }

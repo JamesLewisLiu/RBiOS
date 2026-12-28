@@ -32,4 +32,27 @@ The Apple adapter pulls floating-point stereo from [AVAudioSourceNode](https://d
 - `python -B tools/verify_original_system_sound.py --game-root <root> --dependencies <local-dependencies> --executable <rboriginalsystemsound> --report <fresh-json>` runs the selected game instructions in test-only memory. The constructor and final normalized owner digests, 2,808 control bytes, 468 routing masks, 1,352 volume calls, 60 pan/gain pairs and 234 play dispatches are checked. AVS I/O, allocator, task, WinMM, DirectSound and ACM boundaries are isolated. FFmpeg independently checks the native PCM digests for 234 default SD9 clips and ten alternate files. This is not a comparison against physical Windows audio output.
 - `tools/verify_original_music.py` accepts the same arguments and checks every supplied 2DX file through AVS, native decoding, centered preview playback and the render callback. Reverse the known gain for sample comparison; compare both channels by digest with independent FFmpeg output. The last frame must be active and the next pull silent. No decoded data is saved. The dependencies directory supplies `pefile`, `unicorn` and `imageio_ffmpeg` to the host tests only.
 
-Still pending: normal end-of-game cleanup beyond cancellation, scene-driven preview and continuous-effect scheduling, physical speaker mapping, measured audio latency, route changes and synchronization on the target iPad. No synthetic audio is played at startup, and the component player is not a Release fallback.
+## Live frame mixer
+
+The original application calls 1006B4A0 and 1006B220 after presentation.
+The gameplay and startup paths share a single mixer update. A retained
+music path is valid during selection, loading, play and exit. Worker
+activity is checked independently of the last requested path.
+
+| Original routine | Native behavior |
+| --- | --- |
+| 1006B4A0 and 1006B020 | Snapshot both control levels before modifying either. The two music IDs alias slot 189 on this revision. When a live stream overlaps the effect below 9700 ms, reduce levels by eight. Restore them after the overlap and reset idle controls. |
+| 1006AE70 | Schedule the 498 ms versus fade once. Preserve the running level across faster requests and ignore slower requests. |
+| 1006B220 and 10051CF0 | Advance the 12-byte records at 12477EB0 using the stored float delta. Use the curve at 102AEE08 from the supplied image. Publish each dirty slot to all 80 variations. At zero stop the effect and restore the control gain. |
+
+Run `tools/verify_original_sound_frame.py <root> <sound-test-executable>`
+with the same isolated PE dependencies. This compares 93 frame records
+including float bit patterns, level, dirty state and variation volume.
+The test uses synthetic voices and supplies active and stream-position
+queries at the provider boundary. The mounted test also ticks the mixer
+during tutorial, mode, selection, battle, result and guest exit playback.
+
+The guest fixture covers effect fades and stream overlap. Queued stream
+fade flags at 1006B3A0, other mixer mode changes, speaker mapping, route
+changes and measured iPad latency remain open. No synthetic audio is
+played at startup.

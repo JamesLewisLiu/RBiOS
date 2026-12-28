@@ -103,7 +103,8 @@ OriginalBootText OriginalBootText::read(const Bytes &module) {
         security.number = pattern.substr(0,marker)+"0000";
     }
     out.volumeIds = {number(0x2aedfc), number(0x2aee00), number(0x2aee04), number(0x2aedf0)};
-    out.maximumVolume = module[gameTableOffset(module, 0x2aee08 + 127, 1)];
+    const auto curve = gameTableOffset(module,0x2aee08,out.volumeCurve.size());
+    std::copy_n(module.data()+curve,out.volumeCurve.size(),out.volumeCurve.begin());
     return out;
 }
 OriginalProcessTable OriginalProcessTable::read(const Bytes &module) {
@@ -8557,18 +8558,16 @@ struct OriginalProcesses::Impl {
             case 1: stepVsOptions(scene,menu); break;
             case 2:
                 following->finishVersus(frame);
-                following->fadeVersusSound(0);
+                following->fadeVersusSound();
                 queueVs(callback,0,3);
                 break;
             case 3:
                 enableVsButtons(scene,false);
-                following->fadeVersusSound(1);
                 queueVs(callback,0x100b6990,0);
                 break;
             }
             break;
         case 0x100b6990:
-            following->fadeVersusSound(std::min(30u,word(scene+124)+2));
             if (word(scene+124) >= 30) {
                 render[741] = 0;
                 render[742] = 1;

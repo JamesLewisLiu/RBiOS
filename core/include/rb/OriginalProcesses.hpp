@@ -38,7 +38,7 @@ struct OriginalBootText {
     std::array<std::string, 8> status;
     std::array<std::string, 6> animation;
     std::array<uint32_t, 4> volumeIds{};
-    uint8_t maximumVolume = 0;
+    std::array<uint8_t,128> volumeCurve{};
     static OriginalBootText read(const Bytes &);
 };
 struct BootLabel {
@@ -562,7 +562,7 @@ class OriginalProcesses {
         std::function<void()> prepareStageNotes;
         std::function<void(const VersusFrame &)> finishVersus;
         std::function<void()> stopVersusSound;
-        std::function<void(unsigned)> fadeVersusSound;
+        std::function<void()> fadeVersusSound;
         std::function<std::array<unsigned,14>()> stagePackages;
         std::function<void(const std::function<bool(unsigned)> &)> loadStageResultPackages;
         struct StageRequest {
