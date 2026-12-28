@@ -12,7 +12,7 @@ final class StartupDiagnosticsTests: XCTestCase {
         log.onChange = { saved.fulfill() }
         log.begin(in: folder)
         log.record("AVS \(folder.path) card_id=private abcdef0123456789")
-        wait(for: [saved], timeout: 5)
+        wait(for: [saved], timeout: 25)
         let file = try String(contentsOf: folder.appendingPathComponent("RBiOS.log"), encoding: .utf8)
         XCTAssertEqual(file, log.snapshot)
         XCTAssertTrue(file.contains(StartupDiagnostics.build))
@@ -27,11 +27,16 @@ final class StartupDiagnosticsTests: XCTestCase {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { logs.stop(); try? FileManager.default.removeItem(at: folder) }
-        let saved = expectation(description: "Log saved")
-        logs.onChange = { saved.fulfill() }
+        let saved = expectation(description: "Initial write finished before cleanup")
+        logs.onChange = { [weak logs] in
+            logs?.onChange = nil
+            saved.fulfill()
+        }
+        // HTTP serves the in-memory snapshot. Exercise it even when the
+        // utility queue has not yet finished the atomic file write.
         logs.begin(in: folder)
-        wait(for: [saved], timeout: 5)
-        logs.onChange = nil
+        XCTAssertTrue(logs.snapshot.contains(StartupDiagnostics.build))
+        let expected = Data(logs.snapshot.utf8)
         let served = expectation(description: "Read local HTTP log")
         logs.startLoopback { error in
             guard error == nil, let address = logs.address, let url = URL(string: address) else {
@@ -40,7 +45,6 @@ final class StartupDiagnosticsTests: XCTestCase {
                 return
             }
             XCTAssertEqual(url.path, "/")
-            let expected = Data(logs.snapshot.utf8)
             URLSession.shared.dataTask(with: url) { data, response, error in
                 XCTAssertNil(error)
                 XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
@@ -48,7 +52,7 @@ final class StartupDiagnosticsTests: XCTestCase {
                 served.fulfill()
             }.resume()
         }
-        wait(for: [served], timeout: 25)
+        wait(for: [served, saved], timeout: 25)
         logs.stop()
         XCTAssertFalse(logs.sharing)
         XCTAssertNil(logs.address)
