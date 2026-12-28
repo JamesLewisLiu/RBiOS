@@ -4166,8 +4166,10 @@ struct OriginalProcesses::Impl {
             if (word(at(game,field))) release(target(at(game,field)));
         release(game);
     }
-    void releaseFollowing(unsigned id,uint8_t *p) {
+    void releaseFollowing(unsigned id,uint8_t *p,bool retired = false) {
         if (id == 31) {
+            if (following->stopEndAudio) following->stopEndAudio();
+            guestEndAge = gameOverAge = 0;
             dropPanelList(p,144);
             for (auto it = selectBlocks.rbegin(); it != selectBlocks.rend(); ++it) release(*it);
             selectBlocks.clear();
@@ -4279,6 +4281,10 @@ struct OriginalProcesses::Impl {
             put(p+0x48,0);
         }
         if (following) following->release(id);
+        if (id == 31 && retired) {
+            following->postCoinEnd();
+            if (followingSelection) followingSelection->testEnabled = true;
+        }
         if (followingSelection && id == 24) followingSelection->testEnabled = true;
         followingSelection = nullptr;
         following = nullptr;
@@ -9220,10 +9226,13 @@ struct OriginalProcesses::Impl {
             updateImage(6+i,keys[6+i],0);
         }
     }
+    unsigned guestEndAge = 0, gameOverAge = 0;
     void setupCardOut(uint8_t *scene) {
         if (scene[216]) throw Error("Signed-in card-out initialization unavailable");
         if (!selectBlocks.empty() || !following->cardOutText || !following->finishGuestPlay ||
-            !following->displayTiming) throw Error("Missing card-out services");
+            !following->displayTiming || !following->stopEndAudio || !following->resetGuest ||
+            !following->recordGuestDuration || !following->gameOverVoice || !following->postCoinEnd ||
+            !following->drawGameOver) throw Error("Missing card-out services");
         // 100BD560. Each bt copy owns a separate playhead.
         following->bind(31);
         const auto count = unsigned(PostCaution::cardOutMovies.size());
@@ -9266,6 +9275,54 @@ struct OriginalProcesses::Impl {
         scene[121] = 1;
         following->displayTiming(5,140.);
     }
+    void stepGameOver(uint8_t *scene,uint8_t *seq,const AppServices &app) {
+        auto *callback = scene+72;
+        const auto age = word(scene+124);
+        if (word(scene+80) == 0x100bcb40) {
+            if (!age) {
+                following->stopEndAudio();
+                following->recordGuestDuration();
+                if (scene[229]) {
+                    queueVs(callback,0x100bc7f0,0);
+                    return;
+                }
+                following->displayTiming(17,1.);
+                if (app.cardEntry && app.cardEntry->releaseSessionOwner)
+                    app.cardEntry->releaseSessionOwner();
+                following->resetGuest();
+                following->play(following->gameOverVoice());
+                following->play(0x2000+194*80);
+            } else if ((age >= 250 && lastInput.firstPanelPress()) || age >= 450) {
+                queueVs(callback,0x100bc7f0,0);
+            }
+            return;
+        }
+        if (word(scene+80) != 0x100bc7f0) throw Error("Invalid guest exit callback");
+        if (!age && scene[229]) {
+            auto *render = following->render.data;
+            render[741] = 0;
+            render[742] = 1;
+            put(render+744,0);
+            put(render+748,40);
+            put(render+752,40);
+            put(render+756,0);
+            if (!router->pop(31,seq,21)) throw Error("Card-out return mailbox full");
+            return;
+        }
+        if (!fade || !fade->ready()) throw Error("Card-out switch layer unavailable");
+        auto *p = at(fadeBlock);
+        if (!age) {
+            put(p+60,7);
+            put(p+52,7);
+            put(p+56,5);
+            p[68] = 0;
+            put(p+16,0x10076fa0);
+            put(p+24,0);
+            p[28] = 1;
+        } else if (p[68] && !router->pop(31,seq,0)) {
+            throw Error("Card-out return mailbox full");
+        }
+    }
     void stepFollowing(uint8_t *scene,uint8_t *seq,const AppServices &app) {
         const auto phase = word(scene+44);
         if (followingId == 31) {
@@ -9273,8 +9330,14 @@ struct OriginalProcesses::Impl {
             if (phase == 3) {
                 auto *callback = scene+72;
                 commitVs(callback);
-                if (word(scene+80) != 0x100bd3c0)
-                    throw Error("Guest game-over processing 100BCB40 unavailable");
+                if (word(scene+80) != 0x100bd3c0) {
+                    stepGameOver(scene,seq,app);
+                    if (guestEndAge) ++guestEndAge;
+                    if (gameOverAge || (word(scene+80) == 0x100bcb40 && !scene[229])) ++gameOverAge;
+                    tickVsClock(callback);
+                    stepBaseScene(scene,seq);
+                    return;
+                }
                 if (!following->stopVersusSound || !following->startEndMusic || !following->drawGuestEnd ||
                     !following->play || !app.overlays || !app.overlays->menu)
                     throw Error("Missing card-out playback services");
@@ -9295,6 +9358,7 @@ struct OriginalProcesses::Impl {
                     }
                     break;
                 case 2:
+                    ++guestEndAge;
                     if (!word(scene+128)) following->play(0x2000+213*80);
                     else if (word(scene+124) >= 360 ||
                              (word(scene+124) >= 90 && lastInput.firstPanelPress()))
@@ -10126,6 +10190,7 @@ struct OriginalProcesses::Impl {
         fadeBlock = create(0x74);
         auto *p = at(fadeBlock);
         p[29] = p[68] = 1;
+        put(p+4,0x10077040);
         put(p + 56, 8);
         if (fade->ready())
             throw Error("Expected a fresh screen fade layer");
@@ -10138,8 +10203,24 @@ struct OriginalProcesses::Impl {
     void updateFade() {
         auto *p = at(fadeBlock);
         if (!p[29]) return;
-        // 10008D60 invokes 10077040 before incrementing either counter.
-        if (!word(p + 32)) {
+        // 10008D60 commits the pending method before advancing either clock.
+        if (word(p+16)) {
+            put(p+8,word(p+4));
+            put(p+4,word(p+16));
+            put(p+16,0);
+            put(p+32,0);
+            put(p+40,0);
+        }
+        if (p[28]) {
+            put(p+20,word(p+24));
+            put(p+36,0);
+            put(p+44,0);
+            p[28] = 0;
+        }
+        if (word(p+4) == 0x10076fa0) {
+            if (!word(p+32)) p[68] = p[69] = 0;
+            if (fade->cover(word(p+60),word(p+32))) p[68] = 1;
+        } else if (!word(p + 32)) {
             for (unsigned i = 0; i < word(p + 112); ++i) {
                 fade->play(i, 0.0f);
                 fade->attribute(i, 1, false);
@@ -11190,8 +11271,9 @@ struct OriginalProcesses::Impl {
         walk(true, [&](uint8_t *row, uint8_t *scene, uint32_t state) {
             if (state > 4 || !(row[8] & 2)) return true;
             if (word(row) == 72) {
-                // 10077220, idle mode 8.
-                if (fade && fade->ready() && word(at(fadeBlock, 56)) == 8) {
+                // 10077220 sends modes 4, 5 and 8 through the AFP layer.
+                const auto mode = fade ? word(at(fadeBlock,56)) : 0u;
+                if (fade && fade->ready() && (mode == 4 || mode == 5 || mode == 8)) {
                     fade->begin();
                     fade->end();
                 }
@@ -11254,8 +11336,8 @@ struct OriginalProcesses::Impl {
                     following->drawResult(resultAge-1,resultNumbers,out.labels);
                 break;
             case 31:
-                if (following && word(scene+112) == 2 && word(scene+128))
-                    following->drawGuestEnd(word(scene+128)-1,out.labels);
+                if (following && guestEndAge) following->drawGuestEnd(guestEndAge-1,out.labels);
+                if (following && gameOverAge) following->drawGameOver(gameOverAge-1);
                 break;
             case 24:
             case 22: // 100BE460. AFP layer submission is independent.
@@ -11314,7 +11396,7 @@ struct OriginalProcesses::Impl {
             battleServices = nullptr;
         } else if ((id == 23 || id == 24 || id == 25 || id == 26 || id == 27 || id == 31 || id == 35 || id == 37) && following) {
             joinBaseScene();
-            releaseFollowing(id,at(owner));
+            releaseFollowing(id,at(owner),true);
         } else if (id == 22 && caution) {
             joinBaseScene();
             for (unsigned off : {0x48,0x4c}) {

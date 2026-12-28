@@ -260,6 +260,7 @@ class OriginalGameData {
     };
     const Battle &battle() const;
     void finishGuestPlay(const Clock &);
+    uint32_t guestDuration() const;
     void beginBattle(const OriginalGameTables &,bool local);
     void beforeBattleScene(const OriginalGameTables &,unsigned scene);
     unsigned nextBattleScene(unsigned previous);

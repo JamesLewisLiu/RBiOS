@@ -13,8 +13,10 @@ struct ProcessRig {
     }
     static void startFollowing(OriginalProcesses &d,unsigned id,OriginalProcesses::Allocate allocate) {
         d.prepare({{{0,4,OriginalProcessTable::bootFactory},{23,4,0x10001900},
-                    {24,4,0x10001970},{27,4,0x10001c40},{31,4,0x10001e90}}},std::move(allocate),{});
+                    {24,4,0x10001970},{27,4,0x10001c40},{31,4,0x10001e90},
+                    {72,6,0x10003610}}},std::move(allocate),{});
         if (!d.admit(id,{})) throw Error("Missing post-caution scene");
+        if (id == 31 && !d.admit(72,{})) throw Error("Missing card-out fade layer");
     }
     static void startCaution(OriginalProcesses &d, OriginalProcesses::Allocate allocate) {
         d.prepare({{{0,4,OriginalProcessTable::bootFactory},{22,4,0x100032b0}}},std::move(allocate),{});

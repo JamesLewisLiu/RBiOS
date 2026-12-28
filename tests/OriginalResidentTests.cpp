@@ -389,8 +389,17 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     network.pollOffline(poll);
     CHECK(!network.matchingAvailable());
     std::vector<std::string> events;
+    std::vector<uint32_t> durations;
+    unsigned locationReads = 0;
     post.bindModeSession(data,tables,network,audio,random,[] { return 41000u; },
-        [&](std::string_view path) { events.emplace_back(path); },[] { return 13u; });
+        [&](std::string_view path) { events.emplace_back(path); },[] { return 13u; },
+        [&] { ++locationReads; return std::nullopt; },
+        [&](uint32_t seconds) {
+            CHECK(data.battle().active);
+            const auto *account = data.block(data.owner(OriginalGameData::Kind::account)).bytes;
+            CHECK(account[20] && !account[21] && word(account+160) == 41000 && !word(account+164));
+            durations.push_back(seconds);
+        });
     OriginalProcesses::SceneOverlays::Menu menu{};
     OriginalProcesses::SceneOverlays overlays{};
     overlays.menu = &menu;
@@ -1398,7 +1407,19 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             OriginalProcesses end;
             menu.apply = [](unsigned row) { CHECK(row == 0); };
             const auto endMusic = post.startEndMusic;
-            unsigned musicCalls = 0, endFrames = 0;
+            unsigned musicCalls = 0, endFrames = 0, gameFrames = 0, fadeFrames = 0;
+            const auto eventsAtEnd = events.size();
+            const auto playEnd = post.play;
+            auto expectedRandom = random;
+            const int32_t voice = 0x2000+80*(127+(expectedRandom.next()&3));
+            std::vector<int32_t> endCues;
+            post.play = [&](int32_t id) {
+                endCues.push_back(id);
+                playEnd(id);
+            };
+            auto switchLayer = bm.createFade(tables,files);
+            services.createFade = [&] { return std::move(switchLayer); };
+            selection.testEnabled = false;
             post.startEndMusic = [&] {
                 endMusic();
                 CHECK(audio.effect(189).variant == 4);
@@ -1417,6 +1438,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 bound = true;
             };
             post.displayTiming = [&](unsigned mode,double bpm) {
+                if (mode == 17) {
+                    CHECK(bpm == 1 && timed && durations.size() == 1 && !locationReads);
+                    return;
+                }
                 CHECK(mode == 5 && bpm == 140 && bound && !timed);
                 CHECK(word(owner+80) == 0x100bd3c0 && word(owner+180) == 10);
                 CHECK(word(owner+172) == 6 && word(owner+208) && word(owner+212));
@@ -1434,12 +1459,18 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             });
             std::string stopped;
             try {
-                for (unsigned i = 0; i < 500; ++i) {
+                for (unsigned i = 0; i < 1100 && !released; ++i) {
                     OriginalCabinetInput::Frame sample{};
-                    if (owner && (word(owner+124) == 89 || (skipEnd && word(owner+124) == 90)))
+                    const unsigned gate = owner && word(owner+80) == 0x100bcb40 ? 250 : 90;
+                    if (owner && (word(owner+124) == gate-1 || (skipEnd && word(owner+124) == gate)))
                         sample.contacts[0] = {i+1,true,true,false,384,680,false};
                     CHECK(end.update(services,sample));
                     CHECK(owner && word(owner) == 0x102921a4 && owner[121]);
+                    if (word(owner+124)) {
+                        std::cout << "cardout";
+                        for (unsigned off : {80,104,112,116,124,128}) std::cout << ' ' << word(owner+off);
+                        std::cout << ' ' << unsigned(owner[120]) << '\n';
+                    }
                     if (owner[66] && !joined) {
                         CHECK(tasks.wait(word(owner+68)) == 0);
                         joined = true;
@@ -1448,7 +1479,17 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     const auto commands = end.draw({},{});
                     auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
                     bm.appendGuestEnd(frame);
-                    if (word(owner+112) == 2) {
+                    const auto beforeFade = frame.sprites.size();
+                    bm.appendFade(frame);
+                    if (word(owner+80) == 0x100bcb40) {
+                        CHECK(!data.battle().active && locationReads == 1);
+                        ++gameFrames;
+                        CHECK(word(owner+124) == gameFrames);
+                        if (gameFrames == 100) CHECK(frame.glyphBeforeSprite < frame.sprites.size());
+                    } else if (word(owner+80) == 0x100bc7f0) {
+                        ++fadeFrames;
+                        if (fadeFrames > 2) CHECK(frame.sprites.size() > beforeFade);
+                    } else if (word(owner+112) == 2) {
                         if (endFrames) {
                             CHECK(!frame.sprites.empty() && !frame.glyphs.empty());
                             CHECK(commands.labels.size() == 1 && commands.labels[0].wideText == tables.fonts.phrases[77].text);
@@ -1463,8 +1504,17 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     end.finishFrame();
                 }
             } catch (const Error &e) { stopped = e.what(); }
-            std::cerr << "card-out packages=" << loads.size() << " next=" << stopped << '\n';
-            if (stopped != "Guest game-over processing 100BCB40 unavailable") throw Error(stopped);
+            std::cerr << "card-out packages=" << loads.size() << " gameover=" << gameFrames
+                      << " fade=" << fadeFrames << " duration=" << (durations.empty() ? UINT32_MAX : durations[0])
+                      << " released=" << released << " next=" << stopped << '\n';
+            if (!stopped.empty()) {
+                end.stop();
+                throw Error(stopped);
+            }
+            CHECK(gameFrames == (skipEnd ? 251u : 451u) && fadeFrames == 16);
+            CHECK(events.size() == eventsAtEnd+1 && events.back() == "/coin/end" && selection.testEnabled);
+            CHECK(random.words == expectedRandom.words);
+            CHECK(endCues == std::vector<int32_t>({0x2000+213*80,voice,0x2000+194*80}));
             std::cerr << "guest display frames=" << endFrames << " music=" << musicCalls << "\n";
             CHECK(endFrames == (skipEnd ? 89u : 359u) && musicCalls == 1);
             const auto *aux = network.auxiliary().image.data();
@@ -1472,7 +1522,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(joined && bound && timed && released && tasks.freeCount() == free);
             CHECK(loads == std::vector<unsigned>({21,22,57,58}));
             const auto *account = data.block(data.owner(OriginalGameData::Kind::account)).bytes;
-            CHECK(account[20] && !account[21] && word(account+160) == 41000 && !word(account+164));
+            CHECK(!account[20] && !account[21] && !word(account+160) && !word(account+164));
+            CHECK(durations == std::vector<uint32_t>{41} && !data.battle().active);
+            for (const auto &stage : data.battle().notes)
+                for (const auto &side : stage) CHECK(side.empty());
             end.stop();
             CHECK(files.registry().mountedCount() == 1);
             break;

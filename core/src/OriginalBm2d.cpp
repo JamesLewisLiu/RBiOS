@@ -169,7 +169,9 @@ struct OriginalBm2d::Impl {
     OriginalProcesses::PostCaution::VersusSetup versusSetup{};
     std::vector<BootLabel> versusLabels, resultLabels;
     std::vector<unsigned> resultActive;
-    bool guestEndSubmitted = false;
+    bool guestEndSubmitted = false, gameOverSubmitted = false;
+    struct ScreenFade;
+    std::weak_ptr<LogoLayer> fadeSubmission;
     OriginalProcesses::PostCaution::ResultNumbers resultNumbers{};
     unsigned resultBpm = 2, resultOutcome = 14, outcomeTick = 0, outcomeAge = 0;
     unsigned resultRankAge = 0;
@@ -242,9 +244,10 @@ struct OriginalBm2d::Impl {
         if (found == state.rows.end()) throw Error("Missing mounted scene package");
         return residents->package(state.packageIds.at(size_t(found-state.rows.begin())));
     }
-    LogoLayer makeMusicLayer(const OriginalProcesses::PostCaution::MusicPanelMovie &d) const {
+    LogoLayer makeMusicLayer(const OriginalProcesses::PostCaution::MusicPanelMovie &d,
+                             const AfpPackage *source = nullptr) const {
         LogoLayer layer;
-        layer.source = &stagePackage(d.package);
+        layer.source = source ? source : &stagePackage(d.package);
         layer.packageId = d.package;
         layer.level = d.level;
         layer.name = d.name;
@@ -333,7 +336,7 @@ struct OriginalBm2d::Impl {
         versusActive.clear();
         versusLabels.clear();
         resultLabels.clear();
-        guestEndSubmitted = false;
+        guestEndSubmitted = gameOverSubmitted = false;
         resultActive.clear();
         resultRecords = {};
         outcomeTick = outcomeAge = resultRankAge = 0;
@@ -1454,6 +1457,7 @@ struct OriginalBm2d::Impl {
         releaseTitle();
         releaseLogo();
         rippleFrames.clear();
+        fadeSubmission.reset();
         residents.reset();
         blocks.reset();
         resourcesLock.reset();
@@ -1916,6 +1920,13 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             labels[i] = {phrase.style,phrase.text};
         }
         return labels;
+    };
+    services.drawGameOver = [this](unsigned age) {
+        auto &movie = impl_->postLayers.at(9);
+        movie.visible = true;
+        movie.tick = movie.timeline->playFromIndex(movie.name,0,age);
+        movie.options.playbackTicks = age;
+        impl_->gameOverSubmitted = true;
     };
     services.drawGuestEnd = [this,labels=services.cardOutText](unsigned age,std::vector<BootLabel> &out) {
         auto &s = *impl_;
@@ -4320,11 +4331,82 @@ void OriginalBm2d::appendMode(BootFrame &frame) {
         for (const auto &layer : s.unlockLayers)
             if (layer.visible && layer.level == level) s.appendMovie(frame,layer,false);
 }
+// Process 72 owns the movie instances. Only the current submission is
+// borrowed by the compositor, independently of the underlying scene.
+struct OriginalBm2d::Impl::ScreenFade final : OriginalProcesses::FadeLayer {
+    Impl &bm;
+    std::unique_ptr<AfpPackage> packageData;
+    std::vector<std::shared_ptr<LogoLayer>> movies;
+    bool bound = false;
+    ScreenFade(Impl &owner,std::unique_ptr<AfpPackage> source)
+        : bm(owner), packageData(std::move(source)) {}
+    void bindMovie(unsigned slot,unsigned package,std::string_view name,int32_t priority) override {
+        if (bound || slot != movies.size() || slot >= 11 || package != 2 || name != "switch_00")
+            throw Error("Invalid switch movie descriptor");
+        // All eleven slots reference the same immutable group-4 timeline.
+        auto movie = std::make_shared<LogoLayer>(movies.empty() ?
+            bm.makeMusicLayer({2,"switch_00",0,false,false},packageData.get()) : *movies.front());
+        movie->userParams[0] = uint32_t(priority);
+        movies.push_back(std::move(movie));
+    }
+    void createLayer(unsigned layer,unsigned option) override {
+        if (layer != 10 || option != 3 || movies.size() != 11) throw Error("Invalid switch layer");
+        bound = true;
+    }
+    bool ready() const override { return bound; }
+    void play(unsigned slot,float time) override {
+        if (time != 0.f) throw Error("Unsupported switch seek");
+        movies.at(slot)->playing = false;
+    }
+    void attribute(unsigned slot,unsigned key,bool value) override {
+        if (key != 1) throw Error("Unsupported switch attribute");
+        movies.at(slot)->visible = value;
+    }
+    bool cover(unsigned slot,unsigned age) override {
+        auto &movie = *movies.at(slot);
+        const auto &timeline = *movie.timeline;
+        if (!age) movie.playing = movie.visible = true;
+        if (movie.playing) {
+            movie.tick = timeline.playFromIndex(movie.name,0,age);
+            movie.options.playbackTicks = age;
+            if (movie.tick >= timeline.resolveExportedLabelFrame(movie.name,"stop",0))
+                play(slot,0.f);
+        }
+        return movie.tick >= timeline.resolveExportedLabelFrame(movie.name,"cover",0);
+    }
+    void begin() override { bm.fadeSubmission.reset(); }
+    void end() override {
+        for (const auto &movie : movies)
+            if (movie->visible) bm.fadeSubmission = movie;
+    }
+};
+std::unique_ptr<OriginalProcesses::FadeLayer> OriginalBm2d::createFade(
+        const OriginalGameTables &tables,AvsNativeFilesystem &files) {
+    const auto &entry = tables.residents.at(2);
+    if (!impl_->residents || entry.group != 4 || entry.storage != 2 || entry.regional)
+        throw Error("Invalid group-4 switch package");
+    auto package = impl_->readTitle(files,2,entry.name);
+    if (!package) throw Error("Cannot mount group-4 switch package");
+    return std::make_unique<Impl::ScreenFade>(*impl_,std::move(package));
+}
+void OriginalBm2d::appendFade(BootFrame &frame) {
+    auto &s = *impl_;
+    const auto movie = s.fadeSubmission.lock();
+    if (!movie) return;
+    if (frame.glyphBeforeSprite == SIZE_MAX) frame.glyphBeforeSprite = frame.sprites.size();
+    s.appendMovie(frame,*movie,false);
+    s.fadeSubmission.reset();
+}
 void OriginalBm2d::appendGuestEnd(BootFrame &frame) {
     auto &s = *impl_;
     if (!s.guestEndSubmitted) return;
     s.guestEndSubmitted = false;
     for (unsigned slot : {0,2}) s.appendMovie(frame,s.postLayers.at(slot),false);
+    if (s.gameOverSubmitted) {
+        frame.glyphBeforeSprite = frame.sprites.size();
+        s.appendMovie(frame,s.postLayers.at(9),false);
+        s.gameOverSubmitted = false;
+    }
 }
 void OriginalBm2d::appendResult(BootFrame &frame) {
     auto &s = *impl_;

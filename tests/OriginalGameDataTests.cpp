@@ -1878,6 +1878,15 @@ void guestSession(bool dump) {
     CHECK(field(data,Kind::episode,64)==UINT32_MAX);
     data.completeGuestSession(true);
     CHECK(field(data,Kind::playerInfo,0x70)==1);
+    rejects([&] { data.guestDuration(); });
+    const uint64_t start = 0x123456789ull;
+    for (uint64_t seconds : {0ull, 61ull, 0x7fffffffull, 0x80000000ull, 0x100000003ull}) {
+        data.finishGuestPlay([&] { return start + seconds*1000 + 999; });
+        CHECK(data.guestDuration() == (seconds == 0x80000000ull ? 600u : uint32_t(seconds)));
+    }
+    account[24] = 1;
+    rejects([&] { data.guestDuration(); });
+    account[24] = 0;
     auto *continuation = blocks.at(data.owner(Kind::continuation));
     auto *cabinet = blocks.at(data.owner(Kind::cabinet));
     std::memset(continuation+4,0xa5,40);

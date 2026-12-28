@@ -18,8 +18,10 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
                                                      OriginalRandom &stream,
                                                      std::function<uint64_t()> clock,
                                                      std::function<void(std::string_view)> event,
-                                                     std::function<uint32_t()> area) {
-    if (!clock || !event || !area) throw Error("Missing mode services");
+                                                     std::function<uint32_t()> area,
+                                                     OriginalGameData::Location location,
+                                                     std::function<void(uint32_t)> duration) {
+    if (!clock || !event || !area || !location || !duration) throw Error("Missing mode services");
     networkMode = [&network] { return network.modeFlag(); };
     alternate = [&data] {
         return data.block(data.owner(OriginalGameData::Kind::common)).bytes[4] != 0;
@@ -40,6 +42,18 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
         network.resetAuxiliary();
     };
     startEndMusic = [&audio] { audio.loopEffect(0x5b14); };
+    stopEndAudio = [&audio] { audio.stopSceneVoices(); };
+    recordGuestDuration = [&data,duration] { duration(data.guestDuration()); };
+    resetGuest = [&data,&tables,clock,location] {
+        // 100BCB40, no signed-in session owner on the guest path.
+        data.cancelCardSession();
+        data.resetSession(tables,clock,location);
+    };
+    gameOverVoice = [&stream] {
+        // 100A6690 selects one of the four commands at 10292614.
+        return int32_t(0x2000+80*(127+(stream.next()&3)));
+    };
+    postCoinEnd = [event] { event("/coin/end"); };
     enterMusicSelect = [&data,&tables,clock] { return data.enterMusicSelect(tables,clock); };
     prepareMusicSelect = [&data] { return data.prepareMusicSelect(); };
     musicPanelRecords = [&data](uint8_t *p,size_t n) { data.musicPanelRecords(p,n); };
@@ -941,7 +955,10 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     following.play = cardEntry.playCommand;
     following.tutorialCompletion = [&s](bool request) { return s.localNetwork.tutorialCompletion(request); };
     following.bindModeSession(*app.gameData,tables,s.localNetwork,*s.sound,app.stream,
-        [&] { return avsClock.milliseconds(1); },[&pos](std::string_view path) { pos.postLocal(path); },currentArea);
+        [&] { return avsClock.milliseconds(1); },[&pos](std::string_view path) { pos.postLocal(path); },currentArea,
+        app.location,[&books](uint32_t seconds) {
+            books.command(Ea3BookkeepingData::Command::duration,seconds);
+        });
     following.tutorialTiming = tables.tutorialTiming;
     following.tutorialTicks = [&] { return uint32_t(avsClock.milliseconds(1)); };
     following.tutorialSounds = [&] {
@@ -977,6 +994,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
         s.update = std::make_unique<OriginalUpdate>(files.registry(), tasks, packages);
     };
     services.resetDeadline = resetDeadline;
+    services.createFade = [&] { return s.graphics.createFade(tables,files); };
     services.createPrimitives = [&] {
         enter(FramePart::progress);
         return s.graphics.createProgressLayers();
@@ -1075,6 +1093,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             s.graphics.appendGuestEnd(frame);
             s.graphics.appendTutorial(frame);
             s.graphics.appendTouchEffects(frame, commands);
+            s.graphics.appendFade(frame);
             std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);
             frames.labels = uint32_t(commands.labels.size());
             frames.vertices = uint32_t(frame.glyphs.size());

@@ -181,3 +181,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Result entry and outcome playback](ORIGINAL_TEST_FLOW.md#result-entry-and-outcome-playback) covers the guest result transition, score digits, original clear and failure movies and touch skip.
 - [Guest result continuation](ORIGINAL_TEST_FLOW.md#guest-result-continuation) covers rank and award playback, NEXT, expiry and the battle parent's next selection request.
 - [Continuous guest play and card-out admission](ORIGINAL_TEST_FLOW.md#continuous-guest-play-and-card-out-admission) covers two actual returns to selection, repeat-chart collection ownership and guest scene 31 initialization, auxiliary reset and guest display timing.
+- [Guest game over and switch playback](ORIGINAL_TEST_FLOW.md#guest-game-over-and-switch-playback) covers session reset, duration, the game-over movie, shared RNG, switch cover and the local coin-end event.

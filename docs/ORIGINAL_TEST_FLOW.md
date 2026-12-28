@@ -61,8 +61,10 @@ Update at `1016AB00` dispatches through `10008D60`. On the first tick
 `10077040` calls `10029810` for each movie before the counters at offsets
 32 and 36 advance. Draw at `1016AAF0` uses the ready gate in `10077220`.
 The dispatcher fixture covers idle mode 8 with a recording layer.
-Production AFP binding, transition callbacks, visual comparison and activation
-from process 2 remain pending. A missing provider reports an error.
+The BM2D provider mounts the group-4 archive independently of the cold
+resident groups. It shares immutable movie data across eleven playheads.
+The guest exit exercises mode 5 and slot 7 as described below. Other
+transition modes and comparison against device captures remain open.
 
 ## Auxiliary callback evidence
 
@@ -2823,7 +2825,36 @@ regional UTF-16 message at the animated base_guest marker. The host
 fixture checks 359 displayed frames on timeout and 89 with a press at
 tick 90. Neither path establishes a live application handoff.
 
-The current boundary is game-over processing at 100BCB40. The
-complete end-of-session cleanup, signed-in scene 30 and
-the return to attract mode remain open. Release device admission is
-unchanged.
+## Guest game over and switch playback
+
+At 100BCB40 the native owner stops the scene voices. The unsigned difference
+between account +160 and +136 is divided by 1000. If bit 31 of the quotient
+is set, the duration becomes 600. EA3 ordinal 67 at 100198F0 receives
+selector 10 with this duration. The existing bookkeeping worker owns the
+counter and its write policy. No player record or delayed submission is created.
+
+On the ordinary guest branch, mode 17 uses speed 1. The cabinet +48 value
+is restored to +16, continuation +40 runs and 10090650 resets 25 owners
+including the six stage rows. The battle buffers and repeated chart copies
+are released. Movie 9 starts above the guest layers. The shared 100A6690
+random draw selects slot 127 through 130 from 10292614, followed by 194.
+
+100BC7F0 arms the process 72 method 10076FA0. 10008D60 commits it in the
+layer-6 pass. The switch_00 timeline reaches cover at index 14 and stop
+at 15. Scene 31 posts its return on the following layer-4 update after
+cover. The normal detach at 100BC880 stops voices, releases child owners,
+posts /coin/end locally and enables TEST. An interrupted startup does
+not post a completed game.
+
+Run `tools/verify_original_card_out.py <root> <host-executable>` with
+the resident test executable. The isolated PE comparison uses controlled
+service calls and the measured switch labels. It checks method, pending
+method, both states, both clocks and pending-state flag for 828 dispatches
+on timeout and 358 on touch. The mounted fixture checks both early presses,
+359 or 89 message frames, 451 or 251 game-over frames and 16 switch frames.
+The test clock is fixed at 41000 ms with a zero entry timestamp. This is a
+controlled bookkeeping input, not a measurement of gameplay duration.
+
+The fixture still hands the selected scene to a separate dispatcher. Parent
+resume, signed-in scene 30, the optional online owner and uninterrupted
+return to attract mode remain open. Release device admission is unchanged.

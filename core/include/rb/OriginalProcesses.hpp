@@ -118,6 +118,7 @@ class OriginalProcesses {
         virtual bool ready() const = 0;
         virtual void play(unsigned slot, float time) = 0;
         virtual void attribute(unsigned slot, unsigned key, bool value) = 0;
+        virtual bool cover(unsigned, unsigned) { throw Error("Missing screen cover timeline"); }
         virtual void begin() = 0;
         virtual void end() = 0;
     };
@@ -464,7 +465,10 @@ class OriginalProcesses {
         }};
         struct EndLabel { uint32_t style; std::u16string text; };
         std::function<bool()> cardOutSignedIn;
-        std::function<void()> finishGuestPlay, startEndMusic;
+        std::function<void()> finishGuestPlay, startEndMusic, stopEndAudio, resetGuest, postCoinEnd;
+        std::function<void()> recordGuestDuration;
+        std::function<int32_t()> gameOverVoice;
+        std::function<void(unsigned)> drawGameOver;
         std::function<void(unsigned,std::vector<BootLabel> &)> drawGuestEnd;
         std::function<std::array<EndLabel,4>()> cardOutText;
         // 100C348A -> 10066D20, unfiltered normal and local guests.
@@ -950,7 +954,9 @@ class OriginalProcesses {
         std::function<void()> stopTutorialStream;
         void bindModeSession(OriginalGameData &,const OriginalGameTables &,OriginalGameNetwork &,
                              OriginalSystemSound &,OriginalRandom &,std::function<uint64_t()>,
-                             std::function<void(std::string_view)>,std::function<uint32_t()> area);
+                             std::function<void(std::string_view)>,std::function<uint32_t()> area,
+                             std::function<std::optional<std::string>()> location,
+                             std::function<void(uint32_t)> duration);
         void bindTutorialAudio(OriginalSystemSound &,std::function<void()> cancel = {});
         std::function<bool()> playTutorialStream;
         std::function<void(unsigned,double)> displayTiming;

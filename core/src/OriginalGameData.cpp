@@ -946,6 +946,18 @@ void OriginalGameData::finishGuestPlay(const Clock &clock) {
     account[21] = uint8_t(word(d.bytes(Kind::stageResult)+10688));
     account[20] = 1;
 }
+uint32_t OriginalGameData::guestDuration() const {
+    auto &d = *impl_;
+    if (d.info.initialized != count) throw Error("Guest duration without game data");
+    const auto *account = d.bytes(Kind::account);
+    if (!account[20] || account[24]) throw Error("Missing guest end timestamp");
+    uint64_t start, end;
+    std::memcpy(&start,account+136,sizeof(start));
+    std::memcpy(&end,account+160,sizeof(end));
+    // 100BCB40 uses unsigned 64-bit division, then tests the low DWORD.
+    const auto seconds = uint32_t((end-start)/1000);
+    return seconds & 0x80000000u ? 600u : seconds;
+}
 void OriginalGameData::beginBattle(const Tables &tables,bool local) {
     auto &d = *impl_;
     if (d.info.initialized != count) throw Error("Battle data unavailable");
