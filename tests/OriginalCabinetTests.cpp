@@ -150,6 +150,21 @@ void options() {
         CHECK(f.sequence.str().find(" R8 B2:0:1 B4:0:0 T T P0 P1 P2 P3 P4 W L") !=
               std::string::npos);
         CHECK(f.writes == 1 && f.reloads == 1 && result.reloadResult == -15);
+        const auto snapshot = f.memory;
+        const auto reads = f.reads, ticks = f.ticks;
+        f.writable = true;
+        C::refreshOptions({f.memory.data(),f.memory.size()},12345,f.io,result);
+        CHECK(result.scheduleSeconds==12345 && result.written && result.writeAttempted);
+        CHECK(f.memory == snapshot && f.reads == reads && f.ticks == ticks);
+        CHECK(f.writes == 2 && f.reloads == 2);
+        f.failed = 3;
+        C::refreshOptions({f.memory.data(),f.memory.size()},12346,f.io,result);
+        CHECK(!result.writeAttempted && !result.written && result.reloadResult == -15);
+        CHECK(f.writes == 2 && f.reloads == 3);
+        f.failed = -1;
+        f.io.writeOptions = [](C::Prices) -> bool { throw Error("Backup refused"); };
+        rejects([&] { C::refreshOptions({f.memory.data(),f.memory.size()},12347,f.io,result); });
+        CHECK(f.reloads == 4 && f.reads == reads && f.memory == snapshot);
     }
     for (int fail = 0; fail <= 4; ++fail) {
         Fixture f;

@@ -329,6 +329,7 @@ class OriginalGameData {
     uint32_t prepareTutorialStage(const OriginalGameTables &,const Clock &,OriginalRandom &,uint32_t area);
     void setAlternateMode(bool enabled);
     void resetContinuation();
+    void refreshCoinOptions(uint32_t seconds,const OriginalCabinet::Services &);
     unsigned menuRound() const;
     void cancelCardSession();
     void completeGuestSession(bool tutorialOrPartner);

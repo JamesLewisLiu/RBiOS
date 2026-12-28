@@ -1048,11 +1048,66 @@ void OriginalGameMain::finishBoot(const OriginalProcessTable &table, const Write
         throw;
     }
 }
+void OriginalGameMain::bindCardEntry(OriginalProcesses::CardEntry &card,OriginalGameData &data,
+        const OriginalGameTables &tables,const OriginalCabinet::Services &cabinet,OriginalGameNetwork &network,
+        OriginalSystemSound &audio,OriginalBm2d &graphics,AvsNativeFilesystem &files,
+        AvsTasks &tasks,unsigned region,AvsArenaSpan display,std::function<uint32_t()> area) {
+    if (!cabinet.clock || !area) throw Error("Missing card-entry providers");
+    using Kind = OriginalGameData::Kind;
+    const auto record = data.block(data.owner(Kind::cabinet));
+    if (record.size != OriginalCabinet::size) throw Error("Missing cabinet for card scene");
+    auto field = [record](unsigned off) {
+        uint32_t value;
+        std::memcpy(&value,record.bytes+off,4);
+        return value;
+    };
+    card.tasks = &tasks;
+    card.fonts = &tables.cardFonts;
+    card.language = field(36);
+    card.region = region;
+    card.render = display;
+    card.eventMode = field(4)==1;
+    card.freePlay = uint16_t(field(60))==1;
+    card.milliseconds = cabinet.clock;
+    // 100BEA50 samples AVS clock 1 at scene attachment. Preserve the
+    // active cabinet record and its existing write/backup policy.
+    card.configureCoin = [&card,&data,&cabinet,field](uint32_t seconds) {
+        card.eventMode = field(4)==1;
+        card.freePlay = uint16_t(field(60))==1;
+        data.refreshCoinOptions(seconds,cabinet);
+    };
+    card.summary = [&data,&graphics,&tables](bool signedIn) {
+        return data.cardSummary(tables,signedIn,[&graphics](std::string_view value) {
+            return graphics.fonts().decode932(value);
+        });
+    };
+    card.beginGuestSession = [&data,&tables,clock=cabinet.clock](uint16_t start,uint16_t extra,bool premium) {
+        data.beginGuestSession(tables,start,extra,premium,clock);
+    };
+    card.guestRegion = [&data,area] { data.recordGuestRegion(area()); };
+    card.completeGuest = [&data](bool route) { data.completeGuestSession(route); };
+    card.resetMatching = [&network] { network.resetSession(); };
+    card.stopSessionAudio = [&audio] { audio.stopSceneVoices(); };
+    card.cancelSession = [&data] { data.cancelCardSession(); };
+    card.prepareGuestStart = [&data,&tables](uint32_t result) { data.prepareGuestStart(tables,result); };
+    card.prepareSummary = [&data] { data.prepareCardSummary(); };
+    card.playCommand = [&audio](int32_t command) { audio.play(command); };
+    card.skippedResult = [field] {
+        return OriginalProcesses::CardEntry::guestCost(field(4),uint16_t(field(60)),field(64),field(68));
+    };
+    card.playIntroSound = [&audio] { audio.play(0x5b11); };
+    card.stopIntroSound = [&audio] { audio.stopEffect(189); };
+    const auto continuation = data.block(data.owner(Kind::continuation));
+    card.continuation = continuation.bytes;
+    card.continuationBytes = continuation.size;
+    graphics.bindCardGraphics(card,tables,files,card.language);
+}
 void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNativeFilesystem &files,
                                      AvsTasks &tasks, Ea3Packages &packages, AvsBootClock &avsClock,
                                      Ea3Bookkeeping &books, Ea3Eacoin &coin, Ea3Pos &pos, const Ea3ClientSetup &facility,
                                      OriginalLauncher &launcher,
                                      const OriginalPhotoService::Context &photoService,
+                                     const OriginalCabinet::Services &cabinet,
                                      const std::function<int32_t()> &gameStatus,
                                      const std::function<void(unsigned)> &resetDeadline,
                                      const BeforeFrame &before, const std::function<void()> &cancel,
@@ -1118,62 +1173,17 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     uint32_t language;
     std::memcpy(&language, cabinetBlock.bytes + 36, 4);
     OriginalProcesses::CardEntry cardEntry{};
-    cardEntry.tasks = &tasks;
-    cardEntry.fonts = &tables.cardFonts;
-    cardEntry.language = language;
-    cardEntry.render = title.render;
-    cardEntry.stopIntroSound = [&s] { s.sound->stopEffect(189); };
-    uint32_t cardEventMode;
-    std::memcpy(&cardEventMode,cabinetBlock.bytes+4,4);
-    cardEntry.eventMode = cardEventMode == 1;
-    uint16_t freePlay;
-    std::memcpy(&freePlay,cabinetBlock.bytes+60,2);
-    cardEntry.freePlay = freePlay == 1;
-    cardEntry.canConsume = [&pos](std::string_view path) { return pos.canConsume(path); };
-    cardEntry.postCoin = [&pos](std::string_view path) { return pos.postLocal(path); };
-    cardEntry.slotState = [&coin] { return coin.playerSlotState("/opt/eacoin/slot1/player"); };
-    cardEntry.summary = [&](bool signedIn) {
-        return app.gameData->cardSummary(tables,signedIn,[&](std::string_view value) {
-            return s.graphics.fonts().decode932(value);
-        });
-    };
-    cardEntry.beginGuestSession = [&](uint16_t start,uint16_t extra,bool premium) {
-        app.gameData->beginGuestSession(tables,start,extra,premium,[&] { return avsClock.milliseconds(1); });
-    };
     const auto currentArea = [&] {
         const auto country = facility.facilityString("location/country",3).value_or("");
         const auto area = country == "JP" ? facility.facilityString("location/region",7).value_or("") : "";
         return OriginalGameData::guestRegion(s.info.region,country,area);
     };
-    cardEntry.guestRegion = [&] {
-        app.gameData->recordGuestRegion(currentArea());
-    };
-    cardEntry.completeGuest = [&app](bool route) { app.gameData->completeGuestSession(route); };
-    cardEntry.resetMatching = [&s] { s.localNetwork.resetSession(); };
-    cardEntry.stopSessionAudio = [&s] { s.sound->stopSceneVoices(); };
-    cardEntry.cancelSession = [&app] { app.gameData->cancelCardSession(); };
-    cardEntry.prepareGuestStart = [&app,&tables](uint32_t result) {
-        app.gameData->prepareGuestStart(tables,result);
-    };
-    cardEntry.prepareSummary = [&app] { app.gameData->prepareCardSummary(); };
-    cardEntry.playCommand = [&s](int32_t command) { s.sound->play(command); };
-    cardEntry.skippedResult = [cabinetBlock] {
-        uint32_t mode, ratio, multiplier;
-        uint16_t freePlay;
-        std::memcpy(&mode,cabinetBlock.bytes+4,4);
-        std::memcpy(&freePlay,cabinetBlock.bytes+60,2);
-        std::memcpy(&ratio,cabinetBlock.bytes+64,4);
-        std::memcpy(&multiplier,cabinetBlock.bytes+68,4);
-        return OriginalProcesses::CardEntry::guestCost(mode,freePlay,ratio,multiplier);
-    };
-    cardEntry.playIntroSound = [&s] { s.sound->play(0x5b11); };
-    cardEntry.region = s.info.region;
+    bindCardEntry(cardEntry,*app.gameData,tables,cabinet,s.localNetwork,*s.sound,s.graphics,
+                  files,tasks,s.info.region,title.render,currentArea);
+    cardEntry.canConsume = [&pos](std::string_view path) { return pos.canConsume(path); };
+    cardEntry.postCoin = [&pos](std::string_view path) { return pos.postLocal(path); };
+    cardEntry.slotState = [&coin] { return coin.playerSlotState("/opt/eacoin/slot1/player"); };
     cardEntry.price = [&coin](const std::string &path) { return coin.price(path); };
-    const auto continuation = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::continuation));
-    cardEntry.continuation = continuation.bytes;
-    cardEntry.continuationBytes = continuation.size;
-    cardEntry.milliseconds = [&] { return avsClock.milliseconds(1); };
-    s.graphics.bindCardGraphics(cardEntry, tables, files, language);
     services.app.cardEntry = &cardEntry;
     OriginalProcesses::Caution caution{};
     caution.tasks = &tasks;

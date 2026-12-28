@@ -62,6 +62,7 @@ struct BootLabel {
     std::u16string wideText{}; // Predecoded original regional strings.
     bool rightAligned = false; // 100265E0, horizontal alignment 2
     bool cabinetLayer = false;
+    bool middle = false; // Vertical center for a type-5 card text anchor.
 };
 struct BootPanel {
     std::string image;
@@ -332,6 +333,7 @@ class OriginalProcesses {
         std::function<void()> bindIntro;
         AvsArenaSpan render{};
         std::function<void()> stopIntroSound, playIntroSound, drawIntro;
+        std::function<void(unsigned,std::string_view,BootLabel,std::vector<BootLabel> &)> drawIntroLabel;
         std::function<void(unsigned)> cueIntro;
         std::function<StartArea()> guestArea;
         std::function<void()> introOut;

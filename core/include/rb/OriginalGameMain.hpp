@@ -189,9 +189,14 @@ class OriginalGameMain {
                     const OriginalFonts::Before &, const OriginalFonts::Cancel &);
     void finishBoot(const OriginalProcessTable &, const WriteLog &, const OriginalProcesses::Before &,
                     const BeforeFinal &);
+    static void bindCardEntry(OriginalProcesses::CardEntry &,OriginalGameData &,const OriginalGameTables &,
+                              const OriginalCabinet::Services &,OriginalGameNetwork &,OriginalSystemSound &,
+                              OriginalBm2d &,AvsNativeFilesystem &,AvsTasks &,unsigned region,
+                              AvsArenaSpan,std::function<uint32_t()> area);
     void runBootFrames(const OriginalGameTables &, AvsNativeFilesystem &, AvsTasks &, Ea3Packages &,
                        AvsBootClock &, Ea3Bookkeeping &, Ea3Eacoin &, Ea3Pos &, const Ea3ClientSetup &, OriginalLauncher &,
                        const OriginalPhotoService::Context &photoService,
+                       const OriginalCabinet::Services &cabinet,
                        const std::function<int32_t()> &gameStatus,
                        const std::function<void(unsigned)> &resetDeadline, const BeforeFrame &,
                        const std::function<void()> &cancel,

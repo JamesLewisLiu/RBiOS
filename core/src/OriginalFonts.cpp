@@ -485,6 +485,20 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
                 scaleX = float(label.captionWidth)/float(advance);
         }
         const auto start = s.drawCursor;
+        auto lineStart = start;
+        auto alignLine = [&] {
+            if (!label.centered && !label.rightAligned) return;
+            const auto shift = int32_t((double(pen)-label.x)*(label.rightAligned ? -1. : -0.5));
+            for (uint32_t k = lineStart; k < s.drawCursor; ++k) {
+                for (unsigned v = 0; v < 6; ++v) {
+                    auto *point = s.blocks[0].get()+168*k+v*sizeof(FontVertex);
+                    float x;
+                    std::memcpy(&x,point,sizeof(x));
+                    put(point,x+float(shift));
+                }
+            }
+            lineStart = s.drawCursor;
+        };
         if (cabinetBegin && label.cabinetLayer && *cabinetBegin == SIZE_MAX)
             *cabinetBegin = 6u*(start-1);
         for (size_t i = 0; i < codes.size(); ++i) {
@@ -515,6 +529,7 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
             if (c == u'<' && i + 1 < codes.size() && codes[i + 1] == u'<')
                 ++i;
             if (c == u'\n') {
+                alignLine();
                 lineY += lineHeight;
                 pen = float(label.x);
                 continue;
@@ -563,16 +578,15 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
             }
             pen += float(g->advance)*scaleX;
         }
-        if (label.centered || label.rightAligned) {
-            // Apply the signed integer offset *after* per-glyph rounding,
-            // including blank glyph advance (10026E30 -> 100265E0).
-            const auto shift = int32_t((double(pen) - label.x) * (label.rightAligned ? -1. : -0.5));
+        alignLine();
+        if (label.middle) {
+            const auto shift = float((lineY-label.y+lineHeight)/2);
             for (uint32_t k = start; k < s.drawCursor; ++k) {
                 for (unsigned v = 0; v < 6; ++v) {
-                    auto *point = s.blocks[0].get() + 168 * k + v * sizeof(FontVertex);
-                    float x;
-                    std::memcpy(&x, point, sizeof(x));
-                    put(point, x + float(shift));
+                    auto *point = s.blocks[0].get()+168*k+v*sizeof(FontVertex)+sizeof(float);
+                    float y;
+                    std::memcpy(&y,point,sizeof(y));
+                    put(point,y-shift);
                 }
             }
         }

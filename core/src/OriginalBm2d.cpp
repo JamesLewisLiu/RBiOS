@@ -1751,6 +1751,29 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
     };
     card.introFinished = [this] { return impl_->cardFinished; };
     card.drawIntro = [this] { impl_->cardSubmitted = true; };
+    card.drawIntroLabel = [this](unsigned slot,std::string_view marker,BootLabel label,
+                                  std::vector<BootLabel> &labels) {
+        auto &s = *impl_;
+        auto &layer = s.cardIntro.at(slot);
+        if (!layer.visible) return;
+        const auto &timeline = *layer.timeline;
+        const auto frame = timeline.resolveMovieClipFrame(layer.name,s.cardLeaving ? "out" : "",layer.tick);
+        const auto path = layer.name+"/"+std::string(marker);
+        const auto parts = timeline.sampleExportedFrame(*s.cardPackages.at(19),layer.name,frame);
+        layer.options.hiddenObjects.insert(std::string(marker));
+        for (const auto &part : parts) {
+            if (part.instancePath != path || part.multiply[3] <= 0.f) continue;
+            const auto center = part.matrix.project((part.bounds[0]+part.bounds[1])*.5f,
+                                                    (part.bounds[2]+part.bounds[3])*.5f);
+            label.x = int32_t(std::lround(center[0]));
+            label.y = int32_t(std::lround(center[1]));
+            const auto opacity = uint32_t(std::lround((label.color>>24)*std::clamp(part.multiply[3],0.f,1.f)));
+            label.color = (label.color&0xffffffu)|(opacity<<24);
+            label.middle = true;
+            labels.push_back(std::move(label));
+            break;
+        }
+    };
     card.bindIntro = [this,bindMovies] {
         bindMovies(OriginalProcesses::CardEntry::movies,impl_->cardIntro,true);
     };
@@ -4477,7 +4500,13 @@ void OriginalBm2d::bindSceneOverlays(OriginalProcesses::SceneOverlays &owner,
         }
     };
     owner.submit = [this] { impl_->menuGraphics->submitted = true; };
-    owner.release = [this] { impl_->releaseMenu(); };
+    owner.release = [this,&m,&bg] {
+        // 10166400 drops both persistent owners. Do not retain a callback
+        // into a retired movie table or a countdown from the previous run.
+        impl_->releaseMenu();
+        m = {};
+        bg = {};
+    };
 }
 
 void OriginalBm2d::appendMenuBackground(BootFrame &frame) {

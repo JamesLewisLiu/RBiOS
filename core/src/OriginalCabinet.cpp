@@ -312,6 +312,17 @@ OriginalCabinet::State OriginalCabinet::initialize(AvsArenaSpan area, uint32_t r
     state.scheduleSeconds = uint32_t(s.clock() / 1000);
     state.schedule = scheduleIndex(area.data, state.scheduleSeconds, s);
     state.limit = uint32_t(std::clamp(value(area.data + 76 + 28 * state.schedule + 16), 0, 100));
+    refreshOptions(area,state.scheduleSeconds,s,state);
+    validate(area.data,region);
+    return state;
+}
+void OriginalCabinet::refreshOptions(AvsArenaSpan area,uint32_t seconds,const Services &s,State &state) {
+    require(area,size);
+    if (!s.calendar || !s.writeOptions || !s.reloadOptions) throw Error("Missing coin option service");
+    state.scheduleSeconds = seconds;
+    state.writeAttempted = state.written = state.active = false;
+    state.prices = {};
+    state.reloadResult.reset();
     // 10094E82 always asks EA3 to reopen the mounted options, even on write
     // failure. Do not let that reload conceal a backup/replacement error.
     std::exception_ptr failure;
@@ -323,8 +334,6 @@ OriginalCabinet::State OriginalCabinet::initialize(AvsArenaSpan area, uint32_t r
     state.reloadResult = s.reloadOptions();
     if (failure)
         std::rethrow_exception(failure);
-    validate(area.data, region);
-    return state;
 }
 void OriginalCabinet::readPlayLog(AvsArenaSpan area, const Services &s, State &state) {
     require(area, logSize);

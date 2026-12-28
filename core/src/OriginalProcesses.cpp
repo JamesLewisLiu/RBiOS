@@ -3339,7 +3339,9 @@ struct OriginalProcesses::Impl {
                     if (!card.render.data || card.render.size < 760) throw Error("Card renderer unavailable");
                     if (fade && word(at(fadeBlock,56)) != 8) {
                         if (!app.logo || !app.logo->fade) throw Error("Card fade unavailable");
-                        app.logo->fade(2,10);
+                        const auto mode = word(at(fadeBlock,56));
+                        if (mode == 1 || mode == 3 || mode == 5 || mode == 7)
+                            app.logo->fade(mode-1,10);
                     }
                     auto *r = card.render.data;
                     if (word(r+748)) {
@@ -10219,6 +10221,7 @@ struct OriginalProcesses::Impl {
         stepBaseScene(scene,seq);
     }
     std::function<bool(unsigned)> titleLoad;
+    std::function<void()> interruptTitle, interruptCard;
     std::exception_ptr sceneLoadFailure;
     bool titleLoaded = false;
     static int32_t loadBaseScene(uintptr_t arg) {
@@ -11404,6 +11407,7 @@ struct OriginalProcesses::Impl {
             card->configureCoin(uint32_t(card->milliseconds()/1000));
             sceneTasks = card->tasks;
             cardEntry = card;
+            interruptCard = card->release;
             sceneLoadFailure = nullptr;
             break;
         }
@@ -11416,6 +11420,7 @@ struct OriginalProcesses::Impl {
             title = services.app.title;
             activeLogo = services.app.runtime ? services.app.logo : nullptr;
             titleLoad = title->load;
+            interruptTitle = title->release;
             titleLoaded = false;
             sceneLoadFailure = nullptr;
             sceneTasks = title->tasks;
@@ -11955,6 +11960,35 @@ struct OriginalProcesses::Impl {
                 if (*at(target(scene+0x108),13)) {
                     if (!cardEntry->drawIntro) throw Error("Card intro draw unavailable");
                     cardEntry->drawIntro();
+                    if (cardEntry->drawIntroLabel) {
+                        const auto *intro = at(target(scene+0x108));
+                        for (unsigned off : {0x5cu,0x60u}) {
+                            const auto token = word(intro+off);
+                            const auto *row = at((token>>16)-1,token&65535);
+                            if (!row[12] || !row[13]) continue;
+                            const auto slot = word(row+0x45c);
+                            const auto style = word(row+20);
+                            if (slot < 1 || slot > 2 || style > 255 || word(row+24) != 5)
+                                throw Error("Invalid card intro label binding");
+                            const char *name = reinterpret_cast<const char *>(row+0x460);
+                            const auto end = std::find(name,name+64,'\0');
+                            if (end == name+64) throw Error("Unterminated intro marker");
+                            std::array<char16_t,512> buffer{};
+                            std::memcpy(buffer.data(),row+28,1024);
+                            const auto terminator = std::find(buffer.begin(),buffer.end(),char16_t(0));
+                            if (terminator == buffer.end()) throw Error("Unterminated intro text");
+                            if (terminator == buffer.begin()) continue;
+                            auto channel = [&](unsigned index) {
+                                return uint32_t(std::lround(std::clamp(musicFloat(row+0x42c+4*index),
+                                                                       0.f,1.f)*255.f));
+                            };
+                            const auto color = (channel(3)<<24)|(channel(0)<<16)|(channel(1)<<8)|channel(2);
+                            BootLabel label{0,0,color,"",true,uint8_t(style),true};
+                            label.wideText.assign(buffer.begin(),terminator);
+                            cardEntry->drawIntroLabel(slot-1,std::string_view(name,end-name),
+                                                       std::move(label),out.labels);
+                        }
+                    }
                 }
                 break;
             case 16:
@@ -12064,10 +12098,13 @@ struct OriginalProcesses::Impl {
         } else if (id == 32 && cardEntry) {
             joinBaseScene();
             releaseCardObjects(at(owner));
+            interruptCard = {};
             cardEntry->release();
             cardEntry = nullptr;
+            if (activeSelection) activeSelection->testEnabled = true;
         } else if (id == 16 && title) {
             joinBaseScene();
+            interruptTitle = {};
             title->release();
             titleLoad = {};
             title = nullptr;
@@ -12228,6 +12265,14 @@ struct OriginalProcesses::Impl {
         }
         devicesActive = touchActive = tutorialMultiTouch = false;
         joinBaseScene();
+        if (interruptCard) {
+            try { interruptCard(); } catch (...) {}
+            interruptCard = {};
+        }
+        if (interruptTitle) {
+            try { interruptTitle(); } catch (...) {}
+            interruptTitle = {};
+        }
         photoService.reset();
         if (photoWindow) {
             try { stopPhotoWindow(); } catch (...) { photoWindow.reset(); }

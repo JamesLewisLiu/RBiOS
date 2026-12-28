@@ -1039,7 +1039,7 @@ struct AvsNativeRuntime::Impl {
                                         [&] { return services.lookup("uploader").has_value(); }
                                     };
                                     game->runBootFrames(tables,*backend,tasks,packages,clock,books,coin,pos,ea3->clientSetup(),*launcher,
-                                        photoService,
+                                        photoService,cabinet,
                                         [&]{ return ea3->gameStatus(); },
                                         [&](unsigned n){ea3->clearGameDeadline(n);},[&](OriginalGameMain::FramePart part){
                                             static constexpr Stage stages[]={Stage::gameFrameErrors,Stage::gameFrameNetwork,

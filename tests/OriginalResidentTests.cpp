@@ -440,6 +440,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     OriginalProcesses::NetworkUpdate appUpdate{};
     OriginalProcesses::License appLicense{};
     OriginalProcesses::Title appTitle{};
+    OriginalProcesses::CardEntry guestCard{};
+    OriginalCabinet::Services cardOptions{};
+    std::string cardRefresh;
+    unsigned cardLoads = 0;
+    bool cardReleased = false;
     int32_t titleCredits = 0;
     std::vector<unsigned> titleSounds;
     std::vector<unsigned> deadlines;
@@ -467,6 +472,27 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 CHECK((display == 20 && rate == 1.) || (display == 0 && rate == 70.) ||
                       (display == 16 && rate == 750.) || display == 1 || display == 2);
             });
+        cardOptions.clock = [] { return 41000ull; };
+        cardOptions.calendar = [] { return std::nullopt; };
+        cardOptions.writeOptions = [&](OriginalCabinet::Prices value) {
+            CHECK(value.start && value.normal);
+            cardRefresh += 'W';
+            return false; // the host fixture has no file writer
+        };
+        cardOptions.reloadOptions = [&] { cardRefresh += 'R'; return -15; };
+        OriginalGameMain::bindCardEntry(guestCard,data,tables,cardOptions,network,audio,bm,
+                                       files,tasks,0,post.render,[] { return 13u; });
+        guestCard.timing = [&](unsigned id,double rate) { CHECK(id == 5 && rate == 140.); };
+        guestCard.price = [](const std::string &) { return -15; };
+        const auto loadCard = guestCard.load;
+        guestCard.load = [&,loadCard](unsigned row) {
+            CHECK(row==OriginalProcesses::CardEntry::rows.at(cardLoads));
+            ++cardLoads;
+            return loadCard(row);
+        };
+        const auto releaseCard = guestCard.release;
+        guestCard.release = [&,releaseCard] { releaseCard(); cardReleased = true; };
+        services.app.cardEntry = &guestCard;
         const auto playTitle = appTitle.sound;
         appTitle.sound = [&,playTitle](unsigned id) {
             titleSounds.push_back(id);
@@ -1634,7 +1660,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             OriginalEntryIdentity guestIdentity;
             guestIdentity.apply({'M','B','R','J','A','A','2','0','1','9','1','2','1','1','0','0'});
             uint8_t *loading = nullptr;
-            unsigned joinedAttract = 0;
+            unsigned joinedAttract = 0, introFrames = 0, timerFrames = 0;
+            bool guestHit = false;
             unsigned logoFrames = 0, licenseFrames = 0, titleFrames = 0, fades = 0;
             auto parentFrame = [&](OriginalCabinetInput::Frame sample = {}) {
                 bm.advanceBootFrame(1.f/60.f);
@@ -1664,6 +1691,29 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 bm.appendMenuBackground(frame);
                 bm.appendLogo(frame);
                 bm.appendTitle(frame);
+                const auto beforeIntro = frame.sprites.size();
+                bm.appendCardIntro(frame);
+                if (end.contains(32) && frame.sprites.size() > beforeIntro) {
+                    ++introFrames;
+                    if (introFrames == 140) {
+                        CHECK(commands.labels.size() >= 2 && commands.labels[0].middle && commands.labels[1].middle);
+                        CHECK(commands.labels[0].x == 384 && commands.labels[0].y == 450);
+                        CHECK(commands.labels[1].x == 384 && commands.labels[1].y == 833);
+                        CHECK(commands.labels[0].wideText == tables.cardFonts.intro[0][0]);
+                        CHECK(commands.labels[1].wideText == tables.cardFonts.intro[1][0]);
+                        CHECK(std::any_of(frame.glyphs.begin(),frame.glyphs.end(),
+                            [](const FontVertex &v) { return v.color == 0xffe600c2; }));
+                    }
+                    const auto guest = guestCard.guestArea();
+                    if (guest.bounds[1] > guest.bounds[0]) {
+                        const auto x = .5f*(guest.bounds[0]+guest.bounds[1]);
+                        const auto y = .5f*(guest.bounds[2]+guest.bounds[3]);
+                        if (std::abs(guest.tx+guest.a*x+guest.c*y-384.f)<1.f &&
+                            std::abs(guest.ty+guest.b*x+guest.d*y-915.f)<1.f)
+                            guestHit = true;
+                    }
+                }
+                if (end.contains(32) && menu.timerEnabled) ++timerFrames;
                 bm.appendMenuBar(frame);
                 if (end.contains(14) && !frame.sprites.empty()) ++logoFrames;
                 if (end.contains(15) && commands.labels.size() > 1) ++licenseFrames;
@@ -1860,9 +1910,36 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 CHECK(titleSounds[3] >= 88 && titleSounds[3] <= 91);
                 parentFrame();
                 CHECK(!end.contains(4) && end.contains(2));
+                uint8_t *cardOwner = nullptr;
+                observeAllocation = [&](size_t size,uint8_t *block) {
+                    if (size == 0x440 && !cardOwner) loading = cardOwner = block;
+                };
                 parentFrame();
-                CHECK(entries.back() == 32 && end.contains(32));
+                CHECK(entries.back() == 32 && end.contains(32) && cardOwner);
                 std::cerr << "title start routed through 16 -> 4 -> 2 -> 32\n";
+                for (unsigned i = 0; i < 2100 && end.contains(32); ++i) parentFrame();
+                std::cerr << "card intro=" << introFrames << " timer=" << timerFrames
+                          << " hit=" << guestHit << " packages=" << cardLoads << " options=" << cardRefresh << '\n';
+                CHECK(!loading && joinedAttract == 5 && cardReleased && !end.contains(32));
+                CHECK(cardLoads == OriginalProcesses::CardEntry::rows.size());
+                CHECK(cardRefresh == "WR" && !data.progress().cabinet.written);
+                CHECK(data.progress().cabinet.reloadResult == -15 && data.progress().cabinet.scheduleSeconds == 41);
+                CHECK(guestHit && introFrames > 1800 && timerFrames >= 1800);
+                CHECK(!guestCard.bypassed && !guestCard.cardPresent);
+                CHECK(!data.block(data.owner(OriginalGameData::Kind::account)).bytes[24]);
+                parentFrame();
+                CHECK(end.contains(4) && entries.back() == 4 && end.contains(2));
+                CHECK(menu.current == 9 && menu.countdown == 0 && selection.testEnabled);
+                const auto beforeReturn = titleFrames;
+                observeAllocation = [&](size_t size,uint8_t *block) {
+                    if (size == 192) loading = block;
+                };
+                parentFrame();
+                parentFrame();
+                CHECK(end.contains(16) && end.contains(4));
+                for (unsigned tick=0; tick<20 && titleFrames==beforeReturn; ++tick) parentFrame();
+                CHECK(titleFrames > beforeReturn && !loading && joinedAttract == 6);
+                CHECK(!menu.current && !menu.timerEnabled);
             }
             std::cerr << "notice panels=" << panels << " next=" << (skipEnd ? 20 : 13) << '\n';
             if (skipEnd) {
@@ -1922,7 +1999,12 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             std::cerr << '\n';
             CHECK(barFrames > 500 && clockChanges > 0);
             CHECK(!menu.timerEnabled && menu.current == 0);
-            CHECK(menuRows == std::vector<unsigned>({0,1,2,20,0,6,2,20,0,6,2,20,0,6,0}));
+            std::vector<unsigned> expectedRows{0,1,2,20,0,6,2,20,0,6,2,20,0,6,0};
+            if (!skipEnd) {
+                expectedRows.push_back(9);
+                expectedRows.push_back(0);
+            }
+            CHECK(menuRows == expectedRows);
             CHECK(files.registry().mountedCount() == 1);
             break;
         }
@@ -2397,6 +2479,17 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
                 const auto beforeCard = gpu.sheets.size();
                 for (unsigned slot : {0,1}) {
                     card.cueIntro(slot);
+                    std::vector<BootLabel> introLabels;
+                    for (unsigned i = 0; i < (slot ? 1u : 2u); ++i) {
+                        BootLabel label{0,0,0xff64350bu,"",true,
+                                        uint8_t(tables.cardFonts.style(i,language)),true};
+                        label.wideText = tables.cardFonts.intro[slot ? 2 : i][language==2];
+                        card.drawIntroLabel(slot,slot ? "te_b_00" : i ? "te_a_01" : "te_a_00",
+                                            label,introLabels);
+                        CHECK(introLabels.size()==i+1 && introLabels.back().wideText==label.wideText);
+                        CHECK(introLabels.back().middle && introLabels.back().x==384);
+                        CHECK(introLabels.back().y==(i ? 833 : 450));
+                    }
                     size_t introSprites = 0;
                     for (unsigned tick = 0; tick < 120; ++tick) {
                         card.drawIntro();

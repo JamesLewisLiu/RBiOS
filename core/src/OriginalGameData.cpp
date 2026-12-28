@@ -749,6 +749,12 @@ void OriginalGameData::setAlternateMode(bool enabled) {
     if (d.info.initialized != count) throw Error("Missing common mode record");
     d.bytes(Kind::common)[4] = uint8_t(enabled);
 }
+void OriginalGameData::refreshCoinOptions(uint32_t seconds,const OriginalCabinet::Services &services) {
+    auto &d = *impl_;
+    if (d.info.initialized != count) throw Error("Missing card-entry cabinet");
+    OriginalCabinet::refreshOptions({d.bytes(Kind::cabinet),OriginalCabinet::size},
+                                    seconds,services,d.info.cabinet);
+}
 void OriginalGameData::resetContinuation() {
     auto &d = *impl_;
     if (d.info.initialized != count) throw Error("Continuation reset without game data");

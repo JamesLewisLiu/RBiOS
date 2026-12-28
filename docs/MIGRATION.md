@@ -192,3 +192,4 @@ The enclosing original boot still requires correct task-pool-before-worker const
 - [Photo window process 73](ORIGINAL_TEST_FLOW.md#photo-window-process-73) covers the result eligibility checks, embedded callback, cooldown, message changes and timeout.
 - [Photo service process 74](ORIGINAL_PHOTO_SERVICE.md) covers the mounted configuration, standard heap, standalone XRPC owner, service wait and ordered exit.
 - [Attract recovery](ORIGINAL_TEST_FLOW.md#attract-recovery) covers scene 13, logo and license playback, solid fades, title indicators, price calculation and START dispatch to 32.
+- [Mounted card wait](ORIGINAL_TEST_FLOW.md#mounted-card-wait) covers live price refresh, regional text placement, idle cancellation and title re-entry.

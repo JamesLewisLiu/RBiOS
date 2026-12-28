@@ -49,6 +49,7 @@ class OriginalCabinet {
     static const char *key(Record);
     static void defaults(AvsArenaSpan, uint32_t region);
     static State initialize(AvsArenaSpan, uint32_t region, const Services &);
+    static void refreshOptions(AvsArenaSpan,uint32_t seconds,const Services &,State &);
     static void readPlayLog(AvsArenaSpan, const Services &, State &);
 };
 } // namespace rb

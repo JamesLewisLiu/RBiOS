@@ -593,8 +593,8 @@ values, including zero duration and the endpoints. The mounted
 `--multi` run additionally checks 1,195 logo submissions, the license
 page, 710 title frames, the title cue pair and the previous frame's
 START bounds. A controlled positive credit and a fresh panel press
-return through 16, 4 and 2 to the admission of scene 32. The fixture
-does not execute scene 32 in this pass. The initial transition from
+return through 16, 4 and 2 to scene 32. The [mounted card wait](#mounted-card-wait)
+runs through its full timeout. The initial transition from
 4 to 23 remains supplied by the test. The alternate error path
 continues to validate TEST entry.
 
@@ -845,7 +845,8 @@ The intro installs 10144280 and starts hidden.
 Tests cover both language tables, free-list advancement, movie table and
 button allocation rollback. Original resource inspection resolves all
 three timelines. The fixture samples both intro routes and bt_guest.
-Live text placement and interactive guest entry remain open.
+The mounted card wait now checks live text placement. A successful
+guest request from this entry point remains unverified.
 
 ### New-card movie registration
 
@@ -1060,7 +1061,7 @@ requests menu 9 and 10167BB0 commits pending changes. A nonzero
 background mode is reset to zero. Package 3 is reused when already
 loaded. The other path releases, loads and initializes the background
 before enabling it. SceneOverlays models this order with provider
-callbacks. Live process 71 graphics are still unbound. The isolated
+callbacks. The mounted test uses the live process 71 graphics. The isolated
 fixture covers absent owners, package replacement and reuse.
 100BFC62 sets flow byte 18 and advances state 2 to 3 or sets byte 13.
 
@@ -1078,6 +1079,34 @@ queues 100BF590 after result 5.
 Resource tests exercise 120 ticks of each cue in each language,
 verify nonempty sprite output, check sheet ownership and verify
 release. No physical iPad comparison has been performed.
+
+### Mounted card wait
+
+The application and the mounted guest route share the card entry
+bindings. 100BEA50 sets mode 5 at 140 BPM and reads clock 1 once.
+10094960 refreshes prices using the existing cabinet owner. No cold
+default import, accounting reset or second sampling of the clock takes
+place. The original write provider decides whether a replacement is
+permitted. The host uses a read-only provider and records the write
+attempt and the subsequent reload. Portable tests also decline an
+individual property operation and inject a failed backup.
+
+After title START the live dispatcher mounts all twelve card scene
+archives. Both text-pool rows use their actual UTF-16 contents, base
+color and font style. The composer samples te_a_00 and te_a_01 at
+(384,450) and (384,833), hides the marker artwork and centers each
+formatted line separately. The continuation route binds te_b_00.
+The mounted fixture checks the Japanese color runs and both regional
+text and placement bindings. This does not establish Korean device
+font parity.
+
+The no-input route exercises 1,800 decrements in addition to the
+314 earlier menu decrements. It observes the guest button center at
+(384,915), takes the 100BEC40 cancellation, retains the unspent test
+credit and returns via parent 2 and 4 to the title. The fixture closes
+on the second loaded title and verifies task, texture and menu release.
+No card was supplied. The gesture that enters the guest request and
+the authenticated path are separate from this timeout test.
 
 ### Guest button and card wait
 
