@@ -338,6 +338,28 @@ uint32_t OriginalProcesses::CardFonts::style(unsigned pool, uint32_t language) c
     return value == UINT32_MAX ? row.front() : value;
 }
 
+namespace {
+std::string panelSuffix(unsigned value,unsigned width = 2) {
+    auto text = std::to_string(value);
+    if (text.size() < width) text.insert(0,width-text.size(),'0');
+    return text;
+}
+} // namespace
+std::string OriginalProcesses::CardSummary::portraitKey() const {
+    return "characard_s_"+panelSuffix(missingCharacter ? 999 : character,3);
+}
+std::string OriginalProcesses::CardSummary::classKey() const {
+    return playerClass == -1 ? std::string{} : "class_"+panelSuffix(unsigned(playerClass));
+}
+std::array<std::string,5> OriginalProcesses::CardSummary::wearKeys() const {
+    // 101309E0 uses the fourth equipment selection for both arm layers.
+    return {"head_"+panelSuffix(wear[0]),"top_"+panelSuffix(wear[1]),
+            "under_"+panelSuffix(wear[2]),"arm_r_"+panelSuffix(wear[3]),"arm_l_"+panelSuffix(wear[3])};
+}
+std::array<uint32_t,2> OriginalProcesses::CardSummary::gradeSelection() const {
+    // 10129660 retains the remainder even when the movie falls back to slot zero.
+    return {grade < 60 ? grade/12 : 0,grade%12};
+}
 uint32_t OriginalProcesses::CardEntry::guestCost(uint32_t eventMode,uint16_t freePlay,
                                                   uint32_t ratio,uint32_t multiplier) {
     // 100AFC30(0) truncates after multiplying the cabinet ratio by 100.
@@ -2872,11 +2894,6 @@ struct OriginalProcesses::Impl {
             std::memcpy(q+0x38,name.data(),name.size());
             q[0x89] = 0;
         };
-        auto suffix = [](unsigned value,unsigned width = 2) {
-            auto valueText = std::to_string(value);
-            if (valueText.size() < width) valueText.insert(0,width-valueText.size(),'0');
-            return valueText;
-        };
         for (unsigned i = 0; i < 5; ++i) {
             put(p+0x2d4+4*i,s.previous[i]);
             put(p+0x2e8+4*i,s.current[i]);
@@ -2897,7 +2914,7 @@ struct OriginalProcesses::Impl {
         }
         label(0xcc,"grade_00");
         if (s.playerClass == -1) part(0xf0)[12] = 0;
-        else label(0xf0,"class_"+suffix(unsigned(s.playerClass)));
+        else label(0xf0,s.classKey());
         auto setNumber = [&](unsigned field,uint32_t value) {
             auto *n = part(field);
             unsigned capacity = 1;
@@ -2939,37 +2956,36 @@ struct OriginalProcesses::Impl {
             setNumber(0x1e0+8*i,s.fullCombo[i]);
         }
         auto *grade = part(0x290);
-        const unsigned icon = s.grade < 60 ? s.grade/12 : 0;
+        const auto [icon,frame] = s.gradeSelection();
         put(grade+0x60,s.grade);
         put(grade+0x64,icon+1);
-        card.selectGrade(icon,s.grade%12);
+        card.selectGrade(icon,frame);
         auto digits = [&](unsigned start,unsigned count,unsigned value,const char *prefix,bool hide) {
             for (unsigned i = 0; i < count; ++i,value /= 10) {
                 const unsigned off = start+4*i;
                 if (hide || (i && !value)) part(off)[12] = 0;
-                else label(off,prefix+suffix(value%10));
+                else label(off,prefix+panelSuffix(value%10));
             }
         };
-        label(0xd4,"skill_ass_"+suffix(s.skill%10));
+        label(0xd4,"skill_ass_"+panelSuffix(s.skill%10));
         unsigned score = s.skill/10;
         for (unsigned i = 0; i < 4; ++i,score /= 10) {
             const unsigned off = 0xf4+4*i;
-            label(off,"skill_as_"+suffix(score%10));
+            label(off,"skill_as_"+panelSuffix(score%10));
             put(part(off)+0x84,i && !score ? 30 : 100);
             std::memcpy(part(off)+0xa4,s.color.data(),16);
         }
         put(part(0xd4)+0x84,100);
         std::memcpy(part(0xd4)+0xa4,s.color.data(),16);
-        label(0xd8,"characard_s_"+suffix(s.missingCharacter ? 999 : s.character,3));
+        label(0xd8,s.portraitKey());
         if (s.missingCharacter) part(0xdc)[12] = 0;
-        else label(0xdc,"prop_"+suffix(s.property));
+        else label(0xdc,"prop_"+panelSuffix(s.property));
         digits(0x104,2,s.rank+1,"result_as_f_",s.missingCharacter);
         digits(0x10c,2,s.level+1,"result_as_f_",false);
         digits(0x114,4,s.hp,"result_as_f_",false);
         digits(0x124,3,s.hit,"result_as_f_",false);
-        constexpr const char *wear[] = {"head_","top_","under_","arm_r_","arm_l_"};
-        for (unsigned i = 0; i < 5; ++i)
-            label(0x190+4*i,wear[i]+suffix(s.wear[std::min(i,3u)]));
+        const auto wear = s.wearKeys();
+        for (unsigned i = 0; i < wear.size(); ++i) label(0x190+4*i,wear[i]);
         card.showSummary(s);
         p[13] = 1;
         put(p+0x24,0x10135520);

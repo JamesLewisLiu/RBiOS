@@ -227,6 +227,93 @@ void records(const OriginalBm2d &bm, const rb::test::DisplayRecorder &gpu, bool 
               Bytes({1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255}));
     }
 }
+// Compare the recorded entry sprites with independent reads of the mounted game's atlases.
+void checkSummaryLayers(const fs::path &root, OriginalProcesses::CardEntry &card,
+                        OriginalBm2d &bm,const test::DisplayRecorder &gpu) {
+    const auto path = root/"data/graphics_rb6";
+    const AfpPackage portraits(readFile((path/"characard_s_00.ifs").string()));
+    const AfpPackage equipment(readFile((path/"p_wear.ifs").string()));
+    const AfpPackage grades(readFile((path/"grade_icon.ifs").string()));
+    const AfpPackage play(readFile((path/"playdata.ifs").string()));
+    const auto draw = [&] {
+        std::vector<BootLabel> labels;
+        card.drawPlayers(labels,{});
+        BootFrame frame;
+        bm.appendCardIntro(frame);
+        return frame;
+    };
+    constexpr unsigned progress[] = {0,1,65,129,130,0};
+    constexpr unsigned values[] = {0,14,29,46,59,61};
+    for (unsigned i = 0; i < std::size(values); ++i) {
+        OriginalProcesses::CardSummary summary{};
+        summary.grade = values[i];
+        summary.gauge = progress[i];
+        summary.missingCharacter = i == 1;
+        summary.character = i == 5 ? 0 : i;
+        summary.playerClass = i == 0 || i == 5 ? -1 : int(i)-1;
+        if (i && i != 5) summary.wear = {1,2,3,4};
+        const auto [icon,frame] = summary.gradeSelection();
+        card.selectGrade(icon,frame);
+        card.showSummary(summary);
+        card.playerCue(OriginalProcesses::CardEntry::PlayerPanel::count,false);
+        BootFrame panel;
+        for (unsigned tick = 0; tick <= 30; ++tick) {
+            panel = draw();
+            if (tick != 1) continue;
+            unsigned children = 0;
+            for (const auto &sprite : panel.sprites) {
+                const auto &v = sprite.vertices[0];
+                if (v.x != 305.5f && v.x != 542.5f && v.x != 97.5f) continue;
+                CHECK((v.color>>24) == 25 && sprite.scissor[1] == 74);
+                ++children;
+            }
+            CHECK(children == 9);
+        }
+        const auto at = [&](float x,float y) {
+            std::vector<const BootFrame::Sprite *> result;
+            for (const auto &sprite : panel.sprites) {
+                const auto &v = sprite.vertices[0];
+                if (v.x == x-.5f && v.y == y-.5f) result.push_back(&sprite);
+            }
+            return result;
+        };
+        const auto match = [&](const BootFrame::Sprite *sprite,const AfpPackage &pack,
+                               const std::string &key) {
+            CHECK(gpu.sheets.at(sprite->sheet) == pack.bitmap(key).bgra);
+            CHECK((sprite->vertices[0].color>>24) == 255 && sprite->scissor[1] == 83);
+        };
+        const auto portrait = at(306,198);
+        CHECK(portrait.size() == 1);
+        match(portrait[0],portraits,i == 1 ? "characard_s_999" :
+              "characard_s_00"+std::to_string(summary.character));
+        const auto avatar = at(543,188);
+        CHECK(avatar.size() == 7);
+        const bool equipped = i && i != 5;
+        match(avatar[0],equipment,"bg");
+        match(avatar[1],equipment,equipped ? "arm_l_04" : "arm_l_00");
+        match(avatar[2],equipment,"pastel");
+        match(avatar[3],equipment,equipped ? "under_03" : "under_00");
+        match(avatar[4],equipment,equipped ? "top_02" : "top_00");
+        match(avatar[5],equipment,equipped ? "arm_r_04" : "arm_r_00");
+        match(avatar[6],equipment,equipped ? "head_01" : "head_00");
+        const auto group = at(207,338);
+        CHECK(group.size() == unsigned(summary.playerClass != -1));
+        if (!group.empty()) match(group[0],play,"class_0"+std::to_string(i-1));
+        const auto fill = at(558,399);
+        CHECK(fill.size() == 1);
+        CHECK((fill[0]->scissor == std::array<uint32_t,4>{428+progress[i],399,130,6}));
+        CHECK(gpu.sheets.at(fill[0]->sheet) == play.bitmap("pastel_gauge_green").bgra);
+        const auto key = "grade_icon_0"+std::to_string(i == 5 ? 0 : i);
+        AfpTimeline movie(grades.movieBytes(key),grades.bitStreamBytes(key));
+        const auto emblem = movie.sampleExportedFrame(grades,key,values[i]%12);
+        CHECK(!emblem.empty());
+        for (const auto &part : emblem) {
+            const auto sprites = at(82+part.matrix.tx,318+part.matrix.ty);
+            CHECK(sprites.size() == 1);
+            match(sprites[0],grades,part.texture);
+        }
+    }
+}
 // Offline scene 27 integration. The host sink consumes exactly 735 frames per tick.
 void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsTasks &tasks,
                  const OriginalGameTables &tables,OriginalGameData &data,OriginalRandom &random) {
@@ -2670,6 +2757,7 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
                     CHECK(card.playersFinished());
                     CHECK(!card.playerArea(0).bounds[1] && !card.playerArea(1).bounds[1]);
                 }
+                if (!integrated) checkSummaryLayers(root,card,bm,gpu);
                 card.release();
                 CHECK(gpu.sheets.size() == beforeCard);
                 OriginalProcesses::Title title{};

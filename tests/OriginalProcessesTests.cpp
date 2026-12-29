@@ -3127,6 +3127,22 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     for (unsigned i = 0; i < std::size(expected); ++i)
         CHECK(flow.next(12+i) == expected[i]);
 }
+void cardPanelSelectors() {
+    Dispatch::CardSummary panel{};
+    CHECK(panel.classKey().empty() && panel.portraitKey() == "characard_s_000");
+    panel.character = 85;
+    panel.playerClass = 10;
+    CHECK(panel.portraitKey() == "characard_s_085" && panel.classKey() == "class_10");
+    panel.missingCharacter = true;
+    panel.wear = {1,12,3,24};
+    CHECK(panel.portraitKey() == "characard_s_999");
+    CHECK((panel.wearKeys() == std::array<std::string,5>{"head_01","top_12","under_03","arm_r_24","arm_l_24"}));
+    for (unsigned i = 0; i < 72; ++i) {
+        panel.grade = i;
+        const auto [icon,frame] = panel.gradeSelection();
+        CHECK((icon == (i >= 60 ? 0u : i/12)) && frame == i%12);
+    }
+}
 void titleButtonEvents() {
     CHECK(Dispatch::CardEntry::guestCost(0,0,2,1) == 66);
     CHECK(Dispatch::CardEntry::guestCost(0,0,4,2) == 198);
@@ -4011,6 +4027,14 @@ int main(int argc, char **argv) {
     try {
         if (argc == 1) musicPreviewTrace(false);
         if (argc == 2) {
+            if (std::string_view(argv[1]) == "--panel-grade") {
+                Dispatch::CardSummary panel{};
+                while (std::cin >> panel.grade) {
+                    const auto [icon,frame] = panel.gradeSelection();
+                    std::cout << icon << ' ' << frame << '\n';
+                }
+                return 0;
+            }
             if (std::string_view(argv[1]) == "--credit-display") {
                 creditDisplay(true);
                 return 0;
@@ -4139,6 +4163,7 @@ int main(int argc, char **argv) {
         for (unsigned route : {1u,2u,3u,4u,5u,6u}) scene4(7200, false, -1, route);
         for (unsigned batch = 1; batch <= 4; ++batch) scene4(7200, false, -1, 5, batch);
         scene4(7200, true);
+        cardPanelSelectors();
         titleButtonEvents();
         appSelection();
         appAdmission();

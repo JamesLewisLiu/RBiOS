@@ -1,6 +1,6 @@
-"""Compare 10132190 through 10134FE3 with the native common panel fixture.
+"""Compare common panel registration and grade selection with the native fixture.
 
-Run only the verified module's descriptor construction in isolated memory.
+Run the verified module's descriptor construction and 10129660 in isolated memory.
 External calls, allocator, movie lookups and registration are test doubles.
 No game file, platform library or original executable is launched.
 """
@@ -17,6 +17,7 @@ from unicorn import Uc, UC_ARCH_X86, UC_MODE_32, UC_HOOK_CODE
 from unicorn.x86_const import (
     UC_X86_REG_EAX as AX,
     UC_X86_REG_ECX as CX,
+    UC_X86_REG_EDI as DI,
     UC_X86_REG_ESI as SI,
     UC_X86_REG_ESP as SP,
     UC_X86_REG_EIP as IP,
@@ -209,7 +210,7 @@ def trace(raw):
         cpu.reg_write(SP, sp + pop)
         cpu.reg_write(IP, address + size)
 
-    cpu.hook_add(UC_HOOK_CODE, hook)
+    construction = cpu.hook_add(UC_HOOK_CODE, hook)
     cpu.emu_start(0x10132190, 0x10134FE3, count=50000)
     if cpu.reg_read(IP) != 0x10134FE3:
         raise ValueError("Did not reach final panel reset")
@@ -232,7 +233,46 @@ def trace(raw):
         offset = next(i for i in range(0x8C, 0x1C0, 4) if word(panel + i) == obj)
         rows.append(" ".join(map(str, (offset, *parts[obj]))).rstrip())
     rows.extend(" ".join(map(str, details[obj])) for obj in order[70:])
-    return rows
+    cpu.hook_del(construction)
+
+    # 10129660 selects the movie and frame before calling BM2D. Intercept
+    # list reset, SetFrame and Stop but retain every original selector branch.
+    grade, clips = allocate(104), allocate(20)
+    put(grade + 20, clips)
+    put(grade + 24, 5)
+    for index in range(5):
+        put(clips + 4 * index, allocate(16))
+    frames = []
+
+    def select(cpu, address, size, _):
+        sp = cpu.reg_read(SP)
+        if address == 0x10129667:
+            pass
+        elif address == 0x101296E7:
+            assert word(sp + 4) == word(sp + 8) == 1
+            movie = cpu.reg_read(CX)
+            assert word(grade + 100) == movie
+            index = next(i for i in range(5) if word(clips + i * 4) == movie)
+            frames.append(f"{index} {word(sp)}")
+            cpu.reg_write(SP, sp + 12)
+        elif address == 0x101296F1:
+            assert cpu.reg_read(CX) == word(grade + 100) and word(sp) == 0
+            cpu.reg_write(SP, sp + 4)
+        else:
+            return
+        cpu.reg_write(IP, address + size)
+
+    cpu.hook_add(UC_HOOK_CODE, select)
+    samples = [*range(72), 127, 255, 65535, 0x7fffffff]
+    for value in samples:
+        cpu.reg_write(SP, stack)
+        cpu.reg_write(AX, value)
+        cpu.reg_write(DI, grade)
+        cpu.emu_start(0x10129660, 0x101296F8, count=100)
+        assert cpu.reg_read(IP) == 0x101296F8 and cpu.reg_read(SP) == stack
+        assert word(grade + 96) == value
+    assert len(frames) == len(samples)
+    return rows, samples, frames
 
 
 def main():
@@ -240,7 +280,7 @@ def main():
     parser.add_argument("executable", type=Path)
     parser.add_argument("module", type=Path)
     args = parser.parse_args()
-    expected = trace(args.module.read_bytes())
+    expected, samples, frames = trace(args.module.read_bytes())
     actual = subprocess.check_output(
         [str(args.executable.resolve()), "--common-panel"], text=True
     ).splitlines()
@@ -250,6 +290,13 @@ def main():
         if left != right.rstrip():
             raise ValueError(f"Row {index}: expected {left!r}, got {right!r}")
     print(f"PASS {len(expected)} common panel descriptors and registration order")
+    selected = subprocess.check_output(
+        [str(args.executable.resolve()), "--panel-grade"],
+        input="".join(f"{v}\n" for v in samples), text=True
+    ).splitlines()
+    if selected != frames:
+        raise ValueError("Grade movie or stopped frame mismatch")
+    print(f"PASS {len(frames)} grade selections across five movies and fallback")
 
 
 if __name__ == "__main__":

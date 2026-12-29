@@ -270,6 +270,10 @@ class OriginalProcesses {
         uint32_t hp = 0, hit = 0, gauge = 0, skill = 0, rankingScore = 0;
         int32_t playerClass = -1, rankingIndex = -1, eventValue = -1;
         bool missingCharacter = false;
+        std::string portraitKey() const;
+        std::string classKey() const;
+        std::array<std::string,5> wearKeys() const;
+        std::array<uint32_t,2> gradeSelection() const;
     };
     struct CardEntry {
         struct IntroMovie { const char *name; unsigned level; bool play; };

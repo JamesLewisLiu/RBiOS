@@ -1160,9 +1160,9 @@ Stopping during mode selection joins the loader and releases the sheets
 without posting a second game-end event. The test compares the retained
 texture count against the pre-run count plus the font atlas.
 
-The player panel captures still have empty portrait and character
-regions. Original device comparison, authenticated entry, two-player
-matching and the live submission path remain open. The fixture supplies
+The player panel uses the [mounted summary layers](#mounted-summary-layers).
+Original device comparison, authenticated entry, two-player matching
+and the live submission path remain open. The fixture supplies
 the initial mode handoff, service notice change and one credit. It never
 changes cabinet self-check results.
 
@@ -1237,12 +1237,42 @@ consumed on the following update. Timer expiry overrides selection
 with one player. 1013E880 exits through the out labels.
 
 Resident checks exercise both language variants, label placement,
-the 1P and 2P hit areas and animation completion. The renderer submits
-the panel bases, player controls, text and counters. Dynamic character,
-grade, equipment and progress layers still need final composition and
-visual comparison.
-Signed-in preparation at 100B0260, live process 71, guest request
-services and real card admission remain open.
+the 1P and 2P hit areas and animation completion. Signed-in preparation
+at 100B0260, online submission and real card admission remain open.
+
+### Mounted summary layers
+
+100BF590 calls 101309E0 and 10135620 before the player choice. The
+renderer uses the original 10132850 attachment order and the transforms
+of the current `playdata_in` frame. 100741F0 resolves each composition
+against its parent. The native composer carries the parent matrix,
+opacity, blend and clip rectangles through the nested placements.
+
+| Panel field | Parent placement | Submitted content |
+| --- | --- | --- |
+| +0x90, +0xd8 | `characard` then `characard_s` | Row 55 frame and the selected 160 × 230 portrait from `characard_s_00.ifs`. Missing characters select 999. |
+| +0x94, +0x98 | `pastel` then `pastelcard` | Row 55 frame and the seven original row 68 sprites, including both arm placements. |
+| +0x190 through +0x1a0 | Row 68 equipment | Player +188 through +200 select head, top, lower garment and arms. Both arm images use index 3. |
+| +0x290 | `grade` | 10129660 selects one of five row 11 movies and stops on the grade modulo twelve. Values above 59 use the first movie. |
+| +0xf0 | `class` | 101309E0 hides the mark for -1 and selects the numbered image otherwise. |
+| +0xa4 | `pastel_lvgauge` | 10134F53 hides the marker. The attached movie retains its own frame from 101309E0, with a moving 130-pixel clip. |
+
+The summary, grade and gauge each keep one sample in local coordinates.
+The summary labels and sprites consume the same sample. Changing the
+class or selected grade invalidates the corresponding geometry. Scene
+release drops all three samples and the card texture handles. Live
+counter substitutions and parent placement still run every draw.
+
+Run `tools/verify_original_common_panel.py <rboriginalprocesses> <reflecbeat.dll>`
+to compare 153 registrations and 76 grade selections. The latter runs
+10129660 up to its return and intercepts the list reset, frame and stop
+calls. The mounted `rboriginalresident --inspect <root>` pass checks six
+summary changes for each language. It compares recorded texture bytes
+with separate reads of the game archives, checks the seven avatar layers
+in order, and verifies the moving parent mask, grade symbols, hidden
+class, portrait fallback, gauge clipping and final texture release.
+The integrated `--multi-guest` route uses current session data. These
+checks do not establish device rendering parity or level-up playback.
 
 ### Tutorial and guest routing
 

@@ -452,6 +452,21 @@ struct OriginalBm2d::Impl {
     std::array<LogoLayer,21> startMovies{};
     std::array<LogoLayer,23> commonMovies{};
     std::array<LogoLayer,5> gradeMovies{};
+    // Keep only the current local geometry. Parent transforms and live
+    // counters are applied to a fresh copy at submission.
+    struct PanelFrame {
+        uint32_t index = UINT32_MAX;
+        std::vector<AfpSpriteCommand> sprites;
+        const std::vector<AfpSpriteCommand> &sample(const AfpPackage &package,
+                                                    const LogoLayer &layer,uint32_t frame) {
+            if (index != frame) {
+                sprites = layer.timeline->sampleExportedFrame(package,layer.name,frame,layer.options);
+                index = frame;
+            }
+            return sprites;
+        }
+    };
+    PanelFrame summaryFrame, gradeFrame, gaugeFrame;
     std::map<unsigned,std::unique_ptr<AfpPackage>> cardPackages;
     std::unique_ptr<AfpPackage> titleRegion, titlePackage;
     std::array<LogoLayer,5> titleLayers{};
@@ -466,6 +481,9 @@ struct OriginalBm2d::Impl {
     void releaseCardTextures() noexcept {
         guestArea = {};
         summary = {};
+        summaryFrame = {};
+        gradeFrame = {};
+        gaugeFrame = {};
         playerAreas = {};
         playersSubmitted = playersLeaving = playerEnd = false;
         cardSubmitted = cardLeaving = cardFinished = false;
@@ -544,22 +562,25 @@ struct OriginalBm2d::Impl {
     }
     // Replace the exported placeholders in display-list order, retaining
     // the parent's transform, opacity and mask for every child primitive.
+    static void placeChild(const AfpSpriteCommand &parent,AfpSpriteCommand &part) {
+        const auto &a = parent.matrix;
+        const auto b = part.matrix;
+        part.matrix = {a.a*b.a+a.c*b.b, a.b*b.a+a.d*b.b, a.a*b.c+a.c*b.d, a.b*b.c+a.d*b.d,
+                       a.a*b.tx+a.c*b.ty+a.tx, a.b*b.tx+a.d*b.ty+a.ty};
+        for (auto &clip : part.clips) for (auto &point : clip) {
+            const auto x = point[0], y = point[1];
+            point = {a.a*x+a.c*y+a.tx,a.b*x+a.d*y+a.ty};
+        }
+        part.clips.insert(part.clips.end(),parent.clips.begin(),parent.clips.end());
+        for (unsigned i = 0; i < 4; ++i) part.multiply[i] *= parent.multiply[i];
+        if (!part.blend) part.blend = parent.blend;
+    }
     void expandPrompt(std::vector<AfpSpriteCommand> &output, const AfpSpriteCommand &parent,
                       unsigned slot) const {
         const auto &layer = titleLayers.at(slot);
         if (!layer.timeline || !layer.frames) throw Error("Missing title prompt timeline");
         for (auto part : layer.timeline->sampleExportedFrame(*titlePackage,layer.name,layer.tick % layer.frames)) {
-            const auto &a = parent.matrix;
-            const auto b = part.matrix;
-            part.matrix = {a.a*b.a+a.c*b.b, a.b*b.a+a.d*b.b, a.a*b.c+a.c*b.d, a.b*b.c+a.d*b.d,
-                           a.a*b.tx+a.c*b.ty+a.tx, a.b*b.tx+a.d*b.ty+a.ty};
-            for (auto &clip : part.clips) for (auto &point : clip) {
-                const auto x = point[0], y = point[1];
-                point = {a.a*x+a.c*y+a.tx,a.b*x+a.d*y+a.ty};
-            }
-            part.clips.insert(part.clips.end(),parent.clips.begin(),parent.clips.end());
-            for (unsigned i = 0; i < 4; ++i) part.multiply[i] *= parent.multiply[i];
-            if (!part.blend) part.blend = parent.blend;
+            placeChild(parent,part);
             if (slot == 1 && part.instancePath == "start/start_bt_text") {
                 expandPrompt(output,part,prompt->layer);
                 continue;
@@ -606,7 +627,7 @@ struct OriginalBm2d::Impl {
         }
     }
     void appendMovie(BootFrame &frame, const LogoLayer &layer, bool title, unsigned card = 0,
-                     bool shadowOnly = false) {
+                     bool shadowOnly = false,const AfpSpriteCommand *anchor = nullptr) {
         const auto *package = layer.source ? layer.source : (card == 69 ? postPackages.at(69) : card == 27 ? cautionPackage : card ? cardPackages.at(card) : title ? titlePackage : logoPackage).get();
         if (!layer.visible) return;
         if (!layer.timeline || !package) throw Error("Unbound scene movie");
@@ -623,12 +644,19 @@ struct OriginalBm2d::Impl {
         } else if (card == 25) {
             index = t.resolveMovieClipFrame(layer.name,playersLeaving ? "out" : "",layer.tick);
             if (layer.name == "cmp_player" || layer.name == "cmp_tuto") playerEnd = index+1 == layer.frames;
-        } else if (card == 55) {
+        } else if (anchor && !layer.playing) {
+            index = layer.tick;
+        } else if (anchor && (card == 55 || card == 68)) {
             index = t.resolveMovieClipFrame(layer.name,"",layer.tick);
         }
         if (layer.source) index = layer.tick;
         std::vector<AfpSpriteCommand> parts;
-        try { parts = t.sampleExportedFrame(*package,layer.name,index,layer.options); }
+        try {
+            if (&layer == &commonMovies[0]) parts = summaryFrame.sprites;
+            else if (&layer == &commonMovies[21]) parts = gaugeFrame.sample(*package,layer,index);
+            else if (anchor && card == 11) parts = gradeFrame.sample(*package,layer,index);
+            else parts = t.sampleExportedFrame(*package,layer.name,index,layer.options);
+        }
         catch (const Error &e) { throw Error(layer.name+" "+e.what()); }
         if (layer.packageId == 40 && (layer.name == "result_score_00" || layer.name == "result_score_01")) {
             const unsigned side = &layer == &postLayers.at(30) || &layer == &postLayers.at(31);
@@ -731,17 +759,7 @@ struct OriginalBm2d::Impl {
             openingAreas = {};
             std::vector<AfpSpriteCommand> expanded;
             auto attach = [&](const AfpSpriteCommand &parent, AfpSpriteCommand child) {
-                const auto &a = parent.matrix;
-                const auto b = child.matrix;
-                child.matrix = {a.a*b.a+a.c*b.b,a.b*b.a+a.d*b.b,a.a*b.c+a.c*b.d,a.b*b.c+a.d*b.d,
-                                a.a*b.tx+a.c*b.ty+a.tx,a.b*b.tx+a.d*b.ty+a.ty};
-                for (auto &clip : child.clips) for (auto &point : clip) {
-                    const auto x = point[0], y = point[1];
-                    point = {a.a*x+a.c*y+a.tx,a.b*x+a.d*y+a.ty};
-                }
-                child.clips.insert(child.clips.end(),parent.clips.begin(),parent.clips.end());
-                for (unsigned i = 0; i < 4; ++i) child.multiply[i] *= parent.multiply[i];
-                if (!child.blend) child.blend = parent.blend;
+                placeChild(parent,child);
                 return child;
             };
             auto sample = [&](unsigned slot) {
@@ -778,7 +796,7 @@ struct OriginalBm2d::Impl {
             }
             parts = std::move(expanded);
         }
-        if (card == 55) {
+        if (card == 55 && layer.name == "playdata_in") {
             // Keep the source movie's matrices and draw order at each digit anchor.
             constexpr const char *counts[] = {
                 "b_l","b_r","m_l","m_r","h_l","h_r","wh_l","wh_r",
@@ -811,8 +829,7 @@ struct OriginalBm2d::Impl {
                     part.texture = number(value%10);
                     return true;
                 };
-                if (key == "name" || key == "id" || key == "torina" || key == "grade" ||
-                    key == "pastel_lvup" || key == "pastel_lvgauge") continue;
+                if (key == "name" || key == "id" || key == "torina" || key == "pastel_lvup") continue;
                 if (key == "class" && summary.playerClass == -1) continue;
                 if (key == "property") {
                     if (summary.missingCharacter) continue;
@@ -855,16 +872,7 @@ struct OriginalBm2d::Impl {
                 if (card == 25 && !playersLeaving) playerAreas[lower] = area;
                 const auto &guest = card == 19 ? cardIntro[2] : playerMovies[(tutorial ? 4 : 2)+unsigned(lower)];
                 for (auto child : guest.timeline->sampleExportedFrame(*package,guest.name,guest.tick%guest.frames,guest.options)) {
-                    const auto b = child.matrix;
-                    child.matrix = {m.a*b.a+m.c*b.b,m.b*b.a+m.d*b.b,m.a*b.c+m.c*b.d,m.b*b.c+m.d*b.d,
-                                    m.a*b.tx+m.c*b.ty+m.tx,m.b*b.tx+m.d*b.ty+m.ty};
-                    for (auto &clip : child.clips) for (auto &point : clip) {
-                        const auto x = point[0], y = point[1];
-                        point = {m.a*x+m.c*y+m.tx,m.b*x+m.d*y+m.ty};
-                    }
-                    child.clips.insert(child.clips.end(),parent.clips.begin(),parent.clips.end());
-                    for (unsigned j = 0; j < 4; ++j) child.multiply[j] *= parent.multiply[j];
-                    if (!child.blend) child.blend = parent.blend;
+                    placeChild(parent,child);
                     expanded.push_back(std::move(child));
                 }
             }
@@ -885,6 +893,38 @@ struct OriginalBm2d::Impl {
             parts = std::move(expanded);
         }
         for (auto &part : parts) {
+            if (anchor) placeChild(*anchor,part);
+            // 10132850 registers separate clips. The marker supplies placement,
+            // including the moving mask, and never contributes its own color.
+            if (card == 55) {
+                if (part.instancePath == "playdata_in/grade") {
+                    const auto grade = std::find_if(gradeMovies.begin(),gradeMovies.end(),
+                                                    [](const auto &clip) { return clip.visible; });
+                    if (grade != gradeMovies.end() && part.multiply[3] > 0)
+                        appendMovie(frame,*grade,false,11,false,&part);
+                    continue;
+                }
+                if (part.instancePath == "playdata_in/characard") {
+                    appendMovie(frame,commonMovies[18],false,55,false,&part);
+                    continue;
+                }
+                if (part.instancePath == "playdata_in/pastel") {
+                    appendMovie(frame,commonMovies[19],false,55,false,&part);
+                    continue;
+                }
+                if (part.instancePath == "pastel/pastelcard") {
+                    appendMovie(frame,commonMovies[20],false,68,false,&part);
+                    continue;
+                }
+                if (part.instancePath == "playdata_in/pastel_lvgauge") {
+                    appendMovie(frame,commonMovies[21],false,55,false,&part);
+                    continue;
+                }
+                if (part.instancePath == "characard/characard_s") {
+                    part.texture = layer.portrait;
+                    part.solidColor.reset();
+                }
+            }
             auto source = layer.source;
             auto packageId = source ? layer.packageId : card;
             if (packageId == 42 && layer.name == "card" &&
@@ -1783,21 +1823,46 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         layer.userParams[0] = value;
     };
     card.selectGrade = [this](unsigned icon,unsigned frame) {
+        auto &selected = impl_->gradeMovies.at(icon);
+        if (frame >= selected.frames) throw Error("Invalid grade frame");
         for (auto &layer : impl_->gradeMovies) {
             layer.visible = false;
             layer.tick = 0;
         }
-        auto &layer = impl_->gradeMovies.at(icon);
-        layer.tick = frame;
-        layer.playing = false;
+        selected.tick = frame;
+        selected.visible = true;
+        selected.playing = false;
+        impl_->gradeFrame = {};
     };
-    card.showSummary = [this](const OriginalProcesses::CardSummary &data) {
-        impl_->summary = data;
-        auto &layers = impl_->commonMovies;
+    card.showSummary = [this,&files](const OriginalProcesses::CardSummary &data) {
+        auto &s = *impl_;
+        auto &layers = s.commonMovies;
+        if (data.gauge >= layers[21].frames) throw Error("Invalid card progress frame");
+        if (!s.smallCharacterPackage)
+            s.smallCharacterPackage = s.readTitle(files,103,"characard_s_00.ifs");
+        if (!s.smallCharacterPackage) throw Error("Missing entry portrait atlas");
+        const auto portrait = data.portraitKey();
+        (void)s.smallCharacterPackage->texture(portrait);
+        if (layers[18].portrait.empty())
+            s.cardPackages.at(55)->addTextureFallback(*s.smallCharacterPackage);
+        layers[18].portrait = portrait;
+        const auto wear = data.wearKeys();
+        constexpr const char *slots[] = {"head","top","under","arm_r","arm_l"};
+        for (unsigned i = 0; i < wear.size(); ++i)
+            layers[20].options.textureOverrides[slots[i]] = wear[i];
+        auto &parts = layers[0].options.textureOverrides;
+        if (data.playerClass == -1) parts.erase("class");
+        else parts["class"] = data.classKey();
+        s.summaryFrame = {};
+        s.summary = data;
+        for (unsigned i : {0u,18u,19u,20u,21u}) {
+            layers[i].visible = true;
+            layers[i].tick = 0;
+        }
+        // 101309E0 selects a fixed frame on the attached gauge. The
+        // parent rectangle hidden at 10134F53 is only its anchor.
         layers[21].tick = data.gauge;
         layers[21].playing = false;
-        layers[0].visible = layers[0].playing = true;
-        layers[0].tick = 0;
     };
     card.playerCue = [this](OriginalProcesses::CardEntry::PlayerPanel panel,bool leaving) {
         auto &s = *impl_;
@@ -1821,11 +1886,11 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
     card.drawPlayers = [this](std::vector<BootLabel> &labels,const OriginalProcesses::CardEntry::Counters &values) {
         auto &s = *impl_;
         s.counters = values;
-        s.playersSubmitted = true;
         const auto &layer = s.commonMovies[0];
         const auto &timeline = *layer.timeline;
-        auto frame = timeline.resolveMovieClipFrame(layer.name,"",layer.tick);
-        const auto parts = timeline.sampleExportedFrame(*s.cardPackages.at(55),layer.name,frame,layer.options);
+        const auto frame = timeline.resolveMovieClipFrame(layer.name,"",layer.tick);
+        const auto &parts = s.summaryFrame.sample(*s.cardPackages.at(55),layer,frame);
+        s.playersSubmitted = true;
         for (const auto &part : parts) {
             unsigned i;
             if (part.instancePath == "playdata_in/name") i = 0;
@@ -1847,9 +1912,8 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         }};
         bindMovies(icons,impl_->gradeMovies,false,11);
         for (auto &icon : impl_->gradeMovies) icon.visible = icon.playing = false;
-        auto &panel = impl_->commonMovies[0];
-        panel.options.hiddenObjects.insert("pastel_lvgauge");
-        panel.visible = false;
+        impl_->gradeMovies[0].visible = true;
+        impl_->commonMovies[0].visible = false;
     };
     card.bindCommonMovies = [this,bindMovies] {
         auto &layers = impl_->commonMovies;
@@ -5014,7 +5078,7 @@ void OriginalBm2d::appendCardIntro(BootFrame &frame) {
         s.appendMovie(frame,s.playerMovies[10],false,25);
         s.appendMovie(frame,s.commonMovies[0],false,55);
         s.appendMovie(frame,s.playerMovies[unsigned(s.tutorial)],false,25);
-        ++s.commonMovies[0].tick;
+        for (unsigned i : {0u,18u,19u,20u}) ++s.commonMovies[i].tick;
         if (!s.playerEnd) {
             const unsigned first = s.tutorial ? 4 : 2;
             for (unsigned i : {unsigned(s.tutorial),first,first+1,10u}) ++s.playerMovies[i].tick;
