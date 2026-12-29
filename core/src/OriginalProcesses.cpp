@@ -1161,6 +1161,12 @@ struct OriginalProcesses::Impl {
         if (count > points.size()) throw Error("Too many cabinet contacts");
         for (unsigned i = 0; i < count; ++i)
             points[i] = {int32_t(point(i,0)),int32_t(point(i,4))};
+        // 10061520 scans the current calibrated sample at owner +220.
+        // Neither the +424 marks nor the slot allocation restrict this query.
+        if (info.supplementalTouch) {
+            tutorialTouch.supplemental.assign(points.begin(),points.begin()+count);
+            info.supplementalPoints = count;
+        }
         const auto filtered = TouchInputConfig::stage(touchField).nearLineMask(points.data(),count);
         for (unsigned i = 0; i < count; ++i) used[i] = uint8_t((filtered >> i) & 1u);
         // 100619D0 retires last frame's releases before matching.
@@ -4693,7 +4699,8 @@ struct OriginalProcesses::Impl {
         followingSelection = nullptr;
         following = nullptr;
         followingId = 0;
-        tutorialMultiTouch = false;
+        tutorialMultiTouch = info.supplementalTouch = false;
+        info.supplementalPoints = 0;
         followingOwner = emptyId;
     }
     PostCaution *battleServices = nullptr;
@@ -6966,6 +6973,11 @@ struct OriginalProcesses::Impl {
     void startStageTouch() {
         // 1015EF50 selects multi-touch before 10061C50 clears the current sample.
         tutorialMultiTouch = true;
+        // 1015EF8C latches the phase byte at 10A71054 +184 once per entry.
+        info.supplementalTouch = following->supplementalTouch && following->supplementalTouch();
+        info.supplementalPoints = 0;
+        tutorialTouch.supplemental.clear();
+        if (info.supplementalTouch) tutorialTouch.supplemental.reserve(lastInput.contacts.size());
         effects = {};
         lastInput.contacts = {};
         if (!touchActive) return;
@@ -7040,6 +7052,7 @@ struct OriginalProcesses::Impl {
             SessionOptions options;
             options.endTick = clock.end;
             options.input.field = touchField;
+            options.input.supplemental = info.supplementalTouch;
             options.input.degradeMiddle = (stage.stageParameter & 0x20) != 0;
             options.input.touchScale = stage.objectScale;
             options.input.timingMode = stage.timingMode;
@@ -12304,6 +12317,7 @@ struct OriginalProcesses::Impl {
             try { following->preview.release(musicPanels.preview); } catch (...) {}
         }
         devicesActive = touchActive = tutorialMultiTouch = false;
+        tutorialTouch.supplemental.clear();
         joinBaseScene();
         // An interrupted scene still owns its sheets. Join its loader before
         // releasing them and leave normal return and bookkeeping to retire().

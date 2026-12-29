@@ -49,7 +49,28 @@ entry or ripple. 10061770 separately checks duplicates among the
 remaining candidates. The standalone tracker uses the same filter.
 Live StageSession ticks consume slots already associated by the dispatcher.
 
-advance does not invent supplemental coordinates. The supplemental-input adapter supplies them separately. reset clears contacts while preserving increasing IDs, matching original pool reset. UIKit snapshot order must remain stable because ties depend on original input order.
+## Supplemental hold coverage
+
+At 1015EF50 the stage selects mode 1, sets the matching distance to 70
+and copies byte +184 of the phase owner at 10A71054 into 12477D72.
+10061C10 performs the same copy when selecting mode 1. The stage latches
+this flag once before 10061C50 clears the current sample and contact pool.
+The offline phase default has the flag set. Release and the mounted
+fixture read the live owner through the same binding.
+
+If 10061590 cannot find an eligible held slot, 10158BA0 checks this flag
+before calling 10061520. That query reads all calibrated XY pairs at
+owner +224 using the count at +220. It ignores the new-press mask and
+does not select a slot or allocate an ID. Coordinates on the rectangle
+edges are excluded. This can maintain a long note even if the point was
+ineligible for a new press. Forward Switch segments use the same query.
+The reverse branch of 10159D10 uses held slots alone.
+
+The live path takes a fresh copy of the current points. A zero-contact
+sample clears coverage on that tick. The normal grace counter allows
+five missed ticks. Teardown clears the phase latch and the snapshot.
+The standalone tracker retains the same complete sample for the query.
+Its reset clears points and slots while preserving the next contact ID.
 
 ## Validation
 
@@ -57,14 +78,24 @@ Run `tools/verify_touch_input.py` with RBIOS_GAME_ROOT pointing to the supplied
 game directory. The optional argument is the path to the built touch test
 executable. The original comparison uses x87 CW 0x027f. It preserves
 the 3,000 post-filter frames, repeats their inputs with filtering and
-the stage matching limit, and adds eight hold, release and capacity
-frames. The 7,208 mask comparisons also cover line permutations,
+the stage matching limit, and adds 32 hold, release and capacity
+frames. The 7,232 mask comparisons also cover line permutations,
 disabled fields, equal distances, index one and the 40/100 boundaries.
+The verifier executes 1015EF50 with both phase settings, changes the
+source byte after entry and compares 3,456 hold and Switch queries
+including the grace value and last selected contact ID.
 The local report is `.build/touch-input-parity.json`.
+
+The StageSession one-second hold test presses on tick 60. It then
+provides an unrelated finger and a second point beyond reuse range
+that was marked by 10061A60. With the phase option enabled the hold
+receives four KEEP judgments and finishes. With the option disabled
+or an empty panel it breaks on tick 66.
 
 The dispatcher fixture follows a marked hold while suppressing two
 new near-line points in a calibrated five-contact sample. The mounted
 `--multi-coin-touch` fixture adds one second finger to each of 377
-ordinary target taps and checks the live position and number of active
-slots. All three result records match the single-finger control.
+ordinary target taps. It checks two supplemental points, one active slot,
+and no stale points after release. All three result records match the
+single-finger control. These mounted charts do not exercise Switch notes.
 The tests do not measure UIKit timing or physical device latency.

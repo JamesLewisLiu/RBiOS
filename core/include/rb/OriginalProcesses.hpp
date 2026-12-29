@@ -643,6 +643,7 @@ class OriginalProcesses {
         };
         std::function<void(const OriginalStageController &,std::array<uint32_t,2>,StageRecording)> writeStageResult;
         std::function<StageRequest()> stageRequest;
+        std::function<bool()> supplementalTouch;
         std::function<int()> stageHint;
         std::function<StartArea(unsigned,unsigned,bool)> stageHintFrame;
         std::function<void(const OriginalStageController &)> drawStageScore;
@@ -1205,6 +1206,8 @@ class OriginalProcesses {
         uint32_t routed = 0, testUpdates = 0, testDraws = 0, testReturns = 0;
         bool testRequested = false, testActive = false;
         uint32_t displayCheck = 0, lastContact = 0;
+        bool supplementalTouch = false;
+        unsigned supplementalPoints = 0;
         uint32_t ioPage = 0, unavailableOutputRequests = 0;
         bool ioWatch = false, physicalIoUnavailable = false;
         uint32_t sceneUpdates = 0, sceneDraws = 0, step = 0, stepTicks = 0, progressTicks = 0;

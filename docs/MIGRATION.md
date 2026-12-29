@@ -44,7 +44,8 @@ The selected approach restores native C++ and replaces platform dependencies. x8
 | 0x10154660..10155260,10164160..101647C0 | Score | Combo, gauge, life, rates and results;2,007 comparisons |
 | 0x100A3540/3380/3EF0,1015AAD0/A970/B060 | Route | Configuration, construction and JR redirection;8,600 comparisons using original D3DX scalar code |
 | 0x1015A5E0 and related phases,1015AC00 | NoteFrame | 4,500 complete 448-byte states; external hooks remain explicit fixtures |
-| 0x10061A60/619D0/61E50/60FD0/61810/61770 | [TouchInput](TOUCH_INPUT.md#near-line-filtering) | Near-line masks, hold matching and recycling across 6,008 frames and 7,208 masks |
+| 0x10061A60/619D0/61E50/60FD0/61810/61770 | [TouchInput](TOUCH_INPUT.md#near-line-filtering) | Near-line masks, hold matching and recycling across 6,032 frames and 7,232 masks |
+| 0x1015EF50/10061C10/10061520/10158BA0/10159D10 | [Supplemental hold coverage](TOUCH_INPUT.md#supplemental-hold-coverage) | Latch phase +184, retain current calibrated points independently of contact slots and compare 3,456 hold and Switch queries |
 | 0x101554C0/1007FFD0 | StageScoreInitialization | Original defaults and full 172-byte initializer;600 comparisons |
 | 0x10157900,100302D0/30240,1015A100 | StageOrder | 1,000 complete sort identities and 1,000 angle bit patterns |
 | 0x1015FC60/60620/E8C0/EE00/577D0 | StageSession | 60Hz order, creation, linked launch, judgment and release;9,236 host songs |

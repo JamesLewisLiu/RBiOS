@@ -3,10 +3,71 @@
 #include "rb/StageScoreInitialization.hpp"
 #include "rb/StageSession.hpp"
 #include "rb/StageSound.hpp"
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <numeric>
 using namespace rb;
+namespace {
+void checkSupplementalHold(bool enabled,bool secondFinger) {
+    Chart chart;
+    chart.version = 20;
+    chart.bpm = 120;
+    chart.durationMs = 20000;
+    for (unsigned side = 0; side < 2; ++side) {
+        ChartObject note;
+        note.id = int16_t(side);
+        note.group = -1;
+        note.travelMs = 1000;
+        note.attributes[1] = uint8_t(side);
+        note.attributes[3] = 1;
+        note.parameters[0] = 1000;
+        note.flags = 0x10;
+        chart.objects.push_back(note);
+    }
+    auto sheet = MusicSheet::load(chart,{});
+    sheet.prepare();
+    SessionOptions options;
+    options.inputModes = {0,1};
+    options.input.supplemental = enabled;
+    options.initialBattle = initializeStageScore(StageScoreInitialization::offline(sheet,1));
+    int first = -1, broken = -1, final = -1;
+    unsigned kept = 0;
+    options.onJudgment = [&](const SessionJudgmentEvent &e) {
+        if (e.side) return;
+        const auto &result = e.result.original;
+        if (result.reason == 3 && result.grade == 0) first = e.tick;
+        if (result.reason == 8) broken = e.tick;
+        if (result.reason == 4 && result.grade == 3) ++kept;
+        if (result.reason == 6) final = result.grade;
+    };
+    StageSession session(sheet,options);
+    session.advanceToTick(59,{});
+    const auto head = session.snapshot();
+    const auto local = std::find_if(head.notes.begin(),head.notes.end(),
+                                    [](const auto &note) { return !note.side && note.relativeTick == 0; });
+    if (local == head.notes.end()) throw Error("Missing hold head");
+    session.advanceToTick(60,{{local->x,local->y}});
+    // The first point is too far away horizontally. The second is
+    // beyond slot reuse distance but inside the hold's query rectangle.
+    std::vector<TouchPoint> pair;
+    if (secondFinger) {
+        const int sign = local->x < 384 ? 1 : -1;
+        pair = {{local->x+sign*300,local->y},{local->x+sign*80,local->y+64}};
+        const auto config = TouchInputConfig::stage(options.input.field);
+        if (config.nearLineMask(pair.data(),pair.size()) != 2)
+            throw Error("Hold fixture must filter the second point");
+    }
+    session.advanceToTick(129,pair);
+    session.advanceToTick(1000,{});
+    const auto end = session.snapshot();
+    const bool covered = enabled && secondFinger;
+    if (!end.complete || end.processed != 12 || first != 60 || broken != (covered ? -1 : 66) ||
+        kept != (covered ? 4u : 0u) || final != (covered ? 3 : 4) ||
+        end.battle.score[0] != (covered ? 61 : 14))
+        throw Error("Supplemental hold coverage or release timing diverged");
+}
+} // namespace
 int main(int argc, char **argv) {
     try {
         if (argc > 1 && std::string(argv[1]) == "--sort") {
@@ -25,6 +86,9 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (argc < 2) {
+            checkSupplementalHold(true,true);
+            checkSupplementalHold(false,true);
+            checkSupplementalHold(true,false);
             Chart chart;
             chart.version = 20;
             chart.bpm = 120;

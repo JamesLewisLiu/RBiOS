@@ -17,7 +17,7 @@ Updated 2026-11-10. Host: Windows; Apple builds run on macos-15. Original-resour
 | Route | 8,600 cases | Original scalar D3DX, seeds, chart config and redirection; other SIMD dispatch unverified |
 | NoteFrame | 4,500 complete 448-byte states | Original state functions; external hooks retain declared fixtures |
 | Touch queries | 3,690 cases | Real default-field geometry; UIKit/hardware delivery excluded |
-| TouchInput | 6,008 frames and 7,208 masks | Near-line filtering, association, recycling, exhaustion and ID wrap |
+| TouchInput | 6,032 frames, 7,232 masks and 3,456 hold queries | Near-line filtering, supplementary hold and Switch coverage, association, recycling, exhaustion and ID wrap |
 | CPU | 3,478 cases | Original random/distribution/shuffle/gates; explicit seed/difficulty |
 | Score | 2,007 cases | Numeric life/gauge/combo/rates/results; no result scene |
 | JudgeDispatch | 10,000 cases including 2,000 replay | Explicit touch-query fixtures; query internals compared separately |

@@ -83,6 +83,9 @@ void TouchInput::advance(const std::vector<TouchPoint> &points, const TouchInput
         if (p.x < -4000 || p.x > 5000 || p.y < -4000 || p.y > 5000)
             throw Error("touch coordinate out of supported range");
     const auto filtered = config.nearLineMask(points.data(),points.size());
+    // 10061520 reads the full current sample even when a point is
+    // ineligible for a new press. Empty snapshots clear it immediately.
+    state.supplemental = points;
     // 0x100619D0: clear transient flags; previous release slots become free now.
     for (size_t i = 0; i < 15; ++i)
         if (state.contacts[i].active) {

@@ -52,6 +52,35 @@ void nearLines() {
     held.advance({},cfg);
     CHECK(!a.active && held.state.contacts[1].stateBits == 4);
 }
+void holdCoverage() {
+    const auto config = TouchInputConfig::stage(FieldGeometry{});
+    TouchInput tracker;
+    const std::vector<TouchPoint> pair{{100,1098},{500,1162}};
+    tracker.advance(pair,config);
+    CHECK(tracker.nextId == 1 && tracker.state.supplemental.size() == 2);
+    NoteTouchState note;
+    note.phase = 3;
+    note.x = 500;
+    note.y = 1098;
+    note.grace = 5;
+    CHECK(!note.maintainHold(tracker.state,1.f,false) && note.grace == 6);
+    CHECK(note.maintainHold(tracker.state,1.f,true) && !note.grace);
+    CHECK(note.maintainSwitch(tracker.state,1.f,true) && !note.grace);
+    note.segmentReverse = 1;
+    CHECK(note.maintainSwitch(tracker.state,1.f,true));
+    tracker.advance({{500,1162}},config);
+    tracker.advance({{500,1162}},config);
+    CHECK(!note.maintainSwitch(tracker.state,1.f,true));
+    tracker.advance({},config);
+    CHECK(tracker.state.supplemental.empty());
+    for (int tick = 1; tick <= 6; ++tick) {
+        CHECK(note.maintainHold(tracker.state,1.f,true) == (tick <= 5));
+        CHECK(note.grace == tick);
+    }
+    tracker.advance(pair,config);
+    tracker.reset();
+    CHECK(tracker.state.supplemental.empty());
+}
 } // namespace
 int main(int argc, char **) {
     TouchInput in;
@@ -70,6 +99,15 @@ int main(int argc, char **) {
                 std::cin >> i;
                 auto &c = in.state.contacts.at(i);
                 std::cin >> c.reuseDelay >> c.selected >> c.captured >> c.blocked;
+            } else if (op == 'H' || op == 'V') {
+                NoteTouchState note;
+                bool enabled;
+                std::cin >> enabled >> note.segmentReverse >> note.x >> note.y >> note.region
+                         >> note.wide >> note.phase >> note.grace;
+                in.state.lastSelectedId = -1;
+                const bool ok = op == 'H' ? note.maintainHold(in.state,1.f,enabled)
+                                          : note.maintainSwitch(in.state,1.f,enabled);
+                std::cout << ok << ' ' << note.grace << ' ' << in.state.lastSelectedId << '\n';
             } else {
                 size_t n;
                 std::cin >> n;
@@ -100,6 +138,7 @@ int main(int argc, char **) {
         return 0;
     }
     nearLines();
+    holdCoverage();
     in.advance({{200, 1100}});
     if (in.state.contacts[0].stateBits != 1)
         return 1;

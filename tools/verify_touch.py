@@ -1,12 +1,13 @@
 """Bounded original x86 touch functions; memory fixtures only, no OS or networking."""
 from pathlib import Path
-import hashlib,json,random,struct,subprocess,sys
+import hashlib,json,os,random,struct,subprocess,sys
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'.tools'))
 import pefile
 from unicorn import Uc,UC_ARCH_X86,UC_MODE_32
 from unicorn.x86_const import UC_X86_REG_EAX,UC_X86_REG_EBX,UC_X86_REG_ECX,UC_X86_REG_EDX,UC_X86_REG_ESI,UC_X86_REG_EDI,UC_X86_REG_ESP,UC_X86_REG_EIP
-payload=(ROOT.parent/'modules/reflecbeat.dll').read_bytes();digest=hashlib.sha256(payload).hexdigest()
+game_root=Path(os.environ.get('RBIOS_GAME_ROOT',ROOT.parent))
+payload=(game_root/'modules/reflecbeat.dll').read_bytes();digest=hashlib.sha256(payload).hexdigest()
 assert digest=='ed0ce52a403b57be4c33ee1d87f8dca6c4c4dc71d8d2ad0107216bc8866c0fa8'
 pe=pefile.PE(data=payload);base=pe.OPTIONAL_HEADER.ImageBase
 u=Uc(UC_ARCH_X86,UC_MODE_32);u.mem_map(base,(pe.OPTIONAL_HEADER.SizeOfImage+4095)&~4095);u.mem_write(base,pe.get_memory_mapped_image())

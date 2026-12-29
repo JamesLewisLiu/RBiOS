@@ -1209,7 +1209,9 @@ The paired-touch run uses the same slot and guest choices as the
 single-finger COIN run. A second point lands 64 logical pixels beyond
 the nearer line, at a different X. The test observes the two sensor
 points, the calibrated coordinates and the remaining live slot after
-dispatch. The reference results match across 117, 130 and 130 pairs.
+dispatch. Both calibrated points remain available to the
+[supplemental hold query](TOUCH_INPUT.md#supplemental-hold-coverage).
+The reference results match across 117, 130 and 130 pairs.
 
 ### Card continuation and result display
 

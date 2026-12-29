@@ -525,6 +525,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     auto sessionTime = [&] { return 41000ull + (logicTicks.load()*1000)/60; };
     uint32_t priceSeconds = 0;
     std::vector<uint32_t> durations;
+    unsigned touchSettings = 0;
     unsigned locationReads = 0;
     post.bindModeSession(data,tables,network,audio,random,sessionTime,
         [&](std::string_view path) {
@@ -541,6 +542,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(first >= 41000 && last > first && last <= sessionTime() && seconds == (last-first)/1000);
             durations.push_back(seconds);
         });
+    const auto touchSetting = post.supplementalTouch;
+    post.supplementalTouch = [&,touchSetting] {
+        ++touchSettings;
+        return touchSetting();
+    };
     // Isolated providers record registration and keep discovery unavailable.
     // The service, its two workers and both AVS heaps run normally.
     AvsArena photoPrivate(0x600000),photoStandard(0x400000);
@@ -1719,6 +1725,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         };
         post.bindTutorialSession = [&](SessionOptions &options,OriginalStageController &stage) {
             CHECK(stage.mode != 6 && stage.song == confirmedSong && played);
+            CHECK(options.input.supplemental && touchSettings == pass+1);
             const auto field = request.geometry();
             const auto &actual = options.input.field;
             std::cerr << "field speed=" << request.speed << " offsets=" << actual.bottomOffset << ','
@@ -1926,6 +1933,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 if (pair) {
                     CHECK(extraLineContact && touchOwner && touchSlots && word(touchOwner+0x424) == 1);
                     CHECK(word(touchOwner+0xdc) == 2 && touchOwner[424] && touchOwner[425]);
+                    CHECK(flow.state().supplementalTouch && flow.state().supplementalPoints == 2);
                     unsigned live = 0;
                     for (unsigned j = 0; j < 15; ++j) {
                         const auto *slot = touchSlots+64*j;
@@ -1935,6 +1943,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     }
                     CHECK(live == 1);
                     ++linePairs;
+                } else if (multiStage && flow.state().supplementalTouch && !sample.contacts[0].active) {
+                    CHECK(!flow.state().supplementalPoints);
                 }
                 if (resultScene && resultScene[66] && !resultJoined) {
                     CHECK(word(resultScene) == 0x10291f24 && resultScene[121]);
@@ -2063,6 +2073,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK((!guideTicks || guideSong != startSong) && confirmedSong == tapSong && retired && versusBound);
         CHECK(vsPackages == 5 && versusJoined && selectionTicks == (pass == 0 ? 159u : id == 7 ? 92u : 89u));
         CHECK(vsRetired && stageJoined && stagePackages == 14);
+        CHECK(!flow.state().supplementalTouch && !flow.state().supplementalPoints);
         CHECK(showedStamp == (stampCount > 0));
         if (versusTrace && id == 7) CHECK(stampCount == 12);
         CHECK(readyTicks >= (id == 8 ? 24u : 720u));

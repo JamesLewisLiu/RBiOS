@@ -444,6 +444,11 @@ void OriginalProcesses::PostCaution::bindModeSession(OriginalGameData &data,cons
     prepareResultSkill = [&data,&tables](AvsArenaSpan scene) { return data.prepareResultSkill(tables,scene); };
     loadStageResultPackages = [&data](const auto &load) { data.loadStageResultPackages(load); };
     stageRequest = [&data,&tables,clock] { return data.stageRequest(tables,clock); };
+    supplementalTouch = [&data] {
+        const auto phase = data.block(data.owner(OriginalGameData::Kind::phase));
+        if (phase.size <= 184) throw Error("Missing supplemental touch setting");
+        return phase.bytes[184] != 0;
+    };
     stageHint = [&data,&tables] { return data.takeStageHint(tables); };
     writeStageResult = [&data,&tables,clock](const auto &stage,auto modes,StageRecording recording) {
         data.writeStageResult(stage,modes,recording,clock);

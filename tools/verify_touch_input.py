@@ -16,16 +16,17 @@ from unicorn.x86_const import (
 
 manager, pool = scratch + 0x6000, scratch + 0x6800
 commands, expected = [], []
-frames = masks = marked = continued = 0
+frames = masks = marked = continued = hold_queries = 0
 
 
-def call(address, *args, eax=0):
+def call(address, *args, eax=0, esi=0):
     sp = stack + 60000
     u.mem_write(sp, word(end) + b''.join(word(v) for v in args))
     u.reg_write(UC_X86_REG_ESP, sp)
     u.reg_write(UC_X86_REG_EFLAGS, 2)
     u.reg_write(UC_X86_REG_EAX, eax)
-    for register in (UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX, UC_X86_REG_ESI, UC_X86_REG_EDI):
+    u.reg_write(UC_X86_REG_ESI, esi)
+    for register in (UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX, UC_X86_REG_EDI):
         u.reg_write(register, 0)
     u.emu_start(address, end, count=200000)
     assert u.reg_read(UC_X86_REG_EIP) == end, 'instruction limit reached'
@@ -141,6 +142,59 @@ def boundary_cases():
     advance([(20*i+1, 871 if i == 0 else 771) for i in range(25)])
 
 
+def hold_cases():
+    global hold_queries
+    phase, scene, method, effects = (scratch + off for off in (0x8000, 0x9000, 0x9100, 0x9200))
+    note, chart = scratch + 0xA000, scratch + 0xB000
+    put(0x10A71054, phase)
+    put(0x1247901C, manager)
+    put(0x12476A0C, effects)
+    put(effects + 96, 0)
+    put(scene + 4, method)
+    put(method + 20, 0)
+    put(0x1036BF0C, 0x3F800000)
+    put(note + 160, chart)
+    configure(70, 1098, 871)
+
+    def signed(address):
+        return struct.unpack('<i', u.mem_read(address, 4))[0]
+
+    for enabled in (0, 1):
+        # Stop after 1015EF50 latches the phase setting and resets the pool,
+        # before the independent movie update at the end of the callback.
+        put(phase + 184, enabled)
+        u.reg_write(UC_X86_REG_ECX, scene)
+        u.reg_write(UC_X86_REG_ESP, stack + 60000)
+        u.emu_start(0x1015EF50, 0x1015EFBE, count=5000)
+        assert u.reg_read(UC_X86_REG_EIP) == 0x1015EFBE
+        assert signed(manager + 1060) == 1 and signed(manager + 1064) == 70
+        assert u.mem_read(0x12477D72, 1)[0] == enabled
+        put(phase + 184, 1-enabled)
+        for y, other in ((1098, 1162), (871, 807)):
+            reset(0)
+            pair = [(100, y), (500, other)]
+            for points in (pair, pair, [], [(500, other)], pair, []):
+                advance(points)
+                for op, reverse in (('H', 0), ('V', 0), ('V', 1)):
+                    for x, region, wide, age, grace in itertools.product(
+                            (500, 428, 356), (0, 1), (0, 1), (2, 3), (0, 5)):
+                        put(0x12479018, -1)
+                        put(note + 100, x)
+                        put(note + 104, y)
+                        put(note + 300, age)
+                        put(note + 304, grace)
+                        put(chart + 284, region)
+                        u.mem_write(chart + 357, bytes([wide]))
+                        if op == 'H':
+                            call(0x10158BA0, esi=note)
+                        else:
+                            call(0x10159D10, reverse, eax=note)
+                        ok = u.reg_read(UC_X86_REG_EAX) & 255
+                        commands.append(f'{op} {enabled} {reverse} {x} {y} {region} {wide} {age} {grace}')
+                        expected.append(f'{ok} {signed(note+304)} {signed(0x12479018)}')
+                        hold_queries += 1
+
+
 def main():
     u.reg_write(UC_X86_REG_FPCW, 0x027f)
     put(manager + 212, pool)
@@ -149,6 +203,7 @@ def main():
     rng.setstate(state)
     series(True)
     boundary_cases()
+    hold_cases()
     assert continued and marked
     exe = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / '.build' / (
         'rbtouchinput.exe' if sys.platform == 'win32' else 'rbtouchinput')
@@ -161,7 +216,8 @@ def main():
         'dll_sha256': digest, 'x87_control_word': '0x027f', 'passed': True,
         'frames': frames, 'mask_cases': masks, 'marked_points': marked,
         'continued_at_marked_positions': continued,
-        'scope': '10061A60 masks and 100619D0, 10061E50, 10060FD0, 10061810, 10061770 contact records',
+        'hold_and_switch_queries': hold_queries,
+        'scope': '10061A60 masks, contact records, 1015EF50 stage flag, 10158BA0 and 10159D10 queries',
         'limitations': ['Logical point input. Hardware sampling, UIKit timing and physical device testing excluded.'],
     }
     (ROOT / '.build/touch-input-parity.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf8')
