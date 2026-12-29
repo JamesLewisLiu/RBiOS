@@ -1,0 +1,59 @@
+"""Drive the mounted guest route with only the supplied POS rules and coin options."""
+
+import argparse
+from pathlib import Path
+import subprocess
+import xml.etree.ElementTree as ET
+
+from verify_original_launcher import events
+
+
+def tokens(raw):
+    # Reuse the launcher's syntax adapter. PropertyWire receives encoding
+    # and XML events. The native AVS builder owns all field types.
+    stream = events(raw)
+    yield next(stream).split()[1]
+    yield from stream
+
+
+def run(root, executable):
+    config = root / "prop/ea3-config.xml"
+    options = root / "dev/nvram/coin.xml"
+    original, coin = config.read_bytes(), options.read_bytes()
+    # Exclude every unrelated section, including cabinet identifiers.
+    if b"<!DOCTYPE" in original.upper() or b"<!ENTITY" in original.upper():
+        raise ValueError("Unsupported EA3 XML fixture")
+    rules = ET.fromstring(original.decode("cp932")).find("pos/coin")
+    if rules is None:
+        raise ValueError("Missing EA3 POS table")
+    document = b"<ea3><pos>" + ET.tostring(rules, encoding="utf-8") + b"</pos></ea3>"
+    wire = ("\n".join((*tokens(document), *tokens(coin))) + "\n").encode("ascii")
+    for route, key, debit in (
+        ("--multi-coin", "slot1", True),
+        ("--multi-service", "service", True),
+        ("--multi-coin-timeout", "slot1", False),
+    ):
+        result = subprocess.run(
+            [str(executable), route, str(root)], input=wire, capture_output=True, timeout=300
+        )
+        lines = result.stderr.decode("utf-8", errors="replace").splitlines()
+        if result.returncode:
+            raise RuntimeError(f"{route} failed at {lines[-1] if lines else result.returncode}")
+        expected = [
+            f"POS /coin/{key} credits=1 remaining=1",
+            f"POS /coin/{key} credits=2 remaining=0",
+            f"POS debit={int(debit)} balance={0 if debit else 2} sounds=2 rules=35",
+        ]
+        if [line for line in lines if line.startswith("POS ")] != expected:
+            raise ValueError(f"{route} credit trace mismatch")
+        if config.read_bytes() != original or options.read_bytes() != coin:
+            raise ValueError("Cabinet configuration changed")
+        print("PASS", route, *expected, flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("executable", type=Path)
+    args = parser.parse_args()
+    run(args.root.resolve(), args.executable.resolve())

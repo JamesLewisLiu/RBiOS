@@ -1151,8 +1151,9 @@ notice transition. The fixture observes one request attempt, one status
 read and one result read. The account remains unsigned.
 
 The same input path chooses one player and declines the tutorial.
-10145360 checks and consumes one fixture credit. The production bindings
-use Ea3Pos. No real accounting or network operation occurs in the test.
+10145360 checks and consumes one fixture credit. The separate
+[mounted POS runs](#mounted-coin-and-service-input) use the production
+Ea3Pos bindings. No real accounting or network operation occurs in the test.
 100ED610 sends the return through 32, 22 and 23. The run loads caution
 archives 27 and 28, renders 164 caution frames and checks the mode hit
 area after 46 new mode frames. The menu rows finish with 9, 15, 0, 1.
@@ -1163,8 +1164,45 @@ texture count against the pre-run count plus the font atlas.
 The player panel uses the [mounted summary layers](#mounted-summary-layers).
 Original device comparison, authenticated entry, two-player matching
 and the live submission path remain open. The fixture supplies
-the initial mode handoff, service notice change and one credit. It never
+the initial mode handoff, service notice change and a COIN press. It never
 changes cabinet self-check results.
+
+### Mounted coin and service input
+
+`OriginalGameMain::CreditBindings` supplies the same EA3 POS owner to
+process 70, title eligibility, the price prompt and guest entry.
+1005D160 posts `/coin/slot1` on the incoming COIN pulse. 101695D0
+queues the SERVICE edge for the following tick. The slot balance comes
+from 100233B7 and 1002346A. Admission uses selector 3 at 100235A0
+before the 10145360 start event. A displayed credit alone cannot grant
+permission to start.
+
+Run `python tools/verify_original_guest_credit.py <root> <rboriginalresident>`.
+The host reads only the POS subtree from the supplied EA3 configuration
+into the property fixture and loads the cabinet coin options. Each
+process uses its own idle primary worker and AVS heap. A fifth task slot
+lets a scene load while the audio, primary and two photo workers are
+live. All task slots and graphics handles must be released at teardown.
+
+The supplied configuration has 35 rules, one credit per pulse and a
+two-credit start. The tests hold each key through three updates and
+release it on the fourth. The first press leaves one credit, a one-coin
+prompt and no START area. The second enables the area. The two sounds
+and two event edges are counted independently of the title sound list.
+The control port also delivers START, guest, one player and tutorial
+decline through the native coordinate conversion.
+
+| Route | Start events | Balance at exit |
+| --- | --- | --- |
+| `--multi-coin` | 1 | 0 |
+| `--multi-service` | 1 | 0 |
+| `--multi-coin-timeout` | 0 | 2 |
+
+The timeout route returns to the loaded title with the unspent credits.
+The verifier checks both source configuration files after every run.
+The initial mode handoff, notice status and clock remain controlled
+inputs. These cases cover the volatile local slot and exclude physical
+pulses, real payments, physical security admission and live services.
 
 ### Card continuation and result display
 

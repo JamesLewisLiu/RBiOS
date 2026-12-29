@@ -189,6 +189,14 @@ class OriginalGameMain {
                     const OriginalFonts::Before &, const OriginalFonts::Cancel &);
     void finishBoot(const OriginalProcessTable &, const WriteLog &, const OriginalProcesses::Before &,
                     const BeforeFinal &);
+    // The title, cabinet display and entry scene share a single EA3 POS owner.
+    struct CreditBindings {
+        explicit CreditBindings(Ea3Pos &);
+        std::function<std::optional<int32_t>()> start;
+        std::function<std::array<int32_t,2>()> balance;
+        std::function<std::optional<bool>(std::string_view)> canConsume;
+        std::function<bool(std::string_view)> post;
+    };
     static void bindCardEntry(OriginalProcesses::CardEntry &,OriginalGameData &,const OriginalGameTables &,
                               const OriginalCabinet::Services &,OriginalGameNetwork &,OriginalSystemSound &,
                               OriginalBm2d &,AvsNativeFilesystem &,AvsTasks &,unsigned region,

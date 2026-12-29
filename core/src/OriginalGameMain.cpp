@@ -1048,6 +1048,20 @@ void OriginalGameMain::finishBoot(const OriginalProcessTable &table, const Write
         throw;
     }
 }
+OriginalGameMain::CreditBindings::CreditBindings(Ea3Pos &pos) {
+    canConsume = [&pos](std::string_view path) { return pos.canConsume(path); };
+    post = [&pos](std::string_view path) { return pos.postLocal(path); };
+    start = [&pos]() -> std::optional<int32_t> {
+        const auto available = pos.canConsume("/coin/start");
+        if (!available) return std::nullopt;
+        return *available ? 1 : 0;
+    };
+    balance = [&pos] {
+        const auto value = pos.balance("/coin/slot1");
+        if (!value) return std::array<int32_t,2>{-1,-1};
+        return std::array<int32_t,2>{int32_t(value->credits),int32_t(value->coins)};
+    };
+}
 void OriginalGameMain::bindCardEntry(OriginalProcesses::CardEntry &card,OriginalGameData &data,
         const OriginalGameTables &tables,const OriginalCabinet::Services &cabinet,OriginalGameNetwork &network,
         OriginalSystemSound &audio,OriginalBm2d &graphics,AvsNativeFilesystem &files,
@@ -1163,13 +1177,9 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     app.selection.mode = s.info.regionSetting;
     app.selection.gameStatus = gameStatus;
     OriginalProcesses::Scene4 attract{};
+    CreditBindings credits(pos);
     attract.bind(*app.gameData,tables,*s.sound,app.selection,s.info.region,
-        [&] { return avsClock.milliseconds(1); },app.location,
-        [&pos]() -> std::optional<int32_t> {
-            const auto available = pos.canConsume("/coin/start");
-            if (!available) return std::nullopt;
-            return *available ? 1 : 0;
-        });
+        [&] { return avsClock.milliseconds(1); },app.location,credits.start);
     services.app.scene4 = &attract;
     const auto cabinetBlock = app.gameData->block(app.gameData->owner(OriginalGameData::Kind::cabinet));
     if (cabinetBlock.size < 252) throw Error("Missing cabinet startup fields");
@@ -1183,8 +1193,8 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     };
     bindCardEntry(cardEntry,*app.gameData,tables,cabinet,s.localNetwork,*s.sound,s.graphics,
                   files,tasks,s.info.region,title.render,currentArea);
-    cardEntry.canConsume = [&pos](std::string_view path) { return pos.canConsume(path); };
-    cardEntry.postCoin = [&pos](std::string_view path) { return pos.postLocal(path); };
+    cardEntry.canConsume = credits.canConsume;
+    cardEntry.postCoin = credits.post;
     cardEntry.slotState = [&coin] { return coin.playerSlotState("/opt/eacoin/slot1/player"); };
     cardEntry.price = [&coin](const std::string &path) { return coin.price(path); };
     services.app.cardEntry = &cardEntry;
@@ -1202,14 +1212,10 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     OriginalProcesses::Application application{};
     application.bind(services.app,*app.gameData,tables,s.localNetwork,*s.sound,title.render,
         s.info.region,[&avsClock](unsigned selector) { return avsClock.milliseconds(selector); },
-        app.location,resetDeadline,[&pos](std::string_view path) { pos.postLocal(path); },cardEntry.timing);
+        app.location,resetDeadline,credits.post,cardEntry.timing);
     // The offline owner has no tracker grant at +320. Leave the
     // wallet provider absent so the title follows ordinal 68 status 2.
-    application.slotBalance = [&pos] {
-        const auto balance = pos.balance("/coin/slot1");
-        if (!balance) return std::array<int32_t,2>{-1,-1};
-        return std::array<int32_t,2>{int32_t(balance->credits),int32_t(balance->coins)};
-    };
+    application.slotBalance = credits.balance;
     application.bindAttract(services.app,update,*app.gameData,tables,s.graphics,*s.sound,
         files,tasks,app.stream,s.info.region,language,title.render,
         [&] { return avsClock.milliseconds(1); },cardEntry.timing);
@@ -1239,7 +1245,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     following.play = cardEntry.playCommand;
     following.tutorialCompletion = [&s](bool request) { return s.localNetwork.tutorialCompletion(request); };
     following.bindModeSession(*app.gameData,tables,s.localNetwork,*s.sound,app.stream,
-        [&] { return avsClock.milliseconds(1); },[&pos](std::string_view path) { pos.postLocal(path); },currentArea,
+        [&] { return avsClock.milliseconds(1); },credits.post,currentArea,
         app.location,[&books](uint32_t seconds) {
             books.command(Ea3BookkeepingData::Command::duration,seconds);
         });

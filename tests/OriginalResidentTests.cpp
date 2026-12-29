@@ -2,7 +2,9 @@
 #include <cmath>
 #include "OriginalDisplayRecorder.hpp"
 #include "OriginalProcessRig.hpp"
+#include "PropertyWire.hpp"
 #include "rb/OriginalGameNetwork.hpp"
+#include "rb/Ea3Pos.hpp"
 #include "SoundFixture.hpp"
 #include "WindowsFontDevice.hpp"
 #include "ResidentFixture.hpp"
@@ -24,6 +26,7 @@ namespace fs = std::filesystem;
 using Fixture = rb::test::ResidentFixture;
 bool versusTrace = false, rankTrace = false, multiStage = false, skipEnd = false;
 bool pressGuest = false;
+std::optional<CabinetControls::Key> creditKey;
 using Kind = AvsFilesystemResources::Kind;
 void check(bool ok, int line) {
     if (!ok)
@@ -47,6 +50,30 @@ struct Thread {
         mutexes.unregisterCurrentThread();
         AvsThreadLocal::unbind(reinterpret_cast<uintptr_t>(this));
     }
+};
+// The XML reader supplies only the POS table and the cabinet coin options.
+// The primary client's idle worker has no event loop or network transport.
+struct MountedPos {
+    AvsArena storage{0x100000};
+    AvsBlockHeap heap;
+    Ea3ClientSetup::Arguments args{};
+    Ea3PrimaryClient client;
+    Ea3Pos pos;
+    OriginalGameMain::CreditBindings bindings;
+    static Ea3ClientSetup::Arguments arguments() {
+        Ea3ClientSetup::Arguments a{};
+        a.text[0] = "";
+        a.text[10] = "ascii";
+        a.words[5] = 256;
+        return a;
+    }
+    MountedPos(Thread &thread,AvsResourcePool &events,AvsTasks &tasks)
+        : heap(thread.descriptors,thread.mutexes,storage.tail(),AvsBlockHeap::Kind::privateHeap),
+          args(arguments()),
+          client(thread.descriptors,thread.mutexes,events,tasks,heap,args,true,[] { return 41000ull; }),
+          pos(thread.descriptors,thread.mutexes,heap,client,property_wire::document(true).root,1,10240,
+              [](AvsArenaSpan) { return property_wire::document(true); }),
+          bindings(pos) {}
 };
 struct Temporary {
     fs::path root;
@@ -477,11 +504,20 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     CHECK(network.state().pairFailure == OriginalGameNetwork::Failure::localAddress);
     network.pollOffline(poll);
     CHECK(!network.matchingAvailable());
+    std::unique_ptr<MountedPos> mounted;
+    if (creditKey) {
+        mounted = std::make_unique<MountedPos>(thread,sync.event(),tasks);
+        CHECK(mounted->pos.rules().size() == 35 && !mounted->pos.freeplaySetting());
+        CHECK(mounted->bindings.start() == 0);
+    }
     std::vector<std::string> events;
     std::vector<uint32_t> durations;
     unsigned locationReads = 0;
     post.bindModeSession(data,tables,network,audio,random,[] { return 41000u; },
-        [&](std::string_view path) { events.emplace_back(path); },[] { return 13u; },
+        [&](std::string_view path) {
+            events.emplace_back(path);
+            if (mounted) mounted->bindings.post(path);
+        },[] { return 13u; },
         [&] { ++locationReads; return std::nullopt; },
         [&](uint32_t seconds) {
             CHECK(data.battle().active);
@@ -536,7 +572,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     unsigned cardLoads = 0;
     unsigned guestRequests = 0, guestPolls = 0, guestResults = 0, playerCues = 0, coinStarts = 0;
     bool cardReleased = false;
-    int32_t titleCredits = 0;
+    int32_t fixtureCredits = 0;
+    unsigned coinSounds = 0;
     std::vector<unsigned> titleSounds;
     std::vector<unsigned> deadlines;
     std::vector<std::string> appEvents;
@@ -553,9 +590,17 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         runtime.bind(services.app,data,tables,network,audio,post.render,0,
             [](unsigned index) { CHECK(index <= 1); return 41000ull; },
             [] { return std::nullopt; },[&](unsigned n) { deadlines.push_back(n); },
-            [&](std::string_view path) { appEvents.emplace_back(path); },
+            [&](std::string_view path) {
+                appEvents.emplace_back(path);
+                if (mounted) mounted->bindings.post(path);
+                else if (path == "/coin/slot1") ++fixtureCredits;
+            },
             [&](unsigned mode,double rate) { CHECK(mode == 20 && rate == 1.); ++appTiming; });
-        runtime.slotBalance = [&] { return std::array<int32_t,2>{titleCredits,0}; };
+        runtime.slotBalance = [&] {
+            return mounted ? mounted->bindings.balance() : std::array<int32_t,2>{fixtureCredits,0};
+        };
+        const auto coinSound = runtime.coinSound;
+        runtime.coinSound = [&,coinSound] { ++coinSounds; coinSound(); };
         services.app.license = &appLicense;
         services.app.title = &appTitle;
         runtime.bindAttract(services.app,appUpdate,data,tables,bm,audio,files,tasks,random,
@@ -598,14 +643,15 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             ++playerCues;
             cue(panel,leaving);
         };
-        guestCard.canConsume = [&](std::string_view path) {
+        guestCard.canConsume = [&](std::string_view path) -> std::optional<bool> {
             CHECK(path == "/coin/start");
-            return titleCredits > 0;
+            return mounted ? mounted->bindings.canConsume(path) : std::optional<bool>(fixtureCredits > 0);
         };
         guestCard.postCoin = [&](std::string_view path) {
-            CHECK(path == "/coin/start" && titleCredits == 1);
+            CHECK(path == "/coin/start" && guestCard.canConsume(path) == true);
             ++coinStarts;
-            --titleCredits;
+            if (mounted) return mounted->bindings.post(path);
+            --fixtureCredits;
             return true;
         };
         const auto loadCard = guestCard.load;
@@ -644,7 +690,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         attract.bind(data,tables,audio,selection,0,[] { return 41000ull; },
             [&] { ++resets; return std::nullopt; },[&]() -> std::optional<int32_t> {
                 if (serviceStatus != 3) throw Error("Notice branch must not read credits");
-                return titleCredits;
+                if (mounted) return mounted->bindings.start();
+                return fixtureCredits;
             });
         const auto init = attract.initializeData;
         attract.initializeData = [&,init] {
@@ -2041,16 +2088,51 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 CHECK(end.contains(16) && end.contains(2) && end.contains(4));
                 CHECK(titleSounds == std::vector<unsigned>({87,189}));
                 CHECK(!appTitle.startArea().bounds[1]);
-                titleCredits = 1;
-                for (unsigned tick = 0; tick < 12 && !appTitle.startArea().bounds[1]; ++tick) parentFrame();
-                const auto area = appTitle.startArea();
-                const auto x = (area.bounds[0]+area.bounds[1])*.5f;
-                const auto y = (area.bounds[2]+area.bounds[3])*.5f;
-                CHECK(area.bounds[1] > area.bounds[0] && area.bounds[3] > area.bounds[2]);
-                OriginalCabinetInput::Frame start{};
-                start.contacts[0] = {9864,true,true,false,int(area.tx+area.a*x+area.c*y),
-                                      int(area.ty+area.b*x+area.d*y),false};
-                parentFrame(start);
+                CabinetControls port;
+                port.enableNativeInput();
+                port.setSurfaceActive(true);
+                OriginalCabinetInput input;
+                const auto samplePort = [&] { parentFrame(input.advance(port.sample())); };
+                const auto key = creditKey.value_or(CabinetControls::Key::coin);
+                const bool service = key == CabinetControls::Key::service;
+                const auto pulsePath = service ? "/coin/service" : "/coin/slot1";
+                const unsigned pulses = mounted ? 2 : 1;
+                if (mounted) {
+                    const auto slot = mounted->pos.slot(1);
+                    CHECK(slot.player == 1 && slot.fromCoins == 1 && slot.toCredits == 1);
+                    CHECK(appTitle.startCost() == 2 && !mounted->bindings.post("/coin/start"));
+                }
+                CHECK(!runtime.coinBlocked && !coinSounds);
+                for (unsigned n = 0; n < pulses; ++n) {
+                    CHECK(port.set(key,true));
+                    for (unsigned tick = 0; tick < 4; ++tick) {
+                        if (tick == 3) CHECK(port.set(key,false));
+                        samplePort();
+                        const auto credit = n+unsigned(!service || tick != 0);
+                        const auto delivered = std::count(appEvents.begin(),appEvents.end(),pulsePath);
+                        CHECK(runtime.coinActive == (tick == unsigned(service)));
+                        CHECK(unsigned(delivered) == credit && coinSounds == credit);
+                        CHECK((runtime.slotBalance() == std::array<int32_t,2>{int32_t(credit),0}));
+                        CHECK((appTitle.startArea().bounds[1] > 0) == (credit == pulses));
+                        CHECK(attract.startCoins() == int32_t(credit == pulses));
+                        if (mounted) CHECK(appTitle.startCost() == int32_t(pulses-credit));
+                    }
+                    if (mounted) std::cerr << "POS " << pulsePath << " credits=" << runtime.slotBalance()[0]
+                                           << " remaining=" << appTitle.startCost() << '\n';
+                }
+                CHECK(port.nativeState().held == 0);
+                auto tap = [&](OriginalProcesses::StartArea button,uint32_t id) {
+                    const float tx = (button.bounds[0]+button.bounds[1])*.5f;
+                    const float ty = (button.bounds[2]+button.bounds[3])*.5f;
+                    CHECK(button.bounds[0] < button.bounds[1] && button.bounds[2] < button.bounds[3]);
+                    CHECK(port.beginContact(id,int(button.tx+button.a*tx+button.c*ty),
+                                               int(button.ty+button.b*tx+button.d*ty)));
+                    samplePort();
+                    CHECK(port.endContact(id));
+                    samplePort();
+                    CHECK(!port.nativeState().contacts);
+                };
+                tap(appTitle.startArea(),9864);
                 for (unsigned tick = 0; tick < 80 && end.contains(16); ++tick) parentFrame();
                 CHECK(!end.contains(16) && titleSounds.size()==4 && titleSounds[2]==190);
                 CHECK(titleSounds[3] >= 88 && titleSounds[3] <= 91);
@@ -2066,15 +2148,6 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 if (pressGuest) {
                     for (unsigned i = 0; i < 300 && introFrames < 140; ++i) parentFrame();
                     CHECK(guestHit && menu.timerEnabled && !guestRequests);
-                    auto tap = [&](OriginalProcesses::StartArea button,uint32_t id) {
-                        const float tx = (button.bounds[0]+button.bounds[1])*.5f;
-                        const float ty = (button.bounds[2]+button.bounds[3])*.5f;
-                        CHECK(button.bounds[0] < button.bounds[1] && button.bounds[2] < button.bounds[3]);
-                        OriginalCabinetInput::Frame input{};
-                        input.contacts[0] = {id,true,true,false,int(button.tx+button.a*tx+button.c*ty),
-                                             int(button.ty+button.b*tx+button.d*ty),false};
-                        parentFrame(input);
-                    };
                     tap(guestCard.guestArea(),9865);
                     for (unsigned choice = 0; choice < 2; ++choice) {
                         for (unsigned i = 0; i < 240 && (playerCues != 1+choice*2 || !menu.timerEnabled); ++i)
@@ -2098,7 +2171,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 CHECK(guestHit && !guestCard.cardPresent);
                 CHECK(!data.block(data.owner(OriginalGameData::Kind::account)).bytes[24]);
                 if (pressGuest) {
-                    CHECK(!titleCredits && coinStarts == 1 && guestCard.followingScene == 23);
+                    CHECK(!runtime.slotBalance()[0] && coinStarts == 1 && guestCard.followingScene == 23);
                     CHECK(!guestCard.tutorialSelected && !selection.route27);
                     observeAllocation = [&](size_t size,uint8_t *block) {
                         if (size == 0x58 && !loading) loading = block;
@@ -2139,7 +2212,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     for (unsigned tick=0; tick<20 && titleFrames==beforeReturn; ++tick) parentFrame();
                     CHECK(titleFrames > beforeReturn && !loading && joinedAttract == 6);
                     CHECK(!menu.current && !menu.timerEnabled);
+                    CHECK(runtime.slotBalance()[0] == int32_t(pulses));
+                    CHECK(attract.startCoins() == 1);
                 }
+                if (mounted) std::cerr << "POS debit=" << coinStarts << " balance=" << runtime.slotBalance()[0]
+                                       << " sounds=" << coinSounds << " rules=" << mounted->pos.rules().size() << '\n';
             }
             std::cerr << "notice panels=" << panels << " next=" << (skipEnd ? 20 : 13) << '\n';
             if (skipEnd) {
@@ -2228,7 +2305,7 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
     AvsBlockHeap heap(t.descriptors, t.mutexes, arena.tail(), AvsBlockHeap::Kind::privateHeap);
     AvsAlarms alarms(t.descriptors, 2, 2);
     AvsThreadBootstrapPlan plan;
-    plan.threadCount = plan.initialCount = 4;
+    plan.threadCount = plan.initialCount = creditKey ? 5 : 4;
     plan.minimumStack = 4096;
     plan.maximumStack = 131072;
     plan.workerStack = 65536;
@@ -2883,7 +2960,7 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
                 CHECK(files.registry().open("/afp0/data/graphics_rb6/boot.ifs/magic", held) == 0);
         }
         bm.stop();
-        CHECK(gpu.uploaded == gpu.released && gpu.sheets.empty() && tasks.freeCount() == 4);
+        CHECK(gpu.uploaded == gpu.released && gpu.sheets.empty() && tasks.freeCount() == plan.threadCount);
     }
     if (tmp)
         CHECK(held && !held->descriptor() && held->seek(0, 0) == err(9));
@@ -2928,9 +3005,13 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (argc == 3 && (std::string(argv[1]) == "--multi" || std::string(argv[1]) == "--multi-skip" ||
-                          std::string(argv[1]) == "--multi-guest")) {
-            skipEnd = std::string(argv[1]) == "--multi-skip";
-            pressGuest = std::string(argv[1]) == "--multi-guest";
+                          std::string(argv[1]) == "--multi-guest" || std::string(argv[1]) == "--multi-coin" ||
+                          std::string(argv[1]) == "--multi-service" || std::string(argv[1]) == "--multi-coin-timeout")) {
+            const std::string_view route(argv[1]);
+            skipEnd = route == "--multi-skip";
+            if (route == "--multi-coin" || route == "--multi-coin-timeout") creditKey = CabinetControls::Key::coin;
+            if (route == "--multi-service") creditKey = CabinetControls::Key::service;
+            pressGuest = route == "--multi-guest" || (creditKey && route != "--multi-coin-timeout");
             multiStage = true;
             run(fs::canonical(argv[2]),nullptr,true);
             return 0;
