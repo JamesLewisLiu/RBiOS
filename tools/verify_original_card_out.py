@@ -23,7 +23,7 @@ from unicorn.x86_const import (
 from verify_original_guest import DIGEST
 
 
-def reference(image, skip):
+def reference(image, skip, timestamps):
     u = Uc(UC_ARCH_X86, UC_MODE_32)
     u.mem_map(0x10000000, 0x3000000)
     u.mem_write(0x10000000, image)
@@ -53,7 +53,8 @@ def reference(image, skip):
         (menu + 468, 1),
         (0x10A71F9C, scene + 1024),
         (0x10A7105C, account),
-        (account + 160, 41000),
+        (account + 136, timestamps[0]),
+        (account + 160, timestamps[1]),
         (0x1018952C, duration),
         (0x12477DDC, 0),
         (0x10A71078, cabinet),
@@ -107,7 +108,7 @@ def reference(image, skip):
             assert word(sp + 4) == 0
             events.append(cpu.reg_read(AX))
         elif pc == duration:
-            assert (word(sp + 4), word(sp + 8)) == (10, 41)
+            assert (word(sp + 4), word(sp + 8)) == (10, timestamps[2])
             events.append("duration")
         elif pc == 0x10096190:
             assert word(sp + 4) == 17
@@ -168,7 +169,7 @@ def reference(image, skip):
     return rows
 
 
-def parent_reference(image):
+def parent_reference(image, retry):
     """Exercise the actual parent selector and history writes around each return."""
     u = Uc(UC_ARCH_X86, UC_MODE_32)
     u.mem_map(0x10000000, 0x3000000)
@@ -187,6 +188,7 @@ def parent_reference(image):
     put(base + 256 + 40, push)
     put(0x10A7105C, base + 512)
     put(0x10A71078, base + 1024)
+    put(0x10A71068, base + 1536)
     for address in (0x12477DD1, 0x10A57F52, 0x10A57F64, 0x12477E60, 0x102AEDC8):
         put(address, 0)
     entries, children = [], []
@@ -203,9 +205,10 @@ def parent_reference(image):
 
     for pc in (push, 0x100ED7F0):
         u.hook_add(UC_HOOK_CODE, record, begin=pc, end=pc)
-    # The incoming attract exit supplies 23. Mode selection explicitly
-    # returns 8, then the battle and guest exit return zero.
-    for arg in (None, None, None, 23, 8, 0, 0):
+    # Attract, guest and caution return zero. On timeout 100BEC40
+    # explicitly requests 4. The next START uses the retained balance.
+    retry_args = [4, 0] if retry else []
+    for arg in [None, None, None, 0, *retry_args, 0, 0, 8, 0, 0]:
         put(stack, end)
         put(stack + 4, int(arg is not None))
         put(stack + 8, arg or 0)
@@ -213,10 +216,10 @@ def parent_reference(image):
         u.reg_write(CX, base)
         u.emu_start(0x100ED970, end, count=500)
         assert u.reg_read(IP) == end and u.reg_read(SP) == stack + 12
-    assert children == [4, 23, 8, 31, 4], children
-    assert entries == [4, 23, 23, 8, 8, 31, 4], entries
+    assert children == [4, 32, *([4, 32] if retry else []), 22, 23, 8, 31, 4], children
+    assert entries == [4, 32, *([4, 4, 32] if retry else []), 22, 23, 8, 8, 31, 4], entries
     assert [word(base + off) for off in (44, 48, 52, 56)] == [4, 4, 31, 3]
-    print("PASS original application parent entries, children and history")
+    return entries
 
 
 def main():
@@ -224,11 +227,20 @@ def main():
     raw = (root / "modules/reflecbeat.dll").read_bytes()
     assert hashlib.sha256(raw).hexdigest() == DIGEST
     image = pefile.PE(data=raw, fast_load=True).get_memory_mapped_image()
-    parent_reference(image)
     for skip in (False, True):
-        expected = reference(image, skip)
         mode = "--multi-skip" if skip else "--multi"
         output = subprocess.check_output([sys.argv[2], mode, root], text=True)
+        def record(name):
+            row, = [line for line in output.splitlines() if line.startswith(name + " ")]
+            return list(map(int, row.split()[1:]))
+
+        entries = record("parent-trace")
+        assert entries == parent_reference(image, retry=not skip)
+        timestamps = record("session-clock")
+        start, finish, seconds = timestamps
+        assert finish > start > 0 and seconds == (finish - start) // 1000
+        print(f"PASS original application history {entries} and {seconds}s clock")
+        expected = reference(image, skip, timestamps)
         actual = [
             list(map(int, line.split()[1:]))
             for line in output.splitlines()

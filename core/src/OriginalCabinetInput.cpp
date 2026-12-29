@@ -1,6 +1,7 @@
 #include "rb/OriginalCabinetInput.hpp"
 #include "rb/Assets.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace rb {
 namespace {
@@ -194,6 +195,7 @@ CabinetControls::Sample CabinetControls::sample() {
             };
             c.x = center(x,768,48)*768/480;
             c.y = 1360-(760-center(c.y,1360,76))*1360/760;
+            c.sensorCoordinates = true;
         }
     }
     if (native_.enabled) {
@@ -338,6 +340,33 @@ std::optional<uint32_t> OriginalCabinetInput::Frame::firstPanelPress() const {
         if (c.active && c.pressed && !c.claimed)
             return c.id;
     return std::nullopt;
+}
+OriginalCabinetInput::Calibration OriginalCabinetInput::Calibration::fromCabinet(
+        const std::array<int32_t,8> &v) {
+    Calibration result;
+    // 10062670 stores the slope as a float before computing the intercept.
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        const auto numerator = int32_t(uint32_t(v[axis])-uint32_t(v[axis+2]));
+        const auto denominator = int32_t(uint32_t(v[axis+4])-uint32_t(v[axis+6]));
+        const auto scale = float(double(numerator)/double(denominator));
+        result.coefficients[2*axis] = scale;
+        result.coefficients[2*axis+1] = float(double(v[axis])-double(scale)*v[axis+4]);
+    }
+    return result;
+}
+void OriginalCabinetInput::Calibration::apply(CabinetControls::Contact &contact) const {
+    if (!contact.active || !contact.sensorCoordinates) return;
+    // 10061BB0 truncates only after both operations on the x87 stack.
+    auto project = [&](int32_t raw,unsigned i) {
+        const double point = double(raw)*coefficients[i]+coefficients[i+1];
+        if (!std::isfinite(point) || point < INT32_MIN || point > INT32_MAX)
+            throw Error("Invalid cabinet touch calibration");
+        return int32_t(point);
+    };
+    const auto x = project(contact.x,0), y = project(contact.y,2);
+    contact.x = x;
+    contact.y = y;
+    contact.sensorCoordinates = false;
 }
 const OriginalCabinetInput::Frame &OriginalCabinetInput::advance(CabinetControls::Sample sample) {
     using Key = CabinetControls::Key;

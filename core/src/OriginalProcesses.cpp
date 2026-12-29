@@ -1280,7 +1280,10 @@ struct OriginalProcesses::Impl {
             while (source < contacts.size() && !contacts[source].active) ++source;
             const auto index = source++;
             const auto x = word(input + 8 + 8*i);
-            if (!inPanel(x)) continue;
+            if (!inPanel(x)) {
+                contacts[index] = {};
+                continue;
+            }
             sources[accepted] = index;
             put(current + 4 + accepted*8, x);
             put(current + 8 + accepted*8, 1360u - word(input + 4 + 8*i));
@@ -1292,6 +1295,16 @@ struct OriginalProcesses::Impl {
         std::memset(first, 0, 0x118);
         put(first, 1);
         std::memcpy(first + 4, current + 4, 8);
+        // 100623A0 preserves the uncalibrated first point, then 10061BB0
+        // converts the current sample before either tracking mode runs.
+        OriginalCabinetInput::Calibration calibration;
+        std::memcpy(calibration.coefficients.data(),at(touchBlocks[0],164),16);
+        for (unsigned i = 0; i < accepted; ++i) {
+            auto &point = contacts[sources[i]];
+            calibration.apply(point);
+            put(current+4+8*i,uint32_t(point.x));
+            put(current+8+8*i,uint32_t(point.y));
+        }
         ageTouches(at(touchBlocks[0]));
         if (multi) {
             trackMultiple(contacts, current, sources);
@@ -1323,9 +1336,8 @@ struct OriginalProcesses::Impl {
         }
         auto *slots = at(touchBlocks[1], 4);
         for (const auto &contact : contacts) {
-            // Platform positions are already in game coordinates. Keep only
-            // the fields consumed by 100616B0 and the original idle defaults.
-            const bool active = contact.active && inPanel(uint32_t(contact.x));
+            // The input range check belongs to the pre-calibration sample.
+            const bool active = contact.active;
             if (active && (contact.pressed || !slots[0] || word(slots+4) != contact.id)) {
                 put(slots + 8, uint32_t(contact.x));
                 put(slots + 12, uint32_t(contact.y));
@@ -1354,15 +1366,8 @@ struct OriginalProcesses::Impl {
         touchActive = true;
         auto *owner = at(touchBlocks[0]);
         std::memcpy(owner + 180, v.data(), 32);
-        // 10062670 rounds the slope to float before computing the intercept.
-        for (unsigned axis = 0; axis < 2; ++axis) {
-            const auto numerator = int32_t(uint32_t(v[axis]) - uint32_t(v[axis+2]));
-            const auto denominator = int32_t(uint32_t(v[axis+4]) - uint32_t(v[axis+6]));
-            const float scale = float(double(numerator) / double(denominator));
-            const float offset = float(double(v[axis]) - double(scale) * v[axis+4]);
-            std::memcpy(owner + 164 + axis*8, &scale, 4);
-            std::memcpy(owner + 168 + axis*8, &offset, 4);
-        }
+        const auto calibration = OriginalCabinetInput::Calibration::fromCabinet(v);
+        std::memcpy(owner+164,calibration.coefficients.data(),16);
         put(owner + 1064, 2720);
         put(at(touchBlocks[1]), 0x10293efc);
         put(at(touchBlocks[2]), 0x10293ee8);
@@ -11831,7 +11836,10 @@ struct OriginalProcesses::Impl {
         info.lampRequestCount = 0;
         lastInput = frame;
         if (touchActive) {
-            touchField = services.app.field;
+            // Scene 37 owns the speed-adjusted 100A4A60 field from
+            // bindStageMain through releaseFollowing. The next cabinet
+            // sample must preserve it for the lanes and live judgments.
+            if (followingId != 37) touchField = services.app.field;
             sampleTouch(lastInput.contacts, services.app.multiTouch || tutorialMultiTouch);
             advanceEffects(services.app.effectsEnabled && !tutorialMultiTouch);
         }

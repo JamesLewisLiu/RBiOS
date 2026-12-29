@@ -23,6 +23,7 @@ def compare(args, module, raw):
         UC_X86_REG_ECX as CX,
         UC_X86_REG_EDX as DX,
         UC_X86_REG_ESI as SI,
+        UC_X86_REG_FPCW,
     )
 
     image = pefile.PE(data=raw).get_memory_mapped_image()
@@ -247,6 +248,36 @@ def compare(args, module, raw):
                 row('error', [code, region, pressed], [1 if went_to_test else 2 if requested else 0])
                 if code == 1:
                     assert not requested and not went_to_test
+    # 10062670 writes four single-precision coefficients. Run 10061BB0
+    # over full multi-contact batches with the original truncation helper.
+    owner = 0x40080000
+    u.reg_write(UC_X86_REG_FPCW, 0x37F)
+    grid = [(x, 1360 - (760-y)*1360//760)
+            for x in range(8, 768, 8) for y in range(5, 760, 5)]
+    cases = [
+        ((0, 0, 768, 1360, 38, 0, 730, 1360), grid),
+        ((0, 0, 768, 1360, 0, 0, 768, 1360), grid[::53]),
+        ((100, 200, 20, 40, 30, 60, 10, 20), grid[::61]),
+        ((0, 0, 768, 1360, 750, 1340, 25, 15), grid[::67]),
+    ]
+    for calibration, samples in cases:
+        u.reg_write(AX, owner + 164)
+        u.reg_write(DX, calibration[6])
+        u.reg_write(CX, calibration[7])
+        call(0x10062670, *calibration[:6])
+        assert struct.unpack('<8i', u.mem_read(owner+180, 32)) == calibration
+        coefficients = struct.unpack('<4I', u.mem_read(owner+164, 16))
+        for start in range(0, len(samples), 15):
+            batch = samples[start:start+15]
+            put(owner+220, len(batch))
+            for j, point in enumerate(batch):
+                u.mem_write(owner+224+8*j, struct.pack('<2i', *point))
+            u.reg_write(SI, owner)
+            call(0x10061BB0)
+            for j, point in enumerate(batch):
+                xy = struct.unpack('<2i', u.mem_read(owner+224+8*j, 8))
+                row('calibrate', (*calibration, *point), (*coefficients, *xy))
+
     actual = subprocess.check_output(
         [str(args.executable), '--batch', str(module)],
         input='\n'.join(commands) + '\n',

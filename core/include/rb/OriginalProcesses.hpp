@@ -1249,7 +1249,6 @@ class OriginalProcesses {
     View bootScene() const;
     View sequence() const;
     bool contains(uint32_t id) const;
-    bool returnProcess(uint32_t id, uint32_t argument = 0);
     bool update(const BootServices &, const OriginalCabinetInput::Frame & = {});
     Draw draw(const OriginalBootText &, const OriginalEntryIdentity &);
     BootPanel panel() const;
@@ -1258,6 +1257,7 @@ class OriginalProcesses {
 
   private:
     friend struct test::ProcessRig;
+    bool returnProcess(uint32_t id, uint32_t argument);
     void prepare(const OriginalProcessTable &, Allocate, const Before &);
     bool admit(uint32_t id, const Before &);
     struct Impl;

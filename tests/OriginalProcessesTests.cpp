@@ -3546,7 +3546,15 @@ void appAdmission(bool multi = false, unsigned group = 0, int top = 0) {
             d.stop();
             return;
         }
-        auto ripples = tick(100,300);
+        // The application setup above maps x to 4x-20 and y to 4y-40.
+        // 100613C0 retains the first raw value before 10061BB0 projects both.
+        input.contacts[0] = {21,true,true,false,30,60,false,true};
+        input.contacts[1] = {22,true,true,false,80,60,false,true};
+        CHECK(d.update(services,input));
+        CHECK(word(touch+0x310) == 30 && word(touch+0x314) == 60);
+        CHECK(word(a+24) == 100 && word(b+24) == 300 && word(a+28) == 200 && word(b+28) == 200);
+        auto ripples = d.draw({},{}).effects;
+        d.finishFrame();
         CHECK(ripples[0].active && ripples[0].x == 100 && ripples[0].alpha == 0.f);
         CHECK(ripples[1].tracking && ripples[1].scale == 0.3f);
         CHECK(word(touch+160) == 2 && word(touch+16) == 100 && word(touch+32) == 300);
@@ -3633,27 +3641,26 @@ void appAdmission(bool multi = false, unsigned group = 0, int top = 0) {
     d.bindTest(std::move(bindings));
     services.app.enter = [&](uint32_t id) { CHECK(id == 3 || id == Table::end); calls += 'E'; };
     input.driver = {};
-    input.contacts[1].x = 300;
+    input.contacts[1] = {12,true,true,false,80,60,false,true};
     input.contacts.back().x = 11;
     input.contacts.back().y = 1358;
     CHECK(d.update(services, input));
     CHECK(calls == "PCE");
-    CHECK(word(touch+0x310) == 300 && word(touch+0xe0) == 11);
+    CHECK(word(touch+0x310) == 80 && word(touch+0xe0) == 11);
     CHECK(word(touch+0x1f4) == 1 && word(touch+0x1f8) == 10);
     CHECK(lastSlot[0] && word(lastSlot+4) == 77 && lastSlot[56]);
     CHECK(!word(switches + 8) && !word(switches + 12) && !word(switches + 16));
     d.draw({}, {});
     d.finishFrame();
     CHECK(d.contains(3));
-    input.contacts[1].x = 10;
-    input.contacts[1].y = 1358;
+    input.contacts[1] = {12,true,true,false,10,1358,false};
     input.contacts.back().x = 12;
     CHECK(d.update(services, input));
     CHECK(word(touch+0xe0) == 10 && word(touch+0x1f8) == 11);
     CHECK(!lastSlot[0] && !lastSlot[56] && word(lastSlot+4) == UINT32_MAX);
-    CHECK(!d.returnProcess(2) && !d.returnProcess(70));
+    CHECK(!test::ProcessRig::returnProcess(d,2) && !test::ProcessRig::returnProcess(d,70));
     selection.testEnabled = selection.testRequested = true;
-    CHECK(d.returnProcess(3));
+    CHECK(test::ProcessRig::returnProcess(d,3));
     d.draw({}, {});
     d.finishFrame();
     CHECK(!d.contains(3) && d.contains(2));
@@ -3663,7 +3670,7 @@ void appAdmission(bool multi = false, unsigned group = 0, int top = 0) {
     CHECK(!word(adapter+4) && !word(touch+0xdc) && !word(touch+0xe0));
     CHECK(d.contains(3) && d.update(services));
     CHECK(d.state().testActive && calls == "PCEDNEDN");
-    CHECK(d.returnProcess(3, Table::end));
+    CHECK(test::ProcessRig::returnProcess(d,3, Table::end));
     d.draw({}, {});
     d.finishFrame();
     CHECK(!d.contains(3) && d.contains(2));

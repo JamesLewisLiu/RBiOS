@@ -44,10 +44,28 @@ The coordinate conversion follows games/rb/touch.cpp and touch_packet.h
 at the default scale. UIKit first converts into the game surface. Each
 finger independently contributes the extrema of its 3 by 3 footprint
 on the 48 by 76 sensor grid. Axis centers are rotated and truncated to
-game coordinates. A local comparison against the supplied Spice packet
+sensor coordinates. A local comparison against the supplied Spice packet
 decoder matched all 1,044,480 single-point samples. This comparison
 covers the normalized surface, not physical touch latency. The native
 owner retains the existing 15 contact slots and per-touch identifiers.
+
+100611A0 checks the raw X range. 100613C0 keeps the first raw point.
+10061BB0 then maps each native contact into the same logical coordinates
+used by the hit regions. 10062670 derives the two slopes and intercepts
+from the eight words at cabinet +212, stored at owner +164 through +176.
+The default horizontal endpoints are 38 and 730. The vertical endpoints
+are 0 and 1360. Each result is truncated after multiplication and addition.
+An explicit sensor flag prevents a second projection of logical inputs.
+Both tracking modes use the calibrated point before button handling.
+
+For example, a native touch at (698,720) reaches (672,716) on the
+sensor grid and (703,716) after calibration. The speed control begins
+at X 673. The raw sample would have missed it. The color control at
+(695,844) receives (694,842). The comparison script checks the raw
+coefficient bits and 15,067 projections in batches of up to 15 points,
+including non-default offsets, reversed axes and the default grid.
+The mounted three-stage test also checks the stage-specific field
+offsets after the next cabinet sample.
 
 The first sample preserves a down edge even after movement or release
 between polls. Suspension and detach discard contacts and queued key

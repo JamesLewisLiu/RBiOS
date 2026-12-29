@@ -21,7 +21,7 @@ New stateBits=1, continued=2 and released=4. A released slot stays active for on
 
 TouchContact.reuseDelay names original slot +60, but the algorithm treats it as a maximum reuse distance, not a countdown. Default -1 is unlimited. Ordinary first judgment sets 40, requiring subsequent matching distance strictly below 40; no per-frame decrement occurs. Global default matching distance is strictly below 2720, from 0x10372084. StageSession supplies original stage distance 70.
 
-Original 0x100623A0 also invokes hardware sampling, transform 0x10061BB0, mode 0x100621E0 and near-line filtering 0x10061A60. iPad supplies inverse-mapped coordinates; those hardware-specific filters are not migrated. Duplicate suppression uses explicit configured bounds, default logical Y=80..1222.
+The iPad surface is sampled by the [cabinet adapter](ORIGINAL_CABINET_INPUT.md#native-ipad-input). 0x100623A0 retains the raw first point, applies the 0x10061BB0 calibration and selects the tracking mode. Near-line filtering at 0x10061A60 still needs separate verification. Stage 37 retains the speed-adjusted field for touch and drawing until teardown.
 
 advance does not invent supplemental coordinates. The supplemental-input adapter supplies them separately. reset clears contacts while preserving increasing IDs, matching original pool reset. UIKit snapshot order must remain stable because ties depend on original input order.
 

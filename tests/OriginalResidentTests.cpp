@@ -16,6 +16,7 @@
 #include "rb/AvsTasks.hpp"
 #include "rb/AvsThreadLocal.hpp"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <iostream>
 #include <thread>
@@ -25,7 +26,7 @@ using namespace rb;
 namespace fs = std::filesystem;
 using Fixture = rb::test::ResidentFixture;
 bool versusTrace = false, rankTrace = false, multiStage = false, skipEnd = false;
-bool pressGuest = false;
+bool timeoutFirst = false;
 std::optional<CabinetControls::Key> creditKey;
 using Kind = AvsFilesystemResources::Kind;
 void check(bool ok, int line) {
@@ -349,6 +350,12 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     audio.start(tables.sounds,files.registry(),tasks,sink);
     CHECK(sink->source && !audio.state().bankResult);
     bm.startFonts(tables.fonts,files.registry(),test::windowsFonts());
+    if (multiStage) {
+        // Process 2 inherits the BM2D layer table after the boot
+        // primitives have been created and retired.
+        bm.createProgressLayers();
+        bm.setProgressEnabled(false);
+    }
     OriginalProcesses::PostCaution post{};
     bm.bindPostCautionGraphics(post,tables,files);
     post.bindTutorialAudio(audio);
@@ -428,58 +435,59 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     OriginalProcesses::AppSelection selection{};
     services.app.selection = &selection;
     services.app.postCaution = &post;
-    OriginalProcesses dispatcher;
-    uint8_t *scene = nullptr;
-    test::ProcessRig::startFollowing(dispatcher,27,[&](size_t n) {
-        auto block = std::make_unique<uint8_t[]>(n);
-        if (n == 0x50 && !scene) scene = block.get();
-        return block;
-    });
     std::array<float,735> left{},right{};
-    uint32_t maximumPosition = 0;
-    for (unsigned i = 0; i < 7400 && dispatcher.state().active; ++i) {
-        bm.advanceBootFrame(1.f/60.f);
-        CHECK(dispatcher.update(services,input));
-        if (!i) CHECK(scene && tasks.wait(word(scene+68)) == 0);
-        const auto commands = dispatcher.draw({},{});
-        auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
-        if (presented) {
-            CHECK(commands.labels.size() == 9 && !frame.glyphs.empty());
-            CHECK(commands.labels.back().style == 15 && commands.labels.back().centered);
-            CHECK(commands.labels.back().x == 384 && commands.labels.back().y == 24);
-        }
-        bm.appendTutorial(frame);
-        if (!frame.sprites.empty()) ++submitted;
-        if (presented == 1) {
-            for (float x : {14.f,609.f}) {
-                const auto found = std::find_if(frame.sprites.begin(),frame.sprites.end(),[&](const auto &sprite) {
-                    return std::all_of(sprite.vertices.begin(),sprite.vertices.end(),[&](const auto &v) {
-                        return v.x >= x-.51f && v.x <= x+143.51f && v.y >= 1244.49f && v.y <= 1338.51f;
-                    }) && sprite.vertices[0].u > 0 && sprite.vertices[0].u < 1;
-                });
-                CHECK(found != frame.sprites.end());
+    if (!multiStage) {
+        OriginalProcesses dispatcher;
+        uint8_t *scene = nullptr;
+        test::ProcessRig::startFollowing(dispatcher,27,[&](size_t n) {
+            auto block = std::make_unique<uint8_t[]>(n);
+            if (n == 0x50 && !scene) scene = block.get();
+            return block;
+        });
+        uint32_t maximumPosition = 0;
+        for (unsigned i = 0; i < 7400 && dispatcher.state().active; ++i) {
+            bm.advanceBootFrame(1.f/60.f);
+            CHECK(dispatcher.update(services,input));
+            if (!i) CHECK(scene && tasks.wait(word(scene+68)) == 0);
+            const auto commands = dispatcher.draw({},{});
+            auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
+            if (presented) {
+                CHECK(commands.labels.size() == 9 && !frame.glyphs.empty());
+                CHECK(commands.labels.back().style == 15 && commands.labels.back().centered);
+                CHECK(commands.labels.back().x == 384 && commands.labels.back().y == 24);
             }
+            bm.appendTutorial(frame);
+            if (!frame.sprites.empty()) ++submitted;
+            if (presented == 1) {
+                for (float x : {14.f,609.f}) {
+                    const auto found = std::find_if(frame.sprites.begin(),frame.sprites.end(),[&](const auto &sprite) {
+                        return std::all_of(sprite.vertices.begin(),sprite.vertices.end(),[&](const auto &v) {
+                            return v.x >= x-.51f && v.x <= x+143.51f && v.y >= 1244.49f && v.y <= 1338.51f;
+                        }) && sprite.vertices[0].u > 0 && sprite.vertices[0].u < 1;
+                    });
+                    CHECK(found != frame.sprites.end());
+                }
+            }
+            frame.advanceTransition(post.render);
+            sink->source->render(left.data(),right.data(),735);
+            audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
+            maximumPosition = std::max(maximumPosition,audio.firstStreamMilliseconds());
+            dispatcher.finishFrame();
         }
-        frame.advanceTransition(post.render);
-        sink->source->render(left.data(),right.data(),735);
-        audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
-        maximumPosition = std::max(maximumPosition,audio.firstStreamMilliseconds());
-        dispatcher.finishFrame();
+        std::cerr << "tutorial ticks=" << presented << " submitted=" << submitted
+                  << " active=" << activeTicks << " first=" << firstNote << " notes=" << created
+                  << " manual=" << manualHits << "/" << injected << " judgments=" << processed << " cues=" << cues << " holds=" << holdStarts << "/" << holdStops << " musicMs=" << maximumPosition << '\n';
+        CHECK(completed && !dispatcher.state().active && firstNote == 542);
+        CHECK(presented == 7055 && submitted == 7260 && activeTicks > 0);
+        CHECK(created == 70 && processed == 186 && maximumPosition > 110000);
+        CHECK(cues > 1 && holdStarts > 0 && holdStarts == holdStops);
+        CHECK(injected && manualHits == injected);
+        CHECK(modes == std::vector<unsigned>({12,14}));
+        CHECK(!audio.firstStreamMilliseconds());
+        dispatcher.stop();
     }
-    std::cerr << "tutorial ticks=" << presented << " submitted=" << submitted
-              << " active=" << activeTicks << " first=" << firstNote << " notes=" << created
-              << " manual=" << manualHits << "/" << injected << " judgments=" << processed << " cues=" << cues << " holds=" << holdStarts << "/" << holdStops << " musicMs=" << maximumPosition << '\n';
-    CHECK(completed && !dispatcher.state().active && firstNote == 542);
-    CHECK(presented == 7055 && submitted == 7260 && activeTicks > 0);
-    CHECK(created == 70 && processed == 186 && maximumPosition > 110000);
-    CHECK(cues > 1 && holdStarts > 0 && holdStarts == holdStops);
-    CHECK(injected && manualHits == injected);
-    CHECK(modes == std::vector<unsigned>({12,14}));
-    CHECK(!audio.firstStreamMilliseconds());
-    dispatcher.stop();
 
-    // The scene 27 owner has retired. Reuse its graph, task and game data
-    // services with an isolated scene 23 root. The driver binds only loopback.
+    // Each run owns its offline game network for the full dispatcher lifetime.
     auto bootImage = importAvsBootConfig();
     AvsArena arena(0x80000);
     AvsSynchronizationPools sync(thread.descriptors,bootImage);
@@ -511,9 +519,13 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(mounted->bindings.start() == 0);
     }
     std::vector<std::string> events;
+    // The same 60 Hz clock reaches cabinet entry, chart selection and card out.
+    std::atomic<uint64_t> logicTicks{0};
+    auto sessionTime = [&] { return 41000ull + (logicTicks.load()*1000)/60; };
+    uint32_t priceSeconds = 0;
     std::vector<uint32_t> durations;
     unsigned locationReads = 0;
-    post.bindModeSession(data,tables,network,audio,random,[] { return 41000u; },
+    post.bindModeSession(data,tables,network,audio,random,sessionTime,
         [&](std::string_view path) {
             events.emplace_back(path);
             if (mounted) mounted->bindings.post(path);
@@ -522,7 +534,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         [&](uint32_t seconds) {
             CHECK(data.battle().active);
             const auto *account = data.block(data.owner(OriginalGameData::Kind::account)).bytes;
-            CHECK(account[20] && !account[21] && word(account+160) == 41000 && !word(account+164));
+            const auto first = word(account+136), last = word(account+160);
+            std::cout << "session-clock " << first << ' ' << last << ' ' << seconds << '\n';
+            CHECK(account[20] && !account[21] && !word(account+140) && !word(account+164));
+            CHECK(first >= 41000 && last > first && last <= sessionTime() && seconds == (last-first)/1000);
             durations.push_back(seconds);
         });
     // Isolated providers record registration and keep discovery unavailable.
@@ -579,16 +594,18 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     std::vector<std::string> appEvents;
     unsigned appTiming = 0;
     OriginalProcesses::ServiceNotice serviceNotice{};
-    int serviceStatus = 2;
+    int serviceStatus = 3;
     unsigned noticeStarts = 0;
     uint8_t *parent = nullptr;
     if (multiStage) {
-        services.app.calibration = {100,200,20,40,100,200,20,40};
+        const auto cabinet = data.block(data.owner(OriginalGameData::Kind::cabinet));
+        CHECK(cabinet.size == OriginalCabinet::size);
+        std::memcpy(services.app.calibration.data(),cabinet.bytes+212,32);
         services.app.scene4 = &attract;
         selection.gameStatus = [&] { return serviceStatus; };
         services.app.logo = &appLogo;
         runtime.bind(services.app,data,tables,network,audio,post.render,0,
-            [](unsigned index) { CHECK(index <= 1); return 41000ull; },
+            [&](unsigned index) { CHECK(index <= 1); return sessionTime(); },
             [] { return std::nullopt; },[&](unsigned n) { deadlines.push_back(n); },
             [&](std::string_view path) {
                 appEvents.emplace_back(path);
@@ -604,11 +621,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         services.app.license = &appLicense;
         services.app.title = &appTitle;
         runtime.bindAttract(services.app,appUpdate,data,tables,bm,audio,files,tasks,random,
-            0,0,post.render,[] { return 41000ull; },[&](unsigned display,double rate) {
+            0,0,post.render,sessionTime,[&](unsigned display,double rate) {
                 CHECK((display == 20 && rate == 1.) || (display == 0 && rate == 70.) ||
                       (display == 16 && rate == 750.) || display == 1 || display == 2);
             });
-        cardOptions.clock = [] { return 41000ull; };
+        cardOptions.clock = sessionTime;
         cardOptions.calendar = [] { return std::nullopt; };
         cardOptions.writeOptions = [&](OriginalCabinet::Prices value) {
             CHECK(value.start && value.normal);
@@ -619,6 +636,12 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         OriginalGameMain::bindCardEntry(guestCard,data,tables,cardOptions,network,audio,bm,
                                        files,tasks,0,post.render,[] { return 13u; });
         guestCard.timing = [&](unsigned id,double rate) { CHECK(id == 5 && rate == 140.); };
+        const auto configureCoin = guestCard.configureCoin;
+        guestCard.configureCoin = [&,configureCoin](uint32_t seconds) {
+            priceSeconds = seconds;
+            CHECK(seconds == sessionTime()/1000);
+            configureCoin(seconds);
+        };
         guestCard.price = [](const std::string &) { return -15; };
         const auto begin = guestCard.beginGuest;
         const auto status = guestCard.guestStatus;
@@ -687,7 +710,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             ++noticeStarts;
         });
         services.app.notice = &serviceNotice;
-        attract.bind(data,tables,audio,selection,0,[] { return 41000ull; },
+        attract.bind(data,tables,audio,selection,0,sessionTime,
             [&] { ++resets; return std::nullopt; },[&]() -> std::optional<int32_t> {
                 if (serviceStatus != 3) throw Error("Notice branch must not read credits");
                 if (mounted) return mounted->bindings.start();
@@ -702,17 +725,332 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         services.app.photoService = &photoContext;
         services.createFade = [&] { return bm.createFade(tables,files); };
     }
-    for (unsigned trial = 0; trial < 3; ++trial) {
-        // Run online last for the continuous guest route.
-        const auto index = multiStage ? (trial+1)%3 : trial;
-        const bool application = multiStage && !index;
+    uint8_t *noticeOwner = nullptr;
+    unsigned panels = 0;
+    bool joinedNotice = false;
+    bool testDrawn = false;
+    OriginalEntryIdentity guestIdentity;
+    guestIdentity.apply({'M','B','R','J','A','A','2','0','1','9','1','2','1','1','0','0'});
+    uint8_t *loading = nullptr;
+    unsigned joinedAttract = 0, introFrames = 0, timerFrames = 0;
+    bool guestHit = false;
+    unsigned logoFrames = 0, licenseFrames = 0, titleFrames = 0, fades = 0;
+    CabinetControls port;
+    OriginalCabinetInput cabinetInput;
+    port.enableNativeInput();
+    port.setSurfaceActive(true);
+    auto sampleCabinet = [&] {
+        ++logicTicks;
+        network.pollOffline(poll);
+        const auto sample = cabinetInput.advance(port.sample());
+        services.pressed = sample.cabinet.pressed;
+        return sample;
+    };
+    // A scripted finger still travels through the native port, sensor grid
+    // and game-side tracker. Keep a drag alive between successive updates.
+    uint32_t heldContact = 0;
+    auto sampleContact = [&](const CabinetControls::Contact &finger) {
+        if (heldContact && (!finger.active || finger.id != heldContact)) {
+            CHECK(port.endContact(heldContact));
+            heldContact = 0;
+        }
+        if (finger.active) {
+            if (heldContact) CHECK(port.moveContact(finger.id,finger.x,finger.y));
+            else {
+                CHECK(finger.pressed && port.beginContact(finger.id,finger.x,finger.y));
+                heldContact = finger.id;
+            }
+        }
+        return sampleCabinet();
+    };
+    unsigned touchFrames = 0;
+    auto compose = [&](const OriginalProcesses::Draw &commands,OriginalBm2d::FrameLayers &layers) {
+        auto frame = bm.composeGameFrame(commands,post.render,&layers);
+        if (layers.touchSprites) ++touchFrames;
+        return frame;
+    };
+    auto parentFrame = [&] {
+        auto &end = *session;
+        const auto sample = sampleCabinet();
+        bm.advanceBootFrame(1.f/60.f);
+        CHECK(end.update(services,sample));
+        if (loading && loading[66]) {
+            // Synchronize only after the native scene has admitted
+            // its actual worker. The test clock has no display wait.
+            CHECK(tasks.wait(word(loading+68)) == 0);
+            loading = nullptr;
+            ++joinedAttract;
+        }
+        if (noticeOwner && noticeOwner[66] && !joinedNotice) {
+            CHECK(tasks.wait(word(noticeOwner+68)) == 0);
+            joinedNotice = true;
+        }
+        const auto commands = end.draw(tables.bootText,guestIdentity);
+        OriginalBm2d::FrameLayers layers;
+        auto frame = compose(commands,layers);
+        if (noticeOwner && !commands.sprites.empty()) {
+            const auto &label = commands.labels.back();
+            CHECK(label.cabinetLayer && label.rightAligned && label.style == 5);
+            CHECK(label.x == 754 && label.y == 1340);
+            CHECK(layers.cabinetGlyphCount && layers.cabinetGlyphBegin < frame.glyphs.size());
+            for (size_t i = layers.cabinetGlyphBegin; i < frame.glyphs.size(); ++i)
+                CHECK(frame.glyphs[i].x <= 756 && frame.glyphs[i].x >= 450);
+        }
+        if (end.contains(32) && layers.sceneSprites) {
+            ++introFrames;
+            if (introFrames == 140) {
+                CHECK(commands.labels.size() >= 2 && commands.labels[0].middle && commands.labels[1].middle);
+                CHECK(commands.labels[0].x == 384 && commands.labels[0].y == 450);
+                CHECK(commands.labels[1].x == 384 && commands.labels[1].y == 833);
+                CHECK(commands.labels[0].wideText == tables.cardFonts.intro[0][0]);
+                CHECK(commands.labels[1].wideText == tables.cardFonts.intro[1][0]);
+                CHECK(std::any_of(frame.glyphs.begin(),frame.glyphs.end(),
+                    [](const FontVertex &v) { return v.color == 0xffe600c2; }));
+            }
+            const auto guest = guestCard.guestArea();
+            if (guest.bounds[1] > guest.bounds[0]) {
+                const auto x = .5f*(guest.bounds[0]+guest.bounds[1]);
+                const auto y = .5f*(guest.bounds[2]+guest.bounds[3]);
+                if (std::abs(guest.tx+guest.a*x+guest.c*y-384.f)<1.f &&
+                    std::abs(guest.ty+guest.b*x+guest.d*y-915.f)<1.f)
+                    guestHit = true;
+            }
+        }
+        if (end.contains(32) && menu.timerEnabled) ++timerFrames;
+        if (end.contains(22) && layers.sceneSprites) ++cautionFrames;
+        if (end.contains(14) && layers.sceneSprites) ++logoFrames;
+        if (end.contains(15) && commands.labels.size() > 1) ++licenseFrames;
+        if (end.contains(16) && layers.sceneSprites) {
+            CHECK(!commands.labels.empty() && commands.labels.front().text=="MBR:J:A:A:2019121100");
+            ++titleFrames;
+        }
+        if (end.state().fadeOpacity > 0.f) {
+            CHECK(layers.fadeSprites == 1 && !frame.clearOnly);
+            const auto tint = frame.sprites.back().vertices[0].color;
+            CHECK((tint>>24)==unsigned(end.state().fadeOpacity*255));
+            ++fades;
+        }
+        if (end.state().currentScene == 38 && !commands.labels.empty()) {
+            CHECK(!frame.glyphs.empty());
+            for (const auto &line : commands.labels)
+                if (line.text == tables.test.title) testDrawn = true;
+        }
+        if (noticeOwner && !commands.sprites.empty()) {
+            const auto tick = word(noticeOwner+52);
+            std::cout << "notice-frame " << tick << ' ' << serviceStatus << ' '
+                      << selection.ownerCode << ' ' << selection.ownerDetail;
+            for (unsigned off : {96,176,200,220,224}) std::cout << ' ' << word(noticeOwner+off);
+            std::cout << ' ' << word(end.errors().image().data()+24) << '\n';
+            CHECK(word(noticeOwner+92) == tick && word(noticeOwner+80) == 400);
+            CHECK(word(post.render.data+736) == 0xff000000u);
+            const unsigned opacity = unsigned(float((std::abs(int(tick%150)-75)+25)/100.)*255);
+            CHECK(commands.sprites.size() == 1 && frame.sprites.size() == 1);
+            CHECK(!frame.glyphs.empty() && commands.labels.size() >= 2);
+            CHECK((commands.labels[0].color>>24) == opacity);
+            CHECK((frame.sprites[0].vertices[0].color>>24) == opacity);
+            if (selection.ownerCode == 2014) {
+                CHECK(commands.sprites[0].image == "error_line1");
+                CHECK(commands.labels[1].text == "5-2014-0042");
+                CHECK(commands.labels.size() == 5);
+            } else {
+                CHECK(commands.sprites[0].image == "error_line2");
+                CHECK(commands.labels[0].x == 43 && commands.labels[0].y == 587);
+                CHECK(commands.labels[1].y == 618 && commands.labels.size() == 3);
+            }
+            ++panels;
+        }
+        frame.advanceTransition(post.render);
+        sink->source->render(left.data(),right.data(),735);
+        audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
+        end.finishFrame();
+    };
+
+    auto reachTitle = [&] {
+        auto &end = *session;
+        logoFrames = licenseFrames = titleFrames = fades = 0;
+        titleSounds.clear();
+        const auto before = joinedAttract;
+        observeAllocation = [&](size_t bytes,uint8_t *p) {
+            if (bytes == 0x1098 || bytes == 92 || bytes == 160 || bytes == 192) {
+                CHECK(!loading);
+                loading = p;
+            }
+        };
+        parentFrame();
+        CHECK(end.contains(13) && end.contains(4));
+        bool sawLogo = false, sawLicense = false;
+        for (unsigned tick = 0; tick < 9000 && titleFrames < 710; ++tick) {
+            parentFrame();
+            sawLogo |= end.contains(14);
+            sawLicense |= end.contains(15);
+        }
+        std::cerr << "attract logo=" << logoFrames << " license=" << licenseFrames
+                  << " title=" << titleFrames << " fades=" << fades << "\n";
+        CHECK(sawLogo && sawLicense && logoFrames > 900 && licenseFrames && titleFrames == 710);
+        CHECK(!loading && joinedAttract == before+4 && fades > 200);
+        CHECK(end.contains(16) && end.contains(2) && end.contains(4));
+        CHECK(titleSounds == std::vector<unsigned>({87,189}));
+        CHECK(!appTitle.startArea().bounds[1]);
+    };
+    auto tap = [&](OriginalProcesses::StartArea button,uint32_t id) {
+        const float tx = (button.bounds[0]+button.bounds[1])*.5f;
+        const float ty = (button.bounds[2]+button.bounds[3])*.5f;
+        CHECK(button.bounds[0] < button.bounds[1] && button.bounds[2] < button.bounds[3]);
+        CHECK(port.beginContact(id,int(button.tx+button.a*tx+button.c*ty),
+                                   int(button.ty+button.b*tx+button.d*ty)));
+        parentFrame();
+        CHECK(port.endContact(id));
+        parentFrame();
+        CHECK(!port.nativeState().contacts);
+    };
+    std::vector<unsigned> route;
+    std::vector<std::string> entryEvents;
+    unsigned entryResets = 0;
+    auto startSession = [&] {
+        auto &end = *session;
+        for (unsigned i = 0; i < 10 && !end.contains(4); ++i) parentFrame();
+        CHECK(end.contains(4) && entries == std::vector<unsigned>{4} && parent);
+        parentFrame();
+        CHECK(end.state().currentScene == 4 && resets == 1 && initializations == 1);
+        CHECK(audio.library()[329516] && attract.first() == 13);
+        reachTitle();
+        const auto key = creditKey.value_or(CabinetControls::Key::coin);
+        const bool service = key == CabinetControls::Key::service;
+        const auto pulsePath = service ? "/coin/service" : "/coin/slot1";
+        const unsigned pulses = mounted ? 2 : 1;
+        if (mounted) {
+            const auto slot = mounted->pos.slot(1);
+            CHECK(slot.player == 1 && slot.fromCoins == 1 && slot.toCredits == 1);
+            CHECK(appTitle.startCost() == 2 && !mounted->bindings.post("/coin/start"));
+        }
+        CHECK(!runtime.coinBlocked && !coinSounds);
+        for (unsigned n = 0; n < pulses; ++n) {
+            CHECK(port.set(key,true));
+            for (unsigned tick = 0; tick < 4; ++tick) {
+                if (tick == 3) CHECK(port.set(key,false));
+                parentFrame();
+                const auto credit = n+unsigned(!service || tick != 0);
+                const auto delivered = std::count(appEvents.begin(),appEvents.end(),pulsePath);
+                CHECK(runtime.coinActive == (tick == unsigned(service)));
+                CHECK(unsigned(delivered) == credit && coinSounds == credit);
+                CHECK((runtime.slotBalance() == std::array<int32_t,2>{int32_t(credit),0}));
+                CHECK((appTitle.startArea().bounds[1] > 0) == (credit == pulses));
+                CHECK(attract.startCoins() == int32_t(credit == pulses));
+                if (mounted) CHECK(appTitle.startCost() == int32_t(pulses-credit));
+            }
+            if (mounted) std::cerr << "POS " << pulsePath << " credits=" << runtime.slotBalance()[0]
+                                   << " remaining=" << appTitle.startCost() << '\n';
+        }
+        CHECK(port.nativeState().held == 0);
+        // Timeout must leave the balance intact. Retry START without a new pulse.
+        for (unsigned attempt = 0; attempt < 1u+unsigned(timeoutFirst); ++attempt) {
+            const bool guest = !timeoutFirst || attempt != 0;
+            const auto beforeStart = titleSounds.size();
+            const auto beforeLoad = joinedAttract;
+            cardLoads = introFrames = timerFrames = 0;
+            guestHit = cardReleased = false;
+            cardRefresh.clear();
+            tap(appTitle.startArea(),9864);
+            for (unsigned tick = 0; tick < 80 && end.contains(16); ++tick) parentFrame();
+            // A retained credit skips the title animation. 100C5B10
+            // starts the music before consuming the new button edge.
+            CHECK(!end.contains(16) && titleSounds.size() == beforeStart+(attempt ? 4u : 2u));
+            if (attempt) CHECK(titleSounds[beforeStart] == 87 && titleSounds[beforeStart+1] == 189);
+            CHECK(titleSounds[titleSounds.size()-2] == 190);
+            CHECK(titleSounds.back() >= 88 && titleSounds.back() <= 91);
+            parentFrame();
+            CHECK(!end.contains(4) && end.contains(2));
+            uint8_t *cardOwner = nullptr;
+            observeAllocation = [&](size_t size,uint8_t *block) {
+                if (size == 0x440 && !cardOwner) loading = cardOwner = block;
+            };
+            parentFrame();
+            CHECK(entries.back() == 32 && end.contains(32) && cardOwner);
+            std::cerr << "title start routed through 16 -> 4 -> 2 -> 32\n";
+            if (guest) {
+                for (unsigned i = 0; i < 300 && introFrames < 140; ++i) parentFrame();
+                CHECK(guestHit && menu.timerEnabled && !guestRequests);
+                tap(guestCard.guestArea(),9865);
+                for (unsigned choice = 0; choice < 2; ++choice) {
+                    for (unsigned i = 0; i < 240 && (playerCues != 1+choice*2 || !menu.timerEnabled); ++i)
+                        parentFrame();
+                    CHECK(guestRequests == 1 && guestPolls == 1 && guestResults == 1);
+                    CHECK(!word(cardOwner+0xf0) && guestCard.bypassed && menu.current == 15);
+                    CHECK(playerCues == 1+choice*2 && menu.timerEnabled);
+                    tap(guestCard.playerArea(choice),9866+choice);
+                }
+                for (unsigned i = 0; i < 180 && end.contains(32); ++i) parentFrame();
+            } else {
+                for (unsigned i = 0; i < 2100 && end.contains(32); ++i) parentFrame();
+                CHECK(!guestRequests && !guestPolls && !guestResults && !coinStarts && !playerCues);
+            }
+            std::cerr << "card intro=" << introFrames << " timer=" << timerFrames
+                      << " hit=" << guestHit << " packages=" << cardLoads << " options=" << cardRefresh << '\n';
+            CHECK(!loading && joinedAttract == beforeLoad+1 && cardReleased && !end.contains(32));
+            CHECK(cardLoads == OriginalProcesses::CardEntry::rows.size());
+            CHECK(cardRefresh == "WR" && !data.progress().cabinet.written);
+            CHECK(data.progress().cabinet.reloadResult == -15 && data.progress().cabinet.scheduleSeconds == priceSeconds);
+            CHECK(guestHit && !guestCard.cardPresent);
+            CHECK(!data.block(data.owner(OriginalGameData::Kind::account)).bytes[24]);
+            if (guest) {
+                CHECK(!runtime.slotBalance()[0] && coinStarts == 1 && guestCard.followingScene == 23);
+                CHECK(!guestCard.tutorialSelected && !selection.route27);
+                observeAllocation = [&](size_t size,uint8_t *block) {
+                    if (size == 0x58 && !loading) loading = block;
+                };
+                parentFrame();
+                CHECK(end.contains(22) && entries.back() == 22 && end.contains(2));
+                for (unsigned i = 0; i < 260 && end.contains(22); ++i) parentFrame();
+                CHECK(cautionFrames >= 120 && cautionStarts == 1 && !end.contains(22));
+                CHECK(!loading && joinedAttract == beforeLoad+2);
+                break;
+            } else {
+                CHECK(introFrames > 1800 && timerFrames >= 1800 && !guestCard.bypassed);
+                parentFrame();
+                CHECK(end.contains(4) && entries.back() == 4 && end.contains(2));
+                CHECK(menu.current == 9 && menu.countdown == 0 && selection.testEnabled);
+                const auto beforeReturn = titleFrames;
+                observeAllocation = [&](size_t size,uint8_t *block) {
+                    if (size == 192) loading = block;
+                };
+                parentFrame();
+                parentFrame();
+                CHECK(end.contains(16) && end.contains(4));
+                for (unsigned tick=0; tick<20 && titleFrames==beforeReturn; ++tick) parentFrame();
+                CHECK(titleFrames > beforeReturn && !loading && joinedAttract == beforeLoad+2);
+                CHECK(!menu.current && !menu.timerEnabled);
+                CHECK(runtime.slotBalance()[0] == int32_t(pulses));
+                CHECK(attract.startCoins() == 1);
+            }
+            for (unsigned i = 0; i < 80 && !appTitle.startArea().bounds[1]; ++i) parentFrame();
+            CHECK(appTitle.startArea().bounds[1] && !coinStarts && coinSounds == pulses);
+            if (mounted) std::cerr << "POS timeout balance=" << runtime.slotBalance()[0] << " debit=" << coinStarts << '\n';
+        }
+        CHECK(guestRequests == 1 && guestPolls == 1 && guestResults == 1 && coinStarts == 1);
+        CHECK(!end.contains(22) && !end.contains(23) && end.contains(2));
+        CHECK(coinSounds == pulses && !runtime.slotBalance()[0]);
+        if (mounted) std::cerr << "POS debit=" << coinStarts << " balance=" << runtime.slotBalance()[0]
+                               << " sounds=" << coinSounds << " rules=" << mounted->pos.rules().size() << '\n';
+        route = {4,32};
+        if (timeoutFirst) route.insert(route.end(),{4,4,32});
+        route.push_back(22);
+        CHECK(entries == route);
+        entryResets = timeoutFirst ? 2 : 1;
+        CHECK(resets == entryResets && resets == initializations);
+        entryEvents = {"/coin/reset"};
+        for (unsigned i = 0; i < pulses; ++i) entryEvents.push_back(pulsePath);
+        CHECK(appEvents == entryEvents);
+        std::cerr << "start guest -> 32 -> 22, parent retained\n";
+    };
+    for (unsigned index = 0; index < (multiStage ? 1u : 3u); ++index) {
+        const bool application = multiStage;
         session = std::make_unique<OriginalProcesses>();
         auto &mode = *session;
         uint8_t *owner = nullptr;
         menu = {};
         menu.apply = [](unsigned id) { CHECK(id == 1); };
         observeAllocation = [&](size_t n,uint8_t *p) {
-            if (n == 0x138 && !owner) owner = p;
+            if (!application && n == 0x138 && !owner) owner = p;
             if (n == 64 && !parent && application) parent = p;
         };
         auto allocate = [&](size_t n) {
@@ -735,7 +1073,17 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 }
                 if (menuRows.empty() || menuRows.back() != menu.current) menuRows.push_back(menu.current);
             };
-            test::ProcessRig::startGuestApplication(mode,allocate);
+            test::ProcessRig::startGuestApplication(mode,tables.processes,allocate);
+            CHECK(mode.state().tableValid && mode.state().registrations == 74);
+            startSession();
+            observeAllocation = [&](size_t bytes,uint8_t *p) {
+                if (bytes == 0x138 && !owner) owner = p;
+            };
+            parentFrame();
+            route.push_back(23);
+            CHECK(entries == route && mode.contains(23) && mode.contains(2) && owner);
+            CHECK(word(parent+44) == 23 && word(parent+48) == 23 && word(parent+52) == 22);
+            std::cerr << "guest -> mode selection via 22 -> 2 -> 23\n";
         } else test::ProcessRig::startFollowing(mode,23,allocate);
         unsigned draws = 0;
         bool joined = false;
@@ -749,30 +1097,21 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 sample.contacts[0] = {21,true,true,false,int(area.tx+area.a*x+area.c*y),
                                       int(area.ty+area.b*x+area.d*y),false};
             }
+            if (application) sample = sampleContact(sample.contacts[0]);
             CHECK(mode.update(services,sample));
-            // Supply only the incoming attract return. All subsequent
-            // children must be selected and resumed by process 2 itself.
-            if (application && mode.state().currentScene == 4 && mode.contains(4)) {
-                CHECK(audio.library()[329516] && attract.first() == 20);
-                CHECK(mode.returnProcess(4,23));
-            }
             if (!joined && owner && owner[66]) {
                 CHECK(tasks.wait(word(owner+68)) == 0);
                 joined = true;
             }
-            auto commands = mode.draw({},{});
-            auto display = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
-            bm.appendMode(display);
-            if (!display.sprites.empty()) ++draws;
-            bm.appendMenuBackground(display);
-            const auto preBar = display.sprites.size();
-            bm.appendMenuBar(display);
+            auto commands = mode.draw(tables.bootText,guestIdentity);
+            OriginalBm2d::FrameLayers layers;
+            auto display = compose(commands,layers);
+            if (layers.sceneSprites) ++draws;
             if (application && menu.current == 1) {
                 CHECK(menu.managed && menu.ready && background.mode == 0 && background.package == 3);
-                CHECK(display.sprites.size() > preBar);
+                CHECK(layers.menuSprites);
                 ++barFrames;
             }
-            display.appendCabinetText();
             display.advanceTransition(post.render);
             sink->source->render(left.data(),right.data(),735);
             audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
@@ -782,20 +1121,19 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(draws == 110 && joined && !bm.state().modeLayer);
         if (application) {
             CHECK(mode.contains(2) && mode.contains(72) && !mode.contains(23));
-            CHECK(entries == std::vector<unsigned>({4,23,23}));
-            CHECK(runtime.configured && runtime.started == 41 && runtime.shop.active);
-            CHECK(appEvents == std::vector<std::string>({"/coin/reset"}));
+            CHECK(entries == route && parent && word(parent+48) == 23);
+            CHECK(runtime.configured && runtime.shop.active);
+            CHECK(appEvents == entryEvents);
             CHECK(appLogo.timeState() == runtime.shop.state);
-            CHECK(deadlines == std::vector<unsigned>({3,4}));
+            CHECK(deadlines.size() == 2*(entryResets+unsigned(timeoutFirst)));
             CHECK(!audio.library()[329516]);
         } else {
             CHECK(!mode.state().active);
             mode.stop();
         }
     }
-    if (multiStage) CHECK(events == std::vector<std::string>({"/coin/mode_reflesia","/coin/mode_dojo","/coin/mode_online"}));
+    if (multiStage) CHECK(events == std::vector<std::string>{"/coin/mode_online"});
     else CHECK(events == std::vector<std::string>({"/coin/mode_online","/coin/mode_reflesia","/coin/mode_dojo"}));
-    const auto modeTiming = post.displayTiming;
     const auto bindFriends = post.bindFriendCards;
     unsigned friendsBound = 0;
     post.bindFriendCards = [&] {
@@ -1259,6 +1597,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         std::shared_ptr<MusicSheet> played;
         std::weak_ptr<OriginalStageController> actors;
         OriginalProcesses::PostCaution::StageRequest request{};
+        uint32_t stageStamp = 0;
         bool resultWritten = false, bankRestored = false;
         auto cardStats = [&](unsigned character) {
             const auto *cards = data.block(data.owner(OriginalGameData::Kind::charaCard)).bytes+4;
@@ -1326,7 +1665,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         post.stageRequest = [&] {
             request = readRequest();
             CHECK(request.song == confirmedSong && request.difficulty == confirmedDifficulty);
-            CHECK(request.side == 1 && request.localGhost && !request.rivalGhost && request.stamp == 41);
+            CHECK(request.side == 1 && request.localGhost && !request.rivalGhost);
+            CHECK(request.stamp == stageStamp && stageStamp > 0);
             CHECK(request.speed == vsFrame.speed && request.round != 6);
             CHECK(request.audioPath.find("_pre.") == std::string::npos);
             CHECK(request.chartPath.find("/data/sound/ply2/") == 0);
@@ -1367,6 +1707,13 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         };
         post.bindTutorialSession = [&](SessionOptions &options,OriginalStageController &stage) {
             CHECK(stage.mode != 6 && stage.song == confirmedSong && played);
+            const auto field = request.geometry();
+            const auto &actual = options.input.field;
+            std::cerr << "field speed=" << request.speed << " offsets=" << actual.bottomOffset << ','
+                      << actual.topOffset << ',' << actual.laneOffset << " expected=" << field.bottomOffset
+                      << ',' << field.topOffset << ',' << field.laneOffset << '\n';
+            CHECK(actual.bottomOffset == field.bottomOffset && actual.topOffset == field.topOffset &&
+                  actual.laneOffset == field.laneOffset);
             CHECK(options.input.timingMode == request.scoreOption && options.input.rejectOuter == request.goodOff);
             CHECK(options.endTick == millisecondsToTicks(played->chart.durationMs));
             bind(options,stage);
@@ -1461,6 +1808,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             confirmedSong = choice.song;
             confirmedDifficulty = choice.difficulty;
             finishedLocal = select[504];
+            stageStamp = uint32_t(sessionTime()/1000);
             makeStage(choice);
         };
         post.release = [&](unsigned child) {
@@ -1547,14 +1895,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     CHECK(live && drained && word(game+12) == (forceRetire ? 3u : 2u));
                     for (const auto &p : live->players) CHECK(p.retired == forceRetire);
                 }
-                // A parent resume can still emit an empty frame after
-                // stage release. Defer only those frames until dispatch
-                // succeeds so the unbound result scene leaves no open list.
-                const bool resume = stageReleased;
-                if (!resume) bm.advanceBootFrame(1.f/60.f);
+                bm.advanceBootFrame(1.f/60.f);
                 const auto drawnBefore = selectionTicks, vsBefore = vsTicks;
+                if (multiStage) sample = sampleContact(sample.contacts[0]);
                 CHECK(flow.update(services,sample));
-                if (resume) bm.advanceBootFrame(1.f/60.f);
                 if (resultScene && resultScene[66] && !resultJoined) {
                     CHECK(word(resultScene) == 0x10291f24 && resultScene[121]);
                     CHECK(word(resultScene+144) == 0x1028d6b4 && word(resultScene+168));
@@ -1583,19 +1927,15 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     CHECK(word(playing) == 0x10290a34 && tasks.wait(word(playing+68)) == 0);
                     stageJoined = true;
                 }
-                const auto commands = flow.draw({},{});
-                auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
-                bm.appendMenuBackground(frame);
-                bm.appendMusic(frame);
-                bm.appendVersus(frame);
-                bm.appendResult(frame);
+                const auto commands = flow.draw(tables.bootText,guestIdentity);
+                OriginalBm2d::FrameLayers layers;
+                auto frame = compose(commands,layers);
                 if (resultScene && resultSound) {
                     CHECK(!frame.sprites.empty() && !frame.glyphs.empty());
                     if (resultFrames < entryFrames)
                         CHECK(frame.glyphBeforeSprite > 0 && frame.glyphBeforeSprite <= frame.sprites.size());
                     ++resultFrames;
                 }
-                bm.appendTutorial(frame);
                 if (game && word(game+12) == 4) {
                     CHECK(game[105] && bankRestored && post.stageResultReady);
                 } else if (game && stageTicks) {
@@ -1608,17 +1948,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 if (vsTicks != vsBefore) CHECK(!frame.glyphs.empty() && frame.sprites.size() > 40);
                 if (selectionTicks != drawnBefore) CHECK(!frame.glyphs.empty() && frame.sprites.size() > 50);
                 if (multiStage && resultScene && resultSound) {
-                    CHECK(frame.cabinetGlyphBegin < frame.glyphs.size());
+                    CHECK(layers.cabinetGlyphCount > 0);
                     CHECK(commands.labels.back().rightAligned);
                     CHECK(data.menuRound() == (pass == 2 ? 3u : pass));
                 }
-                const auto sceneSprites = frame.sprites.size();
-                bm.appendMenuBar(frame);
                 if (multiStage && menu.current && menu.ready) {
-                    CHECK(frame.sprites.size() > sceneSprites);
+                    CHECK(layers.menuSprites);
                     ++barFrames;
                 }
-                frame.appendCabinetText();
                 frame.advanceTransition(post.render);
                 sink->source->render(left.data(),right.data(),735);
                 audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
@@ -1773,7 +2110,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         if (!terminal) flow.stop();
         if (terminal) {
             CHECK(flow.contains(2) && !flow.contains(8) && !flow.contains(31));
-            CHECK(entries == std::vector<unsigned>({4,23,23,8,8}));
+            route.insert(route.end(),{8,8});
+            CHECK(entries == route);
+            // Exercise a service interruption on the way back to attract.
+            serviceStatus = 2;
             auto &end = flow;
             CHECK(menu.managed && menu.current == 6);
             const auto endMusic = post.startEndMusic;
@@ -1834,129 +2174,6 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             observeAllocation = [&](size_t size,uint8_t *block) {
                 if (size == 232 && !owner) owner = block;
             };
-            uint8_t *noticeOwner = nullptr;
-            unsigned panels = 0;
-            bool joinedNotice = false;
-            bool testDrawn = false;
-            OriginalEntryIdentity guestIdentity;
-            guestIdentity.apply({'M','B','R','J','A','A','2','0','1','9','1','2','1','1','0','0'});
-            uint8_t *loading = nullptr;
-            unsigned joinedAttract = 0, introFrames = 0, timerFrames = 0;
-            unsigned modeFrames = 0;
-            bool guestHit = false;
-            unsigned logoFrames = 0, licenseFrames = 0, titleFrames = 0, fades = 0;
-            auto parentFrame = [&](OriginalCabinetInput::Frame sample = {}) {
-                bm.advanceBootFrame(1.f/60.f);
-                CHECK(end.update(services,sample));
-                if (loading && loading[66]) {
-                    // Synchronize only after the native scene has admitted
-                    // its actual worker. The test clock has no display wait.
-                    CHECK(tasks.wait(word(loading+68)) == 0);
-                    loading = nullptr;
-                    ++joinedAttract;
-                }
-                if (noticeOwner && noticeOwner[66] && !joinedNotice) {
-                    CHECK(tasks.wait(word(noticeOwner+68)) == 0);
-                    joinedNotice = true;
-                }
-                const auto commands = end.draw(tables.bootText,guestIdentity);
-                auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
-                frame.clearColor = word(post.render.data+736);
-                if (noticeOwner && !commands.sprites.empty()) {
-                    const auto &label = commands.labels.back();
-                    CHECK(label.cabinetLayer && label.rightAligned && label.style == 5);
-                    CHECK(label.x == 754 && label.y == 1340);
-                    CHECK(frame.cabinetGlyphBegin < frame.glyphs.size());
-                    for (size_t i = frame.cabinetGlyphBegin; i < frame.glyphs.size(); ++i)
-                        CHECK(frame.glyphs[i].x <= 756 && frame.glyphs[i].x >= 450);
-                }
-                bm.appendMenuBackground(frame);
-                bm.appendLogo(frame);
-                bm.appendTitle(frame);
-                const auto beforeIntro = frame.sprites.size();
-                bm.appendCardIntro(frame);
-                if (end.contains(32) && frame.sprites.size() > beforeIntro) {
-                    ++introFrames;
-                    if (introFrames == 140) {
-                        CHECK(commands.labels.size() >= 2 && commands.labels[0].middle && commands.labels[1].middle);
-                        CHECK(commands.labels[0].x == 384 && commands.labels[0].y == 450);
-                        CHECK(commands.labels[1].x == 384 && commands.labels[1].y == 833);
-                        CHECK(commands.labels[0].wideText == tables.cardFonts.intro[0][0]);
-                        CHECK(commands.labels[1].wideText == tables.cardFonts.intro[1][0]);
-                        CHECK(std::any_of(frame.glyphs.begin(),frame.glyphs.end(),
-                            [](const FontVertex &v) { return v.color == 0xffe600c2; }));
-                    }
-                    const auto guest = guestCard.guestArea();
-                    if (guest.bounds[1] > guest.bounds[0]) {
-                        const auto x = .5f*(guest.bounds[0]+guest.bounds[1]);
-                        const auto y = .5f*(guest.bounds[2]+guest.bounds[3]);
-                        if (std::abs(guest.tx+guest.a*x+guest.c*y-384.f)<1.f &&
-                            std::abs(guest.ty+guest.b*x+guest.d*y-915.f)<1.f)
-                            guestHit = true;
-                    }
-                }
-                if (end.contains(32) && menu.timerEnabled) ++timerFrames;
-                const auto beforeCaution = frame.sprites.size();
-                bm.appendCaution(frame);
-                if (frame.sprites.size() > beforeCaution) {
-                    CHECK(end.contains(22));
-                    ++cautionFrames;
-                }
-                if (end.contains(23)) {
-                    const auto beforeMode = frame.sprites.size();
-                    bm.appendMode(frame);
-                    if (frame.sprites.size() > beforeMode) ++modeFrames;
-                }
-                bm.appendMenuBar(frame);
-                if (end.contains(14) && !frame.sprites.empty()) ++logoFrames;
-                if (end.contains(15) && commands.labels.size() > 1) ++licenseFrames;
-                if (end.contains(16) && !frame.sprites.empty()) {
-                    CHECK(!commands.labels.empty() && commands.labels.front().text=="MBR:J:A:A:2019121100");
-                    ++titleFrames;
-                }
-                frame.appendCabinetText();
-                const auto beforeShade = frame.sprites.size();
-                bm.appendFade(frame);
-                if (end.state().fadeOpacity > 0.f) {
-                    CHECK(frame.sprites.size()==beforeShade+1 && !frame.clearOnly);
-                    const auto tint = frame.sprites.back().vertices[0].color;
-                    CHECK((tint>>24)==unsigned(end.state().fadeOpacity*255));
-                    ++fades;
-                }
-                if (end.state().currentScene == 38 && !commands.labels.empty()) {
-                    CHECK(!frame.glyphs.empty());
-                    for (const auto &line : commands.labels)
-                        if (line.text == tables.test.title) testDrawn = true;
-                }
-                if (noticeOwner && !commands.sprites.empty()) {
-                    const auto tick = word(noticeOwner+52);
-                    std::cout << "notice-frame " << tick << ' ' << serviceStatus << ' '
-                              << selection.ownerCode << ' ' << selection.ownerDetail;
-                    for (unsigned off : {96,176,200,220,224}) std::cout << ' ' << word(noticeOwner+off);
-                    std::cout << ' ' << word(end.errors().image().data()+24) << '\n';
-                    CHECK(word(noticeOwner+92) == tick && word(noticeOwner+80) == 400);
-                    CHECK(word(post.render.data+736) == 0xff000000u);
-                    const unsigned opacity = unsigned(float((std::abs(int(tick%150)-75)+25)/100.)*255);
-                    CHECK(commands.sprites.size() == 1 && frame.sprites.size() == 1);
-                    CHECK(!frame.glyphs.empty() && commands.labels.size() >= 2);
-                    CHECK((commands.labels[0].color>>24) == opacity);
-                    CHECK((frame.sprites[0].vertices[0].color>>24) == opacity);
-                    if (selection.ownerCode == 2014) {
-                        CHECK(commands.sprites[0].image == "error_line1");
-                        CHECK(commands.labels[1].text == "5-2014-0042");
-                        CHECK(commands.labels.size() == 5);
-                    } else {
-                        CHECK(commands.sprites[0].image == "error_line2");
-                        CHECK(commands.labels[0].x == 43 && commands.labels[0].y == 587);
-                        CHECK(commands.labels[1].y == 618 && commands.labels.size() == 3);
-                    }
-                    ++panels;
-                }
-                frame.advanceTransition(post.render);
-                sink->source->render(left.data(),right.data(),735);
-                audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
-                end.finishFrame();
-            };
             parentFrame();
             CHECK(end.contains(31) && owner && entries.back() == 31);
             std::string stopped;
@@ -1966,6 +2183,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     const unsigned gate = owner && word(owner+80) == 0x100bcb40 ? 250 : 90;
                     if (owner && (word(owner+124) == gate-1 || (skipEnd && word(owner+124) == gate)))
                         sample.contacts[0] = {i+1,true,true,false,384,680,false};
+                    sample = sampleContact(sample.contacts[0]);
+                    bm.advanceBootFrame(1.f/60.f);
                     CHECK(end.update(services,sample));
                     CHECK(owner && word(owner) == 0x102921a4 && owner[121]);
                     if (word(owner+124)) {
@@ -1977,15 +2196,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                         CHECK(tasks.wait(word(owner+68)) == 0);
                         joined = true;
                     }
-                    bm.advanceBootFrame(1.f/60.f);
-                    const auto commands = end.draw({},{});
-                    auto frame = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
-                    bm.appendMenuBackground(frame);
-                    bm.appendGuestEnd(frame);
-                    bm.appendMenuBar(frame);
-                    frame.appendCabinetText();
-                    const auto beforeFade = frame.sprites.size();
-                    bm.appendFade(frame);
+                    const auto commands = end.draw(tables.bootText,guestIdentity);
+                    OriginalBm2d::FrameLayers layers;
+                    auto frame = compose(commands,layers);
                     if (word(owner+80) == 0x100bcb40) {
                         CHECK(!data.battle().active && locationReads == 1);
                         ++gameFrames;
@@ -1993,7 +2206,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                         if (gameFrames == 100) CHECK(frame.glyphBeforeSprite < frame.sprites.size());
                     } else if (word(owner+80) == 0x100bc7f0) {
                         ++fadeFrames;
-                        if (fadeFrames > 2) CHECK(frame.sprites.size() > beforeFade);
+                        if (fadeFrames > 2) CHECK(layers.fadeSprites);
                     } else if (word(owner+112) == 2) {
                         if (endFrames) {
                             CHECK(!frame.sprites.empty() && !frame.glyphs.empty());
@@ -2029,18 +2242,24 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(loads == std::vector<unsigned>({21,22,57,58}));
             const auto *account = data.block(data.owner(OriginalGameData::Kind::account)).bytes;
             CHECK(!account[20] && !account[21] && !word(account+160) && !word(account+164));
-            CHECK(durations == std::vector<uint32_t>{41} && !data.battle().active);
+            CHECK(durations.size() == 1 && durations[0] > 0 && !data.battle().active);
             for (const auto &stage : data.battle().notes)
                 for (const auto &side : stage) CHECK(side.empty());
             CHECK(end.contains(2) && !end.contains(31) && !end.contains(4));
             parentFrame();
-            CHECK(entries == std::vector<unsigned>({4,23,23,8,8,31,4}));
-            CHECK(deadlines == std::vector<unsigned>({3,4,3,4}));
-            CHECK(appEvents == std::vector<std::string>({"/coin/reset","/coin/pp_event_play"}));
+            route.insert(route.end(),{31,4});
+            CHECK(entries == route);
+            std::cout << "parent-trace";
+            for (auto id : entries) std::cout << ' ' << id;
+            std::cout << '\n';
+            CHECK(deadlines.size() == 2*(entryResets+1+unsigned(timeoutFirst)));
+            for (unsigned i = 0; i < deadlines.size(); ++i) CHECK(deadlines[i] == 3+i%2);
+            entryEvents.push_back("/coin/pp_event_play");
+            CHECK(appEvents == entryEvents);
             CHECK(end.contains(4) && parent && word(parent+44) == 4);
             CHECK(word(parent+48) == 4 && word(parent+52) == 31);
             parentFrame();
-            CHECK(end.state().currentScene == 4 && resets == 2 && initializations == 2);
+            CHECK(end.state().currentScene == 4 && resets == entryResets+1 && initializations == resets);
             CHECK(prepares == 1 && configures == 1 && end.contains(72));
             CHECK(audio.library()[329516] && attract.first() == 20);
             CHECK(audio.library()[329517] == std::clamp(attract.volume,0,10));
@@ -2067,156 +2286,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 noticeOwner = nullptr;
                 CHECK(!end.contains(20) && word(post.render.data+736) == 0xffffffffu);
                 CHECK(!bm.state().progressLayers[0] && selection.testEnabled);
-                observeAllocation = [&](size_t bytes,uint8_t *p) {
-                    if (bytes == 0x1098 || bytes == 92 || bytes == 160 || bytes == 192) {
-                        CHECK(!loading);
-                        loading = p;
-                    }
-                };
-                parentFrame();
-                CHECK(end.contains(13) && end.contains(4));
-                bool sawLogo = false, sawLicense = false;
-                for (unsigned tick = 0; tick < 9000 && titleFrames < 710; ++tick) {
-                    parentFrame();
-                    sawLogo |= end.contains(14);
-                    sawLicense |= end.contains(15);
-                }
-                std::cerr << "attract logo=" << logoFrames << " license=" << licenseFrames
-                          << " title=" << titleFrames << " fades=" << fades << "\n";
-                CHECK(sawLogo && sawLicense && logoFrames > 900 && licenseFrames && titleFrames == 710);
-                CHECK(!loading && joinedAttract == 4 && fades > 200);
-                CHECK(end.contains(16) && end.contains(2) && end.contains(4));
-                CHECK(titleSounds == std::vector<unsigned>({87,189}));
-                CHECK(!appTitle.startArea().bounds[1]);
-                CabinetControls port;
-                port.enableNativeInput();
-                port.setSurfaceActive(true);
-                OriginalCabinetInput input;
-                const auto samplePort = [&] { parentFrame(input.advance(port.sample())); };
-                const auto key = creditKey.value_or(CabinetControls::Key::coin);
-                const bool service = key == CabinetControls::Key::service;
-                const auto pulsePath = service ? "/coin/service" : "/coin/slot1";
-                const unsigned pulses = mounted ? 2 : 1;
-                if (mounted) {
-                    const auto slot = mounted->pos.slot(1);
-                    CHECK(slot.player == 1 && slot.fromCoins == 1 && slot.toCredits == 1);
-                    CHECK(appTitle.startCost() == 2 && !mounted->bindings.post("/coin/start"));
-                }
-                CHECK(!runtime.coinBlocked && !coinSounds);
-                for (unsigned n = 0; n < pulses; ++n) {
-                    CHECK(port.set(key,true));
-                    for (unsigned tick = 0; tick < 4; ++tick) {
-                        if (tick == 3) CHECK(port.set(key,false));
-                        samplePort();
-                        const auto credit = n+unsigned(!service || tick != 0);
-                        const auto delivered = std::count(appEvents.begin(),appEvents.end(),pulsePath);
-                        CHECK(runtime.coinActive == (tick == unsigned(service)));
-                        CHECK(unsigned(delivered) == credit && coinSounds == credit);
-                        CHECK((runtime.slotBalance() == std::array<int32_t,2>{int32_t(credit),0}));
-                        CHECK((appTitle.startArea().bounds[1] > 0) == (credit == pulses));
-                        CHECK(attract.startCoins() == int32_t(credit == pulses));
-                        if (mounted) CHECK(appTitle.startCost() == int32_t(pulses-credit));
-                    }
-                    if (mounted) std::cerr << "POS " << pulsePath << " credits=" << runtime.slotBalance()[0]
-                                           << " remaining=" << appTitle.startCost() << '\n';
-                }
-                CHECK(port.nativeState().held == 0);
-                auto tap = [&](OriginalProcesses::StartArea button,uint32_t id) {
-                    const float tx = (button.bounds[0]+button.bounds[1])*.5f;
-                    const float ty = (button.bounds[2]+button.bounds[3])*.5f;
-                    CHECK(button.bounds[0] < button.bounds[1] && button.bounds[2] < button.bounds[3]);
-                    CHECK(port.beginContact(id,int(button.tx+button.a*tx+button.c*ty),
-                                               int(button.ty+button.b*tx+button.d*ty)));
-                    samplePort();
-                    CHECK(port.endContact(id));
-                    samplePort();
-                    CHECK(!port.nativeState().contacts);
-                };
-                tap(appTitle.startArea(),9864);
-                for (unsigned tick = 0; tick < 80 && end.contains(16); ++tick) parentFrame();
-                CHECK(!end.contains(16) && titleSounds.size()==4 && titleSounds[2]==190);
-                CHECK(titleSounds[3] >= 88 && titleSounds[3] <= 91);
-                parentFrame();
-                CHECK(!end.contains(4) && end.contains(2));
-                uint8_t *cardOwner = nullptr;
-                observeAllocation = [&](size_t size,uint8_t *block) {
-                    if (size == 0x440 && !cardOwner) loading = cardOwner = block;
-                };
-                parentFrame();
-                CHECK(entries.back() == 32 && end.contains(32) && cardOwner);
-                std::cerr << "title start routed through 16 -> 4 -> 2 -> 32\n";
-                if (pressGuest) {
-                    for (unsigned i = 0; i < 300 && introFrames < 140; ++i) parentFrame();
-                    CHECK(guestHit && menu.timerEnabled && !guestRequests);
-                    tap(guestCard.guestArea(),9865);
-                    for (unsigned choice = 0; choice < 2; ++choice) {
-                        for (unsigned i = 0; i < 240 && (playerCues != 1+choice*2 || !menu.timerEnabled); ++i)
-                            parentFrame();
-                        CHECK(guestRequests == 1 && guestPolls == 1 && guestResults == 1);
-                        CHECK(!word(cardOwner+0xf0) && guestCard.bypassed && menu.current == 15);
-                        CHECK(playerCues == 1+choice*2 && menu.timerEnabled);
-                        tap(guestCard.playerArea(choice),9866+choice);
-                    }
-                    for (unsigned i = 0; i < 180 && end.contains(32); ++i) parentFrame();
-                } else {
-                    for (unsigned i = 0; i < 2100 && end.contains(32); ++i) parentFrame();
-                    CHECK(!guestRequests && !guestPolls && !guestResults && !coinStarts && !playerCues);
-                }
-                std::cerr << "card intro=" << introFrames << " timer=" << timerFrames
-                          << " hit=" << guestHit << " packages=" << cardLoads << " options=" << cardRefresh << '\n';
-                CHECK(!loading && joinedAttract == 5 && cardReleased && !end.contains(32));
-                CHECK(cardLoads == OriginalProcesses::CardEntry::rows.size());
-                CHECK(cardRefresh == "WR" && !data.progress().cabinet.written);
-                CHECK(data.progress().cabinet.reloadResult == -15 && data.progress().cabinet.scheduleSeconds == 41);
-                CHECK(guestHit && !guestCard.cardPresent);
-                CHECK(!data.block(data.owner(OriginalGameData::Kind::account)).bytes[24]);
-                if (pressGuest) {
-                    CHECK(!runtime.slotBalance()[0] && coinStarts == 1 && guestCard.followingScene == 23);
-                    CHECK(!guestCard.tutorialSelected && !selection.route27);
-                    observeAllocation = [&](size_t size,uint8_t *block) {
-                        if (size == 0x58 && !loading) loading = block;
-                    };
-                    parentFrame();
-                    CHECK(end.contains(22) && entries.back() == 22 && end.contains(2));
-                    for (unsigned i = 0; i < 260 && end.contains(22); ++i) parentFrame();
-                    CHECK(cautionFrames >= 120 && cautionStarts == 1 && !end.contains(22));
-                    CHECK(!loading && joinedAttract == 6);
-                    post.load = loadStage;
-                    post.bind = bindVersus;
-                    post.release = releaseSelection;
-                    post.play = playEnd;
-                    post.displayTiming = modeTiming;
-                    observeAllocation = [&](size_t size,uint8_t *block) {
-                        if (size == 0x138 && !loading) loading = block;
-                    };
-                    parentFrame();
-                    CHECK(end.contains(23) && entries.back() == 23 && end.contains(2));
-                    for (unsigned i = 0; i < 120 && modeFrames < 46; ++i) parentFrame();
-                    CHECK(!loading && joinedAttract == 7 && modeFrames == 46 && bm.state().modeLayer);
-                    CHECK(post.modeArea(0).bounds[1] > 0 && menu.current == 1);
-                    CHECK(guestRequests == 1 && guestPolls == 1 && guestResults == 1 && coinStarts == 1);
-                    std::cerr << "guest touch -> player 1 -> skip tutorial -> local credit -> 22 -> 23, frames="
-                              << cautionFrames << " mode=" << modeFrames << '\n';
-                } else {
-                    CHECK(introFrames > 1800 && timerFrames >= 1800 && !guestCard.bypassed);
-                    parentFrame();
-                    CHECK(end.contains(4) && entries.back() == 4 && end.contains(2));
-                    CHECK(menu.current == 9 && menu.countdown == 0 && selection.testEnabled);
-                    const auto beforeReturn = titleFrames;
-                    observeAllocation = [&](size_t size,uint8_t *block) {
-                        if (size == 192) loading = block;
-                    };
-                    parentFrame();
-                    parentFrame();
-                    CHECK(end.contains(16) && end.contains(4));
-                    for (unsigned tick=0; tick<20 && titleFrames==beforeReturn; ++tick) parentFrame();
-                    CHECK(titleFrames > beforeReturn && !loading && joinedAttract == 6);
-                    CHECK(!menu.current && !menu.timerEnabled);
-                    CHECK(runtime.slotBalance()[0] == int32_t(pulses));
-                    CHECK(attract.startCoins() == 1);
-                }
-                if (mounted) std::cerr << "POS debit=" << coinStarts << " balance=" << runtime.slotBalance()[0]
-                                       << " sounds=" << coinSounds << " rules=" << mounted->pos.rules().size() << '\n';
+                reachTitle();
+                CHECK(runtime.slotBalance()[0] == 0 && coinStarts == 1);
+                std::cerr << "guest return -> 13 -> 14 -> 15 -> 16, balance=0\n";
             }
             std::cerr << "notice panels=" << panels << " next=" << (skipEnd ? 20 : 13) << '\n';
             if (skipEnd) {
@@ -2243,26 +2315,25 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 const auto clock = test.ticks;
                 test.resetData = [&,clock] { data.resetSession(tables,clock,[] { return std::nullopt; }); };
                 end.bindTest(std::move(test));
-                OriginalCabinetInput::Frame press{};
-                press.driver.update(2,0);
+                CHECK(port.set(CabinetControls::Key::test,true));
                 selection.testEnabled = false;
-                parentFrame(press);
+                parentFrame();
                 CHECK(end.contains(20) && !selection.testRequested);
                 selection.testEnabled = true;
-                press.driver.update(2,0);
-                parentFrame(press);
+                parentFrame();
                 CHECK(end.contains(20) && !selection.testRequested);
-                press.driver.update(0,0);
-                parentFrame(press);
-                press.driver.update(2,0);
-                parentFrame(press);
+                CHECK(port.set(CabinetControls::Key::test,false));
+                parentFrame();
+                CHECK(port.set(CabinetControls::Key::test,true));
+                parentFrame();
+                CHECK(port.set(CabinetControls::Key::test,false));
                 noticeOwner = nullptr;
                 CHECK(!end.contains(20) && selection.testRequested && end.contains(4));
                 parentFrame();
                 CHECK(!end.contains(4) && end.contains(2));
                 parentFrame();
                 CHECK(end.contains(3) && !selection.testRequested && entries.back() == 3);
-                CHECK(appEvents.size() == 3 && appEvents.back() == "/coin/reset");
+                CHECK(appEvents.size() == entryEvents.size()+1 && appEvents.back() == "/coin/reset");
                 CHECK(runtime.shop.testing && runtime.coinBlocked && runtime.creditMode == 2 && appTiming == 1);
                 for (unsigned n = 0; n < 12 && !testDrawn; ++n) parentFrame();
                 CHECK(end.contains(38) && end.state().testActive && testDrawn && wait.starts == 1);
@@ -2270,19 +2341,22 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 end.stop();
             } else end.stop();
             CHECK(!bm.state().progressLayers[0] && tasks.freeCount() == beforeApplication);
+            const auto surface = port.nativeState();
+            CHECK(!surface.contacts && !surface.held && surface.samples == logicTicks.load());
+            CHECK(network.state().offlineTicks == surface.samples+1);
+            CHECK(touchFrames > 0);
+            std::cerr << "native cabinet samples=" << surface.samples << " touch frames=" << touchFrames << " held=0 contacts=0\n";
+            port.retire();
+            CHECK(!port.active());
             CHECK(!rpcHeap.usage().usedBytes && !buffers.usage().usedBytes);
             std::cerr << "menu layers=" << barFrames << " clock=" << clockChanges << " rows";
             for (auto row : menuRows) std::cerr << ' ' << row;
             std::cerr << '\n';
             CHECK(barFrames > 500 && clockChanges > 0);
             CHECK(!menu.timerEnabled && menu.current == 0);
-            std::vector<unsigned> expectedRows{0,1,2,20,0,6,2,20,0,6,2,20,0,6,0};
-            if (!skipEnd) {
-                expectedRows.push_back(9);
-                if (pressGuest) expectedRows.push_back(15);
-                expectedRows.push_back(0);
-                if (pressGuest) expectedRows.push_back(1);
-            }
+            std::vector<unsigned> expectedRows{0,9};
+            if (timeoutFirst) expectedRows.insert(expectedRows.end(),{0,9});
+            expectedRows.insert(expectedRows.end(),{15,0,1,2,20,0,6,2,20,0,6,2,20,0,6,0});
             CHECK(menuRows == expectedRows);
             CHECK(files.registry().mountedCount() == 1);
             break;
@@ -2294,6 +2368,16 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     CHECK(shopBound == roundsPlayed && recommendationWindows == roundsPlayed && memoryCount == roundsPlayed);
     network.stop();
     audio.stop();
+}
+OriginalCabinet::Services cabinetServices() {
+    OriginalCabinet::Services services;
+    services.read = [](auto) { return std::nullopt; };
+    services.book = [](auto,uint32_t,uint32_t) {};
+    services.clock = [] { return 0; };
+    services.calendar = [] { return std::nullopt; };
+    services.writeOptions = [](auto) { return false; };
+    services.reloadOptions = [] { return -15; };
+    return services;
 }
 void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
     Thread t;
@@ -2378,7 +2462,18 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
             CHECK(frame.sprites[4].vertices[0].color == 0x80ffffff);
             CHECK(frame.sprites[4].vertices[0].x == 74.5f && frame.sprites[4].vertices[0].y == 174.5f);
         }
-        if (!tmp) {
+        if (multiStage) {
+            auto services = cabinetServices();
+            OriginalGameData data([](size_t n) { return std::make_unique<uint8_t[]>(n); });
+            const auto clock = [] { return 41000; };
+            auto random = OriginalRandom::seeded(123);
+            data.construct(tables,0,clock);
+            data.initialize(tables,clock,[] { return std::nullopt; },{},&services);
+            data.finish(tables,random);
+            const auto before = gpu.sheets.size();
+            tutorialRun(t,bm,files,tasks,tables,data,random);
+            CHECK(gpu.sheets.count(OriginalFonts::textureId) && gpu.sheets.size() == before+1);
+        } else if (!tmp) {
             CHECK(tables.guestUnlocks.size() == 12);
             CHECK(tables.guestUnlocks.front().song == 691 && tables.guestUnlocks.back().song == 842);
             CHECK(tables.cardFonts.style(0,0) == 10 && tables.cardFonts.style(1,4) == 9);
@@ -2540,13 +2635,7 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
             CHECK(tutorial->counts.objects[0]+tutorial->counts.objects[1] == 70);
             CHECK(!tutorial->initialObjects.empty());
             {
-                OriginalCabinet::Services services;
-                services.read = [](auto) { return std::nullopt; };
-                services.book = [](auto,uint32_t,uint32_t) {};
-                services.clock = [] { return 0; };
-                services.calendar = [] { return std::nullopt; };
-                services.writeOptions = [](auto) { return false; };
-                services.reloadOptions = [] { return -15; };
+                auto services = cabinetServices();
                 OriginalGameData data([](size_t n) { return std::make_unique<uint8_t[]>(n); });
                 const auto clock = [] { return 41000; };
                 auto random = OriginalRandom::seeded(123);
@@ -3011,7 +3100,7 @@ int main(int argc, char **argv) {
             skipEnd = route == "--multi-skip";
             if (route == "--multi-coin" || route == "--multi-coin-timeout") creditKey = CabinetControls::Key::coin;
             if (route == "--multi-service") creditKey = CabinetControls::Key::service;
-            pressGuest = route == "--multi-guest" || (creditKey && route != "--multi-coin-timeout");
+            timeoutFirst = route == "--multi" || route == "--multi-coin-timeout";
             multiStage = true;
             run(fs::canonical(argv[2]),nullptr,true);
             return 0;

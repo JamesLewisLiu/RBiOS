@@ -28,10 +28,10 @@ def run(root, executable):
         raise ValueError("Missing EA3 POS table")
     document = b"<ea3><pos>" + ET.tostring(rules, encoding="utf-8") + b"</pos></ea3>"
     wire = ("\n".join((*tokens(document), *tokens(coin))) + "\n").encode("ascii")
-    for route, key, debit in (
-        ("--multi-coin", "slot1", True),
-        ("--multi-service", "service", True),
-        ("--multi-coin-timeout", "slot1", False),
+    for route, key, timeout in (
+        ("--multi-coin", "slot1", False),
+        ("--multi-service", "service", False),
+        ("--multi-coin-timeout", "slot1", True),
     ):
         result = subprocess.run(
             [str(executable), route, str(root)], input=wire, capture_output=True, timeout=300
@@ -42,10 +42,16 @@ def run(root, executable):
         expected = [
             f"POS /coin/{key} credits=1 remaining=1",
             f"POS /coin/{key} credits=2 remaining=0",
-            f"POS debit={int(debit)} balance={0 if debit else 2} sounds=2 rules=35",
         ]
+        if timeout:
+            expected.append("POS timeout balance=2 debit=0")
+        expected.append("POS debit=1 balance=0 sounds=2 rules=35")
         if [line for line in lines if line.startswith("POS ")] != expected:
             raise ValueError(f"{route} credit trace mismatch")
+        if [line.split()[1] for line in lines if line.startswith("round ")] != ["1", "2", "3"]:
+            raise ValueError(f"{route} incomplete guest session")
+        if "guest return -> 13 -> 14 -> 15 -> 16, balance=0" not in lines:
+            raise ValueError(f"{route} failed to return to title")
         if config.read_bytes() != original or options.read_bytes() != coin:
             raise ValueError("Cabinet configuration changed")
         print("PASS", route, *expected, flush=True)

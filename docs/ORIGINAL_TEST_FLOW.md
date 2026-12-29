@@ -557,7 +557,7 @@ establish that the full application reaches the effect manager.
 After a real service status change to 3, the 100C66B0 branch retires
 the network notice. Flow 4 resumes with child 13. The application binds
 the AVS clock, mounted files, graphics cleanup and loader task. The
-mounted test uses the short 100EA100 branch with a 41-second clock.
+mounted test starts its 60 Hz clock at 41 seconds and uses the short 100EA100 branch.
 An absent online request owner still takes the existing rejection path.
 The test supplies status changes. It does not establish a real connection
 or advance the production offline state artificially.
@@ -594,9 +594,9 @@ values, including zero duration and the endpoints. The mounted
 page, 710 title frames, the title cue pair and the previous frame's
 START bounds. A controlled positive credit and a fresh panel press
 return through 16, 4 and 2 to scene 32. The [mounted card wait](#mounted-card-wait)
-runs through its full timeout. The initial transition from
-4 to 23 remains supplied by the test. The alternate error path
-continues to validate TEST entry.
+runs through its full timeout, followed by a fresh START with retained
+credit. All children are selected by the application dispatcher. The
+alternate error path continues to validate TEST entry.
 
 ## Logo scene 14
 
@@ -1100,13 +1100,13 @@ The mounted fixture checks the Japanese color runs and both regional
 text and placement bindings. This does not establish Korean device
 font parity.
 
-The no-input route exercises 1,800 decrements in addition to the
-314 earlier menu decrements. It observes the guest button center at
-(384,915), takes the 100BEC40 cancellation, retains the unspent test
-credit and returns via parent 2 and 4 to the title. The fixture closes
-on the second loaded title and verifies task, texture and menu release.
-No card was supplied. The gesture that enters the guest request and
-the authenticated path are separate from this timeout test.
+The no-input route exercises 1,800 decrements before a second attempt.
+It observes the guest button center at (384,915), takes the 100BEC40
+cancellation and returns to the title through parents 2 and 4. A new
+START press uses the unspent credit. The retained balance skips the
+title animation. On tick zero 100C5B10 calls 100C5350 for slots 87 and
+189 before handling START. Slot 190 and the selected voice follow.
+No card is supplied.
 
 ### Guest button and card wait
 
@@ -1143,11 +1143,10 @@ It does not validate network behavior or input sampling on a device.
 
 ### Offline guest entry
 
-The mounted `--multi-guest` run shares the three-stage route up to title
-START. It presses the guest button on the 140th visible frame using the
+The mounted `--multi-guest` run follows title START before any stage. It presses the guest button on the 140th visible frame using the
 AFP bounds. The [player start guard](PROTOCOL.md#guest-player-start)
-reads the game publication independently of the test's earlier service
-notice transition. The fixture observes one request attempt, one status
+reads the offline game publication independently of the controlled
+service notice status. The fixture observes one request attempt, one status
 read and one result read. The account remains unsigned.
 
 The same input path chooses one player and declines the tutorial.
@@ -1156,16 +1155,15 @@ The same input path chooses one player and declines the tutorial.
 Ea3Pos bindings. No real accounting or network operation occurs in the test.
 100ED610 sends the return through 32, 22 and 23. The run loads caution
 archives 27 and 28, renders 164 caution frames and checks the mode hit
-area after 46 new mode frames. The menu rows finish with 9, 15, 0, 1.
-Stopping during mode selection joins the loader and releases the sheets
-without posting a second game-end event. The test compares the retained
-texture count against the pre-run count plus the font atlas.
+area after 46 new mode frames. Menu 9 gives way to 15, 0 and 1. The
+[three stages](#continuous-guest-play-and-card-out-admission) follow
+the mode choice. On return the test checks the retained texture count
+against the pre-run count plus the font atlas.
 
 The player panel uses the [mounted summary layers](#mounted-summary-layers).
 Original device comparison, authenticated entry, two-player matching
-and the live submission path remain open. The fixture supplies
-the initial mode handoff, service notice change and a COIN press. It never
-changes cabinet self-check results.
+and the live submission path remain open. Cabinet self-check results
+are unchanged.
 
 ### Mounted coin and service input
 
@@ -1192,17 +1190,18 @@ and two event edges are counted independently of the title sound list.
 The control port also delivers START, guest, one player and tutorial
 decline through the native coordinate conversion.
 
-| Route | Start events | Balance at exit |
-| --- | --- | --- |
-| `--multi-coin` | 1 | 0 |
-| `--multi-service` | 1 | 0 |
-| `--multi-coin-timeout` | 0 | 2 |
+| Route | Balance on timeout | Start debits | Balance after play |
+| --- | --- | --- | --- |
+| `--multi-coin` | n/a | 1 | 0 |
+| `--multi-service` | n/a | 1 | 0 |
+| `--multi-coin-timeout` | 2 | 1 | 0 |
 
-The timeout route returns to the loaded title with the unspent credits.
-The verifier checks both source configuration files after every run.
-The initial mode handoff, notice status and clock remain controlled
-inputs. These cases cover the volatile local slot and exclude physical
-pulses, real payments, physical security admission and live services.
+The timeout test observes zero debits and two credits on return to
+the title. It starts a second time without another pulse. All routes
+then play three stages, retire the guest session and display the title
+again. The verifier checks both source configuration files after every
+run. The fixture controls service status, inputs and the clock. It uses
+no real payments, physical security admission or live services.
 
 ### Card continuation and result display
 
@@ -3163,19 +3162,38 @@ features, extra-stage entry and final results remain unverified. See the continu
 
 ## Continuous guest play and card-out admission
 
-Run rboriginalresident --multi with a mounted root. Unlike the earlier
-two isolated battle roots, this test creates process 8 once. The same
-dispatcher, AVS tasks, display, audio engine, network owner, application
-RNG and session data remain live for all three stages. The test follows
-the real 100ECF40 stage cursor and checks that each new selection owner
-has already been allocated when the parent yields. Only per-stage
-observers and injected inputs are renewed.
+Run `rboriginalresident --multi <root>` for the timeout and retry
+route, or `--multi-guest` for the direct guest route. Each starts with
+fresh game data and its own deterministic RNG seed. The host prepares
+the BM2D layer table, retires the boot primitives and starts process 2
+using the 74 registrations from the supplied module. No isolated
+tutorial, mode or battle runs before this application. This test starts
+after the cabinet self-check boundary and leaves Release boot unchanged.
+
+The application selects 4, 13, 14, 15 and 16 before any coin edge.
+START is followed by 32, guest, one player, tutorial decline, 22 and
+23. The parent enters process 8 once. The same dispatcher, AVS tasks,
+display, audio engine, input adapter, network owner, RNG and session
+data remain live for all three stages. The test follows the 100ECF40
+cursor and checks that each new selection owner exists when the parent
+yields. The public scene interface no longer exposes an arbitrary
+return target. Only the isolated dispatcher tests can post one.
+
+The display path uses OriginalBm2d::composeGameFrame for both the
+application and host runs. It submits the same scene movies, menu,
+cabinet captions, touch effects and fade, in that order. Motion
+inputs come from the scripted panel through the [native sensor and
+calibration path](ORIGINAL_CABINET_INPUT.md#native-ipad-input).
+Process 37 retains its 100A4A60 field until scene teardown. At speeds
+1, 2 and 3 the input session checks bottom, top and lane offsets of
+(12,89,14), (24,178,28) and (37,268,42) respectively. The following
+numbers are from the mounted run with RNG seed 123.
 
 | Stage | Song | Local points | Rival points | JUST contacts | XP | Card level | Child |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 700 | 709 | 572 | 117 | 709 | 0 | 25 |
-| 2 | 646 | 784 | 669 | 130 | 1493 | 1 | 25 |
-| 3 | 646 | 784 | 718 | 130 | 2277 | 2 | End |
+| 1 | 700 | 709 | 585 | 117 | 709 | 0 | 25 |
+| 2 | 646 | 784 | 639 | 130 | 1493 | 1 | 25 |
+| 3 | 646 | 784 | 707 | 130 | 2277 | 2 | End |
 
 Each repeated chart receives independent copies of the two previous
 note arrays. The third run starts with 130 collected hits on side one.
@@ -3183,15 +3201,11 @@ The test compares every earlier 1,780-byte stage row after each return,
 checks the play counter and checks both changes of card level. The
 listed scores describe native fixture runs, not a cabinet trace.
 
-The mounted fixture starts process 2 with recording platform services.
-The fixture supplies one explicit return from process 4 to 23, before
-any stage is selected. A touch in the mode panel confirms online mode
-against the offline local test services. Process 23 posts target 8, which
-100ED970 sends through both explicit-target entry calls. The same parent
-then receives the terminal battle return. 100ED610 selects 31 for the
-guest, using a zero return argument. No separate guest dispatcher or
-direct selector call is used. Real process 72 and the native cabinet
-touch owner remain active across all of these frames.
+A touch in the mode panel confirms the normal mode against the offline
+local services. Process 23 posts target 8, which 100ED970 sends through
+both explicit-target entry calls. The same parent receives the terminal
+battle return. 100ED610 selects 31 for the guest, using a zero argument.
+Processes 70 through 74 remain active throughout.
 
 10001E90 and 100BC940 create a 232-byte CCardOutScene with tag 102921A4.
 100BE020 snapshots the account flag. The 100BDFE0 worker requests rows
@@ -3235,27 +3249,32 @@ service calls and the measured switch labels. It checks method, pending
 method, both states, both clocks and pending-state flag for 828 dispatches
 on timeout and 358 on touch. The mounted fixture checks both early presses,
 359 or 89 message frames, 451 or 251 game-over frames and 16 switch frames.
-The test clock is fixed at 41000 ms with a zero entry timestamp. This is a
-controlled bookkeeping input, not a measurement of gameplay duration.
+The controlled AVS clock advances at 60 Hz with a 735-sample audio
+step. 100BEF70 stores the guest start at account +136 and 100BDE37
+stores the finish at +160. The PE comparison consumes both timestamps
+and checks the original duration call against the native calculation.
+The three-stage example recorded 390 seconds of simulated session time.
 
 ## Return to the attract parent
 
 The scene 31 return removes the child before the next parent update.
 100ED610 selects 4, and 100ED970 writes 4 to +44 and +48 and 31 to
-+52 on the original 64-byte parent. The fixture observes 4, 23, 23, 8,
-8, 31, 4 at its entry recorder and runs the first update of process 4.
-The host PE verifier executes the same returns through 100ED970 and
-100ED610 with entry side effects and the virtual push intercepted. It
-checks the same entry sequence, five pushes and final parent history.
++52 on the original 64-byte parent. The direct path records 4, 32, 22,
+23, 8, 8, 31, 4. Timeout adds 4, 4, 32 after the first 32 because
+100BEC40 sends an explicit target. The isolated PE runs 100ED970 and
+100ED610 with entry side effects and virtual pushes intercepted.
+It checks both native traces, the child order and final history.
+
 The mounted run includes the application mailbox, the 100EDBE0 touch and
 cabinet owners and the group-4 screen switch. Switch sheets now use a
 separate lifetime so scene 31 teardown cannot evict them while the
 cover is active. Retiring the dispatcher releases them even without
 another group-9 scene. The GPU recorder checks the retained sheet count.
 
-The fixture supplies the first return to mode selection. Processes 70
-through 74 use native owners. Photo service discovery and configuration
-are controlled inputs in this run. Prepare, configure and child entry execute
-the application bindings while their calls are observed. The attract owner resets data and applies the live volume. This does not verify the complete service
-side effects or title loop. Signed-in scene 30, the optional online
-owner and real device admission remain open.
+Service status is a fixture input. The run starts at 3, changes to 2
+on battle return to exercise the notice and restores 3 for the new
+attract cycle. The normal branch observes a second logo, license and
+710 title frames with zero credit. The alternate branch uses the TEST
+button from the notice and draws process 38. Photo service discovery,
+the clock and player touches are also controlled. Signed-in scene 30,
+the optional online owner and real device admission remain open.

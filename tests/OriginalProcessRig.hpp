@@ -11,17 +11,13 @@ struct ProcessRig {
                     {35,4,0x10002050},{37,4,0x10002130}}},std::move(allocate),{});
         if (!d.admit(id,{})) throw Error("Missing battle flow");
     }
-    static void startGuestApplication(OriginalProcesses &d,OriginalProcesses::Allocate allocate) {
-        d.prepare({{{0,4,OriginalProcessTable::bootFactory},{2,4,0x10001380},
-                    {4,4,0x10001580},{8,4,0x10001680},{13,4,0x10001310},
-                    {14,4,0x10001a50},{15,4,0x10001af0},{16,4,0x10003240},
-                    {20,4,0x100034d0},{22,4,0x100032b0},{23,4,0x10001900},{32,4,0x10001f00},
-                    {3,4,OriginalProcessTable::testFlowFactory},{38,4,OriginalProcessTable::mainTestFactory},
-                    {25,4,0x100019e0},{26,4,0x10001bd0},{31,4,0x10001e90},
-                    {35,4,0x10002050},{37,4,0x10002130},{70,6,0x100035d0},
-                    {71,6,0x100036d0},{72,6,0x10003610},{73,6,0x10003650},
-                    {74,7,0x10003690}}},std::move(allocate),{});
+    static void startGuestApplication(OriginalProcesses &d,const OriginalProcessTable &table,
+                                      OriginalProcesses::Allocate allocate) {
+        d.prepare(table,std::move(allocate),{});
         if (!d.admit(2,{})) throw Error("Missing guest application parent");
+    }
+    static bool returnProcess(OriginalProcesses &d,uint32_t id,uint32_t argument = 0) {
+        return d.returnProcess(id,argument);
     }
     static void startFollowing(OriginalProcesses &d,unsigned id,OriginalProcesses::Allocate allocate) {
         d.prepare({{{0,4,OriginalProcessTable::bootFactory},{23,4,0x10001900},

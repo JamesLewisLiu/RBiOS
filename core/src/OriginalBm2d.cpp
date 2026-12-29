@@ -5176,6 +5176,45 @@ void OriginalBm2d::appendTouchEffects(BootFrame &frame, const OriginalProcesses:
     throw Error("Missing resident eff_hamon movie");
 }
 
+BootFrame OriginalBm2d::composeGameFrame(const OriginalProcesses::Draw &commands,
+                                        AvsArenaSpan render,FrameLayers *layers) {
+    if (!render.data || render.size < 760) throw Error("Missing game display record");
+    auto frame = commands.boot ? composeBootFrame(commands.labels,commands.dialog)
+                               : composeTestFrame(commands.labels,commands.sprites,commands.geometry);
+    appendMenuBackground(frame);
+    const auto sceneBegin = frame.sprites.size();
+    appendLogo(frame);
+    appendTitle(frame);
+    appendCardIntro(frame);
+    appendCaution(frame);
+    appendOpening(frame);
+    appendMode(frame);
+    appendMusic(frame);
+    appendVersus(frame);
+    appendResult(frame);
+    appendGuestEnd(frame);
+    appendTutorial(frame);
+    const auto menuBegin = frame.sprites.size();
+    appendMenuBar(frame);
+    if (layers) {
+        layers->sceneSprites = menuBegin-sceneBegin;
+        layers->menuSprites = frame.sprites.size()-menuBegin;
+        layers->cabinetGlyphBegin = frame.cabinetGlyphBegin;
+        layers->cabinetGlyphCount = frame.cabinetGlyphBegin == SIZE_MAX ? 0 :
+                                     frame.glyphs.size()-frame.cabinetGlyphBegin;
+    }
+    frame.appendCabinetText();
+    const auto touchBegin = frame.sprites.size();
+    appendTouchEffects(frame,commands);
+    const auto fadeBegin = frame.sprites.size();
+    appendFade(frame);
+    if (layers) {
+        layers->touchSprites = fadeBegin-touchBegin;
+        layers->fadeSprites = frame.sprites.size()-fadeBegin;
+    }
+    frame.clearColor = word(render.data+736);
+    return frame;
+}
 BootFrame OriginalBm2d::composeBootFrame(const std::vector<BootLabel> &lines,
                                          const BootPanel &panel) {
     return impl_->compose(lines, &panel, panel.image.empty() ? 0 : 1, true);

@@ -2,6 +2,7 @@
 #include "rb/OriginalTestMenu.hpp"
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <iostream>
 #include <thread>
 
@@ -181,7 +182,21 @@ void compare(const OriginalControlTable &table) {
     std::string command;
     while (std::cin >> command) {
         uint32_t a, b, c, d;
-        if (command == "raw") {
+        if (command == "calibrate") {
+            std::array<int32_t,8> points{};
+            for (auto &point : points) CHECK(std::cin >> point);
+            const auto calibration = Input::Calibration::fromCabinet(points);
+            CabinetControls::Contact point{};
+            CHECK(std::cin >> point.x >> point.y);
+            point.active = point.sensorCoordinates = true;
+            calibration.apply(point);
+            for (auto coefficient : calibration.coefficients) {
+                uint32_t bits;
+                std::memcpy(&bits,&coefficient,4);
+                std::cout << bits << ' ';
+            }
+            std::cout << point.x << ' ' << point.y;
+        } else if (command == "raw") {
             Input::Masks v;
             CHECK(std::cin >> a >> b >> c >> d >> v.pressed >> v.held >> v.repeated);
             CHECK(a < 256 && b < 256 && c <= UINT16_MAX && d <= UINT16_MAX);
@@ -241,7 +256,17 @@ int main(int argc, char **argv) {
             CHECK(first.contacts[0].pressed && first.contacts[0].id == 11);
             CHECK(first.contacts[0].x == 384 && first.contacts[0].y == 680);
             CHECK(first.contacts[1].x == 384 && first.contacts[1].id == 22);
+            CHECK(first.contacts[0].sensorCoordinates && first.contacts[1].sensorCoordinates);
             CHECK(!native.sample().contacts[0].active && native.nativeState().contacts == 1);
+            const auto calibration = Input::Calibration::fromCabinet({0,0,768,1360,38,0,730,1360});
+            CHECK(native.beginContact(33,698,720) && native.beginContact(44,695,844));
+            auto points = native.sample().contacts;
+            CHECK(points[0].x == 672 && points[0].y == 716 && points[2].x == 664);
+            for (auto &p : points) calibration.apply(p);
+            CHECK(points[0].x == 703 && points[0].y == 716 && !points[0].sensorCoordinates);
+            CHECK(points[2].x == 694 && points[2].y == 842);
+            calibration.apply(points[0]);
+            CHECK(points[0].x == 703 && points[0].id == 33);
             native.setSurfaceActive(false);
             CHECK(!native.sample().keys && !native.nativeState().attached && !native.nativeState().samples);
             native.setSurfaceActive(true);

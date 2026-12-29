@@ -1374,31 +1374,11 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             if (process.errorNumber && !process.dialogDraws)
                 enter(FramePart::devicePanel);
             const auto commands = app.processes->draw(text, app.identity);
-            auto frame = commands.boot
-                             ? s.graphics.composeBootFrame(commands.labels, commands.dialog)
-                             : s.graphics.composeTestFrame(commands.labels, commands.sprites,
-                                                           commands.geometry);
-            s.graphics.appendMenuBackground(frame);
-            s.graphics.appendLogo(frame);
-            s.graphics.appendTitle(frame);
-            s.graphics.appendCardIntro(frame);
-            s.graphics.appendCaution(frame);
-            s.graphics.appendOpening(frame);
-            s.graphics.appendMode(frame);
-            s.graphics.appendMusic(frame);
-            s.graphics.appendVersus(frame);
-            s.graphics.appendResult(frame);
-            s.graphics.appendGuestEnd(frame);
-            s.graphics.appendTutorial(frame);
-            s.graphics.appendMenuBar(frame);
-            frame.appendCabinetText();
-            s.graphics.appendTouchEffects(frame, commands);
-            s.graphics.appendFade(frame);
-            std::memcpy(&frame.clearColor, app.textures.get() + 736, 4);
+            auto frame = s.graphics.composeGameFrame(commands,title.render);
             frames.labels = uint32_t(commands.labels.size());
             frames.vertices = uint32_t(frame.glyphs.size());
             std::this_thread::yield();
-            frame.advanceTransition({app.textures.get(),0x2f8});
+            frame.advanceTransition(title.render);
             s.display->retainFrameSheets(frame);
             app.processes->finishFrame();
             // 10169670: signed, wrapping timeGetTime delta; allow two ms

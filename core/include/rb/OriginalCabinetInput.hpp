@@ -18,6 +18,9 @@ class CabinetControls {
         bool active = false, pressed = false, claimed = false;
         int32_t x = 0, y = 0;
         bool transient = false;
+        // 100611A0 produces sensor coordinates. Direct scene contacts
+        // and the output of 10061BB0 already use the logical surface.
+        bool sensorCoordinates = false;
     };
     using Contacts = std::array<Contact, 15>;
     struct Sample {
@@ -85,6 +88,11 @@ struct OriginalControlTable {
 
 class OriginalCabinetInput {
   public:
+    struct Calibration {
+        std::array<float,4> coefficients{};
+        static Calibration fromCabinet(const std::array<int32_t,8> &);
+        void apply(CabinetControls::Contact &) const;
+    };
     struct Driver {
         // CUSBIODeviceDriver +4..+24, not a physical device handle. Stock is
         // an input delta accumulator, not a credit balance or a payment.

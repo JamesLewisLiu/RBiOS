@@ -151,6 +151,11 @@ class OriginalBm2d {
     void appendTitle(BootFrame &);
     void appendCardIntro(BootFrame &);
     void appendTouchEffects(BootFrame &, const OriginalProcesses::Draw &) const;
+    struct FrameLayers {
+        size_t sceneSprites = 0, menuSprites = 0, touchSprites = 0, fadeSprites = 0;
+        size_t cabinetGlyphBegin = SIZE_MAX, cabinetGlyphCount = 0;
+    };
+    BootFrame composeGameFrame(const OriginalProcesses::Draw &,AvsArenaSpan render,FrameLayers * = nullptr);
     BootFrame composeBootFrame(const std::vector<BootLabel> &, const BootPanel &);
     BootFrame composeTestFrame(const std::vector<BootLabel> &, const std::vector<BootPanel> &,
                                const TestGeometry & = {});
