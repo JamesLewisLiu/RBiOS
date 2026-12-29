@@ -18,6 +18,40 @@ The shipped comparator `10157900` returns -1 for equal active ticks; host `std::
 
 ## Snapshot and presentation boundary
 
+### Manual Switch sequences
+
+The host test `rbswitchsession <game-root>` reads the original catalog and
+loads complete charts with Switch objects. Both player sides use manual
+mode 0 for the local actor, mode 3 for the CPU and the default seed 77.
+The script supplies a press at the first target and alternates release
+and press at the extra rows. It reads the visible head position one tick
+before each press and sends the point through CabinetControls, sensor
+sampling, cabinet calibration and the stage tracker. Ordinary notes and
+their competing hit rectangles stay active. The script targets only
+Switch objects. It never writes a judgment or score.
+
+Across 218 charts and 436 sessions, 13,602 heads and 39,062 transitions
+produced 52,664 boundary events and 39,432 sustain events. Every Switch
+reached its terminal index. The script emitted and released 31,638
+contacts. Another 48 planned presses found that the target had already
+completed within the original nine-tick window. The boundary grades
+were 50,642 JUST, 18 GOOD and 2,004 MISS. The last two counts describe
+the scripted inputs, not a perfect-play test. A nearby note can consume
+a press before the Switch reaches 10061DF0. No priority override is used.
+
+Run `tools/verify_original_switch.py` with `RBIOS_GAME_ROOT` set to the
+original directory. It compares every segment duration and terminal
+index with 101497D0 and 10149390. An additional 31 controlled sequences
+start at a stationary head at tick 60 and exercise three or four segments.
+The original contact pool, input queries, 1016B940, 10159E10 and the
+1015A1A0 to 10159AF0 release fade execute in isolated memory. The host
+compares 555 judgment ticks, grades, reason codes, directions and replay
+cursors. It compares 524 active movie states, including 68 repeated seeks.
+These traces isolate movement and the AFP label setter. They do not
+compare every catalog judgment against a full running cabinet.
+
+### Movie clocks
+
 Snapshots expose raw original graphic selection/draw parameters, note coordinates, direction, opacity, scale, stage tick, original creation tick, elapsed lifetime, and held-label transition tick. `direction` follows `1015A100`: two float-stored atan2 results, `atan2(-1, 0) - atan2(-dy, dx)`. The frame-end switch selector follows `1015AC00`: direction 0 chooses style 7 (`swich_on`), direction 1 chooses style 8 (`swich_off`). The optional `onJudgment` observer receives memory-only events and performs no storage/network work.
 
 AFP/JR/hold/switch trail presentation requirements are explicit in `unsupportedPresentation`; a platform presenter must resolve these against its supported capabilities. This stage does not invent static pictures for unavailable animation. Full original AFP actor hierarchy, result/end animation, hit sounds and native audio-clock behavior are outside the portable numeric stage evidence. The iOS bridge handles native resources/presentation separately.

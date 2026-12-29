@@ -18,6 +18,7 @@ Updated 2026-11-10. Host: Windows; Apple builds run on macos-15. Original-resour
 | NoteFrame | 4,500 complete 448-byte states | Original state functions; external hooks retain declared fixtures |
 | Touch queries | 3,690 cases | Real default-field geometry; UIKit/hardware delivery excluded |
 | TouchInput | 6,032 frames, 7,232 masks and 3,456 hold queries | Near-line filtering, supplementary hold and Switch coverage, association, recycling, exhaustion and ID wrap |
+| SwitchSession | 218 charts × 2 sides, 52,664 boundary and 39,432 sustain events | Scripted manual inputs on complete charts. Separate original comparison of all 39,062 durations, 555 judgments and 524 movie states |
 | CPU | 3,478 cases | Original random/distribution/shuffle/gates; explicit seed/difficulty |
 | Score | 2,007 cases | Numeric life/gauge/combo/rates/results; no result scene |
 | JudgeDispatch | 10,000 cases including 2,000 replay | Explicit touch-query fixtures; query internals compared separately |

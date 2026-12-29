@@ -209,6 +209,11 @@ struct StageSession::Impl {
         }
     }
     void presentationJudgment(Slot &s, const JudgmentResult &r) {
+        // 10159E10 seeks all Switch body clips and the tail background
+        // even when a successful boundary leaves the held bit unchanged.
+        // KEEP (4) advances the replay cursor without seeking the movie.
+        if (s.switchState.active && (r.reason == 5 || r.reason == 7 || r.reason == 8))
+            s.graphicLabelTick = tick;
         if (!s.longState.active)
             return;
         // Original 10159E10 invokes BF30/BEE0 from the unnormalized reason.

@@ -26,6 +26,9 @@ struct GamePresentation::Impl {
         SessionMovieBinding binding;
         std::optional<uint32_t> poolSlot;
         uint32_t frame = 0;
+        bool switchBody() const {
+            return binding.poolIndex >= 27 && binding.poolIndex <= 29;
+        }
     };
     struct Note {
         std::vector<Movie> movies;
@@ -86,8 +89,7 @@ struct GamePresentation::Impl {
         auto &tl = timeline(m.binding.package, m.binding.resource);
         if (head && (m.binding.resource == "swich_on" || m.binding.resource == "swich_off")) {
             m.frame = prepareSwitchMovieDraw(tl, m.binding.resource, state, tick, held).frame;
-        } else if (!head && (m.binding.poolIndex == 27 || m.binding.poolIndex == 28 ||
-                             m.binding.poolIndex == 29)) {
+        } else if (!head && m.switchBody()) {
             const std::string label = held ? "on" : "off";
             if (forceLabel || state.label != label) {
                 state.label = label;
@@ -230,21 +232,23 @@ void GamePresentation::advance(const SessionSnapshot &snapshot) {
         if (found == impl->notes.end())
             throw Error("original AFP actor was not created");
         auto &instance = found->second;
-        const bool changed = instance.held != note.held;
+        const bool seekBody = instance.held != note.held ||
+                              (note.kind == 4 && note.movieLabelTick == snapshot.tick);
         instance.held = note.held;
-        // The held change affects all original body instances, including clipped ones.
+        // 10156870/101568E0 also seek currently clipped instances.
         for (auto &m : instance.movies)
-            if (m.binding.poolIndex == 27 || m.binding.poolIndex == 28 || m.binding.poolIndex == 29)
-                impl->control(m, note.held, false, changed);
+            if (m.switchBody())
+                impl->control(m, note.held, false, seekBody);
         if (!note.graphic.movie.empty()) {
             for (auto &m : instance.movies)
                 if (m.binding.slot < 0 && m.binding.resource == note.graphic.movie)
                     impl->control(m, note.held, true, false);
         }
-        for (const auto &d : note.longGraphic.draws)
-            if (d.movie)
-                impl->control(*impl->movieFor(note.object, d.slot, d.resource), note.held, false,
-                              changed);
+        for (const auto &d : note.longGraphic.draws) {
+            if (!d.movie) continue;
+            auto *m = impl->movieFor(note.object, d.slot, d.resource);
+            if (!m->switchBody()) impl->control(*m,note.held,false,false);
+        }
     }
 }
 PresentationFrame GamePresentation::frame(const SessionSnapshot &snapshot) {

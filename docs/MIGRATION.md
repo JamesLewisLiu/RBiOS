@@ -49,6 +49,7 @@ The selected approach restores native C++ and replaces platform dependencies. x8
 | 0x101554C0/1007FFD0 | StageScoreInitialization | Original defaults and full 172-byte initializer;600 comparisons |
 | 0x10157900,100302D0/30240,1015A100 | StageOrder | 1,000 complete sort identities and 1,000 angle bit patterns |
 | 0x1015FC60/60620/E8C0/EE00/577D0 | StageSession | 60Hz order, creation, linked launch, judgment and release;9,236 host songs |
+| 0x101497D0/159610/16AF00/159E10/156870/1568E0 | [Manual Switch sequences](STAGE_SESSION.md#manual-switch-sequences) | Full-chart input on both sides, segment durations, repeated body and tail seeks, end fade and slot release |
 | 0x10155F10/55A00,10156690/56D40/57250,1015C2D0/C400 | Note/Long graphics | Original assets and geometry;420 long-draw comparisons plus full lifecycle audit |
 | 0x1036BFD8,10066C30,10007050/7120/71F0 | OriginalAfpMoviePool | 37 original descriptors, hidden clocks and reuse;862 descriptor/pool and 6 clock checks |
 | 0x101591D0/1015BDE0/10156690/10155890 | AFP cleanup | Original component/array release order;68 checks and 56 releases |

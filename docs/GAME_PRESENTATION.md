@@ -16,6 +16,20 @@ RBGameSession uses this same host-audited pipeline and bridges corners, in-memor
 
 ## Validation
 
+10159E10 calls 101568E0 or 10156870 on Switch reasons 5, 7 and 8.
+The body and tail-background instances in pools 27 through 29 each
+receive a label seek even on two consecutive successes. 100297F0
+forwards the label to 1002A520 with both flags set. StageSession records
+that tick before the next draw. GamePresentation applies the seek once
+per instance, including clipped body segments. A KEEP event advances
+the replay cursor without resetting the animation. The head and
+intermediate caps retain their independent playback rules.
+
+The [manual Switch test](STAGE_SESSION.md#manual-switch-sequences) exercises
+the mounted AFP movies. For the direct three-segment input the body clock
+starts at tick 60 and restarts at 120 and 180. The final boundary at 240
+retires the actor before frame submission.
+
 ~~~powershell
 python -B tools/build_host.py
 python -B tools/audit_presentation.py ..
