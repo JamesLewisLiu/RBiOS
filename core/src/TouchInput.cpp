@@ -31,6 +31,41 @@ bool duplicate(const TouchInput &in, TouchPoint p, const TouchInputConfig &confi
     return false;
 }
 } // namespace
+TouchInputConfig TouchInputConfig::stage(const FieldGeometry &field) {
+    return {70, field.y(1), field.y(0)-field.y(1), field.y(4), field.y(6)};
+}
+uint32_t TouchInputConfig::nearLineMask(const TouchPoint *points, size_t count) const {
+    if (count > 25 || (count && !points)) throw Error("Invalid panel sample");
+    if (count < 2 || lowerLine <= 0 || middleLower <= 0) return 0;
+    // 10061A60 scans the entire sample for both minima before marking
+    // anything. Strict comparison preserves the first point on a tie.
+    struct Line {
+        int32_t y;
+        int64_t nearest = 999;
+        size_t index = SIZE_MAX;
+    };
+    Line lines[] = {{lowerLine}, {middleLower}};
+    for (size_t i = 0; i < count; ++i) {
+        for (auto &line : lines) {
+            const auto d = std::abs(int64_t(line.y)-points[i].y);
+            if (d < line.nearest) {
+                line.nearest = d;
+                line.index = i;
+            }
+        }
+    }
+    uint32_t mask = 0;
+    for (const auto &line : lines) {
+        // 10061AFE and 10061B4E compare the zero-based index with one.
+        if (line.index == 1 || line.nearest > 40) continue;
+        for (size_t i = 0; i < count; ++i) {
+            if (i == lines[0].index || i == lines[1].index) continue;
+            const auto d = std::abs(int64_t(line.y)-points[i].y);
+            if (d > line.nearest && d <= 100) mask |= 1u << i;
+        }
+    }
+    return mask;
+}
 TouchInput::TouchInput() {
     reset();
 }
@@ -47,6 +82,7 @@ void TouchInput::advance(const std::vector<TouchPoint> &points, const TouchInput
     for (auto p : points)
         if (p.x < -4000 || p.x > 5000 || p.y < -4000 || p.y > 5000)
             throw Error("touch coordinate out of supported range");
+    const auto filtered = config.nearLineMask(points.data(),points.size());
     // 0x100619D0: clear transient flags; previous release slots become free now.
     for (size_t i = 0; i < 15; ++i)
         if (state.contacts[i].active) {
@@ -117,9 +153,11 @@ void TouchInput::advance(const std::vector<TouchPoint> &points, const TouchInput
     }
     // 0x10061810: issue IDs even when the pool is exhausted, fill first free slot.
     size_t unconsumed = 0;
-    for (size_t j = 0; j < points.size(); ++j)
+    for (size_t j = 0; j < points.size(); ++j) {
+        if (filtered & (1u << j)) consumed[j] = true;
         if (!consumed[j])
             ++unconsumed;
+    }
     for (size_t j = 0; j < points.size(); ++j)
         if (!consumed[j]) {
             TouchContact c;

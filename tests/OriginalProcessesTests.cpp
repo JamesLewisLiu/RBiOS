@@ -3439,7 +3439,7 @@ void appSelection() {
     CHECK(s.next(22,false) == 27 && !s.route27);
     CHECK(s.next(32,false) == 22 && s.next(33,false) == 33 && s.next(0,false) == 5);
 }
-void appAdmission(bool multi = false, unsigned group = 0, int top = 0) {
+void appAdmission(bool multi = false, unsigned group = 0, int top = 0, bool nearLine = false) {
     std::vector<std::string> aux;
     Dispatch d;
     std::vector<size_t> sizes;
@@ -3580,6 +3580,38 @@ void appAdmission(bool multi = false, unsigned group = 0, int top = 0) {
         CHECK(word(touch+160) == 2 && word(touch+24) == 1);
         CHECK(word(a+4) == firstId && word(a+24) == 119 && !a[52]);
         CHECK(word(b+4) == secondId && word(b+24) == 320 && b[52]);
+        if (nearLine) {
+            // The fixture calibrates y to 4y-40. Point zero is on the
+            // lower line. Point one is marked but still tracks the old
+            // slot at (320,200). Points two and four cannot start presses.
+            services.app.field.lowerLine = 140;
+            services.app.field.middleLower = 400;
+            input.contacts = {};
+            input.contacts[0] = {30,true,true,false,160,45,false,true};
+            input.contacts[1] = {31,true,true,false,85,60,false,true};
+            input.contacts[2] = {32,true,true,false,105,60,false,true};
+            input.contacts[3] = {33,true,true,false,125,110,false,true};
+            input.contacts[4] = {34,true,true,false,135,130,false,true};
+            CHECK(d.update(services,input));
+            CHECK(word(touch+0xdc) == 5 && word(touch+0x314) == 45);
+            CHECK(word(a+32) == 4 && word(b+4) == secondId && word(b+32) == 2);
+            CHECK(word(b+24) == 320 && word(b+28) == 200 && word(b+44) == 1);
+            CHECK(word(touch+160) == 4);
+            const auto *c = b+64, *e = c+64;
+            CHECK(word(c+4) == 2 && word(c+24) == 620 && word(c+28) == 140);
+            CHECK(word(e+4) == 3 && word(e+24) == 480 && word(e+28) == 400);
+            CHECK(!e[64] && !c[56] && !e[56]);
+            ripples = d.draw({},{}).effects;
+            CHECK(ripples[1].tracking && ripples[2].x == 620 && ripples[3].x == 480);
+            CHECK(!ripples[4].active);
+            d.finishFrame();
+            CHECK(d.update(services,{}));
+            CHECK(!a[0] && word(b+32) == 4 && word(c+32) == 4 && word(e+32) == 4);
+            d.draw({},{});
+            d.finishFrame();
+            d.stop();
+            return;
+        }
         if (top) {
             services.app.field.top = top;
             input.contacts[2] = {23,true,true,false,321,400,false};
@@ -4177,6 +4209,7 @@ int main(int argc, char **argv) {
         appAdmission(true);
         appAdmission(true,0,199);
         appAdmission(true,0,200);
+        appAdmission(true,0,0,true);
         for (unsigned n : {2u,3u,4u,15u}) appAdmission(true,n);
         fadePasses();
         clockChecks();

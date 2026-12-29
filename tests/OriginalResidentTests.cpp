@@ -27,6 +27,7 @@ namespace fs = std::filesystem;
 using Fixture = rb::test::ResidentFixture;
 bool versusTrace = false, rankTrace = false, multiStage = false, skipEnd = false;
 bool timeoutFirst = false;
+bool extraLineContact = false;
 std::optional<CabinetControls::Key> creditKey;
 using Kind = AvsFilesystemResources::Kind;
 void check(bool ok, int line) {
@@ -749,7 +750,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     // A scripted finger still travels through the native port, sensor grid
     // and game-side tracker. Keep a drag alive between successive updates.
     uint32_t heldContact = 0;
-    auto sampleContact = [&](const CabinetControls::Contact &finger) {
+    auto sampleContact = [&](const CabinetControls::Contact &finger,
+                             const CabinetControls::Contact &second = {}) {
         if (heldContact && (!finger.active || finger.id != heldContact)) {
             CHECK(port.endContact(heldContact));
             heldContact = 0;
@@ -761,7 +763,13 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 heldContact = finger.id;
             }
         }
-        return sampleCabinet();
+        if (second.active) CHECK(port.beginContact(second.id,second.x,second.y));
+        auto sample = sampleCabinet();
+        if (second.active) {
+            CHECK(port.nativeState().contacts == 2);
+            CHECK(port.endContact(second.id));
+        }
+        return sample;
     };
     unsigned touchFrames = 0;
     auto compose = [&](const OriginalProcesses::Draw &commands,OriginalBm2d::FrameLayers &layers) {
@@ -1042,6 +1050,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(appEvents == entryEvents);
         std::cerr << "start guest -> 32 -> 22, parent retained\n";
     };
+    const uint8_t *touchOwner = nullptr, *touchSlots = nullptr;
     for (unsigned index = 0; index < (multiStage ? 1u : 3u); ++index) {
         const bool application = multiStage;
         session = std::make_unique<OriginalProcesses>();
@@ -1052,6 +1061,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         observeAllocation = [&](size_t n,uint8_t *p) {
             if (!application && n == 0x138 && !owner) owner = p;
             if (n == 64 && !parent && application) parent = p;
+            if (application && n == 0x438 && !touchOwner) touchOwner = p;
+            if (application && n == 0x3c4 && !touchSlots) touchSlots = p+4;
         };
         auto allocate = [&](size_t n) {
             auto block = std::make_unique<uint8_t[]>(n);
@@ -1586,6 +1597,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         OriginalProcesses::PostCaution::VersusFrame vsFrame{};
 
         unsigned stageTicks = 0, stageHits = 0, stageTouches = 0, stageDraws = 0, songPosition = 0;
+        unsigned linePairs = 0;
         int stageCreated = 0, stageProcessed = 0;
         unsigned endFrames = 0;
         // A trace-only fixture also tests the retirement transition at
@@ -1732,6 +1744,17 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     for (const auto &note : snapshot.notes) {
                         if (note.side || note.kind || note.relativeTick) continue;
                         liveInput.contacts[0] = {1000+stageTouches++,true,true,false,note.x,note.y,false};
+                        if (extraLineContact) {
+                            // Put a second finger farther from both field lines.
+                            // Use a different X so duplicate suppression cannot explain its absence.
+                            const auto geometry = request.geometry();
+                            const auto lower = geometry.y(4), middle = geometry.y(6);
+                            const auto x = note.x < 384 ? 670 : 100;
+                            if (std::abs(note.y-lower) <= 20)
+                                liveInput.contacts[1] = {20000+stageTouches,true,true,false,x,lower+64,false};
+                            else if (std::abs(note.y-middle) <= 20)
+                                liveInput.contacts[1] = {20000+stageTouches,true,true,false,x,middle-64,false};
+                        }
                         break;
                     }
                 }
@@ -1897,8 +1920,22 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 }
                 bm.advanceBootFrame(1.f/60.f);
                 const auto drawnBefore = selectionTicks, vsBefore = vsTicks;
-                if (multiStage) sample = sampleContact(sample.contacts[0]);
+                const bool pair = sample.contacts[1].active;
+                if (multiStage) sample = sampleContact(sample.contacts[0],sample.contacts[1]);
                 CHECK(flow.update(services,sample));
+                if (pair) {
+                    CHECK(extraLineContact && touchOwner && touchSlots && word(touchOwner+0x424) == 1);
+                    CHECK(word(touchOwner+0xdc) == 2 && touchOwner[424] && touchOwner[425]);
+                    unsigned live = 0;
+                    for (unsigned j = 0; j < 15; ++j) {
+                        const auto *slot = touchSlots+64*j;
+                        if (!slot[0] || !(slot[32] & 3)) continue;
+                        CHECK(word(slot+24) == word(touchOwner+224) && word(slot+28) == word(touchOwner+228));
+                        ++live;
+                    }
+                    CHECK(live == 1);
+                    ++linePairs;
+                }
                 if (resultScene && resultScene[66] && !resultJoined) {
                     CHECK(word(resultScene) == 0x10291f24 && resultScene[121]);
                     CHECK(word(resultScene+144) == 0x1028d6b4 && word(resultScene+168));
@@ -2018,6 +2055,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(songPosition > 1000 && songStarts == startsBefore+1 && actors.expired());
         if (continuing) CHECK(stageTouches == 130 && stageHits == stageTouches);
         else CHECK(id == 8 ? stageHits == 117 && stageTouches == stageHits : !stageTouches && !stageHits);
+        if (extraLineContact) {
+            CHECK(linePairs > 0);
+            std::cerr << "line pairs stage=" << pass+1 << " samples=" << linePairs
+                      << " hits=" << stageHits << '\n';
+        }
         CHECK((!guideTicks || guideSong != startSong) && confirmedSong == tapSong && retired && versusBound);
         CHECK(vsPackages == 5 && versusJoined && selectionTicks == (pass == 0 ? 159u : id == 7 ? 92u : 89u));
         CHECK(vsRetired && stageJoined && stagePackages == 14);
@@ -3095,10 +3137,13 @@ int main(int argc, char **argv) {
         }
         if (argc == 3 && (std::string(argv[1]) == "--multi" || std::string(argv[1]) == "--multi-skip" ||
                           std::string(argv[1]) == "--multi-guest" || std::string(argv[1]) == "--multi-coin" ||
-                          std::string(argv[1]) == "--multi-service" || std::string(argv[1]) == "--multi-coin-timeout")) {
+                          std::string(argv[1]) == "--multi-service" || std::string(argv[1]) == "--multi-coin-timeout" ||
+                          std::string(argv[1]) == "--multi-coin-touch")) {
             const std::string_view route(argv[1]);
             skipEnd = route == "--multi-skip";
-            if (route == "--multi-coin" || route == "--multi-coin-timeout") creditKey = CabinetControls::Key::coin;
+            extraLineContact = route == "--multi-coin-touch";
+            if (route == "--multi-coin" || route == "--multi-coin-timeout" || extraLineContact)
+                creditKey = CabinetControls::Key::coin;
             if (route == "--multi-service") creditKey = CabinetControls::Key::service;
             timeoutFirst = route == "--multi" || route == "--multi-coin-timeout";
             multiStage = true;

@@ -452,7 +452,7 @@ struct StageSession::Impl {
     void step(const std::vector<TouchPoint> &points) {
         ++tick;
         continuousSound.beginFrame();
-        if (!live) touch.advance(points, {70, 80, 1142});
+        if (!live) touch.advance(points, TouchInputConfig::stage(options.input.field));
         if (dirty)
             sortNotes();
         // 0x1015FC60: actor state update precedes judgments and source launches;

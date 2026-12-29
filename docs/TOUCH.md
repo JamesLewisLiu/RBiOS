@@ -22,7 +22,7 @@ The original container +212 points to 15 records with 64-byte stride and data be
 
 missed accepts the restored inField geometry callback and throws if a required implementation is absent. extendedWindow's default bottom 1222 comes from 0x100A4B90(0). This suite compares the original default field and original 768 x 1360 logical coordinates.
 
-[TOUCH_INPUT](TOUCH_INPUT.md) restores per-frame association, recycling and selection clearing. UIKit timestamps, viewport changes and pause/background cancellation are connected in code. Original hardware filtering and actual Apple input delivery remain unverified.
+[TOUCH_INPUT](TOUCH_INPUT.md) restores near-line filtering, per-frame association, recycling and selection clearing. UIKit timestamps, viewport changes and pause/background cancellation are connected in code. Physical sensor sampling and Apple device input latency remain unverified.
 
 ## Validation
 

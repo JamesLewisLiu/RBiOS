@@ -499,16 +499,17 @@ The native fixture and isolated x86 passes at Y=200 used X pairs (100,300),
 (320,119), (189,320), then no contacts. IDs 0 and 1 held across reordering.
 The 70-pixel jump released ID 0 and allocated ID 2. The next pass cleared
 slot 0 and released IDs 1 and 2. This checks the default distance limit.
-Production mode selection, per-slot distance overrides, three-point
-suppression outside the default field and visual effects remain open.
+The live scene additionally checks calibration before tracking and
+the [near-line marks](TOUCH_INPUT.md#near-line-filtering) that precede
+new contact allocation. Physical touch timing remains open.
 
 ## Multi-contact suppression and history
 
-10061810 counts unmatched points before allocating slots. With at least
+10061810 counts unmatched, unmarked points before allocating slots. With at least
 three new points, 10061770 marks a fresh contact claimed when an earlier
 press has equal X and a Y difference below 40. A hold of at least two
 updates also qualifies within 40 pixels horizontally when its Y is outside
-the open field interval. The native check uses default field boundaries.
+the open field interval. The native check uses the active field boundaries.
 
 10020540 ages the ten 16-byte records before admission. Each new contact
 advances the index at +160, wraps at ten and stores X, Y, age zero and ID.
@@ -1193,6 +1194,7 @@ decline through the native coordinate conversion.
 | Route | Balance on timeout | Start debits | Balance after play |
 | --- | --- | --- | --- |
 | `--multi-coin` | n/a | 1 | 0 |
+| `--multi-coin-touch` | n/a | 1 | 0 |
 | `--multi-service` | n/a | 1 | 0 |
 | `--multi-coin-timeout` | 2 | 1 | 0 |
 
@@ -1202,6 +1204,12 @@ then play three stages, retire the guest session and display the title
 again. The verifier checks both source configuration files after every
 run. The fixture controls service status, inputs and the clock. It uses
 no real payments, physical security admission or live services.
+
+The paired-touch run uses the same slot and guest choices as the
+single-finger COIN run. A second point lands 64 logical pixels beyond
+the nearer line, at a different X. The test observes the two sensor
+points, the calibrated coordinates and the remaining live slot after
+dispatch. The reference results match across 117, 130 and 130 pairs.
 
 ### Card continuation and result display
 

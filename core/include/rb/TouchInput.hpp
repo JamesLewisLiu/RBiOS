@@ -9,6 +9,12 @@ struct TouchSlotHistory {
 struct TouchInputConfig {
     int32_t matchDistance = 2720;              // original 0x10372084
     int32_t blockTop = 80, blockHeight = 1142; // supplied original rectangle globals
+    int32_t lowerLine = FieldGeometry{}.lowerLine, middleLower = FieldGeometry{}.middleLower;
+
+    static TouchInputConfig stage(const FieldGeometry &);
+    // 10061A60 marks points unavailable for new contacts. Existing slots
+    // can still follow a marked point during 10061E50.
+    uint32_t nearLineMask(const TouchPoint *, size_t count) const;
 };
 // Restored post-hardware point association. UIKit snapshots are already inverse
 // mapped to original coordinates; system touch identities are not original IDs.

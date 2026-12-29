@@ -10,6 +10,7 @@
 #include "rb/AvsMountRegistry.hpp"
 #include "rb/OriginalTestFlow.hpp"
 #include "rb/OriginalTestIo.hpp"
+#include "rb/TouchInput.hpp"
 #include <algorithm>
 #include <cstring>
 #include <cmath>
@@ -1153,6 +1154,15 @@ struct OriginalProcesses::Impl {
         auto *owner = at(touchBlocks[0]);
         const auto input = contacts;
         contacts = {};
+        const auto count = word(current);
+        auto *used = current + 0xcc;
+        const auto point = [&](unsigned i, unsigned axis) { return word(current+4+8*i+axis); };
+        std::array<TouchPoint,15> points{};
+        if (count > points.size()) throw Error("Too many cabinet contacts");
+        for (unsigned i = 0; i < count; ++i)
+            points[i] = {int32_t(point(i,0)),int32_t(point(i,4))};
+        const auto filtered = TouchInputConfig::stage(touchField).nearLineMask(points.data(),count);
+        for (unsigned i = 0; i < count; ++i) used[i] = uint8_t((filtered >> i) & 1u);
         // 100619D0 retires last frame's releases before matching.
         for (unsigned j = 0; j < contacts.size(); ++j) {
             auto *s = slots + 64*j;
@@ -1165,10 +1175,10 @@ struct OriginalProcesses::Impl {
             }
             s[53] = s[54] = s[55] = 0;
         }
-        auto *used = current + 0xcc;
-        const auto count = word(current);
-        const auto point = [&](unsigned i, unsigned axis) { return word(current+4+8*i+axis); };
         // 10061E50 chooses a global minimum, scanning slots first on ties.
+        // Only a matched column is removed from the distance table. The
+        // pre-existing flags at owner +424 affect allocation in 10061810.
+        uint32_t matched = 0;
         for (;;) {
             float best = float(word(owner + 0x428));
             uint8_t *match = nullptr;
@@ -1177,7 +1187,7 @@ struct OriginalProcesses::Impl {
                 auto *s = slots + 64*j;
                 if (!s[0] || s[55] || !(s[32] & 3)) continue;
                 for (unsigned i = 0; i < count; ++i) {
-                    if (used[i]) continue;
+                    if (matched & (1u << i)) continue;
                     const auto dx = int32_t(word(s+24) - point(i,0));
                     const auto dy = int32_t(word(s+28) - point(i,4));
                     const float distance = std::sqrt(float(double(dx)*dx + double(dy)*dy));
@@ -1192,6 +1202,7 @@ struct OriginalProcesses::Impl {
             }
             if (!match) break;
             auto *s = match;
+            matched |= 1u << index;
             used[index] = 1;
             if (input[sources[index]].claimed) s[56] = 1;
             const auto x = point(index,0), y = point(index,4);

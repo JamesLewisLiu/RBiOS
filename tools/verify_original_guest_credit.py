@@ -28,8 +28,10 @@ def run(root, executable):
         raise ValueError("Missing EA3 POS table")
     document = b"<ea3><pos>" + ET.tostring(rules, encoding="utf-8") + b"</pos></ea3>"
     wire = ("\n".join((*tokens(document), *tokens(coin))) + "\n").encode("ascii")
+    reference = None
     for route, key, timeout in (
         ("--multi-coin", "slot1", False),
+        ("--multi-coin-touch", "slot1", False),
         ("--multi-service", "service", False),
         ("--multi-coin-timeout", "slot1", True),
     ):
@@ -50,6 +52,16 @@ def run(root, executable):
             raise ValueError(f"{route} credit trace mismatch")
         if [line.split()[1] for line in lines if line.startswith("round ")] != ["1", "2", "3"]:
             raise ValueError(f"{route} incomplete guest session")
+        results = [line for line in lines if line.startswith("result flow=")]
+        if route == "--multi-coin":
+            if len(results) != 3:
+                raise ValueError("Missing reference results")
+            reference = results
+        if route == "--multi-coin-touch":
+            pairs = [line for line in lines if line.startswith("line pairs ")]
+            if len(pairs) != 3 or results != reference:
+                raise ValueError(f"{route} unexpected filtered touch results {pairs} {results}")
+            print("PASS matched three reference results", *pairs, flush=True)
         if "guest return -> 13 -> 14 -> 15 -> 16, balance=0" not in lines:
             raise ValueError(f"{route} failed to return to title")
         if config.read_bytes() != original or options.read_bytes() != coin:
