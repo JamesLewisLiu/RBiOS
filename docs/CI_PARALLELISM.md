@@ -46,12 +46,14 @@ processed in route order. Each process has a separate clock and memory.
 The first overlap trial built the simulator manifest separately, then ran
 XCTest during the archive. The two Apple steps took 630 seconds on run
 238. Earlier runs 231 through 237 took 303 to 500 seconds combined.
-The hosts differed, so the trial does not establish a general slowdown.
-The current workflow starts CoreSimulator before device archiving and
-lets it finish booting while Xcode compiles. Xcode executes the test
-suite with the same iPad destination after the archive. Both the device
-checks and the full XCTest suite must succeed. Compare the sum of those
-two steps and record queue time separately.
+Starting CoreSimulator before archiving took 754 and 498 seconds
+combined in runs 239 and 240. The hosts differed and these results do
+not establish a reliable Apple job speedup. The archived device build
+and the simulator tests therefore run in sequence on one macOS runner.
+They still run in parallel with the separate portable job. See the
+[build diagnostics](BUILD.md) for the logs and XCTest result bundle.
 
-See [build diagnostics](BUILD.md). The simulator boot and Xcode test
-logs accompany the archive, SDK metadata and XCTest result bundle.
+The same twelve mounted routes on the Windows host took 257.32 seconds
+with one process and 144.06 seconds with two. The two runs produced
+byte-identical validation output. These elapsed times include external
+asset loading. They exclude the hosted queue and Xcode.

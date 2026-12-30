@@ -32,6 +32,7 @@ bool versusTrace = false, rankTrace = false, multiStage = false, skipEnd = false
 bool timeoutFirst = false;
 bool extraLineContact = false, switchRoute = false, reflecRoute = false, bigbangRoute = false;
 bool holdRoute = false, comboRoute = false, excellentRoute = false, dangerRoute = false;
+bool clockRoute = false;
 std::optional<CabinetControls::Key> creditKey;
 using Kind = AvsFilesystemResources::Kind;
 void check(bool ok, int line) {
@@ -479,6 +480,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
             maximumPosition = std::max(maximumPosition,audio.firstStreamMilliseconds());
             dispatcher.finishFrame();
+            dispatcher.sampleStageClock();
         }
         std::cerr << "tutorial ticks=" << presented << " submitted=" << submitted
                   << " active=" << activeTicks << " first=" << firstNote << " notes=" << created
@@ -1636,6 +1638,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         const bool holdStage = holdRoute && pass == 0;
         const bool comboStage = (comboRoute || excellentRoute) && pass == 0;
         const bool dangerStage = dangerRoute && pass == 0;
+        const bool clockStage = clockRoute && pass == 0;
+        unsigned extraPasses = 0, repeatedTicks = 0, renderedStageFrames = 0;
+        unsigned catchupAt = 0, catchupHits = 0;
+        int32_t previousChartTick = -151, maxLead = 0, maxLag = 0;
         unsigned skippedHeads = 0, warningUpdates = 0, warningPeak = 0;
         std::set<int32_t> damageTicks;
         int warningStart = -1, warningEnd = -1;
@@ -1924,6 +1930,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             options.onPresentationFrame = [&,present](const SessionSnapshot &snapshot) {
                 present(snapshot);
                 CHECK(snapshot.tick == int(stageTicks)-150);
+                CHECK(snapshot.chartTick == previousChartTick || snapshot.chartTick == previousChartTick+1);
+                if (snapshot.chartTick == previousChartTick) ++repeatedTicks;
+                previousChartTick = snapshot.chartTick;
                 const auto owner = actors.lock();
                 CHECK(owner && std::count(owner->objectFlags.begin(),owner->objectFlags.end(),1)
                                == snapshot.created);
@@ -2250,7 +2259,20 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 const auto drawnBefore = selectionTicks, vsBefore = vsTicks;
                 const bool pair = sample.contacts[1].active;
                 if (multiStage) sample = sampleContact(sample.contacts[0],sample.contacts[1]);
+                const auto passesBefore = stageTicks, hitsBefore = stageHits;
                 CHECK(flow.update(services,sample));
+                CHECK(stageTicks <= passesBefore+2);
+                if (stageTicks == passesBefore+2) {
+                    ++extraPasses;
+                    if (catchupAt && catchupAt == renderedStageFrames) {
+                        CHECK(stageHits == hitsBefore+1 && touchSlots);
+                        unsigned selected = 0;
+                        for (unsigned i = 0; i < 15; ++i)
+                            selected += touchSlots[64*i] && touchSlots[64*i+53];
+                        CHECK(selected == 1);
+                        ++catchupHits;
+                    }
+                }
                 if (pair) {
                     CHECK(extraLineContact && touchOwner && touchSlots && word(touchOwner+0x424) == 1);
                     CHECK(word(touchOwner+0xdc) == 2 && touchOwner[424] && touchOwner[425]);
@@ -2316,6 +2338,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 }
                 if (game && word(game+12) == 2 && stageTicks) {
                     CHECK(bool(game[124]) == (post.tutorialClock.tick >= int32_t(word(game+224))));
+                    CHECK(word(game+132) == extraPasses);
                     CHECK(word(game+108) == unsigned(stageCreated));
                     CHECK(word(game+120) == unsigned(stageProcessed));
                     if (comboStage && comboStart >= 0 && comboUpdates < 180)
@@ -2342,14 +2365,33 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     ++barFrames;
                 }
                 frame.advanceTransition(post.render);
-                sink->source->render(left.data(),right.data(),735);
-                audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
-                if (stageTicks) songPosition = std::max(songPosition,audio.firstStreamMilliseconds());
+                unsigned slices = 1;
+                if (stageTicks > passesBefore) {
+                    ++renderedStageFrames;
+                    // Exercise both directions using only the mixer cursor.
+                    if (clockStage && (renderedStageFrames == 163 || renderedStageFrames == 201)) slices = 5;
+                    if (clockStage && renderedStageFrames >= 179 && renderedStageFrames < 187) slices = 0;
+                    if (clockStage && renderedStageFrames > 300 && !catchupAt && liveInput.contacts[0].active) {
+                        catchupAt = renderedStageFrames;
+                        slices = 5;
+                    }
+                    if (catchupAt && renderedStageFrames > catchupAt && renderedStageFrames <= catchupAt+4)
+                        slices = 0;
+                }
+                for (unsigned slice = 0; slice < slices; ++slice)
+                    sink->source->render(left.data(),right.data(),735);
                 if (previewStarted) {
                     CHECK(audio.firstStreamMilliseconds() == 16);
                     previewStarted = false;
                 }
                 flow.finishFrame();
+                flow.sampleStageClock();
+                if (clockStage && stageTicks > passesBefore) {
+                    maxLead = std::max(maxLead,post.tutorialClock.drift);
+                    maxLag = std::min(maxLag,post.tutorialClock.drift);
+                }
+                audio.updateFrame(tables.bootText.volumeIds,tables.bootText.volumeCurve);
+                if (stageTicks) songPosition = std::max(songPosition,audio.firstStreamMilliseconds());
                 if (resumed) break;
                 // Give the real worker its original 16 ms admission interval
                 // in this host test, which otherwise runs without a display.
@@ -2424,7 +2466,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(resultPackages == expected);
         CHECK(!game && !playing && data.battle().awards[request.index].empty());
         std::cerr << "handoff flow=" << id << " bank=restored released=37 requested=26 packages=17\n";
-        CHECK(resultWritten && drained && sawNotes && stageTicks > 150 && stageDraws == stageTicks+endFrames);
+        if (clockStage) {
+            std::cerr << "clock lead=" << maxLead << " lag=" << maxLag << " extra=" << extraPasses
+                      << " held=" << repeatedTicks << " frames=" << renderedStageFrames << '\n';
+            CHECK(extraPasses && repeatedTicks && maxLead > 50 && maxLag < -50);
+            CHECK(catchupHits == 1);
+        }
+        CHECK(resultWritten && drained && sawNotes && stageTicks > 150);
+        CHECK(stageDraws == renderedStageFrames+endFrames && stageTicks == renderedStageFrames+extraPasses);
         CHECK(endFrames == (forceRetire ? 121u : 0u));
         CHECK(played && stageCreated == int(played->objects.size()) && stageProcessed > 0);
         CHECK(songPosition > 1000 && songStarts == startsBefore+1 && actors.expired());
@@ -3613,6 +3662,7 @@ int main(int argc, char **argv) {
                           std::string(argv[1]) == "--multi-fullcombo" ||
                           std::string(argv[1]) == "--multi-excellent" ||
                           std::string(argv[1]) == "--multi-danger" ||
+                          std::string(argv[1]) == "--multi-clock" ||
                           std::string(argv[1]) == "--multi-switch")) {
             const std::string_view route(argv[1]);
             skipEnd = route == "--multi-skip";
@@ -3624,8 +3674,9 @@ int main(int argc, char **argv) {
             comboRoute = route == "--multi-fullcombo";
             excellentRoute = route == "--multi-excellent";
             dangerRoute = route == "--multi-danger";
+            clockRoute = route == "--multi-clock";
             if (route == "--multi-coin" || route == "--multi-coin-timeout" || extraLineContact ||
-                switchRoute || reflecRoute || bigbangRoute || holdRoute || comboRoute || excellentRoute || dangerRoute)
+                switchRoute || reflecRoute || bigbangRoute || holdRoute || comboRoute || excellentRoute || dangerRoute || clockRoute)
                 creditKey = CabinetControls::Key::coin;
             if (route == "--multi-service") creditKey = CabinetControls::Key::service;
             timeoutFirst = route == "--multi" || route == "--multi-coin-timeout";

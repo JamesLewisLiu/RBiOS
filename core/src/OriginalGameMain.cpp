@@ -1397,6 +1397,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                 enter(FramePart::present);
             s.display->presentGameFrame(frame);
             ++frames.presented;
+            app.processes->sampleStageClock();
             clock.arm(app.ticks());
             if (first)
                 enter(FramePart::sound);

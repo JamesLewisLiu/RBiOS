@@ -343,6 +343,27 @@ int main(int argc, char **argv) {
             if (actors.players[0].counts[0] != 1 || actors.players[1].counts[0] != 1 ||
                 actors.battle.score[0] != live.snapshot().battle.score[0] || live.snapshot().tick != 1001)
                 throw Error("Live actor state diverged after the last note");
+            // Hold the chart on the very first source tick. Actor ages
+            // and panel callbacks advance, but neither source can relaunch.
+            SessionActors waiting;
+            waiting.battle = options.initialBattle;
+            waiting.players[0].totalEvents = waiting.players[1].totalEvents = 1;
+            unsigned launched = 0;
+            SessionOptions timed = options;
+            timed.onNoteCreated = [&](int32_t,const auto &) { ++launched; };
+            StageSession correction(sheet,timed,waiting,stream);
+            for (int tick = -150; tick < 0; ++tick)
+                correction.advanceLiveTick(tick,{1,1},contacts);
+            correction.advanceLiveTick(0,{1,1},contacts,false);
+            correction.advanceLiveTick(0,{1,1},contacts);
+            const auto held = correction.snapshot();
+            if (held.tick != 1 || held.chartTick != 0 || launched != 2 ||
+                held.created != 2 || held.notes.size() != 2 || held.notes[0].lifetimeTicks != 1)
+                throw Error("Repeated chart tick changed launch order or animation age");
+            bool repeatRejected = false;
+            try { correction.advanceLiveTick(0,{1,1},contacts); }
+            catch (const Error &) { repeatRejected = true; }
+            if (!repeatRejected) throw Error("Unrequested repeated tick was accepted");
             StageSoundQueue sounds;
             std::vector<int32_t> played;
             unsigned observedTicks = 0;

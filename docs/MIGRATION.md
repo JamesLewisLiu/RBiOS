@@ -90,6 +90,9 @@ uses the 1015E750 launch count and 1015EA10 gates.
 1014C2A0, 1014C120 and 1014CCE0 and gauge reads at 10154B90 and 10154A60.
 10153D20 also determines the order of award voice selection and trail emission.
 
+[Stage clock correction](STAGE_CLOCK.md) covers 10051960, 10148C10,
+10160510, 1015EFD0, 1015F040, 1015FC60 and the 10169898 sample.
+
 ## Format and platform evidence
 
 KBinXML/IFS/AVSLZ reading is checked against kbinxml/ifstools. Original PCM/MS ADPCM is compared with FFmpeg, trimming only padding outside fact frame count. Archive-wide audits and isolated function comparisons are different forms of evidence.

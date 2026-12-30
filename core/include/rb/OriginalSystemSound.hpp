@@ -102,6 +102,7 @@ class OriginalSystemSound {
     void stopEffect(uint16_t index);
     void stopSceneVoices();
     void stopFirstStream();
+    // 10051960 reports zero when stopped and at least 1 ms during playback.
     uint32_t firstStreamMilliseconds() const;
     bool musicPending() const noexcept;
     int32_t requestMusic(const std::string &virtualPath, bool asynchronous);

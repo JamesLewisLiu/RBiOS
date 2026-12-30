@@ -3,6 +3,7 @@
 #include "rb/Assets.hpp"
 #include "rb/Ea3Diagnostics.hpp"
 #include "rb/CPU.hpp"
+#include "rb/StageClock.hpp"
 #include "rb/AvsTasks.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsThreadLocal.hpp"
@@ -4082,6 +4083,18 @@ int main(int argc, char **argv) {
         if (argc == 1) {
             musicPreviewTrace(false);
             using Post = Dispatch::PostCaution;
+            StageClockCorrection correction;
+            CHECK(correction.decide(2,-1,100,0,1600,-51) == std::make_pair(true,false));
+            CHECK(!correction.advanceClock() && correction.advanceClock());
+            CHECK(correction.decide(2,-1,100,0,0,-51) == std::make_pair(false,false));
+            for (unsigned i = 0; i < 21; ++i)
+                CHECK(!correction.decide(2,-1,100,0,1700,11).second);
+            CHECK(correction.decide(2,-1,100,0,1700,11).second);
+            CHECK(correction.decide(2,4,100,0,1700,90) == std::make_pair(false,false));
+            int32_t counter = 1;
+            CHECK(StageClockCorrection::measure(0,0,33,counter) == 0 && counter == 1);
+            CHECK(StageClockCorrection::measure(1,0,33,counter) == 26 && !counter);
+            CHECK(StageClockCorrection::measure(2,1,33,counter) == 16);
             using Warning = Post::DangerFrame;
             BattleScore score;
             score.gauge[0] = 3000.01f;
@@ -4132,6 +4145,32 @@ int main(int argc, char **argv) {
             CHECK(state.ready());
         }
         if (argc == 2) {
+            if (std::string_view(argv[1]) == "--stage-drift") {
+                uint32_t stream;
+                int32_t tick, timing, counter;
+                while (std::cin >> tick >> timing >> stream >> counter) {
+                    const auto drift = StageClockCorrection::measure(tick,timing,stream,counter);
+                    std::cout << drift << ' ' << counter << '\n';
+                }
+                return 0;
+            }
+            if (std::string_view(argv[1]) == "--stage-clock") {
+                StageClockCorrection state;
+                int32_t phase, pending, tick, timing, drift;
+                uint32_t stream;
+                while (std::cin >> phase >> pending >> tick >> timing >> stream >> drift
+                       >> state.lastDrift >> state.delay >> state.positive >> state.negative >> state.hold) {
+                    const auto decisions = state.decide(phase,pending,tick,timing,stream,drift);
+                    if (phase == 2) {
+                        if (decisions.second && state.advanceClock()) ++tick;
+                        if (state.advanceClock()) ++tick;
+                    }
+                    std::cout << decisions.first << ' ' << decisions.second << ' ' << state.lastDrift
+                              << ' ' << state.delay << ' ' << state.positive << ' ' << state.negative
+                              << ' ' << state.hold << ' ' << tick << '\n';
+                }
+                return 0;
+            }
             if (std::string_view(argv[1]) == "--stage-danger") {
                 using Warning = Dispatch::PostCaution::DangerFrame;
                 unsigned count, mode;

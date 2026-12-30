@@ -1,5 +1,7 @@
 # Current status
 
+[Stage clock correction](STAGE_CLOCK.md) consumes the rendered stream position after display submission. Twelve mounted guest routes include clock drift, one touch across an extra update, and health warning recovery.
+
 [Life warning](GAME_PRESENTATION.md#life-warning) and simultaneous award and particle sequencing are covered by eleven mounted guest routes and isolated original comparisons. See [parallel validation](CI_PARALLELISM.md) for host and CI changes.
 
 [Full Combo and Excellent](GAME_PRESENTATION.md#full-combo-and-excellent) run through the stage result transition. Two mounted guest routes achieved a 214 combo using cabinet contacts and completed the three-stage flow.

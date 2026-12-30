@@ -2803,8 +2803,7 @@ separate 9,236 StageSession runs compare to the saved native baseline.
 Neither check establishes end-to-end parity with a physical cabinet.
 
 Live play now checks the [original result conditions](GAME_PRESENTATION.md#stage-admission-to-results).
-Audio clock corrections, remaining effects and physical Metal and touch
-verification remain outstanding. The production cabinet check remains
+The [clock correction](STAGE_CLOCK.md) uses the live sound cursor. Remaining effects, physical Metal timing and touch verification are still open. The production cabinet check remains
 independent of the isolated stage fixtures.
 
 ## Guest stage result records

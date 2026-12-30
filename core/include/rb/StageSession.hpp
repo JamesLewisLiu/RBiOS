@@ -100,7 +100,9 @@ struct SessionNoteView {
     std::vector<SessionMovieBinding> movieBindings;
 };
 struct SessionSnapshot {
-    int32_t tick = -150, created = 0, processed = 0;
+    // Animation, event and sound ages advance every callback. Chart time
+    // can repeat once when the audio cursor trails the simulation.
+    int32_t tick = -150, chartTick = -150, created = 0, processed = 0;
     bool complete = false;
     bool holdSoundActive = false;
     int32_t rivalSoundKind = 6;
@@ -120,7 +122,8 @@ class StageSession {
     // The caller owns the actor state and shared game random stream through teardown.
     StageSession(MusicSheet, SessionOptions, SessionActors &, OriginalRandom &);
     // Already associated by the cabinet touch owner. Consume exactly one logic tick.
-    void advanceLiveTick(int32_t tick, std::array<int32_t,2> modes, TouchState &);
+    void advanceLiveTick(int32_t chartTick, std::array<int32_t,2> modes, TouchState &,
+                         bool advanceChart = true);
     ~StageSession();
     StageSession(StageSession &&) noexcept;
     StageSession &operator=(StageSession &&) noexcept;

@@ -15,6 +15,10 @@ The prepared controller and live session now use one flag array.
 10160510 latches game +124 through 1015E610 at the duration boundary,
 even if award playback delays the result transition.
 
+The [stage clock](STAGE_CLOCK.md) now separates actor callbacks from
+chart time. A held chart tick still advances animation and the next
+callback shares the same scheduled chart positions.
+
 ## Ordering and deterministic input
 
 The shipped comparator `10157900` returns -1 for equal active ticks; host `std::sort` would therefore be an invalid substitute. `StageOrder` restores the shipped CRT `100302D0` quicksort / `10030240` selection-sort suffix, including tie ordering. `verify_stage_order.py` compares all identities against original isolated instructions for 1,000 arrays, mostly the complete 256-note pool and dense equal ticks. The same fixture also checks `1015A100` angle computation against 1,000 original finite vectors at explicit x87 control word 0x027f.

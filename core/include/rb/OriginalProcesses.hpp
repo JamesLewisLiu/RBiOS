@@ -964,6 +964,8 @@ class OriginalProcesses {
             int32_t tick = -150, end = 0, timingOption = 0;
             float bpm = 0, previousBpm = 0, rate = 1, previousRate = 1;
             int32_t lastTick = -1;
+            int32_t drift = 0, correctionFrames = 0;
+            bool sampled = false;
         } tutorialClock;
         struct SoundSelection {
             uint8_t typeFour, alternate;
@@ -1286,6 +1288,7 @@ class OriginalProcesses {
     Draw draw(const OriginalBootText &, const OriginalEntryIdentity &);
     BootPanel panel() const;
     void finishFrame();
+    void sampleStageClock(); // 10169898, after the completed display submission
     const std::array<BootCheck, 7> &checks() const;
 
   private:

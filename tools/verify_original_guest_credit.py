@@ -21,6 +21,7 @@ ROUTES = (
     ("--multi-fullcombo", "slot1", False),
     ("--multi-excellent", "slot1", False),
     ("--multi-danger", "slot1", False),
+    ("--multi-clock", "slot1", False),
     ("--multi-service", "service", False),
     ("--multi-coin-timeout", "slot1", True),
 )
@@ -110,6 +111,11 @@ def run(root, executable, jobs=DEFAULT_JOBS):
                     contacts != ["hold contacts down=3 up=3 heads=3 tails=3 local sparks=272"]):
                 raise ValueError(f"Unexpected long note feedback {contacts} {results}")
             print("PASS", contacts[0], results[0], flush=True)
+        if route == "--multi-clock":
+            clocks = [line for line in lines if line.startswith("clock lead=")]
+            if (clocks != ["clock lead=67 lag=-67 extra=3 held=3 frames=6006"] or results != reference):
+                raise ValueError(f"Unexpected clock correction {clocks} {results}")
+            print("PASS", clocks[0], results[0], flush=True)
         if route == "--multi-danger":
             warnings = [line for line in lines if line.startswith("danger start=")]
             if (warnings != ["danger start=933 end=3940 frames=3007 opaque=2967 skipped=5"]

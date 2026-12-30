@@ -219,6 +219,15 @@ void cold(Rig &rig) {
     sound.stopFirstStream();
     CHECK(!sound.firstStreamMilliseconds());
     CHECK(!pull(8));
+    // Keep stream two active without pulling so the async request stays
+    // pending until the synchronous two-entry bank takes its place.
+    CHECK(!sound.play(2));
+    CHECK(!sound.requestMusic("/data/sound/sys_sd_rb6/music.2dx", true));
+    CHECK(sound.musicPending());
+    CHECK(!sound.requestMusic("/data/sound/sys_sd_rb6/next.2dx", false));
+    CHECK(!sound.musicPending() && !sound.state().musicResult && sound.state().musicEntries == 2);
+    CHECK(!sound.play(1) && pull(3) && sound.firstStreamMilliseconds() == 1);
+    CHECK(pull(1) && !sound.firstStreamMilliseconds() && !pull(1));
     CHECK(sound.play(2, 0) == 0);
     sound.stopFirstStream();
     CHECK(sound.requestMusic("/data/sound/sys_sd_rb6/music.2dx", true) == 0);
@@ -372,6 +381,64 @@ void digest(const uint8_t *p, size_t length) {
         std::cout << std::setw(2) << unsigned(b);
     std::cout << std::dec << '\n';
 }
+// Read one mounted bank and sorted frame positions through the actual pull
+// source. Only the cursor in milliseconds leaves the recording sink.
+void streamCursor(const fs::path &root) {
+    uint32_t frames;
+    std::string path;
+    CHECK((std::cin >> frames) && std::getline(std::cin >> std::ws, path));
+    CHECK(frames > 427770 && frames <= 0x2800000 / 4 && path.find("/data/sound/") == 0 &&
+          path.find("..") == std::string::npos && fs::path(path).extension() == ".2dx");
+    Rig rig(root);
+    auto output = std::make_shared<Sink>();
+    Sound sound;
+    sound.start(OriginalSoundTable::read(readFile((root / "modules/reflecbeat.dll").string())),
+                rig.files.registry(), rig.tasks, output);
+    CHECK(!sound.firstStreamMilliseconds() && !sound.requestMusic(path, false));
+    CHECK(!sound.state().musicResult && sound.state().musicEntries == 1);
+    CHECK(!sound.firstStreamMilliseconds() && !sound.play(1));
+    std::array<float, 4096> left, right;
+    auto pull = [&](uint32_t count) {
+        return output->source->render(left.data(), right.data(), count);
+    };
+    auto advance = [&](uint32_t count) {
+        while (count) {
+            const auto n = std::min(4096u, count);
+            CHECK(pull(n));
+            count -= n;
+        }
+    };
+    uint32_t pos = 0, target;
+    while (std::cin >> target) {
+        CHECK(pos <= target && target <= frames);
+        advance(target - pos);
+        pos = target;
+        const auto ms = sound.firstStreamMilliseconds();
+        if (pos == 354123) CHECK(ms == 8029);
+        CHECK(bool(ms) == (pos < frames));
+        std::cout << ms << '\n';
+    }
+    CHECK(std::cin.eof() && pos == frames && !pull(1));
+    // Restart at zero and check both sides of the mixer's 9700 ms cutover.
+    std::array<uint8_t, 128> curve{};
+    for (unsigned i = 0; i < curve.size(); ++i) curve[i] = uint8_t(i);
+    auto level = [&] {
+        sound.updateFrame({23318, 9472, 9472, 23318}, curve);
+        return read(sound.controls().data() + 189 * 12 + 8);
+    };
+    CHECK(level() == 127);
+    CHECK(!sound.play(1) && sound.firstStreamMilliseconds() == 1);
+    CHECK(sound.loopEffect(effect(189)) == 234);
+    advance(427769);
+    CHECK(sound.firstStreamMilliseconds() == 9699 && level() == 119);
+    CHECK(pull(1) && sound.firstStreamMilliseconds() == 9700 && level() == 127);
+    // Stopping the stream leaves the effect playing across a full loop.
+    sound.stopFirstStream();
+    advance(sound.effect(189).frames);
+    CHECK(pull(1) && !sound.firstStreamMilliseconds());
+    sound.stopEffect(189);
+    CHECK(!pull(1));
+}
 // The complete music audit consumes only relative paths and expected frame
 // counts. Undo the known centered, 50/127 front gain on the actual pull
 // output. No audio samples or input filenames leave the process.
@@ -460,6 +527,10 @@ void inspect(const fs::path &root) {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 3 && std::string(argv[1]) == "--stream-cursor") {
+            streamCursor(fs::canonical(argv[2]));
+            return 0;
+        }
         if (argc == 3 && std::string(argv[1]) == "--music") {
             auditMusic(fs::canonical(argv[2]));
             return 0;

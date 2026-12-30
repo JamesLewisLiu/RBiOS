@@ -168,7 +168,7 @@ struct StageSession::Impl {
         LongGraphicDraws longDraws;
         std::vector<SessionMovieBinding> movieBindings;
         int layer = 40;
-        int32_t graphicLabelTick = 0;
+        int32_t createdTick = 0, graphicLabelTick = 0;
         bool graphicHeld = false, attachedReflec = false;
 
         // 1015A7C0 is shared by initial chain creation and Just Reflec.
@@ -212,7 +212,7 @@ struct StageSession::Impl {
     bool live = false;
     TouchInput touch;
     StageContinuousSound continuousSound;
-    int32_t tick = -151, createdCount = 0;
+    int32_t tick = -151, chartTick = -151, nextChartTick = -150, createdCount = 0;
     size_t initialCursor = 0;
     bool dirty = true, complete = false;
     std::string failure;
@@ -405,7 +405,8 @@ struct StageSession::Impl {
         n.touch.boundaryY = line - 108;
         n.touch.extendedBottom = line + 108;
         NoteInitialization init;
-        init.tick = tick;
+        s.createdTick = tick;
+        init.tick = chartTick;
         init.chartStartTick = o.start;
         init.chartTravelTicks = o.travel;
         init.pathMode = config.side;
@@ -469,9 +470,9 @@ struct StageSession::Impl {
         while (initialCursor < sheet.initialObjects.size()) {
             auto index = sheet.initialObjects[initialCursor];
             const auto &o = sheet.objects[index];
-            if (o.start < tick)
+            if (o.start < chartTick)
                 throw Error("original source note launch tick was skipped");
-            if (o.start > tick)
+            if (o.start > chartTick)
                 break;
             ChartRouteConfig c;
             c.start = {launchX(o.launchLane, o.widthMode),
@@ -611,8 +612,10 @@ struct StageSession::Impl {
         for (auto &player : players) player.updateDisplay();
         updateScoreDisplay(battle);
     }
-    void step(const std::vector<TouchPoint> &points) {
+    void step(const std::vector<TouchPoint> &points, bool advanceChart = true) {
         ++tick;
+        chartTick = nextChartTick;
+        if (advanceChart) ++nextChartTick;
         continuousSound.beginFrame();
         if (!live) touch.advance(points, TouchInputConfig::stage(options.input.field));
         if (dirty)
@@ -623,7 +626,7 @@ struct StageSession::Impl {
             if (s->frame.active) {
                 const auto &o = sheet.objects[s->object];
                 NoteFrameContext c;
-                c.tick = tick;
+                c.tick = chartTick;
                 c.chartStartTick = o.start;
                 c.bpm = bpmAt(o.targetTick());
                 c.field = options.input.field;
@@ -736,14 +739,14 @@ struct StageSession::Impl {
         updateReflecs();
         // 1015FC60 calls virtual +96 before 10163CE0, independently
         // of whether a CPU note was judged or stage audio is muted.
-        rivalSoundKind = sheet.takeRivalSound(tick,rivalSoundCursor);
+        rivalSoundKind = sheet.takeRivalSound(chartTick,rivalSoundCursor);
         bool any = false;
         for (auto *s : order)
             any = any || s->frame.active;
         // A live scene evaluates its remaining presentation and peer
         // conditions after the clock increment. Offline audits drain all actors.
         const bool stage = live && actors.mode != 6;
-        const auto clock = int64_t(tick)+int(stage);
+        const auto clock = stage ? nextChartTick : chartTick;
         complete = clock >= options.endTick &&
                    ((createdCount >= int(sheet.objects.size()) && (stage || !any)) ||
                     clock >= millisecondsToTicks(sheet.chart.durationMs) + 660);
@@ -753,14 +756,15 @@ StageSession::StageSession(MusicSheet s, SessionOptions o)
     : impl(std::make_unique<Impl>(std::move(s), std::move(o))) {}
 StageSession::StageSession(MusicSheet sheet,SessionOptions options,SessionActors &actors,OriginalRandom &stream)
     : impl(std::make_unique<Impl>(std::move(sheet),std::move(options),&actors,&stream)) {}
-void StageSession::advanceLiveTick(int32_t tick, std::array<int32_t,2> modes, TouchState &contacts) {
+void StageSession::advanceLiveTick(int32_t chartTick, std::array<int32_t,2> modes, TouchState &contacts,
+                                   bool advanceChart) {
     // Keep delivering the original ticks while the panel or peer is
     // pending. The scene owner closes the live session at 1015EA10.
-    if (!impl->live || tick != impl->tick+1)
+    if (!impl->live || chartTick != impl->nextChartTick)
         throw Error("Unexpected live stage tick");
     impl->options.inputModes = modes;
     impl->touch.state = contacts;
-    impl->step({});
+    impl->step({},advanceChart);
     impl->updateDisplay();
     contacts = impl->touch.state;
     if (impl->options.onPresentationFrame) impl->options.onPresentationFrame(snapshot());
@@ -794,6 +798,7 @@ void StageSession::cancelTouches() {
 SessionSnapshot StageSession::snapshot() const {
     SessionSnapshot out;
     out.tick = impl->tick;
+    out.chartTick = impl->chartTick;
     out.complete = impl->complete;
     out.holdSoundActive = impl->continuousSound.active();
     out.rivalSoundKind = impl->rivalSoundKind;
@@ -819,7 +824,7 @@ SessionSnapshot StageSession::snapshot() const {
             v.x = s->frame.x;
             v.y = s->frame.y;
             v.relativeTick = s->note.judgment.relativeTick;
-            v.createdTick = s->frame.initializedAt;
+            v.createdTick = s->createdTick;
             v.movieLabelTick = s->graphicLabelTick;
             v.lifetimeTicks = impl->tick - v.createdTick;
             v.scale = s->frame.scale;

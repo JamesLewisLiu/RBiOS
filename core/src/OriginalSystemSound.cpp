@@ -452,6 +452,19 @@ struct OriginalSystemSound::Impl {
                 return true;
         return false;
     }
+    uint32_t firstStreamMilliseconds() const {
+        const auto *sample = sounds[Table::effects].get();
+        if (!sample) return 0;
+        // 10051960 queries the first copy. The low 32 bits hold the
+        // play cursor, including frame zero after a loop wraps.
+        const auto frame = uint32_t(sample->cursor[0].load());
+        if (frame >= sample->frames) return 0;
+        // The two x87 stores at 10051A64 and 10051A7B round separately
+        // before truncation. A playing buffer always reports at least 1 ms.
+        const float seconds = float(double(frame) / OriginalSoundSource::rate);
+        const float milliseconds = float(double(seconds) * 1000.);
+        return std::max(1u, uint32_t(milliseconds));
+    }
     int32_t loadMusic() {
         // 1006B900 -> 10053260. Only the AVS path goes to the file service.
         std::unique_ptr<AvsMountedFile> file;
@@ -526,14 +539,18 @@ struct OriginalSystemSound::Impl {
         // 1006BEB0: dormant when no change is requested. On a request the
         // original tests active streams at 16 ms intervals and waits 1 ms
         // between arming and dispatch. Cancellation wakes either wait.
+        const auto readyAfter = [&](unsigned milliseconds) {
+            if (s.wake.wait_for(lock, std::chrono::milliseconds(milliseconds),
+                                [&] { return s.closing; }))
+                return false;
+            // Both waits release gate. A synchronous load can take over or
+            // a non-preview stream can start before the worker reacquires it.
+            return s.pendingMusic && !s.streamsBusy();
+        };
         while (!s.closing) {
             s.wake.wait(lock, [&] { return s.closing || s.pendingMusic; });
-            if (s.wake.wait_for(lock, std::chrono::milliseconds(16), [&] { return s.closing; }))
-                break;
-            if (!s.pendingMusic || s.streamsBusy())
+            if (!readyAfter(16) || !readyAfter(1))
                 continue;
-            if (s.wake.wait_for(lock, std::chrono::milliseconds(1), [&] { return s.closing; }))
-                break;
             s.info.musicResult = s.tryMusic();
             s.pendingMusic = false;
         }
@@ -781,13 +798,8 @@ void OriginalSystemSound::updateFrame(const std::array<uint32_t,4> &ids,
     const int first = half(row(a)+8), second = half(row(b)+8);
     unsigned state = 0;
     if (active(a) || active(b)) {
-        state = 1;
-        if (!s.pendingMusic && active(Table::effects)) {
-            const auto &sample = *s.sounds[Table::effects];
-            const auto pos = uint32_t(sample.cursor[0].load());
-            if (pos < sample.frames && uint64_t(pos)*1000/OriginalSoundSource::rate < 9700)
-                state = 2;
-        }
+        const auto ms = s.pendingMusic ? 0u : s.firstStreamMilliseconds();
+        state = ms && ms < 9700 ? 2 : 1;
     }
     if (!state) {
         if (first != 127) for (auto slot : slots) mark(slot,127);
@@ -846,13 +858,9 @@ void OriginalSystemSound::stopEffect(uint16_t index) {
 }
 uint32_t OriginalSystemSound::firstStreamMilliseconds() const {
     const auto &s = *impl_;
-    std::lock_guard<std::mutex> lock(impl_->gate);
-    const auto *sample = s.sounds[Table::effects].get();
-    if (!s.info.reset || s.closing || !sample) return 0;
-    const auto pos = uint32_t(sample->cursor[0].load());
-    // 10051960 returns zero when stopped and at least one while playing.
-    if (pos >= sample->frames) return 0;
-    return std::max(1u,uint32_t(uint64_t(pos)*1000/OriginalSoundSource::rate));
+    std::lock_guard<std::mutex> lock(s.gate);
+    if (!s.info.reset || s.closing) return 0;
+    return s.firstStreamMilliseconds();
 }
 void OriginalSystemSound::stopFirstStream() {
     // 100522F0(0) rewinds all copies of stream zero without stopping effects.

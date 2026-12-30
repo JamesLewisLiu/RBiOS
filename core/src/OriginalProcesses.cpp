@@ -6,6 +6,7 @@
 #include "rb/Motion.hpp"
 #include "rb/MusicSheet.hpp"
 #include "rb/StageSound.hpp"
+#include "rb/StageClock.hpp"
 #include "rb/AvsTasks.hpp"
 #include <atomic>
 #include "rb/AvsMountRegistry.hpp"
@@ -6548,6 +6549,8 @@ struct OriginalProcesses::Impl {
         clock.previousBpm = clock.bpm;
         clock.rate = clock.previousRate = 1;
         clock.lastTick = -1;
+        clock.drift = clock.correctionFrames = 0;
+        clock.sampled = false;
         put(q+0xa0,0);
         stage.objectFlags.assign(activeSheet->objects.size(),0);
         following->stopTutorialStream();
@@ -7309,7 +7312,7 @@ struct OriginalProcesses::Impl {
             }
         }
     }
-    void playStageTick(uint8_t *game) {
+    void playStageTick(uint8_t *game, bool reuseContacts, bool advanceChart) {
         auto &clock = following->tutorialClock;
         auto &stage = *activeController;
         if (!activeSession) {
@@ -7419,7 +7422,9 @@ struct OriginalProcesses::Impl {
             if (!following->displayTiming) throw Error("Missing music display clock");
             following->displayTiming(stage.movieSettings[0] ? 13 : 14,double(clock.bpm)*.5);
         }
-        for (unsigned i = 0; i < tutorialTouch.contacts.size(); ++i) {
+        // 10160510 may invoke the play callback twice. Preserve all
+        // selections and captures made by the first pass on this sample.
+        if (!reuseContacts) for (unsigned i = 0; i < tutorialTouch.contacts.size(); ++i) {
             auto &contact = tutorialTouch.contacts[i];
             const auto &src = lastInput.contacts[i];
             contact = {};
@@ -7438,7 +7443,8 @@ struct OriginalProcesses::Impl {
             contact.blocked = src.claimed || tutorialEndButton.captured == src.id;
             if (slot) std::memcpy(&contact.reuseDelay,slot+60,4);
         }
-        activeSession->advanceLiveTick(clock.tick,{int32_t(word(game+0x5c)),int32_t(word(game+0x60))},tutorialTouch);
+        activeSession->advanceLiveTick(clock.tick,{int32_t(word(game+0x5c)),int32_t(word(game+0x60))},
+                                       tutorialTouch,advanceChart);
         for (unsigned i = 0; touchActive && i < tutorialTouch.contacts.size(); ++i) {
             const auto &contact = tutorialTouch.contacts[i];
             if (!contact.active || contact.stateBits == 4) continue;
@@ -9365,55 +9371,11 @@ struct OriginalProcesses::Impl {
             ++cursor;
         }
     }
-    void stepStageMain(uint8_t *scene,uint8_t *game,bool tutorial) {
+    void runStageCallback(uint8_t *scene,uint8_t *game,bool tutorial,
+                          bool reuseContacts,bool advanceChart) {
         auto *callback = at(target(game+4));
         auto *panel = at(target(game+0x58));
         auto *ready = at(target(panel+0x64));
-        const auto requested = word(game+0x10);
-        if (requested == 1 || requested == 2 || (!tutorial && (requested == 3 || requested == 4))) {
-            // 1015EB20 queues both member callbacks before 101536F0.
-            put(game+12,requested);
-            put(game+16,UINT32_MAX);
-            for (unsigned i = 0; i < 2; ++i) {
-                auto *state = at(target(game+4+4*i));
-                put(state+0x10,word(game+0x14+4*requested+20*i));
-                put(state+0x18,0);
-                state[0x1c] = 1;
-            }
-            if (requested == 4) {
-                // 10161BF0 uses the live score owners before restoring
-                // the dummy bank and publishing the result flag.
-                if (!following->writeStageResult || !following->restoreStageBank)
-                    throw Error("Missing stage result services");
-                following->writeStageResult(*activeController,{word(game+92),word(game+96)},stageRecording(game));
-                following->restoreStageBank();
-                following->stageResultReady = true;
-            } else if (requested == 1) {
-                put(ready+0x74,0x1014bdb0);
-                put(ready+0x7c,0);
-                ready[0x80] = 1;
-            } else if (requested == 2) {
-                ready[0x14] = 0;
-                auto *damage = at(target(panel+0x68));
-                damage[0x14] = 1;
-                for (unsigned offset : {0x70,0x78,0x7c}) {
-                    auto *part = at(target(panel+offset));
-                    put(part+0x74,offset == 0x70 ? 0x1014f400 :
-                        offset == 0x78 ? 0x10152190 : 0x1014f920);
-                    put(part+0x7c,0);
-                    part[0x80] = 1;
-                }
-                // 10163B00 revisits duplicate variants without retriggering samples.
-                if (!following->setTutorialLevel) throw Error("Missing tutorial volume control");
-                const auto *bank = at(target(game+0x4c));
-                const auto level = int16_t(std::clamp(int32_t(word(bank+0x38)),0,127));
-                for (unsigned side = 0; side < 2; ++side) {
-                    for (unsigned i = 0; i < 5; ++i)
-                        following->setTutorialLevel(word(bank+8+20*side+4*i),level);
-                    following->setTutorialLevel(word(bank+0x30+4*side),level);
-                }
-            }
-        }
         if (word(callback+0x10)) {
             put(callback+8,word(callback+4));
             put(callback+4,word(callback+0x10));
@@ -9474,7 +9436,7 @@ struct OriginalProcesses::Impl {
             auto *bank = at(target(game+0x4c));
             for (unsigned off : {0x3c,0x48,0x50,0x58,0x60}) put(bank+off,0x2500);
             for (unsigned off : {0x44,0x4c,0x54,0x5c}) put(bank+off,word(bank+off)+1);
-            playStageTick(game);
+            playStageTick(game,reuseContacts,advanceChart);
             // 10160620 -> 10154B90 checks the selected life gauge.
             const auto gauge = word(game+184);
             if (!tutorial && activeController->battle.selectedGauge(gauge) <= 0) game[177] = 1;
@@ -9525,9 +9487,86 @@ struct OriginalProcesses::Impl {
         }
         updateStageScore(panel,*activeController);
         stepStageEffects(panel);
-        if (word(game+12) == 2 || word(game+12) == 3) advanceStageClock();
+        if ((word(game+12) == 2 && advanceChart) || word(game+12) == 3) advanceStageClock();
         put(callback+0x20,word(callback+0x20)+1);
         put(callback+0x24,word(callback+0x24)+1);
+    }
+    void stepStageMain(uint8_t *scene,uint8_t *game,bool tutorial) {
+        auto *callback = at(target(game+4));
+        auto *panel = at(target(game+0x58));
+        auto *ready = at(target(panel+0x64));
+        const auto requested = word(game+0x10);
+        if (requested == 1 || requested == 2 || (!tutorial && (requested == 3 || requested == 4))) {
+            // 1015EB20 queues both member callbacks before 101536F0.
+            put(game+12,requested);
+            put(game+16,UINT32_MAX);
+            for (unsigned i = 0; i < 2; ++i) {
+                auto *state = at(target(game+4+4*i));
+                put(state+0x10,word(game+0x14+4*requested+20*i));
+                put(state+0x18,0);
+                state[0x1c] = 1;
+            }
+            if (requested == 4) {
+                // 10161BF0 uses the live score owners before restoring
+                // the dummy bank and publishing the result flag.
+                if (!following->writeStageResult || !following->restoreStageBank)
+                    throw Error("Missing stage result services");
+                following->writeStageResult(*activeController,{word(game+92),word(game+96)},stageRecording(game));
+                following->restoreStageBank();
+                following->stageResultReady = true;
+            } else if (requested == 1) {
+                put(ready+0x74,0x1014bdb0);
+                put(ready+0x7c,0);
+                ready[0x80] = 1;
+            } else if (requested == 2) {
+                ready[0x14] = 0;
+                auto *damage = at(target(panel+0x68));
+                damage[0x14] = 1;
+                for (unsigned offset : {0x70,0x78,0x7c}) {
+                    auto *part = at(target(panel+offset));
+                    put(part+0x74,offset == 0x70 ? 0x1014f400 :
+                        offset == 0x78 ? 0x10152190 : 0x1014f920);
+                    put(part+0x7c,0);
+                    part[0x80] = 1;
+                }
+                // 10163B00 revisits duplicate variants without retriggering samples.
+                if (!following->setTutorialLevel) throw Error("Missing tutorial volume control");
+                const auto *bank = at(target(game+0x4c));
+                const auto level = int16_t(std::clamp(int32_t(word(bank+0x38)),0,127));
+                for (unsigned side = 0; side < 2; ++side) {
+                    for (unsigned i = 0; i < 5; ++i)
+                        following->setTutorialLevel(word(bank+8+20*side+4*i),level);
+                    following->setTutorialLevel(word(bank+0x30+4*side),level);
+                }
+            }
+        }
+        // 10160510 evaluates both predicates before the first 10008D60
+        // pass. A hold suppresses one chart increment, not actor updates.
+        const auto &sample = following->tutorialClock;
+        const int32_t phase = int32_t(word(game+12)), pending = int32_t(word(game+16));
+        auto streamMs = 0u;
+        if (phase == 2 && pending == -1 && sample.sampled && following->tutorialStreamMs)
+            streamMs = following->tutorialStreamMs();
+        StageClockCorrection correction{
+            int32_t(word(game+128)),int32_t(word(game+156)),int32_t(word(game+168)),
+            int32_t(word(game+172)),int32_t(word(game+216))};
+        const auto decision = correction.decide(phase,pending,sample.tick,sample.timingOption,
+                                                streamMs,sample.drift);
+        put(game+128,uint32_t(correction.lastDrift));
+        put(game+156,uint32_t(correction.delay));
+        put(game+168,uint32_t(correction.positive));
+        put(game+172,uint32_t(correction.negative));
+        put(game+216,uint32_t(correction.hold));
+        const auto run = [&](bool reuseContacts) {
+            const bool advance = phase != 2 || correction.advanceClock();
+            runStageCallback(scene,game,tutorial,reuseContacts,advance);
+            put(game+216,uint32_t(correction.hold));
+        };
+        if (decision.second) {
+            run(false);
+            put(game+132,word(game+132)+1);
+        }
+        run(decision.second);
         if (!word(game+12) && word(callback+4) == 0x1015e6c0) put(game+0x10,1);
         if (word(game+12) == 1 && ready[0x16]) put(game+0x10,2);
         // 10160510 calls 1015E610 on the duration boundary before
@@ -12767,6 +12806,21 @@ void OriginalProcesses::finishFrame() {
             impl_->close();
         throw;
     }
+}
+void OriginalProcesses::sampleStageClock() {
+    // The previous finishFrame can retire the stage. Sample stream zero
+    // only if the same process owner still has a live stage.
+    if (!impl_->activeSession || !impl_->following ||
+        (impl_->followingId != 27 && impl_->followingId != 37)) return;
+    auto &post = *impl_->following;
+    auto &clock = post.tutorialClock;
+    uint32_t ms = 0;
+    if (clock.tick > 0 && clock.correctionFrames <= 0) {
+        if (!post.tutorialStreamMs) throw Error("Missing stage music clock");
+        ms = post.tutorialStreamMs();
+    }
+    clock.drift = StageClockCorrection::measure(clock.tick,clock.timingOption,ms,clock.correctionFrames);
+    clock.sampled = true;
 }
 BootPanel OriginalProcesses::panel() const {
     return impl_->panel;
