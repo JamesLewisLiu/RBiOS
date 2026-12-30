@@ -1878,8 +1878,8 @@ displayed gauges and rebuilds both CPU sequences in shared stream order.
 durations. 1014F220 places up to five lines per side with alignment 3,2,
 opponent rotation pi and unused positions (-100,0). Tests cover selective
 stream stop, score and RNG reset, a long-note tie, unused positions and
-the mounted tutorial chart. Only initialization state has been checked.
-The next display callback is 1014C370. Frame playback remains open.
+the mounted tutorial chart. The [award panel](GAME_PRESENTATION.md#full-combo-and-excellent)
+uses these anchors during the mounted guest stage.
 
 ### Initial tutorial activation
 
@@ -2772,7 +2772,7 @@ song picker, persistent player record or alternative Release entry is used.
 | 101554C0, 100A48C0, 1016ACA0 | Seed the route state, copy the stage scales and gauges, and select both timing tables using stage +40. GOOD OFF comes from configuration +224. |
 | 10153C00, 10157DF0, 10157EA0, 10160E00 | Bind the 37 movie descriptors and the stage panel. Reset the object pools, callback state, score and stream before starting the display. The tutorial and guest share the stage implementation with separate charts and options. |
 | 10160800, 1015EF50, 1015FC60 | Advance the first-play prompt, ready movie and live session. Use 60 Hz logic from tick -150, the current app RNG, stage timing and cabinet contacts. BM2D submits the original frame, sprites, note movies, score and achievement digits. |
-| 1015EA10, 1015EA80, 1015FB80 | A drained ordinary session requests phase 4 directly. A nonzero +177 requests phase 3 first. That callback retires both players, stops stream zero and sets +176 at age 120. |
+| 1015EA10, 1015EA80, 1015FB80 | A stage meeting the launch, time, combo and peer conditions requests phase 4. A nonzero +177 requests phase 3 first. That callback retires both players, stops stream zero and sets +176 at age 120. |
 
 The host command below requires the supplied read-only root and a built
 data test executable. The PE runs only in the external verification tool.
@@ -2801,10 +2801,10 @@ checks with the original mounted assets and controlled contacts. The
 separate 9,236 StageSession runs compare to the saved native baseline.
 Neither check establishes end-to-end parity with a physical cabinet.
 
-Live play still uses the session drain check. Full combo-animation
-gating, clock corrections against actual audio samples, all effects and
-physical Metal and touch verification remain outstanding. The default
-Release USB failure is independent of the isolated roots.
+Live play now checks the [original result conditions](GAME_PRESENTATION.md#stage-admission-to-results).
+Audio clock corrections, remaining effects and physical Metal and touch
+verification remain outstanding. The production cabinet check remains
+independent of the isolated stage fixtures.
 
 ## Guest stage result records
 

@@ -1054,6 +1054,22 @@ class OriginalProcesses {
         };
         std::function<unsigned(const GaugeFrame &)> updateTutorialGauges;
         std::function<void()> hideTutorialLongSprites, startTutorialReady;
+        // CStageCombo, 1014EA80 and 1014F140. The two sides share
+        // the darkening layer, the panel timer and the cue latch.
+        struct ComboPanel {
+            std::array<int32_t,2> kind{{-1,-1}};
+            std::array<uint32_t,19> elapsed{};
+            uint32_t playing = 0, waiting = 0, age = 0;
+            bool active = false, finished = false, announced = false;
+            void award(unsigned side, int32_t medal, bool limitRival);
+            void advance(uint32_t ended, OriginalRandom &,const std::function<void(int32_t)> &play);
+        };
+        std::function<uint32_t(const ComboPanel &)> updateStageCombo;
+        struct StageEnd {
+            int32_t tick, minimum, duration, launched, objects;
+            bool retired, comboActive, comboDone, waitForPeer, peerDone;
+            bool ready() const; // 1015EA10
+        };
         using ComboLines = std::array<MotionPoint,10>;
         static ComboLines comboLines(const MusicSheet &,const FieldGeometry & = {});
         std::function<void(const ComboLines &)> positionComboLines;

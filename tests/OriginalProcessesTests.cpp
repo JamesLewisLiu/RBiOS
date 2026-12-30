@@ -4066,8 +4066,76 @@ void batch() {
 } // namespace
 int main(int argc, char **argv) {
     try {
-        if (argc == 1) musicPreviewTrace(false);
+        if (argc == 1) {
+            musicPreviewTrace(false);
+            using Post = Dispatch::PostCaution;
+            Post::ComboPanel panel;
+            auto random = OriginalRandom::seeded(37);
+            auto expected = random;
+            std::vector<int32_t> cues;
+            const auto play = [&](int32_t id) { cues.push_back(id); };
+            panel.award(0,0,false);
+            CHECK(!panel.active && !panel.playing);
+            panel.award(1,1,true);
+            CHECK(panel.playing == ((31u << 14)|2) && panel.waiting == 2);
+            for (unsigned i = 0; i < 25; ++i) panel.advance(0,random,play);
+            CHECK(cues.empty() && panel.age == 25 && random.words == expected.words);
+            panel.award(0,0x13,false);
+            CHECK(panel.age == 0 && panel.active && !panel.finished);
+            CHECK(panel.kind[0] == 1 && panel.kind[1] == 0);
+            for (unsigned i = 0; i < 20; ++i) panel.advance(0,random,play);
+            CHECK(cues.empty());
+            panel.advance(0,random,play);
+            CHECK(cues == std::vector<int32_t>({18752,17072+int((expected.next() & 0x7fffffffu)%3)*80}));
+            CHECK(random.words == expected.words);
+            const auto black = panel.elapsed[8];
+            panel.award(1,3,false);
+            CHECK(panel.elapsed[8] == black && panel.age == 21);
+            for (unsigned i = 21; i < 169; ++i) panel.advance(UINT32_MAX,random,play);
+            CHECK(panel.active && !panel.finished);
+            panel.advance(UINT32_MAX,random,play);
+            CHECK(!panel.active && panel.finished && panel.age == 170);
+            Post::StageEnd state{901,900,900,100,100,false,true,false,false,false};
+            CHECK(!state.ready());
+            state.comboDone = true;
+            CHECK(state.ready());
+            state.waitForPeer = true;
+            CHECK(!state.ready());
+            state.tick = 1560;
+            CHECK(state.ready());
+        }
         if (argc == 2) {
+            if (std::string_view(argv[1]) == "--stage-end") {
+                Dispatch::PostCaution::StageEnd s{};
+                while (std::cin >> s.tick >> s.minimum >> s.duration >> s.launched >> s.objects >>
+                       s.retired >> s.comboActive >> s.comboDone >> s.waitForPeer >> s.peerDone)
+                    std::cout << s.ready() << '\n';
+                return 0;
+            }
+            if (std::string_view(argv[1]) == "--stage-combo") {
+                unsigned frames, limited;
+                OriginalRandom random;
+                while (std::cin >> frames >> limited >> random.words[0] >> random.words[1] >>
+                       random.words[2] >> random.words[3]) {
+                    Dispatch::PostCaution::ComboPanel panel;
+                    for (unsigned i = 0; i < frames; ++i) {
+                        int local, rival;
+                        uint32_t ended;
+                        if (!(std::cin >> local >> rival >> ended)) throw Error("Incomplete combo trace");
+                        panel.award(0,local,limited);
+                        panel.award(1,rival,limited);
+                        std::vector<int32_t> cues;
+                        panel.advance(ended,random,[&](int32_t id) { cues.push_back(id); });
+                        std::cout << panel.active << ' ' << panel.finished << ' ' << panel.announced
+                                  << ' ' << panel.kind[0] << ' ' << panel.kind[1] << ' ' << panel.waiting
+                                  << ' ' << panel.age << ' ' << panel.playing;
+                        for (auto w : random.words) std::cout << ' ' << w;
+                        for (auto id : cues) std::cout << ' ' << id;
+                        std::cout << '\n';
+                    }
+                }
+                return 0;
+            }
             if (std::string_view(argv[1]) == "--panel-grade") {
                 Dispatch::CardSummary panel{};
                 while (std::cin >> panel.grade) {

@@ -1,5 +1,7 @@
 # Current status
 
+[Full Combo and Excellent](GAME_PRESENTATION.md#full-combo-and-excellent) run through the stage result transition. Two mounted guest routes achieved a 214 combo using cabinet contacts and completed the three-stage flow.
+
 [Hold exit particles](GAME_PRESENTATION.md#hold-exit-particles) now share the native stage random stream. A mounted cabinet-input route completed three long notes and returned through the three-stage guest flow.
 
 [Wall actors and opponent visibility](GAME_PRESENTATION.md#wall-actors-and-display-options) now follow the supplied movement and display state. The two exported wall timelines have empty display lists. The mounted tests check actor placement, timing and release.

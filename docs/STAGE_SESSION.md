@@ -8,7 +8,7 @@ Local work and validation stay under `E:\MBR-2019121100\IDA`. No original game p
 
 A launch configuration is reconstructed from `100A3540` for initial objects and `100A3380` for judgment-created targets. `1015AB50` copies linked motion or builds the initial route. `1015AAD0` builds route geometry against chart opposite-side, and `1015A970` / `1015B060` implement dynamic Just Reflec redirection and active chain propagation. Top-entry timeline reset retains already-built route geometry. The original type-3 tempo command imports the float at wire +16; `bpmAt` follows ordered `10148E80` lookup.
 
-`SessionOptions.endTick` is the **minimum completion tick**, default 1000 from `10149010` / global `1247930C`. It is not catalog +464. `1015EA10` also has a header duration +660-tick upper bound. The numeric adapter waits for all generated note slots to drain; the original end-presentation actor is not reconstructed by this class.
+`SessionOptions.endTick` is the **minimum completion tick**, default 1000 from `10149010` / global `1247930C`. It is not catalog +464. `1015EA10` also has a header duration +660-tick upper bound. The standalone numeric audit waits for all generated slots to drain. In live play, the scene keeps ticking while the [award panel and peer gates](GAME_PRESENTATION.md#stage-admission-to-results) resolve.
 
 ## Ordering and deterministic input
 

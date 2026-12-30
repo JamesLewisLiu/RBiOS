@@ -409,6 +409,63 @@ FieldGeometry OriginalProcesses::PostCaution::StageRequest::geometry() const {
     return field;
 }
 
+void OriginalProcesses::PostCaution::ComboPanel::award(unsigned side, int32_t medal, bool limitRival) {
+    // 1015F6E0 dispatches the award only for a completed full combo.
+    if (side > 1 || !(medal & 1)) return;
+    kind[side] = (medal & 0x10) != 0;
+    const unsigned text = 4*unsigned(kind[side])+side;
+    auto start = [&](unsigned index) {
+        elapsed[index] = 0;
+        playing |= 1u << index;
+    };
+    if (!side || !limitRival) {
+        start(text+2);
+        waiting |= 1u << (text+2);
+        if (!(playing & (1u << 8))) start(8);
+    }
+    start(text);
+    waiting |= 1u << text;
+    for (unsigned i = 0; i < 5; ++i) start(9+5*side+i);
+    if (!side) age = 0;
+    active = true;
+    finished = false;
+}
+void OriginalProcesses::PostCaution::ComboPanel::advance(
+    uint32_t ended, OriginalRandom &random, const std::function<void(int32_t)> &play) {
+    if (!active) return;
+    if (kind[0] >= 0 && age == 20) {
+        if (!play) throw Error("Missing stage combo sound service");
+        play(0x2000+132*80);
+        if (!announced) {
+            // 100A6950 and 100A68F0 read adjacent three-entry tables.
+            const unsigned variant = (random.next() & 0x7fffffffu)%3;
+            play((kind[0] ? 17072 : 16832)+int32_t(variant)*80);
+            announced = true;
+        }
+    }
+    ++age;
+    playing &= ~ended;
+    for (unsigned i = 0; i < elapsed.size(); ++i)
+        if (playing & (1u << i)) ++elapsed[i];
+    // The original scan stops at the first movie that is still playing.
+    for (unsigned i = 0; i < elapsed.size(); ++i) {
+        const unsigned bit = 1u << i;
+        if (!(waiting & bit)) continue;
+        if (playing & bit) return;
+        waiting &= ~bit;
+    }
+    if (age >= 170) {
+        active = false;
+        finished = true;
+    }
+}
+bool OriginalProcesses::PostCaution::StageEnd::ready() const {
+    if (retired) return true;
+    if (tick < minimum) return false;
+    if (int64_t(tick) >= int64_t(duration)+660) return true;
+    return launched >= objects && (comboDone || !comboActive) && (!waitForPeer || peerDone);
+}
+
 OriginalProcesses::PostCaution::ComboLines
 OriginalProcesses::PostCaution::comboLines(const MusicSheet &sheet,const FieldGeometry &field) {
     // 1014A130 updates the running maximum while walking backwards.
@@ -6445,7 +6502,8 @@ struct OriginalProcesses::Impl {
     struct StageRuntime {
         int hint = -1;
         unsigned promptAge = 0, tempoCursor = 0;
-        bool hintClosing = false, complete = false;
+        bool hintClosing = false;
+        PostCaution::ComboPanel combo;
         Title::StartButton skip;
     } stageRuntime;
     void resetStageMain(uint32_t game,bool tutorial) {
@@ -6483,7 +6541,9 @@ struct OriginalProcesses::Impl {
             if (!following->positionComboLines) throw Error("Missing tutorial combo service");
             following->positionComboLines(PostCaution::comboLines(*activeSheet,touchField));
             put(combo+0x84,0);
-            combo[0x14] = 0;
+            combo[0x14] = combo[0x16] = combo[0x98] = 0;
+            put(combo+0x90,UINT32_MAX);
+            put(combo+0x94,UINT32_MAX);
             auto *lines = at(target(panel+0x70));
             lines[0x14] = 1;
             for (unsigned off : {0x1c,0xa4,0xa8,0x7c}) put(lines+off,0);
@@ -6870,6 +6930,25 @@ struct OriginalProcesses::Impl {
             if (slot[0x21]) std::memcpy(slot+0x74,pending[i].data(),pending[i].size());
         }
     }
+    void stepStageCombo(uint8_t *panel) {
+        auto &combo = stageRuntime.combo;
+        if (!combo.active) return;
+        if (!following->updateStageCombo || !following->tutorialRandom)
+            throw Error("Missing stage combo services");
+        const auto ended = following->updateStageCombo(combo);
+        combo.advance(ended,*following->tutorialRandom,following->play);
+        auto *actor = at(target(panel+0x6c));
+        actor[0x14] = combo.active;
+        actor[0x16] = combo.finished;
+        for (unsigned i = 0; i < 2; ++i) {
+            actor[0x6c+i] = combo.kind[i] >= 0;
+            put(actor+0x90+4*i,uint32_t(combo.kind[i]));
+        }
+        for (unsigned i = 0; i < combo.elapsed.size(); ++i)
+            actor[0x6e + i] = (combo.waiting >> i) & 1;
+        put(actor+0x84,combo.age);
+        actor[0x98] = combo.announced;
+    }
     void updateStageDisplay(uint8_t *panel,unsigned elapsed) {
         // 10160D14 -> 10153D20. The ready, line and top callbacks were
         // queued during activation. The other callbacks are already installed.
@@ -6900,7 +6979,6 @@ struct OriginalProcesses::Impl {
             advance(p);
         };
         advance(child(0x64));
-        // Damage is idle, combo is disabled.
         auto *lines = child(0x70);
         fadeIn(lines);
         put(lines+0xa4,word(lines+0x1c));
@@ -7237,6 +7315,11 @@ struct OriginalProcesses::Impl {
                     recording.append(source.id,event.replayCursor,judgment.grade,judgment.reason);
                 }
                 stageJudgment(game,event);
+                if (event.result.medal & 1) {
+                    const auto *panel = at(target(game+0x58));
+                    const auto *combo = at(target(panel+0x6c));
+                    stageRuntime.combo.award(unsigned(event.side),event.result.medal,word(combo+0x8c) != 0);
+                }
                 if (observe) observe(event);
                 const auto &result = event.result.original;
                 const auto *bank = at(target(game+0x4c));
@@ -7254,8 +7337,11 @@ struct OriginalProcesses::Impl {
                     publishReflecTrails(at(target(game+0x58)),snapshot);
                 hadTrails = !snapshot.trails.empty();
                 if (present) present(snapshot);
-                stageRuntime.complete = snapshot.complete;
-                put(game+108,snapshot.processed);
+                // 1015E750 counts object launches. 1015F8C0 counts
+                // judgments separately, including repeated hold events.
+                put(game+108,snapshot.created);
+                put(game+120,snapshot.processed);
+                stepStageCombo(at(target(game+0x58)));
                 auto *bank = at(target(game+0x4c));
                 put(at(target(game+0x3c),0xa0),snapshot.rivalSoundCursor);
                 if (word(bank+0x38))
@@ -9381,6 +9467,7 @@ struct OriginalProcesses::Impl {
             put(render+756,0);
             game[105] = 1;
         } else if (word(callback+4) != 0x1015e6c0) throw Error("Unknown stage callback");
+        if (word(game+12) != 2) stepStageCombo(panel);
         updateStageDisplay(panel,elapsed);
         if (!tutorial && word(callback+4) == 0x10160800 && word(callback+20) == 2)
             stepStagePrompt(panel);
@@ -9408,10 +9495,17 @@ struct OriginalProcesses::Impl {
         put(callback+0x24,word(callback+0x24)+1);
         if (!word(game+12) && word(callback+4) == 0x1015e6c0) put(game+0x10,1);
         if (word(game+12) == 1 && ready[0x16]) put(game+0x10,2);
-        // 1015EA10 / 1015EA80. Only retirement enters 1015FB80.
-        // A normally drained stage goes directly to the results callback.
-        if (!tutorial && word(game+12) == 2 && (game[177] || stageRuntime.complete))
-            put(game+16,game[177] ? 3 : 4);
+        // 10160510 checks 1015EA10 after 10148FB0 advances the clock.
+        if (!tutorial && word(game+12) == 2) {
+            const auto *sheet = at(target(game+0x3c));
+            const auto *combo = at(target(panel+0x6c));
+            const auto &clock = following->tutorialClock;
+            const PostCaution::StageEnd end{
+                clock.tick,clock.end,int32_t(word(sheet+80)),int32_t(word(game+108)),
+                int32_t(word(sheet+64)),game[177] != 0,combo[20] != 0,combo[22] != 0,
+                game[101] != 0,game[136] != 0};
+            if (end.ready()) put(game+16,game[177] ? 3 : 4);
+        }
         if (!tutorial && word(game+12) == 3 && game[176]) put(game+16,4);
     }
     void bindSongCaptions(uint32_t owner,unsigned offset,unsigned listOffset,unsigned song,

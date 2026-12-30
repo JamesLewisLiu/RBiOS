@@ -738,9 +738,13 @@ struct StageSession::Impl {
         bool any = false;
         for (auto *s : order)
             any = any || s->frame.active;
-        complete =
-            tick >= options.endTick && ((createdCount >= int(sheet.objects.size()) && !any) ||
-                                        tick >= millisecondsToTicks(sheet.chart.durationMs) + 660);
+        // A live scene evaluates its remaining presentation and peer
+        // conditions after the clock increment. Offline audits drain all actors.
+        const bool stage = live && actors.mode != 6;
+        const auto clock = int64_t(tick)+int(stage);
+        complete = clock >= options.endTick &&
+                   ((createdCount >= int(sheet.objects.size()) && (stage || !any)) ||
+                    clock >= millisecondsToTicks(sheet.chart.durationMs) + 660);
     }
 };
 StageSession::StageSession(MusicSheet s, SessionOptions o)
@@ -748,9 +752,9 @@ StageSession::StageSession(MusicSheet s, SessionOptions o)
 StageSession::StageSession(MusicSheet sheet,SessionOptions options,SessionActors &actors,OriginalRandom &stream)
     : impl(std::make_unique<Impl>(std::move(sheet),std::move(options),&actors,&stream)) {}
 void StageSession::advanceLiveTick(int32_t tick, std::array<int32_t,2> modes, TouchState &contacts) {
-    // The mode-six scene polls its AFP/network completion path even after
-    // the last actor drains. A delayed stream can finish after endTick.
-    if (!impl->live || tick != impl->tick+1 || (impl->complete && impl->actors.mode != 6))
+    // Keep delivering the original ticks while the panel or peer is
+    // pending. The scene owner closes the live session at 1015EA10.
+    if (!impl->live || tick != impl->tick+1)
         throw Error("Unexpected live stage tick");
     impl->options.inputModes = modes;
     impl->touch.state = contacts;

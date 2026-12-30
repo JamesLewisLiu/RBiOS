@@ -36,6 +36,8 @@ def run(root, executable):
         ("--multi-reflec", "slot1", False),
         ("--multi-bigbang", "slot1", False),
         ("--multi-hold", "slot1", False),
+        ("--multi-fullcombo", "slot1", False),
+        ("--multi-excellent", "slot1", False),
         ("--multi-service", "service", False),
         ("--multi-coin-timeout", "slot1", True),
     ):
@@ -76,6 +78,13 @@ def run(root, executable):
                 if count != expected_count or int(after.split("score=")[1].split()[0]) != expected_score:
                     raise ValueError(f"Unexpected Just Reflec score {launch} {before} {after}")
                 print("PASS", launch, after, flush=True)
+        if route in ("--multi-fullcombo", "--multi-excellent"):
+            combo = [line for line in lines if line.startswith("combo awards=")]
+            score, rate, mask = (944, 10000, 16208) if route == "--multi-excellent" else (942, 9977, 16133)
+            if (len(results) != 3 or f" score={score} " not in results[0] or f" rate={rate} " not in results[0]
+                    or combo != [f"combo awards=1 mask={mask} start=5886 end=6065 updates=180 sounds=1/1"]):
+                raise ValueError(f"Unexpected combo result {combo} {results}")
+            print("PASS", *combo, results[0], flush=True)
         if route == "--multi-hold":
             contacts = [line for line in lines if line.startswith("hold contacts ")]
             if (len(results) != 3 or " score=817 " not in results[0] or

@@ -82,6 +82,10 @@ Linked routing follows 10158A20 and 1015A7C0.
 [Hold exit particles](GAME_PRESENTATION.md#hold-exit-particles)
 cover 10159B30, 101589B0, 10157A60, 1015BB70, 1015BA70 and 1015B9D0.
 
+[Full Combo and Excellent](GAME_PRESENTATION.md#full-combo-and-excellent)
+cover 1015F6E0, 101647C0, 1014EA80 and 1014F140. Stage completion
+uses the 1015E750 launch count and 1015EA10 gates.
+
 ## Format and platform evidence
 
 KBinXML/IFS/AVSLZ reading is checked against kbinxml/ifstools. Original PCM/MS ADPCM is compared with FFmpeg, trimming only padding outside fact frame count. Archive-wide audits and isolated function comparisons are different forms of evidence.

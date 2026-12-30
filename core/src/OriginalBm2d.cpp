@@ -3782,13 +3782,43 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         return uint32_t(sprites.size());
     };
     services.positionComboLines = [this](const Post::ComboLines &points) {
+        auto &layers = impl_->tutorialLayers;
+        for (unsigned i = 0; i < Post::comboLayers.size(); ++i)
+            layers.at(9+i).visible = false;
         for (unsigned i = 0; i < points.size(); ++i) {
-            auto &layer = impl_->tutorialLayers.at(18+i);
+            auto &layer = layers.at(18+i);
             layer.originX = points[i].x;
             layer.originY = points[i].y;
             layer.rotation = i < 5 ? 0.f : 3.1415927410125732f;
             layer.alignment = {3,2};
+            // 1014F220 aligns to bottom center, then turns the five
+            // rival rays through pi around that registration point.
+            const auto &bounds = layer.timeline->location;
+            const float x = .5f*(bounds[0]+bounds[1]), y = bounds[3];
+            auto &m = layer.placement;
+            m.a = m.d = std::cos(layer.rotation);
+            m.b = std::sin(layer.rotation);
+            m.c = -m.b;
+            m.tx = -(m.a*x+m.c*y);
+            m.ty = -(m.b*x+m.d*y);
         }
+    };
+    services.updateStageCombo = [this](const Post::ComboPanel &combo) {
+        uint32_t ended = 0;
+        for (unsigned i = 0; i < combo.elapsed.size(); ++i) {
+            auto &movie = impl_->tutorialLayers.at(9+i);
+            const auto bit = 1u << i;
+            movie.visible = (combo.playing & bit) != 0;
+            if (!movie.visible) continue;
+            const auto age = combo.elapsed[i];
+            movie.tick = movie.timeline->playFromIndex(movie.name,0,age);
+            movie.options.playbackTicks = age;
+            if (movie.tick+1 == movie.frames) {
+                ended |= bit;
+                movie.visible = false;
+            }
+        }
+        return ended;
     };
     services.advanceReady = [this](unsigned age) {
         auto &ready = impl_->tutorialLayers.at(6);

@@ -72,6 +72,65 @@ Before the frame integration, all 2,309 enabled catalog charts passed with 522,0
 
 Reports remain in ignored .build output inside the analysis directory. They contain metadata, not exported media. Host command/bitmap checks do not establish SpriteKit pixels, device performance or audible synchronization. The frame implementation at `9cbc657` passed the Apple archive and all 21 simulator tests, including nested-mask GPU checks at 50/75/100%. A user screenshot shows stage completion after the earlier viewport correction. The new original frame graphics require device installation testing.
 
+## Full Combo and Excellent
+
+1015F6E0 calls the award actor only after the event count is met and
+the selected gauge is alive. Mode six skips the award. The original
+medal at 101647C0 requires a clear, the full-combo flag and exactly
+the expected number of judgments. Bit 0 starts the panel. Bit 4 chooses
+Excellent when GREAT and GOOD both have count zero. KEEP does not
+disqualify a long note.
+
+| Address | Restored behavior |
+| --- | --- |
+| 1014EC50 | Bind 19 movies from package 36. The opponent display option comes from row +0x424. |
+| 1014A130, 1014F220 | Find up to five final lanes per side using hold and Switch durations. Align each line at bottom center. Rotate the rival lines by pi about that anchor. |
+| 1014EA80 | Restart the side's text, effect and five lines. Start the darkening clip only if it is inactive. The opponent option suppresses the rival burst and darkening request. The text and lines still start. |
+| 1014F140 | Track the requested text and burst masks in index order. Stop scanning on the first unfinished clip. Finish only after all tracked clips have ended and at least 170 updates have elapsed. |
+| 100A6950, 100A68F0 | At local age 20 play SD9 slot 132 and, once per panel, one of three voices. The voice index uses the low 31 bits of one shared random word modulo three. Slots 108 through 110 are Full Combo and 111 through 113 are Excellent. |
+| 10160510, 1015EA10, 1015EA80 | After advancing the stage clock, check the object launch count, panel and peer flags before requesting the result phase. |
+
+The 0x9C actor mirrors active and done at +20 and +22, side flags at
++108, tracked layer flags at +110, age at +132, side kinds at +144
+and +148, and the one-shot voice latch at +152. A local award resets
+age, while a rival award can overlap it without resetting that clock.
+The BM2D adapter advances each instance independently. The supplied text
+and darkening exports have 180 frames. The bursts and lines have 120.
+
+### Stage admission to results
+
+1015E750 increments game +108 when creating either a source or a
+judgment-linked object. Game +120 counts judgment events, including
+sustain events. Reaching the minimum tick requires the former count
+to reach sheet +64. The combo actor must be inactive or signal done.
+When game +101 is set, game +136 must also be set. The end check does
+not manufacture that signal. Retirement has priority and requests phase
+3. At or after the minimum, the chart duration plus 660 ticks releases
+any remaining wait.
+
+### Verification
+
+With RBIOS_GAME_ROOT pointing to the supplied tree, run
+`tools/verify_original_stage_combo.py` after the host build. It compares
+1,152 stage exit decisions and 17,280 panel updates against the original
+instructions. The fixture supplies AFP end times and audio receivers.
+It checks short and long clips, both sides, staggered awards, the shared
+layer, repeated notifications, voice IDs and random state.
+
+The mounted guest routes use the normal cabinet input, including
+simultaneous taps and held contacts on song 700. The Full Combo route
+delays the first ordinary tap by three ticks. The Excellent route uses
+the nominal tick for every tap. Each route produced a 214 combo, 78
+KEEP judgments and no misses. Full Combo scored 942 at 99.77 percent
+with one GREAT. Excellent scored 944 at 100 percent. Both updates
+started on stage update 5,886 and finished on 6,065. The panel held
+the result transition for 59 updates beyond the song boundary. Both
+routes completed the next two songs and returned to title.
+
+These are host display-list captures and controlled input traces.
+Final device blend, sound latency, peer behavior and end-to-end cabinet
+parity remain unverified.
+
 ## Hold exit particles
 
 10159B30 interpolates the remaining hold endpoint and calls 101589B0
