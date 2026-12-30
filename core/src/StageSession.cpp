@@ -382,18 +382,20 @@ struct StageSession::Impl {
             create(size_t(link), configureChartRoute(in));
         }
     }
-    void specialRoute(Slot &s) {
-        s.config.pathClass = 2 - (s.config.noteVariant != 0);
-        s.config.overrideKind = s.config.pathKind == 7 || s.config.pathKind == 8 ? 0
-                                : s.config.pathKind == 9                         ? 1
-                                                                                 : -1;
+    void specialRoute(Slot &s, int32_t kind) {
+        // 100A3340 and 1015A970 share the redirect for local and CPU launches.
+        s.config.pathClass = kind == 2 ? 0 : 2 - (s.config.noteVariant != 0);
+        s.config.overrideKind = kind;
         redirectRoute(s.routeInput, s.config, {s.frame.x, s.frame.y}, options.input.field);
         rebuild(s);
         s.position.suppressOnce = true;
         s.frame.pathReady = true;
         s.note.special = true;
         const auto &o = sheet.objects[s.object];
-        players[unsigned(o.oppositeSide)].consumeJustReflec();
+        // 1015A160 -> 10164DC0. Offline players share score effect 5.
+        const auto sender = unsigned(o.oppositeSide);
+        players[sender].consumeJustReflec();
+        battle.applyEffect(5, sender, 0, 0, actors.mode == 6);
         // 10160620 upgrades the initiating local note. Sheet +12 is
         // the signed group from PLY +10, expanded by 1014A230.
         if (o.side && options.onJustReflec) options.onJustReflec(o.source.group);
@@ -472,16 +474,26 @@ struct StageSession::Impl {
                 c.field = options.input.field;
                 c.path = {s->config.pathKind, int(s->route.route.intermediateCount),
                           s->config.overrideKind};
-                c.acceptRemoteRoute = [] { return false; }; // explicit offline: no remote session
-                c.specialRouteAvailable = [&] {
-                    return s->config.parameter == 0 && o.attributes[0] == 0 &&
-                           s->config.pathKind >= 7 && s->config.pathKind <= 9;
-                };
-                c.buildSpecialRoute = [&] {
-                    specialRoute(*s);
+                const bool eligible = s->config.parameter == 0 && o.attributes[0] == 0;
+                const auto redirect = [&](int32_t kind) {
+                    specialRoute(*s, kind);
                     c.path = {s->config.pathKind, int(s->route.route.intermediateCount),
                               s->config.overrideKind};
                 };
+                c.tryLocalReflec = [&] {
+                    // 1015A9F0 uses note +216, even if another finger has since scored.
+                    if (!eligible || players[unsigned(o.oppositeSide)].justReflec < 100)
+                        return false;
+                    const auto flick = touch.state.justReflec(s->note.judgment.contactId);
+                    if (!flick) return false;
+                    s->config.direction = flick->direction;
+                    redirect(flick->kind);
+                    return true;
+                };
+                c.specialRouteAvailable = [&] {
+                    return eligible && s->config.pathKind >= 7 && s->config.pathKind <= 9;
+                };
+                c.buildSpecialRoute = [&] { redirect(s->config.pathKind == 9 ? 1 : 0); };
                 c.initializeTopTimeline = [&] {
                     s->motion =
                         MotionTimeline::initialize(s->route.route, s->note.judgment.relativeTick,

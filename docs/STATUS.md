@@ -1,5 +1,7 @@
 # Current status
 
+[Local Just Reflec](STAGE_SESSION.md#local-just-reflec) now uses calibrated touch history and accounts for offline launch bonuses. The mounted guest route is a host fixture. Production still stops at the unavailable cabinet security device.
+
 Updated 2026-12-21. Implementation, host validation, Apple builds and device play are separate claims. The complete migration is not finished. The native menu/harness flow does not meet the corrected original-execution requirement and is not the production runtime.
 
 | Area | Implemented or verified | Remaining work |

@@ -3,6 +3,7 @@
 #include "rb/Motion.hpp"
 #include <array>
 #include <functional>
+#include <optional>
 #include <vector>
 namespace rb {
 bool fieldContains(const FieldGeometry &, int32_t direction, int32_t y, int32_t radius,
@@ -19,6 +20,10 @@ struct TouchContact {
     uint8_t stateBits = 0;
     bool selected = false, captured = false, blocked = false;
     float reuseDelay = 0; // +60; first-press writes 40 for ordinary notes
+    TouchPoint initial{x, y}; // slot +8/+12, retained through the release sample
+};
+struct ReflecFlick {
+    int32_t direction, kind; // 100A3340, path +36/+40
 };
 struct TouchState {
     std::array<TouchContact, 15> contacts{};
@@ -27,6 +32,7 @@ struct TouchState {
     bool held(const TouchRect &);                // 0x10061590 / 10061630
     bool supplementary(const TouchRect &) const; // 0x10061520
     TouchContact *find(int32_t);                 // 0x10061700
+    std::optional<ReflecFlick> justReflec(int32_t id); // 10178850 -> 100A2CC0
     bool press(const TouchRect &, bool allowSelected = false, bool capture = false,
                TouchPoint *output = nullptr); // 0x10061CB0 / 10061DF0
 };

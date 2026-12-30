@@ -7113,19 +7113,24 @@ struct OriginalProcesses::Impl {
             const auto &src = lastInput.contacts[i];
             contact = {};
             contact.reuseDelay = -1;
-            if (!src.active) continue;
+            // 10178850 looks up the launching contact by slot ID, including
+            // its release tick. Only state 1/2 is sent to the menu input.
+            const auto *slot = touchActive ? at(touchBlocks[1],4+64*i) : nullptr;
+            if (!src.active && !(slot && slot[0] && slot[32] == 4)) continue;
             contact.active = true;
-            contact.id = int32_t(src.id);
-            contact.x = src.x;
-            contact.y = src.y;
-            contact.stateBits = src.pressed ? 1 : 2;
+            contact.id = slot ? int32_t(word(slot+4)) : int32_t(src.id);
+            contact.x = slot ? int32_t(word(slot+24)) : src.x;
+            contact.y = slot ? int32_t(word(slot+28)) : src.y;
+            contact.initial = slot ? TouchPoint{int32_t(word(slot+8)), int32_t(word(slot+12))}
+                                   : TouchPoint{src.x, src.y};
+            contact.stateBits = slot ? slot[32] : (src.pressed ? 1 : 2);
             contact.blocked = src.claimed || tutorialEndButton.captured == src.id;
-            if (touchActive) std::memcpy(&contact.reuseDelay,at(touchBlocks[1],4+64*i+60),4);
+            if (slot) std::memcpy(&contact.reuseDelay,slot+60,4);
         }
         activeSession->advanceLiveTick(clock.tick,{int32_t(word(game+0x5c)),int32_t(word(game+0x60))},tutorialTouch);
         for (unsigned i = 0; touchActive && i < tutorialTouch.contacts.size(); ++i) {
             const auto &contact = tutorialTouch.contacts[i];
-            if (!contact.active) continue;
+            if (!contact.active || contact.stateBits == 4) continue;
             auto *slot = at(touchBlocks[1],4+64*i);
             slot[53] = contact.selected;
             slot[54] = contact.captured;

@@ -16,6 +16,45 @@ The shipped comparator `10157900` returns -1 for equal active ticks; host `std::
 
 `TouchInput` uses original stage match distance 70. UIKit supplies already inverse-transformed coordinates, and the fixed-frame adapter performs original association and reuse. Pausing must freeze the platform clock; cancelling or changing the viewport calls `cancelTouches()`. Passing a target later than the current tick processes every intermediate tick with the supplied snapshot. For historical input changes the caller must submit their original tick boundaries, rather than replaying the newest snapshot over old input. `ios/StageInputTimeline.swift` now supplies this adapter: it maps UIKit boot-monotonic timestamps to floor((audioSeconds + eventHost - audioHost) * 60), emits old-input ranges before each event tick, clamps stale events to the next unprocessed tick, retains future snapshots, and collapses same-tick updates. Its 11 independent XCTest cases include equivalent inputs under different display-frame cadences; execution awaits an Apple Swift/Xcode environment.
 
+## Local Just Reflec
+
+The active stage and standalone tracker retain each touch origin at slot +8/+12
+through its release frame. At age three, 1015B3F0, 1015B250 and 1015B0D0
+call 1015A9F0 on the eligible outgoing head. The sender needs at least 100
+meter units at that tick. Virtual +164 at 10158880 requires both the
+launch grade at motion +52 and the chart attribute at +276 to be zero.
+
+10178850 calls 10061700 with the ID at note +216. It uses current minus
+initial position, with single-precision stores after the angle and its
+quarter-turn offset. 100A2CC0 selects the direction from the sign after
+folding. 100A3340 installs kind 2 up to 30 degrees and kind 0 beyond it,
+with a minimum length of 40. The folded path requires a length of 50 and
+an angle within 45 degrees, and uses kind 1.
+
+1015A970 redirects the note and propagates the path to linked successors.
+For an offline sender, 1015A160 calls 10164DC0 to consume 100, count the
+launch and apply score effect 5, including ten points and gauge changes.
+10160620 and 1008FA90 mark the signed initiating group in the in-memory
+stage recording. No player history is written.
+
+### Verification
+
+- With RBIOS_GAME_ROOT set to the supplied directory, run
+  `tools/verify_original_reflec.py` after the host build. It compares
+  19,908 decisions against the original touch lookup and direction functions
+  at x87 precision 0x027F. The grid covers every integer displacement
+  between -70 and 70 on both axes, plus missing, pressed and released slots.
+- `tools/verify_score.py` compares 96 complete offline launch records
+  on both sides with 10164DC0, including saturation and rule flags.
+- `StageSessionTests` drives linked notes across the age-three gate,
+  including an unrelated second finger, release, short motion, grade
+  eligibility and the meter boundary. The mounted guest fixture uses
+  `--multi-reflec` to check cabinet input, the initiating head in memory,
+  result points and character experience against the ordinary tap route.
+
+The original launch actor at 10153BA0 has its own movie and particle
+lifetimes. These checks cover input, route selection and scoring only.
+
 ## Snapshot and presentation boundary
 
 ### Manual Switch sequences

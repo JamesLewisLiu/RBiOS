@@ -125,7 +125,7 @@ int main(int argc, char **) {
                     const auto &h = in.history[i];
                     uint32_t bits;
                     std::memcpy(&bits, &c.reuseDelay, 4);
-                    std::cout << c.active << ' ' << c.id << ' ' << h.initial.x << ' ' << h.initial.y
+                    std::cout << c.active << ' ' << c.id << ' ' << c.initial.x << ' ' << c.initial.y
                               << ' ' << h.previous.x << ' ' << h.previous.y << ' ' << c.x << ' '
                               << c.y << ' ' << unsigned(c.stateBits) << ' ' << h.heldFrames << ' '
                               << h.marker << ' ' << h.stationaryFrames << ' ' << h.age << ' '

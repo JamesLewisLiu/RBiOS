@@ -66,7 +66,7 @@ struct NoteFrameContext {
     NotePathState path;
     // Required only for original dynamic route branches. Mutate timeline/context
     // as the original helper does. No network is performed by this module.
-    std::function<bool()> acceptRemoteRoute;
+    std::function<bool()> tryLocalReflec;
     std::function<bool()> specialRouteAvailable;
     std::function<void()> buildSpecialRoute, applyPathPacket;
     std::function<void()> reflectionPresentation, holdPresentation;

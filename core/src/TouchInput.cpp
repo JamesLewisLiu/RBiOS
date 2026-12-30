@@ -24,8 +24,8 @@ bool duplicate(const TouchInput &in, TouchPoint p, const TouchInputConfig &confi
             if (h.heldFrames >= 2 && std::abs(int64_t(c.x) - p.x) < 40 &&
                 (c.y >= int64_t(config.blockTop) + config.blockHeight || c.y <= config.blockTop))
                 return true;
-        } else if ((c.stateBits & 1) && h.initial.x == p.x &&
-                   std::abs(int64_t(h.initial.y) - p.y) < 40)
+        } else if ((c.stateBits & 1) && c.initial.x == p.x &&
+                   std::abs(int64_t(c.initial.y) - p.y) < 40)
             return true;
     }
     return false;
@@ -134,7 +134,7 @@ void TouchInput::advance(const std::vector<TouchPoint> &points, const TouchInput
         c.x = p.x;
         c.y = p.y;
         c.active = true;
-        const int64_t dx = int64_t(p.x) - h.initial.x, dy = int64_t(p.y) - h.initial.y;
+        const int64_t dx = int64_t(p.x) - c.initial.x, dy = int64_t(p.y) - c.initial.y;
         if (!h.moved && dx * dx + dy * dy >= 400)
             h.moved = true;
         ++h.heldFrames;
@@ -172,7 +172,7 @@ void TouchInput::advance(const std::vector<TouchPoint> &points, const TouchInput
             c.y = p.y;
             c.stateBits = 1;
             c.reuseDelay = -1;
-            h.initial = h.previous = p;
+            c.initial = h.previous = p;
             h.age = 1;
             h.updated = true;
             nextId = nextId == INT32_MAX ? 0 : nextId + 1;

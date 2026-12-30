@@ -194,9 +194,9 @@ void advanceNoteState(RuntimeNote &n, NoteFrame &f, MotionPosition &p, MotionTim
         if (!f.copiedPath && n.side == 1 && c.path.type == 1 &&
             (!(n.flags & 8) || f.previousId == -1)) {
             if (age == 3) {
-                if (!c.acceptRemoteRoute)
-                    throw Error("missing original remote route handler");
-                bool accepted = c.acceptRemoteRoute();
+                if (!c.tryLocalReflec)
+                    throw Error("missing local Just Reflec handler");
+                bool accepted = c.tryLocalReflec();
                 if (n.touch.region == 1)
                     force = !accepted;
             }

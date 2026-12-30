@@ -21,6 +21,12 @@ int main(int argc, char **) {
                         e.specialNote >> e.specialPenalty >> remote >> mode;
                     submitScore(b, p, e, remote, mode);
                     writeWire(b, p);
+                } else if (op == 'J') {
+                    unsigned side;
+                    std::cin >> side;
+                    p.consumeJustReflec();
+                    b.applyEffect(5, side, 0, 0, false);
+                    writeWire(b, p);
                 } else if (op == 'F') {
                     unsigned i, s;
                     int r, m;

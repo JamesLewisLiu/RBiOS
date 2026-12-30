@@ -9,6 +9,65 @@
 #include <numeric>
 using namespace rb;
 namespace {
+void checkReflec(int32_t meter, int32_t attribute, int32_t dx, int32_t dy, bool release,
+                 bool accepted) {
+    Chart chart;
+    chart.version = 20;
+    chart.bpm = 120;
+    chart.durationMs = 20000;
+    ChartObject parent, child;
+    parent.travelMs = child.travelMs = 1000;
+    parent.group = -1;
+    parent.flags = 0x30;
+    parent.links = {1};
+    child.id = 1;
+    child.startMs = 1000;
+    child.attributes[0] = uint8_t(attribute);
+    child.attributes[1] = 1;
+    chart.objects = {parent,child};
+    auto sheet = MusicSheet::load(chart,{});
+    sheet.prepare();
+    SessionActors actors;
+    actors.battle = initializeStageScore(StageScoreInitialization::offline(sheet,1));
+    actors.players[0].justReflec = meter;
+    actors.players[0].totalEvents = actors.players[1].totalEvents = 1;
+    auto rng = OriginalRandom::seeded(7);
+    unsigned recorded = 0;
+    SessionOptions options;
+    options.onJustReflec = [&](int16_t group) {
+        if (group != 0) throw Error("Wrong initiating Just Reflec note");
+        ++recorded;
+    };
+    StageSession session(sheet,options,actors,rng);
+    TouchInput input;
+    const auto config = TouchInputConfig::stage(options.input.field);
+    const auto step = [&](int tick, const std::vector<TouchPoint> &points) {
+        input.advance(points,config);
+        session.advanceLiveTick(tick,{0,1},input.state);
+    };
+    for (int tick = -150; tick < 60; ++tick) step(tick,{});
+    const auto head = session.snapshot().notes.at(0);
+    step(60,{{head.x,head.y}});
+    step(61,{{head.x+dx/2,head.y+dy/2}});
+    step(62,{{head.x+dx,head.y+dy}});
+    if (recorded || actors.players[0].justReflec != meter+5 || actors.battle.score[0] != 56)
+        throw Error("Unexpected pre-flick values " + std::to_string(actors.players[0].justReflec)
+                    + " / " + std::to_string(actors.battle.score[0]) + " / " + std::to_string(recorded));
+    const TouchPoint other{head.x+260,head.y};
+    input.state.lastSelectedId = 1;
+    if (release) step(63,{other});
+    else step(63,{other,{head.x+dx,head.y+dy}});
+    const auto frame = session.snapshot();
+    const auto target = std::find_if(frame.notes.begin(),frame.notes.end(),
+                                     [](const auto &n) { return n.object == 1; });
+    if (target == frame.notes.end() || target->special != accepted)
+        throw Error("Unexpected age-three Just Reflec state");
+    step(64,{{other.x,other.y-35}});
+    if (recorded != unsigned(accepted) || actors.players[0].usedJustReflec != int(accepted) ||
+        actors.players[0].justReflec != meter+5-100*accepted ||
+        actors.battle.score[0] != 56+10*accepted || actors.players[1].usedJustReflec)
+        throw Error("Incorrect Just Reflec charge or recording");
+}
 void checkSupplementalHold(bool enabled,bool secondFinger) {
     Chart chart;
     chart.version = 20;
@@ -70,6 +129,19 @@ void checkSupplementalHold(bool enabled,bool secondFinger) {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc > 1 && std::string(argv[1]) == "--reflec") {
+            TouchState state;
+            int32_t x, y, phase;
+            while (std::cin >> x >> y >> phase) {
+                state.contacts[0] = {true, 3, 550, 620, 2};
+                state.contacts[14] = {phase != 0, 7, x, y, uint8_t(phase)};
+                state.contacts[14].initial = {384,680};
+                const auto flick = state.justReflec(7);
+                std::cout << (flick ? flick->direction : -1) << ' '
+                          << (flick ? flick->kind : -1) << '\n';
+            }
+            return 0;
+        }
         if (argc > 1 && std::string(argv[1]) == "--sort") {
             size_t n;
             while (std::cin >> n) {
@@ -86,6 +158,14 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (argc < 2) {
+            checkReflec(95,0,0,-40,true,true);
+            checkReflec(95,0,48,-12,false,true);
+            checkReflec(95,0,-30,40,true,true);
+            checkReflec(94,0,0,-60,false,false);
+            checkReflec(95,1,0,-60,false,false);
+            checkReflec(95,0,0,-39,false,false);
+            checkReflec(95,0,0,49,true,false);
+            checkReflec(95,0,50,10,true,false);
             checkSupplementalHold(true,true);
             checkSupplementalHold(false,true);
             checkSupplementalHold(true,false);

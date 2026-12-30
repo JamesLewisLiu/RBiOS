@@ -59,6 +59,9 @@ The selected approach restores native C++ and replaces platform dependencies. x8
 
 Each component guide supplies additional fields, source positions, fixture boundaries and reproduction commands. ChartObject models wire fields, not an x86 overlay. Timing arithmetic explicitly preserves original 32-bit wrap where required.
 
+See [local Just Reflec](STAGE_SESSION.md#local-just-reflec) for the touch and
+scoring path at 1015A9F0, 10178850, 100A2CC0, 100A3340 and 10164DC0.
+
 ## Format and platform evidence
 
 KBinXML/IFS/AVSLZ reading is checked against kbinxml/ifstools. Original PCM/MS ADPCM is compared with FFmpeg, trimming only padding outside fact frame count. Archive-wide audits and isolated function comparisons are different forms of evidence.

@@ -2,7 +2,7 @@
 #include "Touch.hpp"
 namespace rb {
 struct TouchSlotHistory {
-    TouchPoint initial, previous;
+    TouchPoint previous;
     int32_t heldFrames = 0, marker = 1, stationaryFrames = 0, age = 0;
     bool moved = false, updated = false;
 };

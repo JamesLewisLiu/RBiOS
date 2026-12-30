@@ -73,6 +73,29 @@ TouchContact *TouchState::find(int32_t id) {
             return &c;
     return nullptr;
 }
+std::optional<ReflecFlick> TouchState::justReflec(int32_t id) {
+    // 10061700 also finds an active slot on its final state-4 sample.
+    const auto *c = find(id);
+    if (!c) return std::nullopt;
+    const int32_t dx = sub(c->x, c->initial.x), dy = sub(c->y, c->initial.y);
+    const float x = float(dx), y = float(dy);
+    const float square = float(double(x)*x + double(y)*y);
+    const float distance = float(std::sqrt(double(square)));
+    if (distance < 20) return std::nullopt;
+    // Keep both single-precision stores. A leftward horizontal flick gives
+    // +270 degrees and follows the folded branch at 100A2CC0.
+    constexpr float pi = 3.1415927410125732f;
+    const float angle = float(std::atan2(double(dy), double(dx)));
+    const float vertical = angle + pi * .5f;
+    float degrees = float(double(vertical) * 180.0 / double(pi));
+    const bool folded = degrees < -90 || degrees > 90;
+    if (degrees < -90) degrees = -(degrees + 180);
+    else if (degrees > 90) degrees = 180 - degrees;
+    const float magnitude = std::abs(degrees);
+    if (folded ? (magnitude > 45 || distance < 50) : distance < 40)
+        return std::nullopt;
+    return ReflecFlick{degrees >= 0, folded ? 1 : magnitude <= 30 ? 2 : 0};
+}
 bool TouchState::press(const TouchRect &r, bool allowSelected, bool capture, TouchPoint *out) {
     float closest = 9999.f;
     TouchContact *chosen = nullptr;

@@ -33,6 +33,7 @@ def run(root, executable):
         ("--multi-coin", "slot1", False),
         ("--multi-coin-touch", "slot1", False),
         ("--multi-switch", "slot1", False),
+        ("--multi-reflec", "slot1", False),
         ("--multi-service", "service", False),
         ("--multi-coin-timeout", "slot1", True),
     ):
@@ -63,6 +64,16 @@ def run(root, executable):
             if len(pairs) != 3 or results != reference:
                 raise ValueError(f"{route} unexpected filtered touch results {pairs} {results}")
             print("PASS matched three reference results", *pairs, flush=True)
+        if route == "--multi-reflec":
+            launches = [line for line in lines if line.startswith("JR stage=")]
+            if len(launches) != 3 or len(results) != 3:
+                raise ValueError("Missing Just Reflec stages")
+            for expected_count, launch, before, after in zip((6, 0, 0), launches, reference, results):
+                count = int(launch.split("launched=")[1].split()[0])
+                expected_score = int(before.split("score=")[1].split()[0]) + 10 * count
+                if count != expected_count or int(after.split("score=")[1].split()[0]) != expected_score:
+                    raise ValueError(f"Unexpected Just Reflec score {launch} {before} {after}")
+                print("PASS", launch, after, flush=True)
         if route == "--multi-switch":
             switches = [line for line in lines if line.startswith("WHITE HARD switches=")]
             if len(switches) != 1 or len(results) != 3 or results[:2] != reference[:2]:

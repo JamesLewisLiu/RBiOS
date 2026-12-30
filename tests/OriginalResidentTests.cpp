@@ -28,7 +28,7 @@ namespace fs = std::filesystem;
 using Fixture = rb::test::ResidentFixture;
 bool versusTrace = false, rankTrace = false, multiStage = false, skipEnd = false;
 bool timeoutFirst = false;
-bool extraLineContact = false, switchRoute = false;
+bool extraLineContact = false, switchRoute = false, reflecRoute = false;
 std::optional<CabinetControls::Key> creditKey;
 using Kind = AvsFilesystemResources::Kind;
 void check(bool ok, int line) {
@@ -1352,6 +1352,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     int initialX = 0, tapX = 0, tapY = 0;
     unsigned tapSong = 0, guideSong = 0;
     bool switchStage = false;
+    unsigned reflecBonus = 0;
     bool cardSelected = false;
     bool moved = false, switched = false, originalLevels = false;
     post.drawMusic = [&](const auto &current,std::vector<BootLabel> &labels) {
@@ -1625,6 +1626,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         bool drained = false, sawNotes = false;
         const auto startsBefore = songStarts;
         OriginalCabinetInput::Frame liveInput{};
+        CabinetControls::Contact flick{};
+        unsigned flickMoves = 0, flicks = 0, reflected = 0;
         std::shared_ptr<MusicSheet> played;
         std::weak_ptr<OriginalStageController> actors;
         OriginalProcesses::PostCaution::StageRequest request{};
@@ -1673,6 +1676,19 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(word(shop+20) == word(row+820) && word(shop+44) == word(row+1516));
             const auto *header = recording.header.data;
             CHECK(word(header+68)>>16);
+            if (reflecRoute) {
+                unsigned marked = 0;
+                for (unsigned i = 0; i < (word(header+68)>>16); ++i) {
+                    const auto *cell = recording.notes.data+4*i;
+                    if (!cell[2] && !cell[3]) ++marked;
+                }
+                std::cerr << "JR stage=" << pass+1 << " flicks=" << flicks << " launched=" << reflected
+                          << " charged=" << stage.players[0].usedJustReflec << " marked=" << marked
+                          << " meter=" << stage.players[0].justReflec << '\n';
+                CHECK(reflected == unsigned(stage.players[0].usedJustReflec) && marked == reflected);
+                if (pass == 0) CHECK(flicks == 38 && reflected == 6 && stage.players[0].justReflec == 65);
+                else CHECK(!flicks && !reflected && stage.players[0].justReflec == 500);
+            }
             CHECK((word(header+12)&65535) == (word(row+1508)&65535));
             CHECK(word(header+12)>>16 == word(row+1468));
             const auto &notes = data.battle().notes[request.index][request.side];
@@ -1778,6 +1794,13 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     for (const auto &note : snapshot.notes) {
                         if (note.side || note.kind || note.relativeTick) continue;
                         liveInput.contacts[0] = {1000+stageTouches++,true,true,false,note.x,note.y,false};
+                        flickMoves = 0;
+                        if (reflecRoute && !played->objects.at(size_t(note.object)).source.links.empty()) {
+                            flick = liveInput.contacts[0];
+                            flick.pressed = false;
+                            flickMoves = 2;
+                            ++flicks;
+                        }
                         if (extraLineContact) {
                             // Put a second finger farther from both field lines.
                             // Use a different X so duplicate suppression cannot explain its absence.
@@ -1791,6 +1814,13 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                         }
                         break;
                     }
+                    if (flickMoves && !liveInput.contacts[0].active) {
+                        flick.y -= 28;
+                        liveInput.contacts[0] = flick;
+                        --flickMoves;
+                    }
+                    for (const auto &note : snapshot.notes)
+                        if (note.side && note.special && note.lifetimeTicks == 3) ++reflected;
                 }
             };
             const auto observe = options.onJudgment;
@@ -2178,7 +2208,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(pass < 3 && terminal == (pass == 2));
             CHECK(confirmedSong == (switchStage ? 761u : pass ? 646u : 700u));
             CHECK(confirmedDifficulty == (switchStage ? 3u : 0u));
-            CHECK(currentCard[0] == pass && currentCard[1] == (switchStage ? 2603u : xp[pass]));
+            reflecBonus += 10*reflected;
+            CHECK(currentCard[0] == pass && currentCard[1] == (switchStage ? 2603u : xp[pass]+reflecBonus));
             const auto *record = data.block(data.owner(OriginalGameData::Kind::musicRecord)).bytes+
                                  4+148*(confirmedSong+945*confirmedDifficulty);
             CHECK(word(record+8) == (pass == 2 && !switchStage ? 2u : 1u));
@@ -3208,12 +3239,14 @@ int main(int argc, char **argv) {
                           std::string(argv[1]) == "--multi-guest" || std::string(argv[1]) == "--multi-coin" ||
                           std::string(argv[1]) == "--multi-service" || std::string(argv[1]) == "--multi-coin-timeout" ||
                           std::string(argv[1]) == "--multi-coin-touch" ||
+                          std::string(argv[1]) == "--multi-reflec" ||
                           std::string(argv[1]) == "--multi-switch")) {
             const std::string_view route(argv[1]);
             skipEnd = route == "--multi-skip";
             extraLineContact = route == "--multi-coin-touch";
             switchRoute = route == "--multi-switch";
-            if (route == "--multi-coin" || route == "--multi-coin-timeout" || extraLineContact || switchRoute)
+            reflecRoute = route == "--multi-reflec";
+            if (route == "--multi-coin" || route == "--multi-coin-timeout" || extraLineContact || switchRoute || reflecRoute)
                 creditKey = CabinetControls::Key::coin;
             if (route == "--multi-service") creditKey = CabinetControls::Key::service;
             timeoutFirst = route == "--multi" || route == "--multi-coin-timeout";
