@@ -5,6 +5,7 @@
 #include "NoteGraphic.hpp"
 #include "TouchInput.hpp"
 #include <memory>
+#include <optional>
 namespace rb {
 struct SessionSnapshot;
 struct SessionMovieBinding {
@@ -37,11 +38,17 @@ struct SessionOptions {
     int32_t endTick = 1000; // original minimum completion tick, global 1247930C (10149010)
     bool classicMarkers = false;
 };
+struct ReflecEffectView {
+    uint32_t bodyPool, headPool;
+    float angle;
+    static ReflecEffectView follow(unsigned side, bool top, MotionVector delta);
+};
 struct SessionNoteView {
     int32_t object = 0, side = 0, kind = 0, x = 0, y = 0, relativeTick = 0;
     float scale = 1, opacity = 1, direction = 0;
     int32_t createdTick = 0, lifetimeTicks = 0, movieLabelTick = 0;
     bool held = false, special = false;
+    std::optional<ReflecEffectView> reflec; // released by 10159A20 before the note fades
     NoteGraphicDraws graphic;
     LongGraphicDraws longGraphic;
     // Full original allocation set, including currently hidden AFP instances.

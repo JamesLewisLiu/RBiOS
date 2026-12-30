@@ -40,6 +40,13 @@ int pathKind(int reason, const SheetObject &o) {
     return result == 7 && o.attributes[0] > 0 ? 6 : result;
 }
 } // namespace
+ReflecEffectView ReflecEffectView::follow(unsigned side, bool top, MotionVector delta) {
+    // 1015CB90 and 1015CCD0. The effect uses the opposite reference
+    // vector to the note head at 1015A100, with two separate float stores.
+    const float vertical = float(std::atan2(1.0, 0.0));
+    const float travel = float(std::atan2(-double(delta.y), double(delta.x)));
+    return {17u + side + (top ? 2u : 0u), 21u + side, vertical - travel};
+}
 struct StageSession::Impl {
     struct Slot {
         size_t object = 0;
@@ -456,6 +463,10 @@ struct StageSession::Impl {
             }
         return bpm;
     }
+    void updateDisplay() {
+        for (auto &player : players) player.updateDisplay();
+        updateScoreDisplay(battle);
+    }
     void step(const std::vector<TouchPoint> &points) {
         ++tick;
         continuousSound.beginFrame();
@@ -578,7 +589,7 @@ void StageSession::advanceLiveTick(int32_t tick, std::array<int32_t,2> modes, To
     impl->options.inputModes = modes;
     impl->touch.state = contacts;
     impl->step({});
-    updateScoreDisplay(impl->battle);
+    impl->updateDisplay();
     contacts = impl->touch.state;
     if (impl->options.onPresentationFrame) impl->options.onPresentationFrame(snapshot());
 }
@@ -594,7 +605,7 @@ void StageSession::advanceToTick(int32_t target, const std::vector<TouchPoint> &
     try {
         while (impl->tick < target && !impl->complete) {
             impl->step(points);
-            updateScoreDisplay(impl->battle); // Original manager update follows actor updates.
+            impl->updateDisplay(); // Original manager update follows actor updates.
             if (impl->options.onPresentationFrame)
                 impl->options.onPresentationFrame(snapshot());
         }
@@ -662,8 +673,11 @@ SessionSnapshot StageSession::snapshot() const {
             }
             if (!v.graphic.movie.empty())
                 out.unsupportedPresentation.push_back("AFP movie: " + v.graphic.movie);
-            if (v.special)
-                out.unsupportedPresentation.push_back("original JR overlay");
+            if (v.special && !s->note.judgment.ended) {
+                v.reflec = ReflecEffectView::follow(unsigned(v.side), source.attributes[2] == 1,
+                                                     s->position.delta);
+                out.unsupportedPresentation.push_back("Just Reflec trailing particles");
+            }
             out.notes.push_back(std::move(v));
         }
     // The note pool draws the head actors before the secondary actor list.

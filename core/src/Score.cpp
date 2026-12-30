@@ -55,6 +55,18 @@ void PlayerScore::reset() {
     animationState = 0;
     overrideRate = retired = false;
 }
+void PlayerScore::updateDisplay() {
+    // 10164FC0 advances both players before updating the displayed scores.
+    if (displayedJustReflec < justReflec)
+        displayedJustReflec = std::max(0, std::min(justReflec, add(displayedJustReflec, 2)));
+    else if (displayedJustReflec > justReflec)
+        displayedJustReflec = std::max(justReflec, std::min(500, sub(displayedJustReflec, 10)));
+    if (!overrideRate) return;
+    if (overriddenRate < targetRate)
+        overriddenRate = std::min(targetRate, overriddenRate + .002f);
+    else if (overriddenRate > targetRate)
+        overriddenRate = std::max(targetRate, overriddenRate - .002f);
+}
 void PlayerScore::consumeJustReflec() {
     // The x86 conditional subtraction retains the old value on signed overflow.
     int64_t n = int64_t(justReflec) - 100;

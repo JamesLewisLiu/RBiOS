@@ -10,7 +10,7 @@ The initial background is original gmbg_00. Local finalRate >=0.69999999 switche
 
 The stage frame uses the original `gmframe_00/gmframe` movie at (-15,0), layer 22, with a top-left anchor. Its normal root stops at frame 3 while bottom-panel children continue from the stage clock. Original same-package textures supply round, difficulty, player labels and orbs. Inherited rectangular clip quadrilaterals pass through the same outer transform as sprite corners and become nested SpriteKit crop nodes. Unbound account text and portrait dummy shapes are hidden and reported in `PresentationFrame.unresolved`. See [STAGE_FRAME](STAGE_FRAME.md).
 
-OriginalAfpMoviePool owns all 37 descriptor types and independent persistent clocks. prepareSwitchMovieDraw preserves hidden playback. Cleanup follows [AFP_RELEASE_ORDER](AFP_RELEASE_ORDER.md): long components, complete Switch body/cap/collection arrays and tail, then head on/off. Same-tick cross-note ordering and complete exhaustion semantics need separate validation. Missing JR/collection queue consumers remain in PresentationFrame.unresolved.
+OriginalAfpMoviePool owns all 37 descriptor types and independent persistent clocks. prepareSwitchMovieDraw preserves hidden playback. Cleanup follows [AFP_RELEASE_ORDER](AFP_RELEASE_ORDER.md): long components, complete Switch body/cap/collection arrays and tail, then head on/off. Same-tick cross-note ordering and complete exhaustion semantics need separate validation. Missing JR particle and collection consumers remain in PresentationFrame.unresolved.
 
 RBGameSession uses this same host-audited pipeline and bridges corners, in-memory images and transient scores to Swift. GameViewController drives it with the audio sample clock. UIKit menus/results are platform entry, not recovered original page scenes.
 
@@ -71,6 +71,58 @@ python -B tools/audit_presentation.py ..
 Before the frame integration, all 2,309 enabled catalog charts passed with 522,082 sampled display frames, 22,085,142 draw commands and 131 original bitmaps. Movie controls advance every tick; full draw sampling uses stride 30. After frame integration, four charts across all difficulties pass with 738 samples, 36,542 draws and 139 bitmaps. The targeted WHITE HARD chart passes all 7,498 ticks, 635,983 draws and 195 bitmaps, including Switch/Bigbang/hold objects. The full catalog drawing audit has not been repeated with the new frame.
 
 Reports remain in ignored .build output inside the analysis directory. They contain metadata, not exported media. Host command/bitmap checks do not establish SpriteKit pixels, device performance or audible synchronization. The frame implementation at `9cbc657` passed the Apple archive and all 21 simulator tests, including nested-mask GPU checks at 50/75/100%. A user screenshot shows stage completion after the earlier viewport correction. The new original frame graphics require device installation testing.
+
+## Just Reflec presentation
+
+The outgoing note owns the launch effect. 10154563 installs six effect
+actors. 10153BA0 selects the first inactive actor. At 1015CB90 the first
+movie uses pool 17 or 18 for a regular target and 19 or 20 for a top
+target. The second uses 21 or 22. Both indices depend on the receiving
+side. 10164A10 resolves the color from the stage movie settings. Each
+pool has five slots. A failed acquisition stays absent for that launch.
+
+1015CB90 resets each layer to frame zero and starts playback. 1015CCD0
+applies the owning note's position and the angle between the positive
+vertical reference and its velocity, using separate float stores. The
+10029800 and 100297B0 calls restart recycled layers. 10159A20 and
+1015CC90 detach both movies at judgment before the note finishes fading.
+
+In the supplied gmobject package, the body exports contain 124 frames.
+Both 20-frame head exports have an empty display list. Playback still
+occupies the original slot on layer 63. The visible body uses layer 36.
+1015CAB0 requests a separate particle every second update. The particle
+pool and the period after movie detachment while particles drain remain
+unimplemented. The current actor limit covers the movie lifetime only.
+
+### Meter and frame limits
+
+10164FC0 calls 101645C0 for both players before 10155460. Displayed
+meter at +96 moves toward the actual meter at +100 by two units on
+charge and ten on discharge. The rate override at +120 approaches +124
+by 0.002 when enabled. 10150BF0 splits each displayed meter across
+five logical cells. 10073E30 updates attached cells only.
+
+The constructor at 1015137B supplies 106 as the maximum frame request.
+The two supplied colored cell exports each have only 98 frames.
+libafp-win32.dll 100B1E10 dispatches opcode 0xF08 to 100B22B0, which
+limits a request to the last valid frame. The native display applies
+this bound after scaling. Attachment lookup still uses the parent
+display list at frame zero. Later placement changes are unverified.
+
+### Checks
+
+- Run `tools/verify_original_reflec.py` with RBIOS_GAME_ROOT set. In
+  addition to the gesture cases, it compares both original pool indices
+  and angle bits for 1,152 vectors and side/region combinations. Scratch
+  receivers collect the original positions and orientations.
+- Run `rbgamepresentation --reflec-movies GAME_ROOT` to test 500 frames,
+  2,500 layer commands, restart, release and pool exhaustion using the
+  original files. This is a host display-list test.
+- `tools/verify_score.py` compares 140 player display updates, including
+  the override-rate branch, with 101645C0.
+- The mounted `--multi-reflec` route exercises a full meter and six local
+  launches. Its successful completion after reaching the 98-frame cell
+  boundary covers the earlier out-of-range failure.
 
 ## Stage preparation and display sampling
 

@@ -28,7 +28,8 @@ class GamePresentation {
   public:
     GamePresentation(std::string gameRoot,unsigned difficulty);
     using PackageLookup = std::function<const AfpPackage &(const std::string &)>;
-    GamePresentation(PackageLookup, class OriginalAfpMoviePool &);
+    GamePresentation(PackageLookup, class OriginalAfpMoviePool &,
+                     std::array<uint32_t,4> movieSettings = {0,1,0,0});
     PresentationFrame noteFrame(const SessionSnapshot &);
     ~GamePresentation();
     void noteCreated(int32_t,const std::vector<SessionMovieBinding>&);

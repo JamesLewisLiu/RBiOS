@@ -21,6 +21,9 @@ int main(int argc, char **) {
                         e.specialNote >> e.specialPenalty >> remote >> mode;
                     submitScore(b, p, e, remote, mode);
                     writeWire(b, p);
+                } else if (op == 'D') {
+                    p.updateDisplay();
+                    writeWire(b, p);
                 } else if (op == 'J') {
                     unsigned side;
                     std::cin >> side;
@@ -97,6 +100,17 @@ int main(int argc, char **) {
         p.justReflec = 99;
         p.consumeJustReflec();
         check(p.justReflec == 0 && p.usedJustReflec == 1);
+        p.justReflec = 101;
+        p.displayedJustReflec = 98;
+        p.updateDisplay();
+        check(p.displayedJustReflec == 100 && p.justReflec == 101);
+        p.updateDisplay();
+        check(p.displayedJustReflec == 101);
+        p.consumeJustReflec();
+        p.updateDisplay();
+        check(p.displayedJustReflec == 91 && p.justReflec == 1);
+        for (int i = 0; i < 10; ++i) p.updateDisplay();
+        check(p.displayedJustReflec == 1);
         p.initialStreak = 7;
         p.reset();
         check(p.streak == 7 && p.totalEvents == 10 && p.fullCombo);

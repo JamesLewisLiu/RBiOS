@@ -1,12 +1,112 @@
 #include "rb/GamePresentation.hpp"
+#include "rb/OriginalAfpMoviePool.hpp"
+#include <cstring>
 #include "rb/StageScoreInitialization.hpp"
 #include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <set>
 using namespace rb;
+namespace {
+void checkReflecMovies(const std::filesystem::path &root) {
+    AfpPackage objects(readFile((root/"data/graphics_rb6/gmobject.ifs").string()));
+    OriginalAfpMoviePool pool;
+    GamePresentation presenter([&](const std::string &name) -> const AfpPackage & {
+        if (name != "gmobject") throw Error("Unexpected Just Reflec package");
+        return objects;
+    },pool,{1,0,0,0});
+    SessionSnapshot frame;
+    unsigned frames = 0, draws = 0;
+    for (unsigned side : {0u,1u}) {
+        for (bool top : {false,true}) {
+            const unsigned body = 17+side+2*top, head = 21+side;
+            const std::string texture = top ? "ef_jr_b_00" : "ef_jr_a_00";
+            presenter.noteCreated(1,{});
+            frame.notes.resize(1);
+            auto &note = frame.notes.front();
+            note.object = 1;
+            note.side = int(side);
+            note.x = 256;
+            note.y = 512;
+            note.reflec = ReflecEffectView::follow(side,top,{0,-1});
+            const int start = frame.tick;
+            for (int elapsed = 0; elapsed < 125; ++elapsed,++frame.tick) {
+                presenter.advance(frame);
+                const auto result = presenter.noteFrame(frame);
+                if (!result.unresolved.empty() || result.sprites.size() != 5)
+                    throw Error("Just Reflec display list mismatch");
+                if (elapsed%124 == 0 && result.sprites[0].texture != texture)
+                    throw Error("Just Reflec animation did not restart");
+                for (const auto &sprite : result.sprites)
+                    if (sprite.layer != 36 || sprite.blend != 8 || sprite.package != "gmobject")
+                        throw Error("Just Reflec layer mismatch");
+                for (auto id : {body,head}) {
+                    const auto &state = pool.state(id,0);
+                    if (!state.visible || !state.layerPlaying || state.labelTick != start)
+                        throw Error("Incorrect Just Reflec playback clock");
+                }
+                ++frames;
+                draws += unsigned(result.sprites.size());
+            }
+            note.reflec.reset();
+            presenter.advance(frame);
+            if (!presenter.noteFrame(frame).sprites.empty())
+                throw Error("Just Reflec movie survived judgment");
+            for (auto id : {body,head}) {
+                const auto slot = pool.acquire(id);
+                if (!slot || *slot || pool.state(id,*slot).visible)
+                    throw Error("Just Reflec movie was not returned on judgment");
+                pool.release(id,*slot);
+            }
+            presenter.noteReleased(1);
+            ++frame.tick;
+        }
+    }
+    // Six effect actors share five movies of each type. The seventh
+    // request cannot attach an actor or start playing later on its own.
+    frame.notes.resize(7);
+    for (unsigned i = 0; i < frame.notes.size(); ++i) {
+        auto &note = frame.notes[i];
+        presenter.noteCreated(int(i),{});
+        note.object = int(i);
+        note.reflec = ReflecEffectView::follow(0,false,{0,-1});
+    }
+    presenter.advance(frame);
+    const auto full = presenter.noteFrame(frame);
+    if (full.sprites.size() != 25 || full.unresolved.size() != 3)
+        throw Error("Just Reflec pool limit mismatch");
+    ++frame.tick;
+    presenter.noteReleased(0);
+    frame.notes.erase(frame.notes.begin());
+    presenter.advance(frame);
+    if (presenter.noteFrame(frame).sprites.size() != 20)
+        throw Error("A rejected Just Reflec restarted on a later frame");
+    for (const auto &note : frame.notes) presenter.noteReleased(note.object);
+    std::cout << "PASS Just Reflec movies " << frames << " frames, " << draws << " draws\n";
+}
+} // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 3 && std::string(argv[1]) == "--reflec-movies") {
+            checkReflecMovies(argv[2]);
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--reflec-motion") {
+            unsigned side, top;
+            MotionVector delta;
+            while (std::cin >> side >> top >> delta.x >> delta.y) {
+                const auto view = ReflecEffectView::follow(side,top == 1,delta);
+                uint32_t bits;
+                std::memcpy(&bits,&view.angle,sizeof(bits));
+                std::cout << view.bodyPool << ' ' << view.headPool << ' ' << bits << '\n';
+            }
+            return 0;
+        }
+        const auto straight = ReflecEffectView::follow(1,false,{0,-3});
+        const auto top = ReflecEffectView::follow(0,true,{0,1});
+        if (straight.bodyPool != 18 || straight.headPool != 22 || straight.angle != 0 ||
+            top.bodyPool != 19 || top.headPool != 21 || std::abs(top.angle-3.14159265f) > 1e-6f)
+            throw Error("Just Reflec motion or layer selection mismatch");
         auto q = originalSpriteQuad(92, 312, 384, 900, 0, 1, .5f, .5f, 0);
         if (q[0].x != 338 || q[0].y != 1056 || q[2].y != 900)
             throw Error("original body alignment");

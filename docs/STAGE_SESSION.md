@@ -52,8 +52,9 @@ stage recording. No player history is written.
   `--multi-reflec` to check cabinet input, the initiating head in memory,
   result points and character experience against the ordinary tap route.
 
-The original launch actor at 10153BA0 has its own movie and particle
-lifetimes. These checks cover input, route selection and scoring only.
+The movie pool and display checks are documented in
+[Just Reflec presentation](GAME_PRESENTATION.md#just-reflec-presentation).
+These stage checks cover input, route selection and scoring.
 
 ## Snapshot and presentation boundary
 

@@ -3800,7 +3800,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         s.tutorialPresentation = std::make_unique<GamePresentation>(
             [this](const std::string &name) -> const AfpPackage & {
                 return impl_->stagePackage(Impl::stagePackageId(name));
-            },*controller.movies);
+            },*controller.movies,controller.movieSettings);
         options.onNoteCreated = [this](int32_t id,const std::vector<SessionMovieBinding> &bindings) {
             impl_->tutorialPresentation->noteCreated(id,bindings);
         };
@@ -4005,7 +4005,10 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             auto &slot = layers[base+4+i];
             if (!slot.visible) continue;
             slot.opacity = .75f;
-            slot.tick = uint32_t(frame.jr[i])*106/100;
+            // 10073E30 requests up to frame 106. libafp 100B22B0 limits
+            // opcode 0xF08 to the last frame of the actual export.
+            const auto target = uint32_t(std::clamp(frame.jr[i],0,100))*106/100;
+            slot.tick = std::min(target,slot.frames-1);
         }
         return attached;
     };

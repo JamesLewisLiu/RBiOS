@@ -60,7 +60,9 @@ void checkReflec(int32_t meter, int32_t attribute, int32_t dx, int32_t dy, bool 
     const auto frame = session.snapshot();
     const auto target = std::find_if(frame.notes.begin(),frame.notes.end(),
                                      [](const auto &n) { return n.object == 1; });
-    if (target == frame.notes.end() || target->special != accepted)
+    if (target == frame.notes.end() || target->special != accepted ||
+        bool(target->reflec) != accepted ||
+        frame.players[0].displayedJustReflec != meter+5-10*accepted)
         throw Error("Unexpected age-three Just Reflec state");
     step(64,{{other.x,other.y-35}});
     if (recorded != unsigned(accepted) || actors.players[0].usedJustReflec != int(accepted) ||

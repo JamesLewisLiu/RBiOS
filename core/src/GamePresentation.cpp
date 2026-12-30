@@ -30,10 +30,18 @@ struct GamePresentation::Impl {
             return binding.poolIndex >= 27 && binding.poolIndex <= 29;
         }
     };
+    struct Reflec {
+        std::array<Movie,2> movies;
+        int32_t start = 0;
+        bool active = false;
+    };
     struct Note {
         std::vector<Movie> movies;
-        bool held = false;
+        Reflec *reflec = nullptr;
+        bool held = false, requestedReflec = false;
     };
+    std::array<Reflec,6> effects{}; // 10154563, 10153BA0
+    std::array<uint32_t,4> movieSettings{0,1,0,0};
     std::filesystem::path root;
     unsigned difficulty;
     int32_t tick = -151, backgroundStart = -150;
@@ -112,6 +120,52 @@ struct GamePresentation::Impl {
             m.frame = loopFrame(tl, int64_t(tick) - state.labelTick);
         }
     }
+    void releaseReflec(Note &note) {
+        // 1015CC90 returns the two layers immediately. Particle lifetime
+        // is independent of the movie pool.
+        if (!note.reflec) return;
+        for (const auto &movie : note.reflec->movies)
+            if (movie.poolSlot) pool.release(unsigned(movie.binding.poolIndex), *movie.poolSlot);
+        note.reflec->active = false;
+        note.reflec = nullptr;
+    }
+    void advanceReflec(Note &note, const ReflecEffectView &view) {
+        if (!note.requestedReflec) {
+            note.requestedReflec = true;
+            auto free = std::find_if(effects.begin(),effects.end(),
+                                     [](const auto &item) { return !item.active; });
+            if (free == effects.end()) {
+                unresolved.insert("Just Reflec effect pool exhausted");
+                return;
+            }
+            note.reflec = &*free;
+            free->start = tick;
+            free->active = true;
+            unsigned i = 0;
+            for (unsigned id : {view.bodyPool,view.headPool}) {
+                const auto d = OriginalAfpMoviePool::resolve(id,movieSettings);
+                auto &movie = free->movies[i++];
+                movie.binding = {-1,int(id),d.movieName,"gmobject"};
+                movie.poolSlot = pool.acquire(id);
+                if (!movie.poolSlot) {
+                    unresolved.insert("original AFP pool exhausted: " + std::to_string(id));
+                    continue;
+                }
+                // 1015CB90 explicitly seeks frame zero even on a reused layer.
+                auto &state = pool.state(id,*movie.poolSlot);
+                state.label.clear();
+                state.labelTick = tick;
+                state.visible = state.layerPlaying = true;
+            }
+        }
+        if (!note.reflec) return;
+        for (auto &movie : note.reflec->movies) {
+            if (!movie.poolSlot) continue;
+            const auto &b = movie.binding;
+            movie.frame = timeline(b.package,b.resource).playFromIndex(
+                b.resource,0,uint32_t(tick-note.reflec->start));
+        }
+    }
     Movie *movieFor(int32_t id, int32_t slot, const std::string &resource) {
         auto found = notes.find(id);
         if (found == notes.end())
@@ -173,8 +227,11 @@ struct GamePresentation::Impl {
 };
 GamePresentation::GamePresentation(std::string root, unsigned difficulty)
     : impl(std::make_unique<Impl>(std::move(root), difficulty)) {}
-GamePresentation::GamePresentation(PackageLookup lookup,OriginalAfpMoviePool &pool)
-    : impl(std::make_unique<Impl>(std::move(lookup),pool)) {}
+GamePresentation::GamePresentation(PackageLookup lookup,OriginalAfpMoviePool &pool,
+                                   std::array<uint32_t,4> settings)
+    : impl(std::make_unique<Impl>(std::move(lookup),pool)) {
+    impl->movieSettings = settings;
+}
 GamePresentation::~GamePresentation() = default;
 void GamePresentation::noteCreated(int32_t id, const std::vector<SessionMovieBinding> &bindings) {
     if (impl->notes.count(id))
@@ -198,6 +255,7 @@ void GamePresentation::noteReleased(int32_t id) {
     auto found = impl->notes.find(id);
     if (found == impl->notes.end())
         throw Error("original AFP release without acquisition");
+    impl->releaseReflec(found->second);
     // 101591D0 resets long components before the head. 10156690 releases
     // complete body/cap/collection arrays in that order, then tail bg.
     // 1015BDE0 releases exp_loop slot0 before tail slot1; 10155890 releases
@@ -232,6 +290,8 @@ void GamePresentation::advance(const SessionSnapshot &snapshot) {
         if (found == impl->notes.end())
             throw Error("original AFP actor was not created");
         auto &instance = found->second;
+        if (note.reflec) impl->advanceReflec(instance,*note.reflec);
+        else impl->releaseReflec(instance);
         const bool seekBody = instance.held != note.held ||
                               (note.kind == 4 && note.movieLabelTick == snapshot.tick);
         instance.held = note.held;
@@ -314,6 +374,21 @@ PresentationFrame GamePresentation::noteFrame(const SessionSnapshot &snapshot) {
                                     m.frame, float(d.movieX), float(d.movieY), d.movieLayer,
                                     d.movieAngle, d.movieScale, d.movieScale, d.movieAlpha);
                     }
+            }
+        }
+        if (note.reflec) {
+            const auto *effect = impl->notes.at(note.object).reflec;
+            if (effect) {
+                AfpSampleOptions options;
+                options.playbackTicks = uint32_t(snapshot.tick-effect->start);
+                for (const auto &movie : effect->movies) {
+                    if (!movie.poolSlot) continue;
+                    const auto &b = movie.binding;
+                    const auto &d = OriginalAfpMoviePool::descriptor(unsigned(b.poolIndex));
+                    impl->movie(out,prefix + "reflec:" + std::to_string(b.poolIndex),
+                                b.package,b.resource,movie.frame,float(note.x),float(note.y),
+                                int(d.layer),note.reflec->angle,1,1,1,.5f,.5f,options);
+                }
             }
         }
         part = 0;

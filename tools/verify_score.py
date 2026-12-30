@@ -46,6 +46,15 @@ for _ in range(30):
 for jr in (-2147483648,-2147483600,-1,0,99,100,101,500,2147483647):
     r=fixture();i32(r,272,jr);load(r);call(0x10164260,eax=player)
     add('consume_just_reflec',f'C {r.hex()}',result())
+for displayed, meter, enabled in itertools.product((0,1,9,10,98,100,101,490,499,500),
+                                                    (0,1,99,100,101,499,500),range(2)):
+    r=fixture()
+    i32(r,268,displayed)
+    i32(r,272,meter)
+    r[288]=enabled
+    load(r)
+    call(0x101645c0,eax=player)
+    add('display_player',f'D {r.hex()}',result())
 put(manager+40,-1)  # Offline actor manager at 10164DC0.
 for side, points, meter, rules in itertools.product(range(2),(0,9990,9999),(0,99,100,500),(0,2,16,18)):
     r=fixture()
@@ -60,7 +69,7 @@ actual=subprocess.check_output([str(exe),'--batch'],input=('\n'.join(commands)+'
 assert len(actual)==len(expected),(len(actual),len(expected))
 for i,(command,wanted,got) in enumerate(zip(commands,expected,actual)):
     if wanted!=got:
-        if command[0] in 'EFRCJ':
+        if command[0] in 'EFRCJD':
             differences=[(n,a,b) for n,(a,b) in enumerate(zip(bytes.fromhex(wanted),bytes.fromhex(got))) if a!=b]
             raise AssertionError((i,command[:1],differences,command))
         raise AssertionError((i,command,wanted,got))

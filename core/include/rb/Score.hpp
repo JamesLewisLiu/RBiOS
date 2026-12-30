@@ -19,6 +19,7 @@ struct PlayerScore {
     bool retired = false;                            // +128
 
     void reset();                // 0x10164160; preserves chart metadata and initialStreak
+    void updateDisplay();        // 0x101645C0
     void consumeJustReflec();    // 0x10164260
     float projectedRate() const; // 0x101642B0
     float currentRate() const;   // 0x10164340

@@ -62,6 +62,10 @@ Each component guide supplies additional fields, source positions, fixture bound
 See [local Just Reflec](STAGE_SESSION.md#local-just-reflec) for the touch and
 scoring path at 1015A9F0, 10178850, 100A2CC0, 100A3340 and 10164DC0.
 
+See [Just Reflec presentation](GAME_PRESENTATION.md#just-reflec-presentation)
+for 10153BA0, 1015CB90, 1015CCD0, 1015CC90 and the 10164FC0 display pass.
+The gauge seek in 10073E30 is bounded by libafp-win32.dll at 100B22B0.
+
 ## Format and platform evidence
 
 KBinXML/IFS/AVSLZ reading is checked against kbinxml/ifstools. Original PCM/MS ADPCM is compared with FFmpeg, trimming only padding outside fact frame count. Archive-wide audits and isolated function comparisons are different forms of evidence.
