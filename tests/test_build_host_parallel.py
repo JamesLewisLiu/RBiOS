@@ -28,7 +28,8 @@ class HostBuildTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='rb host ')
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        # Match the build driver when TMPDIR uses the macOS /var alias.
+        self.root = Path(temp.name).resolve()
         self.targets = [('one', 'tests/One.cpp'), ('inspect', 'tools/Inspect.cpp'), ('two', 'tests/Two.cpp')]
         self.headers = {'Core.cpp': 'core/src/leaf.inc', 'One.cpp': 'tests/test #1$.hpp'}
         for name in ['core/src/Core.cpp', 'core/src/Other.cpp', *self.headers.values(),
@@ -37,7 +38,7 @@ class HostBuildTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(name)
         self.calls = []
-        self.fail = None
+        self.failure_target = None
         self.log = io.BytesIO()
         for change in (patch.multiple(host, ROOT=self.root, targets=self.targets, run=self.run_command,
                                       worker_count=lambda: 2),
@@ -70,7 +71,7 @@ class HostBuildTests(unittest.TestCase):
                                  ['Core.o', 'Other.o', target.stem+'.o'])
                 target.touch()
         self.calls.append((stage, target.stem))
-        failed = (stage, target.stem) == self.fail
+        failed = (stage, target.stem) == self.failure_target
         output = b'failure\n' if failed else b''
         return subprocess.CompletedProcess(command, 7 if failed else 0, stdout=output)
 
@@ -117,7 +118,7 @@ class HostBuildTests(unittest.TestCase):
         source = self.root / 'tests/One.cpp'
         for stage in ('compile', 'link', 'test'):
             self.calls.clear()
-            self.fail = (stage, 'one')
+            self.failure_target = (stage, 'one')
             source.write_text('edited')
             with self.assertRaises(subprocess.CalledProcessError) as caught:
                 host.main()
@@ -126,7 +127,7 @@ class HostBuildTests(unittest.TestCase):
                 self.assertNotIn('test', [action for action, _ in self.calls])
             if stage == 'compile':
                 self.assertNotIn('link', [action for action, _ in self.calls])
-            self.fail = None
+            self.failure_target = None
             source.write_text('tests/One.cpp')
             self.check_build(['one'], [] if stage == 'compile' else ['one'])
         self.assertEqual(self.log.getvalue(), b'failure\n' * 3)
