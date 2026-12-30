@@ -34,16 +34,24 @@ the cache format change took 426.69 seconds. The immediately repeated
 full invocation took 23.57 seconds. These measurements have different
 cache states and do not estimate the speedup for a clean build.
 
+## Guest checks
+
+The mounted read-only guest routes run two processes at a time by default.
+Pass `--jobs 1` for sequential diagnosis or select up to four workers.
+Only read-only input paths are shared. Output and reference checks are
+processed in route order. Each process has a separate clock and memory.
+
 ## Apple job
 
-Xcode 16.4 builds the Debug simulator tests in fresh Derived Data. The job
-then runs the resulting `.xctestrun` on the selected iPad while
-[build_ios.sh](../tools/build_ios.sh) regenerates the project, archives the
-Release app in separate Derived Data and validates the packages. Only test
-execution overlaps the archive. Both commands must pass.
+The first overlap trial built the simulator manifest separately, then ran
+XCTest during the archive. The two Apple steps took 630 seconds on run
+238. Earlier runs 231 through 237 took 303 to 500 seconds combined.
+The hosts differed, so the trial does not establish a general slowdown.
+The current workflow starts CoreSimulator before device archiving and
+lets it finish booting while Xcode compiles. Xcode executes the test
+suite with the same iPad destination after the archive. Both the device
+checks and the full XCTest suite must succeed. Compare the sum of those
+two steps and record queue time separately.
 
-Compare the sum of both new steps with the previous archive and simulator
-steps. The combined step logs each command's elapsed time. The shorter
-duration bounds the potential saving before resource contention. Inspect
-`xcode-simulator.log`, `AdapterBuild.xcresult` and `AdapterTests.xcresult`
-alongside the [device diagnostics](BUILD.md).
+See [build diagnostics](BUILD.md). The simulator boot and Xcode test
+logs accompany the archive, SDK metadata and XCTest result bundle.

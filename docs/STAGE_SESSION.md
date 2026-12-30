@@ -10,6 +10,11 @@ A launch configuration is reconstructed from `100A3540` for initial objects and 
 
 `SessionOptions.endTick` is the **minimum completion tick**, default 1000 from `10149010` / global `1247930C`. It is not catalog +464. `1015EA10` also has a header duration +660-tick upper bound. The standalone numeric audit waits for all generated slots to drain. In live play, the scene keeps ticking while the [award panel and peer gates](GAME_PRESENTATION.md#stage-admission-to-results) resolve.
 
+1015E750 marks every new object at +336, including linked launches.
+The prepared controller and live session now use one flag array.
+10160510 latches game +124 through 1015E610 at the duration boundary,
+even if award playback delays the result transition.
+
 ## Ordering and deterministic input
 
 The shipped comparator `10157900` returns -1 for equal active ticks; host `std::sort` would therefore be an invalid substitute. `StageOrder` restores the shipped CRT `100302D0` quicksort / `10030240` selection-sort suffix, including tie ordering. `verify_stage_order.py` compares all identities against original isolated instructions for 1,000 arrays, mostly the complete 256-note pool and dense equal ticks. The same fixture also checks `1015A100` angle computation against 1,000 original finite vectors at explicit x87 control word 0x027f.

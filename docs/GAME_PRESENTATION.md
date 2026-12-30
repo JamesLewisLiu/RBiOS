@@ -72,6 +72,36 @@ Before the frame integration, all 2,309 enabled catalog charts passed with 522,0
 
 Reports remain in ignored .build output inside the analysis directory. They contain metadata, not exported media. Host command/bitmap checks do not establish SpriteKit pixels, device performance or audible synchronization. The frame implementation at `9cbc657` passed the Apple archive and all 21 simulator tests, including nested-mask GPU checks at 50/75/100%. A user screenshot shows stage completion after the earlier viewport correction. The new original frame graphics require device installation testing.
 
+## Life warning
+
+The frame controller at 1014BFF0 commits its queued callback before
+updating the current age. The first age is zero. The two original
+movies, danger on layer 77 and danger_eff on 78, share visibility and
+opacity. Changing visibility does not restart either movie.
+
+| Address | Behavior |
+| --- | --- |
+| 10154B90, 10154A60 | Modes 1 through 4 select current and maximum gauges at +20 and +60. Round each value upward. Mode zero and invalid modes return 9999. |
+| 1014C2A0 | Hide both layers. A nonzero option queues the warning when the rounded current value is at or below the rounded maximum times the float constant 0.3. |
+| 1014C120 | Show both layers on entry. Fade from zero to one across 20 ticks. Only at full opacity can recovery queue the fade out. |
+| 1014CCE0 | Fade from one to zero across 20 ticks. Queue the idle callback at zero. |
+| 10006D60 | Round the time fraction to binary32 before the interpolation and clamp. |
+
+The host fixture supplies the life option in a temporary stage row for
+its first song. It does not edit the stored settings or force gauge
+values. Skipping five ordinary heads produces five misses across four
+sound ticks. Subsequent hits restore health. The warning appears on
+stage update 933, stays visible for 3,007 updates and is absent from
+3,940 onward. A separate display check compares the 14 original draws
+at frame 20 before, during and after the warning.
+
+Run `tools/verify_original_stage_danger.py` with RBIOS_GAME_ROOT set
+to compare 944 frames across 19 controlled sequences. The original
+dispatcher and callbacks execute in isolation with scratch display
+receivers. The host fixture verifies threshold and feedback behavior.
+Operator selection of every life setting and physical iPad rendering
+remain separate checks.
+
 ## Full Combo and Excellent
 
 1015F6E0 calls the award actor only after the event count is met and
@@ -89,6 +119,11 @@ disqualify a long note.
 | 1014F140 | Track the requested text and burst masks in index order. Stop scanning on the first unfinished clip. Finish only after all tracked clips have ended and at least 170 updates have elapsed. |
 | 100A6950, 100A68F0 | At local age 20 play SD9 slot 132 and, once per panel, one of three voices. The voice index uses the low 31 bits of one shared random word modulo three. Slots 108 through 110 are Full Combo and 111 through 113 are Excellent. |
 | 10160510, 1015EA10, 1015EA80 | After advancing the stage clock, check the object launch count, panel and peer flags before requesting the result phase. |
+
+The combo panel advances before the Just Reflec effect queue in
+10153D20. The age-20 voice therefore consumes its random word before
+a simultaneous particle. The isolated 544-case comparison is in
+`tools/verify_original_stage_award_order.py`.
 
 The 0x9C actor mirrors active and done at +20 and +22, side flags at
 +108, tracked layer flags at +110, age at +132, side kinds at +144

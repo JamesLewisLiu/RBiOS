@@ -29,57 +29,29 @@ jobs:
       DEVELOPER_DIR: ${{ inputs.xcode_path || vars.XCODE_PATH || '/Applications/Xcode_16.4.app' }}/Contents/Developer
     steps:
       - uses: actions/checkout@v4
-        id: checkout
-      - name: Build iPad simulator adapter tests
-        id: simulator
+      - name: Start iPad simulator and archive arm64 app
+        id: archive
         shell: bash
         run: |
-          python3 -B tools/generate_project.py
           UDID=$(xcrun simctl list devices available -j | python3 -c 'import sys,json; d=json.load(sys.stdin); print(next(x["udid"] for a in d["devices"].values() for x in a if x.get("isAvailable") and "iPad" in x["name"]))')
-          mkdir -p .build
-          derived=$(mktemp -d "$PWD/.build/Simulator.XXXXXX")
-          xcodebuild -project RBiOS.xcodeproj -scheme RBiOS -configuration Debug \
-            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$derived" \
-            -resultBundlePath .build/AdapterBuild.xcresult build-for-testing \
-            CODE_SIGNING_ALLOWED=NO IPHONEOS_DEPLOYMENT_TARGET=14.0
-          shopt -s nullglob
-          manifests=("$derived"/Build/Products/*.xctestrun)
-          if (( ${#manifests[@]} != 1 )); then
-            echo "::error::Expected one simulator test manifest, found ${#manifests[@]}"
-            exit 1
-          fi
-          echo "manifest=${manifests[0]}" >> "$GITHUB_OUTPUT"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-      - name: Run simulator tests and archive the arm64 iPadOS 14 app
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+          # Let CoreSimulator boot while the device archive compiles. Keep
+          # Xcode builds separate to avoid competing compiler processes.
+          mkdir -p .build
+          if ! xcrun simctl boot "$UDID" > .build/simulator-boot.log 2>&1; then
+            cat .build/simulator-boot.log
+            echo "::notice::Xcode will check the destination during the simulator test."
+          fi
+          bash tools/build_ios.sh
+      - name: Simulator adapter tests through in-memory URLProtocol
         shell: bash
         env:
-          MANIFEST: ${{ steps.simulator.outputs.manifest }}
-          UDID: ${{ steps.simulator.outputs.udid }}
+          UDID: ${{ steps.archive.outputs.udid }}
         run: |
-          # The archive regenerates the project. Run XCTest from the built manifest.
-          mkdir -p .build
-          (
-            cd .build
-            if [[ -z "$MANIFEST" || -z "$UDID" ]]; then
-              echo "::error::Simulator preparation did not produce a test manifest and iPad destination"
-              exit 1
-            fi
-            TIMEFORMAT='Simulator test execution took %3R seconds'
-            time xcodebuild test-without-building -xctestrun "$MANIFEST" \
-              -destination "platform=iOS Simulator,id=$UDID" \
-              -resultBundlePath "$PWD/AdapterTests.xcresult"
-          ) > .build/xcode-simulator.log 2>&1 &
-          simulator_pid=$!
-          # Collect both outcomes even if either command fails first.
-          archive_status=0
-          TIMEFORMAT='Device archive and packaging took %3R seconds'
-          time bash tools/build_ios.sh || archive_status=$?
-          simulator_status=0
-          wait "$simulator_pid" || simulator_status=$?
-          cat .build/xcode-simulator.log
-          echo "Device archive exit $archive_status, simulator exit $simulator_status"
-          (( archive_status == 0 && simulator_status == 0 ))
+          xcodebuild -project RBiOS.xcodeproj -scheme RBiOS -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath .build/Simulator \
+            -resultBundlePath .build/AdapterTests.xcresult test \
+            CODE_SIGNING_ALLOWED=NO IPHONEOS_DEPLOYMENT_TARGET=14.0 2>&1 | tee .build/xcode-simulator.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -93,6 +65,6 @@ jobs:
             .build/xcode-version.txt
             .build/iphoneos-sdk.txt
             .build/minimum-os-check.txt
-            .build/AdapterBuild.xcresult
+            .build/simulator-boot.log
             .build/AdapterTests.xcresult
           if-no-files-found: warn

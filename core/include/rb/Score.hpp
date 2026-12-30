@@ -44,6 +44,8 @@ struct BattleScore {
 
     // No invented stage defaults: the caller must supply the recovered chart/config values.
     void reset();                                                     // 0x101548F0
+    // 10154B90 and 10154A60 select one of four gauges using one-based mode IDs.
+    int32_t selectedGauge(unsigned mode, bool maximum = false) const;
     void adjustGauge(unsigned index, int32_t amount, bool stopAtOne); // 0x10154C80
     void applyEffect(unsigned index, unsigned side, int32_t reason, int32_t previousMaxCombo,
                      bool stageModeSix);            // 0x10154D40

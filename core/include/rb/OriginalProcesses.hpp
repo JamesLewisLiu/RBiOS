@@ -24,6 +24,7 @@ struct OriginalStageController;
 using TutorialController = OriginalStageController;
 struct SessionOptions;
 struct OriginalRandom;
+struct BattleScore;
 class AvsMountRegistry;
 struct OriginalTestBindings;
 namespace test {
@@ -1035,7 +1036,14 @@ class OriginalProcesses {
         unsigned tutorialDestination = 23;
         std::function<void(unsigned,unsigned)> resetTutorialMovies;
         std::function<void(unsigned,bool)> activateTutorialLayers;
-        std::function<void(unsigned,unsigned)> updateTutorialDisplay;
+        struct DangerFrame {
+            static constexpr uint32_t idle = 0x1014c2a0, fadeIn = 0x1014c120, fadeOut = 0x1014cce0;
+            uint32_t pending = 0;
+            bool visible = false;
+            float opacity = 0;
+            static DangerFrame sample(uint32_t method, uint32_t age, uint32_t mode, const BattleScore &);
+        };
+        std::function<void(unsigned,unsigned,const DangerFrame &)> updateTutorialDisplay;
         std::function<bool(bool)> tutorialCompletion;
         std::function<bool()> tutorialMovieEnded, tutorialPromptsDone;
         struct ReadyFrame { uint32_t index, count; };

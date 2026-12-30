@@ -159,7 +159,8 @@ void musicPreviewTrace(bool dump) {
         CHECK(stopped == (missing ? 1u : 2u) && !state.loading);
     }
 }
-void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables *module) {
+void battleFlow(AvsTasks &tasks,AvsDescriptors &descriptors,std::string_view output,
+                const OriginalGameTables *module) {
     using Post = Dispatch::PostCaution;
     const bool dump = output == "--battle", dumpPanels = output == "--music-panels";
     const bool dumpInfo = output == "--music-info", dumpSelection = output == "--music-selection";
@@ -222,7 +223,10 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
             CHECK(menu.countdown == (test == 1 ? -1 : 1200));
             return false;
         };
+        uint32_t workerToken = 0;
         post.load = [&](unsigned row) {
+            if (!workerToken) workerToken = AvsThreadLocal::currentDescriptor();
+            CHECK(workerToken && workerToken == AvsThreadLocal::currentDescriptor());
             CHECK(!children.empty() && children.front().second == 0x2f3f4);
             CHECK(row == Post::musicSelect.at(rows.size()));
             rows.push_back(row);
@@ -777,6 +781,12 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
         };
         post.release = [&](unsigned sceneId) {
             CHECK(sceneId == 25 && ++releases == 1);
+            // A failed worker can finish in the update that launches it.
+            // Check the published token after the owner's join in either order.
+            const auto token = word(scene+68);
+            CHECK(bool(scene[66]) == (test != 4) && bool(token) == (test != 4));
+            CHECK(token == workerToken && (!token || !descriptors.lookup(token)));
+            CHECK(tasks.freeCount() == free);
             // The constructor's two proxies and both list/tree sentinels
             // are retired with the complete or partial selection graph.
             CHECK(d.state().allocations+4 == attachedBlocks && d.state().bytes+40 == attachedBytes);
@@ -806,7 +816,7 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
             return block;
         });
         std::string boundary;
-        bool joined = false;
+        bool waited = false;
         try {
             for (unsigned tick = 0; tick < 180; ++tick) {
                 OriginalCabinetInput::Frame input{};
@@ -814,9 +824,9 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
                     input.contacts[0] = {99,true,guideTicks != 5,false,
                         guideTicks == 5 ? 756 : 158+226*int(genre%3),639+96*int(genre/3),false};
                 CHECK(d.update(services,input));
-                if (scene && scene[66] && !joined) {
+                if (scene && scene[66] && !waited) {
                     CHECK(tasks.wait(word(scene+68)) == 0);
-                    joined = true;
+                    waited = true;
                 }
                 d.draw({},{});
                 BootFrame frame;
@@ -833,7 +843,8 @@ void battleFlow(AvsTasks &tasks,std::string_view output,const OriginalGameTables
             "Music panel allocation failure" : "Live music matching 100E4E60 unavailable";
         if (boundary != expected) throw Error("Unexpected selection failure: "+boundary);
         CHECK(prepares == 1 && releases == 1 && tasks.freeCount() == free);
-        CHECK(finishes == unsigned(test < 2 || test >= 5) && joined == (test != 4));
+        CHECK(finishes == unsigned(test < 2 || test >= 5));
+        if (test != 2 && test != 3) CHECK(waited == (test != 4));
         CHECK(records == (test < 2 || test >= 7));
         CHECK(recommendations == (test < 2 || test >= 10));
         CHECK(networkReady == (test < 2 || test == 13) && timed == networkReady && polled == timed);
@@ -871,7 +882,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
     AvsTasks tasks(descriptors,workers,plan);
     const auto freeTasks = tasks.freeCount();
     if (dump == "--battle" || dump == "--music-panels" || dump == "--music-info" || dump == "--music-windows" || dump == "--music-memory" || dump == "--music-selection" || dump == "--music-entry" || dump == "--music-guide" || (!busy && diagnostic == -1 && !route && dump.empty())) {
-        battleFlow(tasks,dump,module);
+        battleFlow(tasks,descriptors,dump,module);
         if (!dump.empty()) return;
     }
     if (busy && !dumpCommon && !dumpGuest && !dumpResume && !dumpTutorial && !dumpCredit) {
@@ -1347,7 +1358,9 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 ++phase;
                 return 0x21fu;
             };
-            post.updateTutorialDisplay = [&](unsigned opacity,unsigned elapsed) {
+            post.updateTutorialDisplay = [&](unsigned opacity,unsigned elapsed,
+                                               const Dispatch::PostCaution::DangerFrame &warning) {
+                CHECK(!warning.visible && !warning.pending && warning.opacity == 0);
                 CHECK(displayTicks == elapsed);
                 ++displayTicks;
                 CHECK(opacity == std::min(100u,elapsed*2+1));
@@ -4069,6 +4082,20 @@ int main(int argc, char **argv) {
         if (argc == 1) {
             musicPreviewTrace(false);
             using Post = Dispatch::PostCaution;
+            using Warning = Post::DangerFrame;
+            BattleScore score;
+            score.gauge[0] = 3000.01f;
+            score.maxGauge[0] = 10000;
+            CHECK(!Warning::sample(Warning::idle,1,1,score).pending);
+            score.gauge[0] = 3000;
+            CHECK(Warning::sample(Warning::idle,2,1,score).pending == Warning::fadeIn);
+            CHECK(!Warning::sample(Warning::idle,2,0,score).pending);
+            CHECK(!Warning::sample(Warning::idle,2,5,score).pending);
+            CHECK(Warning::sample(Warning::fadeIn,10,1,score).opacity == .5f);
+            score.gauge[0] += 1;
+            CHECK(!Warning::sample(Warning::fadeIn,19,1,score).pending);
+            CHECK(Warning::sample(Warning::fadeIn,20,1,score).pending == Warning::fadeOut);
+            CHECK(Warning::sample(Warning::fadeOut,20,1,score).pending == Warning::idle);
             Post::ComboPanel panel;
             auto random = OriginalRandom::seeded(37);
             auto expected = random;
@@ -4105,6 +4132,54 @@ int main(int argc, char **argv) {
             CHECK(state.ready());
         }
         if (argc == 2) {
+            if (std::string_view(argv[1]) == "--stage-danger") {
+                using Warning = Dispatch::PostCaution::DangerFrame;
+                unsigned count, mode;
+                while (std::cin >> count >> mode) {
+                    uint32_t callback = Warning::idle, age = 0;
+                    BattleScore score;
+                    for (unsigned i = 0; i < count; ++i) {
+                        for (unsigned k = 0; k < 4; ++k) std::cin >> score.gauge[k];
+                        for (unsigned k = 0; k < 4; ++k) std::cin >> score.maxGauge[k];
+                        if (!std::cin) throw Error("Truncated stage warning trace");
+                        const auto frame = Warning::sample(callback,age,mode,score);
+                        uint32_t alpha;
+                        std::memcpy(&alpha,&frame.opacity,4);
+                        std::cout << callback << ' ' << age << ' ' << frame.pending << ' '
+                                  << frame.visible << ' ' << alpha << '\n';
+                        ++age;
+                        if (frame.pending) {
+                            callback = frame.pending;
+                            age = 0;
+                        }
+                    }
+                }
+                return 0;
+            }
+            if (std::string_view(argv[1]) == "--award-order") {
+                unsigned kind, announced, local;
+                OriginalRandom random;
+                while (std::cin >> kind >> announced >> local >> random.words[0] >> random.words[1]
+                                >> random.words[2] >> random.words[3]) {
+                    Dispatch::PostCaution::ComboPanel combo;
+                    combo.award(!local,kind ? 17 : 1,false);
+                    combo.age = 20;
+                    combo.announced = announced != 0;
+                    int32_t voice = 0;
+                    combo.advance(0,random,[&](int32_t id) { if (id != 18752) voice = id; });
+                    ReflecTrail trail;
+                    trail.following = true;
+                    trail.color = trail.phase = 1;
+                    trail.x = 128;
+                    trail.y = 1100;
+                    trail.advance(random);
+                    const auto &p = trail.particles.front();
+                    std::cout << voice << ' ' << p.texture << ' ' << p.x << ' ' << p.y;
+                    for (auto w : random.words) std::cout << ' ' << w;
+                    std::cout << '\n';
+                }
+                return 0;
+            }
             if (std::string_view(argv[1]) == "--stage-end") {
                 Dispatch::PostCaution::StageEnd s{};
                 while (std::cin >> s.tick >> s.minimum >> s.duration >> s.launched >> s.objects >>

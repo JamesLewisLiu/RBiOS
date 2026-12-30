@@ -86,6 +86,10 @@ cover 10159B30, 101589B0, 10157A60, 1015BB70, 1015BA70 and 1015B9D0.
 cover 1015F6E0, 101647C0, 1014EA80 and 1014F140. Stage completion
 uses the 1015E750 launch count and 1015EA10 gates.
 
+[Life warning](GAME_PRESENTATION.md#life-warning) covers frame callbacks
+1014C2A0, 1014C120 and 1014CCE0 and gauge reads at 10154B90 and 10154A60.
+10153D20 also determines the order of award voice selection and trail emission.
+
 ## Format and platform evidence
 
 KBinXML/IFS/AVSLZ reading is checked against kbinxml/ifstools. Original PCM/MS ADPCM is compared with FFmpeg, trimming only padding outside fact frame count. Archive-wide audits and isolated function comparisons are different forms of evidence.

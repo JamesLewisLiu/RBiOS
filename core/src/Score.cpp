@@ -129,6 +129,11 @@ int32_t PlayerScore::medal(unsigned difficulty, int32_t option) const {
 void BattleScore::reset() {
     *this = BattleScore{};
 }
+int32_t BattleScore::selectedGauge(unsigned mode, bool maximum) const {
+    if (!mode || mode > 4) return 9999;
+    const auto value = (maximum ? maxGauge : gauge)[mode-1];
+    return truncate(std::ceil(double(value)));
+}
 void BattleScore::adjustGauge(unsigned index, int32_t amount, bool stopAtOne) {
     if (index >= 5)
         throw Error("invalid gauge index");

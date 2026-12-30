@@ -409,6 +409,34 @@ FieldGeometry OriginalProcesses::PostCaution::StageRequest::geometry() const {
     return field;
 }
 
+OriginalProcesses::PostCaution::DangerFrame OriginalProcesses::PostCaution::DangerFrame::sample(
+    uint32_t method, uint32_t age, uint32_t mode, const BattleScore &score) {
+    DangerFrame result;
+    const auto low = [&] {
+        return double(score.selectedGauge(mode)) <= double(score.selectedGauge(mode,true)) * double(.3f);
+    };
+    // 10006D60 stores the fraction as float before interpolating the opacity.
+    const auto fraction = std::min(1.f,float(double(age)/20.));
+    switch (method) {
+    case idle:
+        if (mode && low()) result.pending = fadeIn;
+        break;
+    case fadeIn:
+        result.visible = true;
+        result.opacity = fraction;
+        if (fraction == 1.f && !low()) result.pending = fadeOut;
+        break;
+    case fadeOut:
+        result.visible = true;
+        result.opacity = 1.f-fraction;
+        if (result.opacity == 0.f) result.pending = idle;
+        break;
+    default:
+        throw Error("Unknown stage warning callback");
+    }
+    return result;
+}
+
 void OriginalProcesses::PostCaution::ComboPanel::award(unsigned side, int32_t medal, bool limitRival) {
     // 1015F6E0 dispatches the award only for a completed full combo.
     if (side > 1 || !(medal & 1)) return;
@@ -6896,7 +6924,7 @@ struct OriginalProcesses::Impl {
         // 10150BF0 uses the chart performance for normal clear gauges
         // and the selected battle gauge for the alternate modes.
         const int meter = !mode ? stage.players[0].performanceScore(stage.difficulty) :
-                          mode <= 3 ? int(std::ceil(stage.battle.gauge[mode-1])) : 0;
+                          mode <= 3 ? stage.battle.selectedGauge(mode) : 0;
         put(clear+0x64,std::max(0,meter/10));
         auto advance = [](uint8_t *r) {
             // 10065BB0: wait for the configured interval, then approach the target.
@@ -6985,9 +7013,16 @@ struct OriginalProcesses::Impl {
         put(lines+0xa8,word(lines+0x1c));
         auto *frame = child(0x74);
         put(frame+0x75c+0x9c,std::min(120u,elapsed+1));
-        if (word(frame+0x33b0) && followingId == 27)
-            throw Error("Tutorial danger threshold unavailable");
+        // 1014BFF0 commits the pending callback first. The common
+        // scheduler has already incremented the callback age for this pass.
         advance(frame);
+        const auto warning = PostCaution::DangerFrame::sample(
+            word(frame+0x68),word(frame+0x84)-1,word(frame+0x33b0),activeController->battle);
+        if (warning.pending) {
+            put(frame+0x74,warning.pending);
+            put(frame+0x7c,0);
+            frame[0x80] = 1;
+        }
         auto *background = child(0x78);
         unsigned opacity = 0;
         if (background[0x14]) {
@@ -6998,7 +7033,7 @@ struct OriginalProcesses::Impl {
         }
         fadeIn(child(0x7c));
         if (!following->updateTutorialDisplay) throw Error("Missing tutorial display update");
-        following->updateTutorialDisplay(opacity,elapsed);
+        following->updateTutorialDisplay(opacity,elapsed,warning);
     }
     void releaseStageEffect(uint8_t *actor) {
         if (const auto token = word(actor+0x74))
@@ -7329,6 +7364,9 @@ struct OriginalProcesses::Impl {
                                     event.switchDirection,damage,
                                     event.result.scored ? word(game+0xb8) : 0);
             };
+            // 10153D20 advances the ten panel children before the sorted
+            // effect queue. The award voice and JR particles share one RNG.
+            options.onStagePanel = [this,game] { stepStageCombo(at(target(game+0x58))); };
             const auto present = options.onPresentationFrame;
             options.onPresentationFrame = [this,present,game,hadTrails=false,holdExtent=0u]
                                           (const SessionSnapshot &snapshot) mutable {
@@ -7341,7 +7379,6 @@ struct OriginalProcesses::Impl {
                 // judgments separately, including repeated hold events.
                 put(game+108,snapshot.created);
                 put(game+120,snapshot.processed);
-                stepStageCombo(at(target(game+0x58)));
                 auto *bank = at(target(game+0x4c));
                 put(at(target(game+0x3c),0xa0),snapshot.rivalSoundCursor);
                 if (word(bank+0x38))
@@ -7415,7 +7452,6 @@ struct OriginalProcesses::Impl {
         while (cursor < activeSheet->initialObjects.size()) {
             const auto index = activeSheet->initialObjects[cursor];
             if (activeSheet->objects[index].start > clock.tick) break;
-            stage.objectFlags[index] = 1;
             ++cursor;
         }
         put(game+0x70,cursor);
@@ -9441,8 +9477,7 @@ struct OriginalProcesses::Impl {
             playStageTick(game);
             // 10160620 -> 10154B90 checks the selected life gauge.
             const auto gauge = word(game+184);
-            if (!tutorial && gauge >= 1 && gauge <= 4 &&
-                std::ceil(activeController->battle.gauge[gauge-1]) <= 0) game[177] = 1;
+            if (!tutorial && activeController->battle.selectedGauge(gauge) <= 0) game[177] = 1;
         } else if (word(callback+4) == 0x1015ef50) {
             startStageTouch();
             put(callback+0x10,0x1015e6c0);
@@ -9495,7 +9530,10 @@ struct OriginalProcesses::Impl {
         put(callback+0x24,word(callback+0x24)+1);
         if (!word(game+12) && word(callback+4) == 0x1015e6c0) put(game+0x10,1);
         if (word(game+12) == 1 && ready[0x16]) put(game+0x10,2);
-        // 10160510 checks 1015EA10 after 10148FB0 advances the clock.
+        // 10160510 calls 1015E610 on the duration boundary before
+        // checking for a result, even when the combo panel is still active.
+        if (!tutorial && following->tutorialClock.tick >= int32_t(word(game+224)))
+            game[124] = 1;
         if (!tutorial && word(game+12) == 2) {
             const auto *sheet = at(target(game+0x3c));
             const auto *combo = at(target(panel+0x6c));

@@ -1919,7 +1919,8 @@ ready movie seeks frame zero after the start label. The line and top
 ramps advance to 2. The caption counter increments through 10129020.
 10151EF0 samples the first background step at (384,680) before
 10152120 advances the ramp again. The ordinary mode-six frame has
-no danger threshold. Other threshold modes remain unsupported.
+no danger threshold. The [life warning](GAME_PRESENTATION.md#life-warning)
+uses the selected life gauge for the other modes.
 
 Process tests verify the callback order, ramps and caption state.
 Mounted inspection exercises the timeline changes. No completed

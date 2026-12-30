@@ -31,7 +31,7 @@ using Fixture = rb::test::ResidentFixture;
 bool versusTrace = false, rankTrace = false, multiStage = false, skipEnd = false;
 bool timeoutFirst = false;
 bool extraLineContact = false, switchRoute = false, reflecRoute = false, bigbangRoute = false;
-bool holdRoute = false, comboRoute = false, excellentRoute = false;
+bool holdRoute = false, comboRoute = false, excellentRoute = false, dangerRoute = false;
 std::optional<CabinetControls::Key> creditKey;
 using Kind = AvsFilesystemResources::Kind;
 void check(bool ok, int line) {
@@ -349,7 +349,8 @@ void checkSummaryLayers(const fs::path &root, OriginalProcesses::CardEntry &card
 }
 // Offline scene 27 integration. The host sink consumes exactly 735 frames per tick.
 void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsTasks &tasks,
-                 const OriginalGameTables &tables,OriginalGameData &data,OriginalRandom &random) {
+                 const OriginalGameTables &tables,OriginalGameData &data,OriginalRandom &random,
+                 uint8_t *stageRows = nullptr) {
     auto sink = std::make_shared<test::RecordingAudio>();
     OriginalSystemSound audio;
     audio.start(tables.sounds,files.registry(),tasks,sink);
@@ -1634,6 +1635,21 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         const bool bigbangStage = bigbangRoute && pass == 0;
         const bool holdStage = holdRoute && pass == 0;
         const bool comboStage = (comboRoute || excellentRoute) && pass == 0;
+        const bool dangerStage = dangerRoute && pass == 0;
+        unsigned skippedHeads = 0, warningUpdates = 0, warningPeak = 0;
+        std::set<int32_t> damageTicks;
+        int warningStart = -1, warningEnd = -1;
+        const auto displayWarning = post.updateTutorialDisplay;
+        post.updateTutorialDisplay = [&](unsigned opacity,unsigned elapsed,
+                                         const OriginalProcesses::PostCaution::DangerFrame &warning) {
+            if (warning.visible) {
+                CHECK(dangerStage && warning.opacity >= 0 && warning.opacity <= 1);
+                if (warningStart < 0) warningStart = int(stageTicks);
+                if (warning.opacity == 1) ++warningPeak;
+                ++warningUpdates;
+            } else if (warningStart >= 0 && warningEnd < 0) warningEnd = int(stageTicks);
+            displayWarning(opacity,elapsed,warning);
+        };
         std::map<uint32_t,int32_t> heldFingers;
         std::set<uint32_t> tapUps;
         int32_t delayedTick = -1;
@@ -1643,12 +1659,12 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         const auto displayCombo = post.updateStageCombo;
         post.updateStageCombo = [&](const OriginalProcesses::PostCaution::ComboPanel &combo) {
             if (combo.kind[0] >= 0) {
-                if (comboStart < 0) comboStart = int(stageTicks);
+                if (comboStart < 0) comboStart = int(stageTicks)+1;
                 CHECK(combo.age == comboUpdates++);
                 awardMask |= combo.playing;
             }
             const auto ended = displayCombo(combo);
-            if (combo.kind[0] >= 0 && !(combo.waiting & combo.playing & ~ended)) comboEnd = int(stageTicks);
+            if (combo.kind[0] >= 0 && !(combo.waiting & combo.playing & ~ended)) comboEnd = int(stageTicks)+1;
             return ended;
         };
         unsigned holdDowns = 0, holdUps = 0, holdHeads = 0, holdTails = 0, localSparks = 0;
@@ -1707,7 +1723,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         const auto savedPlay = post.play;
         post.play = [&](int32_t id) {
             if (comboStage && (id == 18752 || (id >= 16832 && id <= 17232))) {
-                CHECK(comboStart >= 0 && int(stageTicks) == comboStart+20);
+                CHECK(comboStart >= 0 && int(stageTicks)+1 == comboStart+20);
                 if (id == 18752) ++comboCues;
                 else {
                     CHECK(comboCues == 1 && (id >= 17072) == excellentRoute);
@@ -1815,6 +1831,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             resultWritten = true;
         };
         post.stageRequest = [&] {
+            if (dangerStage) {
+                // Only the operator option is supplied in this in-memory
+                // fixture. The real score events drive all health changes.
+                CHECK(stageRows && !word(stageRows+0x29bc));
+                auto *row = stageRows+4;
+                CHECK(!word(row+0x434) && word(row+1692) == 10000 && word(row+1712) == 10000);
+                row[0x434] = 1;
+            }
             request = readRequest();
             CHECK(request.song == confirmedSong && request.difficulty == confirmedDifficulty);
             CHECK(request.side == 1 && request.localGhost && !request.rivalGhost);
@@ -1900,6 +1924,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             options.onPresentationFrame = [&,present](const SessionSnapshot &snapshot) {
                 present(snapshot);
                 CHECK(snapshot.tick == int(stageTicks)-150);
+                const auto owner = actors.lock();
+                CHECK(owner && std::count(owner->objectFlags.begin(),owner->objectFlags.end(),1)
+                               == snapshot.created);
                 unsigned cursor = 0;
                 for (const auto &spark : snapshot.holdSparks) {
                     CHECK(spark.slot >= cursor && spark.slot < 200 && spark.active);
@@ -1952,7 +1979,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                             ++switchDraws;
                 }
                 if (!snapshot.notes.empty()) sawNotes = true;
-                if (holdStage || comboStage) {
+                if (holdStage || comboStage || dangerStage) {
                     // Keep a real cabinet contact on each local head through
                     // its final judgment. Simultaneous taps use the usual input.
                     for (auto it = heldFingers.begin(); it != heldFingers.end();) {
@@ -1970,7 +1997,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                         ++holdDowns;
                     }
                 }
-                if (comboStage) {
+                if (comboStage || dangerStage) {
                     // Press every simultaneous head independently. Move the
                     // first regular tap into the GREAT window for Full Combo.
                     for (auto finger : tapUps) CHECK(port.endContact(finger));
@@ -1985,6 +2012,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     for (const auto &note : snapshot.notes) {
                         if (note.side || note.relativeTick || note.kind == 1) continue;
                         CHECK(note.kind == 0 || note.kind == 3);
+                        if (dangerStage && !note.kind && skippedHeads < 5) {
+                            ++skippedHeads;
+                            continue;
+                        }
                         if (comboRoute && !note.kind && delayedTick < 0) {
                             delayedTick = snapshot.tick+3;
                             delayedPoint = {note.x,note.y};
@@ -2027,6 +2058,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             const auto observe = options.onJudgment;
             options.onJudgment = [&,observe](const SessionJudgmentEvent &event) {
                 if (observe) observe(event);
+                if (dangerStage && !event.side && event.result.scored &&
+                    (event.result.original.grade == 2 || event.result.original.grade == 4))
+                    damageTicks.insert(event.tick);
                 if (comboStage && !event.side) {
                     if (event.result.medal & 1) {
                         ++awards;
@@ -2281,6 +2315,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     ++resultFrames;
                 }
                 if (game && word(game+12) == 2 && stageTicks) {
+                    CHECK(bool(game[124]) == (post.tutorialClock.tick >= int32_t(word(game+224))));
                     CHECK(word(game+108) == unsigned(stageCreated));
                     CHECK(word(game+120) == unsigned(stageProcessed));
                     if (comboStage && comboStart >= 0 && comboUpdates < 180)
@@ -2339,6 +2374,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                       << " tails=" << holdTails << " local sparks=" << localSparks << '\n';
         std::cerr << "hold sparks round=" << pass+1 << " starts=" << sparkStarts
                   << " views=" << sparkViews << " peak=" << sparkPeak << '\n';
+        post.updateTutorialDisplay = displayWarning;
+        if (dangerStage)
+            std::cerr << "danger start=" << warningStart << " end=" << warningEnd
+                      << " frames=" << warningUpdates << " opaque=" << warningPeak
+                      << " skipped=" << skippedHeads << '\n';
         post.play = savedPlay;
         post.updateStageCombo = displayCombo;
         if (comboStage)
@@ -2390,8 +2430,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(songPosition > 1000 && songStarts == startsBefore+1 && actors.expired());
         if (multiStage || versusTrace) {
             CHECK(rivalRows == (switchStage ? 27u : pass ? 30u : 35u));
-            CHECK(rivalPlays == rivalRows && damagePlays == 0);
-            if (comboStage) {
+            CHECK(rivalPlays == rivalRows && damagePlays == damageTicks.size());
+            if (dangerStage) {
+                CHECK(warningStart > 0 && warningPeak && warningEnd > warningStart);
+                CHECK(warningUpdates == unsigned(warningEnd-warningStart) && skippedHeads == 5);
+                CHECK(warningUpdates == 3007 && warningPeak == 2967);
+                CHECK(damageTicks.size() == 4 && flashes[0] == 5);
+                CHECK(tapUps.empty() && heldFingers.empty() && holdDowns == 3 && holdUps == 3);
+            } else if (comboStage) {
                 CHECK(tapUps.empty() && heldFingers.empty() && holdDowns == 3 && holdUps == 3);
                 CHECK(awards == 1 && comboCues == 1 && voiceCues == 1 && comboUpdates == 180);
                 CHECK(comboStart == 5886 && comboEnd == 6065 && int(stageTicks) == comboEnd);
@@ -2420,7 +2466,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             if (reflecRoute && !pass) CHECK(wallStarts && wallEnds);
             if (!pass) {
                 CHECK(sparkStarts && sparkViews > sparkStarts && sparkPeak > 1);
-                if (multiStage && !holdStage && !comboStage) CHECK(sparkStarts == 248 && sparkViews == 5752 && sparkPeak == 18);
+                if (multiStage && !holdStage && !comboStage && !dangerStage) CHECK(sparkStarts == 248 && sparkViews == 5752 && sparkPeak == 18);
             }
         }
         if (switchStage) {
@@ -2433,7 +2479,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             std::cerr << "WHITE HARD switches=" << gestures.objects << " boundaries=" << boundaries
                       << " JUST=" << switchJust << " presses=" << gestures.presses
                       << " releases=" << gestures.releases << " held views=" << switchDraws << '\n';
-        } else if (comboStage) CHECK(stageHits+unsigned(comboRoute) == stageTouches+holdHeads);
+        } else if (comboStage || dangerStage) CHECK(stageHits+unsigned(comboRoute) == stageTouches+holdHeads);
         else if (holdStage) CHECK(stageTouches == 117 && stageHits >= holdHeads+holdTails);
         else if (continuing) CHECK(stageTouches == 130 && stageHits == stageTouches);
         else CHECK(id == 8 ? stageHits == 117+bigbangHits && stageTouches == stageHits :
@@ -2504,6 +2550,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             if (comboStage) {
                 CHECK(word(stage+1468) == (excellentRoute ? 944u : 942u));
                 CHECK((word(stage+1508)&65535) == (excellentRoute ? 10000u : 9977u));
+                holdPoints = word(stage+1468)-709;
+            }
+            if (dangerStage) {
+                CHECK(word(stage+1076) == 1 && word(stage+1732) > 3000);
+                CHECK(word(stage+1468) == 912 && (word(stage+1508)&65535) == 9664);
                 holdPoints = word(stage+1468)-709;
             }
             const auto total = switchStage ? 1493u+3348u/3 :
@@ -2905,14 +2956,21 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
         }
         if (multiStage) {
             auto services = cabinetServices();
-            OriginalGameData data([](size_t n) { return std::make_unique<uint8_t[]>(n); });
+            std::map<const uint8_t *,uint8_t *> fixtureBlocks;
+            OriginalGameData data([&](size_t n) {
+                auto storage = std::make_unique<uint8_t[]>(n);
+                fixtureBlocks[storage.get()] = storage.get();
+                return storage;
+            });
             const auto clock = [] { return 41000; };
             auto random = OriginalRandom::seeded(123);
             data.construct(tables,0,clock);
             data.initialize(tables,clock,[] { return std::nullopt; },{},&services);
             data.finish(tables,random);
             const auto before = gpu.sheets.size();
-            tutorialRun(t,bm,files,tasks,tables,data,random);
+            const auto stages = data.block(data.owner(OriginalGameData::Kind::stageResult));
+            CHECK(stages.size >= 0x29c0);
+            tutorialRun(t,bm,files,tasks,tables,data,random,fixtureBlocks.at(stages.bytes));
             CHECK(gpu.sheets.count(OriginalFonts::textureId) && gpu.sheets.size() == before+1);
         } else if (!tmp) {
             CHECK(tables.guestUnlocks.size() == 12);
@@ -3123,7 +3181,7 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
                 post.hideTutorialLongSprites();
                 post.resetTutorialMovies(6,1);
                 post.startTutorialReady();
-                post.updateTutorialDisplay(1,0);
+                post.updateTutorialDisplay(1,0,{});
                 CHECK(post.tutorialPromptsDone() && !post.tutorialMovieEnded());
                 for (unsigned movie : {5,9,6,10}) CHECK(!post.updateStageEffect({movie,0,0,0,1360}));
                 // Four base attachments and the first JR slot per side at frame zero.
@@ -3135,7 +3193,18 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
                 const auto beforeTutorial = gpu.sheets.size();
                 std::array<bool,4> ended{};
                 for (unsigned tick = 0; tick < 205; ++tick) {
-                    post.updateTutorialDisplay(std::min(100u,2*tick+1),tick);
+                    if (tick == 20) {
+                        auto warningDraws = [&](bool visible) {
+                            BootFrame output;
+                            post.updateTutorialDisplay(41,tick,{0,visible,visible ? 1.f : 0.f});
+                            bm.appendTutorial(output);
+                            return output.sprites.size();
+                        };
+                        const auto base = warningDraws(false);
+                        CHECK(warningDraws(true) == base+14);
+                        CHECK(warningDraws(false) == base);
+                    }
+                    post.updateTutorialDisplay(std::min(100u,2*tick+1),tick,{});
                     if (tick >= 74) {
                         const auto ready = post.advanceReady(tick-74);
                         CHECK(ready.count == 131 && ready.index == tick-74);
@@ -3180,7 +3249,7 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
                     if (tick == 542) CHECK(snapshot.created == 2 && snapshot.notes.size() == 2);
                     if (!snapshot.notes.empty()) ++activeTicks;
                     if (tick%60 == 0 || tick == 542 || tick == 6904) {
-                        post.updateTutorialDisplay(100,unsigned(tick+355));
+                        post.updateTutorialDisplay(100,unsigned(tick+355),{});
                         BootFrame display;
                         bm.appendTutorial(display);
                         CHECK(!display.sprites.empty());
@@ -3543,6 +3612,7 @@ int main(int argc, char **argv) {
                           std::string(argv[1]) == "--multi-hold" ||
                           std::string(argv[1]) == "--multi-fullcombo" ||
                           std::string(argv[1]) == "--multi-excellent" ||
+                          std::string(argv[1]) == "--multi-danger" ||
                           std::string(argv[1]) == "--multi-switch")) {
             const std::string_view route(argv[1]);
             skipEnd = route == "--multi-skip";
@@ -3553,8 +3623,9 @@ int main(int argc, char **argv) {
             holdRoute = route == "--multi-hold";
             comboRoute = route == "--multi-fullcombo";
             excellentRoute = route == "--multi-excellent";
+            dangerRoute = route == "--multi-danger";
             if (route == "--multi-coin" || route == "--multi-coin-timeout" || extraLineContact ||
-                switchRoute || reflecRoute || bigbangRoute || holdRoute || comboRoute || excellentRoute)
+                switchRoute || reflecRoute || bigbangRoute || holdRoute || comboRoute || excellentRoute || dangerRoute)
                 creditKey = CabinetControls::Key::coin;
             if (route == "--multi-service") creditKey = CabinetControls::Key::service;
             timeoutFirst = route == "--multi" || route == "--multi-coin-timeout";

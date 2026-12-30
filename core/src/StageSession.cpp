@@ -202,7 +202,6 @@ struct StageSession::Impl {
     SessionOptions options;
     std::vector<std::unique_ptr<Slot>> pool;
     std::vector<Slot *> order;
-    std::vector<bool> created;
     SessionActors local;
     OriginalRandom localRandom{};
     SessionActors &actors;
@@ -218,9 +217,10 @@ struct StageSession::Impl {
     bool dirty = true, complete = false;
     std::string failure;
     Impl(MusicSheet s, SessionOptions o, SessionActors *prepared = nullptr, OriginalRandom *stream = nullptr)
-        : sheet(std::move(s)), options(std::move(o)), created(sheet.objects.size()),
+        : sheet(std::move(s)), options(std::move(o)),
           actors(prepared ? *prepared : local), players(actors.players), battle(actors.battle),
           random(stream ? *stream : localRandom), live(prepared != nullptr) {
+        actors.objectFlags.assign(sheet.objects.size(),0);
         if (!live) {
             battle = options.initialBattle;
             random = OriginalRandom::seeded(options.randomSeed);
@@ -457,7 +457,8 @@ struct StageSession::Impl {
         initializePresentation(s, graphic);
         n.touch.x = f.x;
         n.touch.y = f.y;
-        created[index] = true;
+        // 1015E750 marks both direct and judgment-linked launches.
+        actors.objectFlags[index] = 1;
         ++createdCount;
         dirty = true;
         if (options.onNoteCreated)
@@ -491,9 +492,9 @@ struct StageSession::Impl {
         for (auto link : links) {
             if (link == -1)
                 break;
-            if (link < 0 || size_t(link) >= created.size())
+            if (link < 0 || size_t(link) >= actors.objectFlags.size())
                 throw Error("original stage linked target invalid");
-            if (created[size_t(link)])
+            if (actors.objectFlags[size_t(link)])
                 continue;
             const auto &o = sheet.objects[size_t(link)];
             ChartRouteInput in;
@@ -731,6 +732,7 @@ struct StageSession::Impl {
                     dirty = true;
                 }
             }
+        if (options.onStagePanel) options.onStagePanel();
         updateReflecs();
         // 1015FC60 calls virtual +96 before 10163CE0, independently
         // of whether a CPU note was judged or stage audio is muted.

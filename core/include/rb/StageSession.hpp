@@ -32,6 +32,7 @@ struct SessionActors {
     std::array<PlayerScore,2> players{};
     std::array<CPUState,2> cpus{};
     BattleScore battle{};
+    std::vector<uint8_t> objectFlags; // CMusicSheet2 object +336, indexed by chart position
 };
 struct SessionOptions {
     BattleScore initialBattle; // supply recovered original 101554C0 configuration
@@ -43,6 +44,7 @@ struct SessionOptions {
     std::function<void(unsigned,unsigned)> onReflection; // side, destination
     std::function<void(int16_t)> onJustReflec; // linked local object, 1008FA90
     std::function<void(const SessionJudgmentEvent &)> onJudgment;     // in-memory observer only
+    std::function<void()> onStagePanel; // 10153D20 before the queued effect actors
     std::function<void(const SessionSnapshot &)> onPresentationFrame; // exact 60 Hz, after step
     std::function<void(int32_t, const std::vector<SessionMovieBinding> &)> onNoteCreated;
     std::function<void(int32_t)> onNoteReleased;

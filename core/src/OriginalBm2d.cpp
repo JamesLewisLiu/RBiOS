@@ -3942,10 +3942,21 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         effect.visible = frame.movie < 5 || effect.tick+1 < effect.frames;
         return !effect.visible;
     };
-    services.updateTutorialDisplay = [this](unsigned backgroundOpacity,unsigned elapsed) {
+    services.updateTutorialDisplay = [this](unsigned backgroundOpacity,unsigned elapsed,
+                                             const Post::DangerFrame &warning) {
         for (auto &pool : impl_->stageEffects)
             for (auto &effect : pool) effect.visible = false;
         auto &layers = impl_->tutorialLayers;
+        // The warning clips share the stage clock. Changing visibility
+        // does not seek either layer to a new frame.
+        for (unsigned index : {29u,30u}) {
+            auto &movie = layers.at(index);
+            movie.visible = warning.visible;
+            movie.opacity = warning.opacity;
+            if (!movie.visible) continue;
+            movie.options.playbackTicks = elapsed;
+            movie.tick = movie.timeline->playFromIndex(movie.name,0,elapsed);
+        }
         // 1014BB40 runs after the ready label request in the same callback.
         auto &ready = layers.at(6);
         ready.visible = !impl_->tutorialPresentation;
@@ -3996,7 +4007,6 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
                 impl_->tutorialField.back().clips.push_back({{{x,y1},{x1,y1},{x,y},{x1,y}}});
             }
         }
-        layers.at(29).visible = layers.at(30).visible = false;
         if (backgroundOpacity) {
             for (unsigned i : {31u,32u}) {
                 auto &layer = layers.at(i);
