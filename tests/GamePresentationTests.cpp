@@ -82,6 +82,29 @@ void checkReflecMovies(const std::filesystem::path &root) {
     if (!presenter.noteFrame(frame,&sprites).sprites.empty() || sprites[191].alpha)
         throw Error("Stale Just Reflec particle after drain");
     ++frame.tick;
+    // 1015B9D0 emits centered red and blue additive particles at 25%.
+    frame.holdSparks.resize(3);
+    for (unsigned i = 0; i < 3; ++i) {
+        auto &p = frame.holdSparks[i];
+        p.slot = i;
+        p.position = {i == 2 ? INT32_MIN : 120+int(i)*256,720};
+        p.blue = i != 0;
+        p.opacity = .25f;
+        p.active = true;
+    }
+    presenter.advance(frame);
+    const auto sparks = presenter.noteFrame(frame);
+    if (sparks.sprites.size() != 2) throw Error("Unexpected hold spark count");
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto &d = sparks.sprites[i];
+        if (d.layer != 63 || d.blend != 8 || d.alpha != .25f ||
+            d.texture != (i ? "eff_just_blue_00" : "eff_just_red_00") ||
+            (d.quad[0].x+d.quad[3].x)*.5f != frame.holdSparks[i].position.x ||
+            (d.quad[0].y+d.quad[3].y)*.5f != 720)
+            throw Error("Incorrect hold spark texture or transform");
+    }
+    frame.holdSparks.clear();
+    ++frame.tick;
     // Six effect actors share five movies of each type. The seventh
     // request cannot attach an actor or start playing later on its own.
     frame.notes.resize(7);

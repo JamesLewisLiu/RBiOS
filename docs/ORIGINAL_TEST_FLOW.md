@@ -1229,7 +1229,7 @@ with no direct touch-slot creation. The last stage contains 40 local
 Switch heads and 134 transitions. It observed 174 JUST boundary events,
 104 complete finger press and release pairs, and 2,836 held note views.
 The fixture checked 1,800 processed events across both players. It scored
-3,332 local points at an 80.28 percent rate and returned to title. This
+3,348 local points at an 80.67 percent rate with the [hold particle pass](GAME_PRESENTATION.md#hold-exit-particles) and returned to title. This
 is a scripted host run with a controlled clock and service status.
 
 1014C440 attaches the regular title to the width-aware caption at +1884.

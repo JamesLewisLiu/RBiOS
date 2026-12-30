@@ -31,6 +31,7 @@ using Fixture = rb::test::ResidentFixture;
 bool versusTrace = false, rankTrace = false, multiStage = false, skipEnd = false;
 bool timeoutFirst = false;
 bool extraLineContact = false, switchRoute = false, reflecRoute = false, bigbangRoute = false;
+bool holdRoute = false;
 std::optional<CabinetControls::Key> creditKey;
 using Kind = AvsFilesystemResources::Kind;
 void check(bool ok, int line) {
@@ -1354,7 +1355,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     int initialX = 0, tapX = 0, tapY = 0;
     unsigned tapSong = 0, guideSong = 0;
     bool switchStage = false;
-    unsigned reflecBonus = 0;
+    unsigned reflecBonus = 0, holdPoints = 0;
     bool cardSelected = false;
     bool moved = false, switched = false, originalLevels = false;
     post.drawMusic = [&](const auto &current,std::vector<BootLabel> &labels) {
@@ -1631,6 +1632,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CabinetControls::Contact flick{};
         unsigned flickMoves = 0, flicks = 0, reflected = 0;
         const bool bigbangStage = bigbangRoute && pass == 0;
+        const bool holdStage = holdRoute && pass == 0;
+        std::map<uint32_t,int32_t> heldFingers;
+        unsigned holdDowns = 0, holdUps = 0, holdHeads = 0, holdTails = 0, localSparks = 0;
         unsigned bigbangHits = 0;
         unsigned emitted = 0, fadingFrames = 0, movingFrames = 0;
         unsigned rivalRows = 0, rivalPlays = 0, localPlays = 0, damagePlays = 0;
@@ -1640,6 +1644,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         std::set<std::pair<unsigned,unsigned>> wallRequests;
         std::multiset<std::array<int32_t,4>> expectedWalls;
         unsigned wallStarts = 0, wallEnds = 0;
+        unsigned sparkStarts = 0, sparkViews = 0, sparkPeak = 0;
         std::map<unsigned,unsigned> instances;
         std::map<unsigned,unsigned> lastAge;
         const auto flash = post.stageFlash;
@@ -1864,6 +1869,19 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             options.onPresentationFrame = [&,present](const SessionSnapshot &snapshot) {
                 present(snapshot);
                 CHECK(snapshot.tick == int(stageTicks)-150);
+                unsigned cursor = 0;
+                for (const auto &spark : snapshot.holdSparks) {
+                    CHECK(spark.slot >= cursor && spark.slot < 200 && spark.active);
+                    CHECK(spark.age > 0 && spark.age < spark.duration && spark.duration <= 25);
+                    CHECK(spark.opacity == .25f);
+                    cursor = spark.slot+1;
+                    if (spark.age == 1) {
+                        ++sparkStarts;
+                        if (spark.blue == bool(request.side)) ++localSparks;
+                    }
+                    ++sparkViews;
+                }
+                sparkPeak = std::max(sparkPeak,unsigned(snapshot.holdSparks.size()));
                 if (snapshot.rivalSoundKind != 6) ++rivalRows;
                 CHECK(snapshot.rivalSoundCursor <= played->rivalSounds.size());
                 if (reflecRoute) {
@@ -1903,6 +1921,24 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                             ++switchDraws;
                 }
                 if (!snapshot.notes.empty()) sawNotes = true;
+                if (holdStage) {
+                    // Keep a real cabinet contact on each local head through
+                    // its final judgment. Simultaneous taps use the usual input.
+                    for (auto it = heldFingers.begin(); it != heldFingers.end();) {
+                        if (snapshot.tick < it->second) { ++it; continue; }
+                        CHECK(port.endContact(it->first));
+                        ++holdUps;
+                        it = heldFingers.erase(it);
+                    }
+                    for (const auto &note : snapshot.notes) {
+                        if (note.side || note.kind != 1 || note.relativeTick) continue;
+                        const auto &object = played->objects.at(size_t(note.object));
+                        const auto finger = 60000u+unsigned(note.object);
+                        CHECK(heldFingers.emplace(finger,object.targetTick()+object.duration).second);
+                        CHECK(port.beginContact(finger,note.x,note.y));
+                        ++holdDowns;
+                    }
+                }
                 if (id == 8) {
                     for (const auto &note : snapshot.notes) {
                         if (note.side || note.relativeTick || (note.kind && !(bigbangStage && note.kind == 3)))
@@ -1956,7 +1992,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 if (event.side == 0 && event.result.original.grade == 0) {
                     ++stageHits;
                     if (event.kind == 3) ++bigbangHits;
+                    if (event.kind == 1 && event.result.original.reason == 3) ++holdHeads;
                 }
+                if (event.side == 0 && event.kind == 1 && event.result.original.reason == 6 &&
+                    event.result.original.grade == 3) ++holdTails;
             };
         };
 
@@ -2229,6 +2268,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         std::cerr << "wall effects round=" << pass+1 << " requests=" << wallRequests.size()
                   << " started=" << wallStarts << " ended=" << wallEnds << '\n';
         CHECK(expectedWalls.empty() && wallStarts == wallRequests.size() && wallEnds <= wallStarts);
+        if (holdStage)
+            std::cerr << "hold contacts down=" << holdDowns << " up=" << holdUps << " heads=" << holdHeads
+                      << " tails=" << holdTails << " local sparks=" << localSparks << '\n';
+        std::cerr << "hold sparks round=" << pass+1 << " starts=" << sparkStarts
+                  << " views=" << sparkViews << " peak=" << sparkPeak << '\n';
         post.play = savedPlay;
         post.updateStageEffect = displayEffect;
         post.stageFlash = flash;
@@ -2276,32 +2320,43 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         if (multiStage || versusTrace) {
             CHECK(rivalRows == (switchStage ? 27u : pass ? 30u : 35u));
             CHECK(rivalPlays == rivalRows && damagePlays == 0);
-            if (bigbangStage) {
+            if (holdStage) {
+                CHECK(holdDowns && holdDowns == holdUps && heldFingers.empty());
+                CHECK(holdHeads == 3 && holdTails == 3 && localSparks == 272 && localPlays == 121);
+                CHECK(sparkStarts == 520 && sparkViews == 11980 && sparkPeak == 36);
+            } else if (bigbangStage) {
                 CHECK(bigbangHits == 14 && flashes[2] == bigbangHits && flashes[0] == 83);
                 CHECK(localPlays == stageHits);
-            } else CHECK(localPlays == (id == 7 ? 0u : switchStage ? 466u : pass ? 130u : 117u));
-            CHECK(flashes[0] > 0);
+            } else CHECK(localPlays == (id == 7 ? 0u : switchStage ? 468u : pass ? 130u : 117u));
+            if (!holdStage) CHECK(flashes[0] > 0);
             CHECK(labelsStarted && impactsStarted && concurrent > 0);
             // The CPU can place two judgments on the same lane in a tick.
             // Only the final restart of that lane is presented.
             CHECK(labelsStarted == labelRequests.size() && impactsStarted == impactRequests);
             if (switchStage) {
-                CHECK(labelsStarted == 1694 && impactsStarted == 1791);
+                // Exit particles consume the shared stream before CPU decisions.
+                CHECK(sparkStarts == 795 && sparkViews == 17844 && sparkPeak == 18);
+                CHECK(labelsStarted == 1692 && impactsStarted == 1790);
                 CHECK(wallStarts > 0 && wallEnds > 0 && wallStarts > wallEnds);
             }
             if (reflecRoute && !pass) CHECK(wallStarts && wallEnds);
+            if (!pass) {
+                CHECK(sparkStarts && sparkViews > sparkStarts && sparkPeak > 1);
+                if (multiStage && !holdStage) CHECK(sparkStarts == 248 && sparkViews == 5752 && sparkPeak == 18);
+            }
         }
         if (switchStage) {
             CHECK(gestures.idle() && gestures.presses == 104 && gestures.releases == 104);
             CHECK(switchDraws && boundaries == gestures.objects+gestures.segments && switchJust == boundaries);
-            CHECK(stageProcessed == 1800 && stageTouches == 384 && stageHits == 554);
+            CHECK(stageProcessed == 1800 && stageTouches == 384 && stageHits == 557);
             std::cerr << "stage effects markers=" << markerDraws << " links=" << chainDraws
                       << " caption ticks=" << titleTicks << '\n';
             CHECK(markerDraws && chainDraws && titleTicks > 120);
             std::cerr << "WHITE HARD switches=" << gestures.objects << " boundaries=" << boundaries
                       << " JUST=" << switchJust << " presses=" << gestures.presses
                       << " releases=" << gestures.releases << " held views=" << switchDraws << '\n';
-        } else if (continuing) CHECK(stageTouches == 130 && stageHits == stageTouches);
+        } else if (holdStage) CHECK(stageTouches == 117 && stageHits >= holdHeads+holdTails);
+        else if (continuing) CHECK(stageTouches == 130 && stageHits == stageTouches);
         else CHECK(id == 8 ? stageHits == 117+bigbangHits && stageTouches == stageHits :
                              !stageTouches && !stageHits);
         if (extraLineContact) {
@@ -2363,7 +2418,12 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             reflecBonus += 10*reflected;
             // 14 extra JUSTs add 84 and the larger max combo adds six
             // more at 1015F6E0, taking song 700 from 709 to 799.
-            const auto total = switchStage ? 2603u : xp[pass]+reflecBonus+(bigbangRoute ? 90u : 0u);
+            if (holdStage) {
+                CHECK(word(stage+1468) == 817);
+                holdPoints = word(stage+1468)-709;
+            }
+            const auto total = switchStage ? 1493u+3348u/3 :
+                               xp[pass]+reflecBonus+holdPoints+(bigbangRoute ? 90u : 0u);
             CHECK(currentCard[0] == pass && currentCard[1] == total);
             const auto *record = data.block(data.owner(OriginalGameData::Kind::musicRecord)).bytes+
                                  4+148*(confirmedSong+945*confirmedDifficulty);
@@ -3396,6 +3456,7 @@ int main(int argc, char **argv) {
                           std::string(argv[1]) == "--multi-coin-touch" ||
                           std::string(argv[1]) == "--multi-reflec" ||
                           std::string(argv[1]) == "--multi-bigbang" ||
+                          std::string(argv[1]) == "--multi-hold" ||
                           std::string(argv[1]) == "--multi-switch")) {
             const std::string_view route(argv[1]);
             skipEnd = route == "--multi-skip";
@@ -3403,8 +3464,9 @@ int main(int argc, char **argv) {
             switchRoute = route == "--multi-switch";
             reflecRoute = route == "--multi-reflec";
             bigbangRoute = route == "--multi-bigbang";
+            holdRoute = route == "--multi-hold";
             if (route == "--multi-coin" || route == "--multi-coin-timeout" || extraLineContact ||
-                switchRoute || reflecRoute || bigbangRoute)
+                switchRoute || reflecRoute || bigbangRoute || holdRoute)
                 creditKey = CabinetControls::Key::coin;
             if (route == "--multi-service") creditKey = CabinetControls::Key::service;
             timeoutFirst = route == "--multi" || route == "--multi-coin-timeout";

@@ -67,6 +67,24 @@ struct ReflecTrail {
     bool following = false;
     bool advance(OriginalRandom &);
 };
+// 10157A60 owns an independent set of 200 exit particles. Slot order
+// controls both first-free allocation and the draw order in 100067A0.
+struct HoldSpark {
+    unsigned slot = 0;
+    MotionPoint position;
+    MotionVector origin, velocity;
+    int32_t age = 0, duration = 0;
+    float opacity = 0;
+    bool active = false, blue = false;
+    void launch(MotionPoint head, MotionPoint tail, int32_t remaining, bool color, OriginalRandom &);
+    void advance();
+};
+struct HoldSparkPool {
+    std::array<HoldSpark,200> slots{};
+    unsigned extent = 0;
+    bool emit(MotionPoint head, MotionPoint tail, int32_t remaining, bool blue, OriginalRandom &);
+    void advance();
+};
 struct SessionNoteView {
     int32_t object = 0, side = 0, kind = 0, x = 0, y = 0, relativeTick = 0;
     float scale = 1, opacity = 1, direction = 0;
@@ -90,6 +108,7 @@ struct SessionSnapshot {
     std::vector<SessionNoteView> notes;
     NoteEffectQueue effects;
     std::vector<ReflecTrail> trails;
+    std::vector<HoldSpark> holdSparks;
     std::vector<std::string> unsupportedPresentation;
     std::string failure;
 };

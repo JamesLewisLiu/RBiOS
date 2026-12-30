@@ -407,6 +407,13 @@ PresentationFrame GamePresentation::noteFrame(const SessionSnapshot &snapshot,
                              d.afpBlend);
         }
     }
+    // 10157BB0 draws the reserve actors immediately after note heads.
+    for (const auto &spark : snapshot.holdSparks) {
+        if (spark.position.x == INT32_MIN || spark.position.y == INT32_MIN) continue;
+        impl->sprite(out,"hold-spark:" + std::to_string(spark.slot),"gmobject",
+                     spark.blue ? "eff_just_blue_00" : "eff_just_red_00",
+                     float(spark.position.x),float(spark.position.y),63,0,1,1,spark.opacity,.5f,.5f,8);
+    }
     for (unsigned i = 0; i < snapshot.effects.groups.size(); ++i) {
         const auto &group = snapshot.effects.groups[i];
         const auto style = snapshot.effects.style(i);

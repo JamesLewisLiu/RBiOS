@@ -7127,6 +7127,35 @@ struct OriginalProcesses::Impl {
         }
         return {{header,blocks.at(record).size},entries};
     }
+    unsigned publishHoldSparks(uint8_t *game, const SessionSnapshot &frame, unsigned previous) {
+        if (!previous && frame.holdSparks.empty()) return 0;
+        // The 200 records at note pool +36 persist until stage teardown.
+        // Texture selection stays in the typed snapshot, outside x86 pointer fields.
+        auto *objects = at(target(game+0xc8));
+        auto *pool = at(target(objects+0x24));
+        unsigned extent = frame.holdSparks.empty() ? 0 : frame.holdSparks.back().slot+1;
+        auto next = frame.holdSparks.begin();
+        for (unsigned i = 0; i < std::max(previous,extent); ++i) {
+            auto *actor = at(target(pool+0x1c+4*i));
+            if (next == frame.holdSparks.end() || next->slot != i) {
+                if (actor[0x14]) put(actor+0x78,word(actor+0x7c));
+                actor[0x14] = 0;
+                continue;
+            }
+            actor[0x14] = 1;
+            put(actor+0x64,uint32_t(next->position.x));
+            put(actor+0x68,uint32_t(next->position.y));
+            std::memcpy(actor+0x70,&next->origin.x,4);
+            std::memcpy(actor+0x74,&next->origin.y,4);
+            put(actor+0x78,uint32_t(next->age));
+            put(actor+0x7c,uint32_t(next->duration));
+            std::memcpy(actor+0x80,&next->opacity,4);
+            std::memcpy(actor+0x84,&next->velocity.x,4);
+            std::memcpy(actor+0x88,&next->velocity.y,4);
+            ++next;
+        }
+        return extent;
+    }
     void publishReflecTrails(uint8_t *panel, const SessionSnapshot &frame) {
         // Existing 1015CF30 actor records belong to this stage. Preserve
         // the 0x28 sprite handles installed by createTutorialSpark.
@@ -7218,8 +7247,9 @@ struct OriginalProcesses::Impl {
                                     event.result.scored ? word(game+0xb8) : 0);
             };
             const auto present = options.onPresentationFrame;
-            options.onPresentationFrame = [this,present,game,hadTrails=false]
+            options.onPresentationFrame = [this,present,game,hadTrails=false,holdExtent=0u]
                                           (const SessionSnapshot &snapshot) mutable {
+                holdExtent = publishHoldSparks(game,snapshot,holdExtent);
                 if (hadTrails || !snapshot.trails.empty())
                     publishReflecTrails(at(target(game+0x58)),snapshot);
                 hadTrails = !snapshot.trails.empty();

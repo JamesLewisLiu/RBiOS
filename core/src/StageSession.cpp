@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <sstream>
 namespace rb {
 namespace {
@@ -91,6 +92,65 @@ bool ReflecTrail::advance(OriginalRandom &random) {
     }
     return true;
 }
+void HoldSpark::launch(MotionPoint head, MotionPoint tail, int32_t remaining,
+                       bool color, OriginalRandom &random) {
+    // 1015BB70 rounds the trigonometric results and each stored component
+    // to binary32. Rotation products stay at the original x87 precision.
+    const auto angle = random.range(0.f,3.1415927410125732f);
+    const auto x = head.x + int32_t(double(float(std::cos(double(angle))))*18.);
+    const auto y = head.y + int32_t(double(float(std::sin(double(angle))))*18.);
+    const float dx = float(tail.x-x), dy = float(tail.y-y);
+    const float square = float(double(dx)*dx + double(dy)*dy);
+    const float length = float(std::sqrt(double(square)));
+    const auto cap = random.range(80.f,150.f);
+    // A coincident endpoint produces an invalid x87 quotient. Keep the
+    // SSE conversion sentinel offscreen and consume the remaining draws.
+    const float factor = length > 0 ? std::min(length,cap)/length :
+                                     std::numeric_limits<float>::quiet_NaN();
+    const float vx = dx*factor, vy = dy*factor;
+    auto offset = random.range(.3141592741012573f,.7853981852531433f);
+    if (random.range(0.f,100.f) < 50.f) offset = -offset;
+    const float c = float(std::cos(double(offset))), s = float(std::sin(double(offset)));
+    const float rx = float(double(c)*vx - double(s)*vy);
+    const float ry = float(double(s)*vx + double(c)*vy);
+    duration = std::min(25,remaining);
+    age = 0;
+    opacity = 0;
+    blue = color;
+    active = true;
+    origin = {float(double(x)+rx),float(double(y)+ry)};
+    velocity = {-rx/float(duration),-ry/float(duration)};
+}
+void HoldSpark::advance() {
+    if (!active) return;
+    opacity = .25f;
+    const auto coordinate = [&](float start,float step) {
+        const float value = float(double(step)*age + start);
+        if (!(value >= -2147483648.f && value < 2147483648.f)) return int32_t(INT32_MIN);
+        return int32_t(value);
+    };
+    position = {coordinate(origin.x,velocity.x),coordinate(origin.y,velocity.y)};
+    if (++age >= duration) active = false;
+}
+bool HoldSparkPool::emit(MotionPoint head, MotionPoint tail, int32_t remaining,
+                         bool blue, OriginalRandom &random) {
+    for (unsigned i = 0; i < slots.size(); ++i) {
+        auto &spark = slots[i];
+        if (spark.active) continue;
+        extent = std::max(extent,i+1);
+        spark.slot = i;
+        // 101589B0 reserves before checking remaining time. An empty
+        // request retires in the following update without consuming RNG.
+        spark.active = true;
+        if (remaining > 0) spark.launch(head,tail,remaining,blue,random);
+        return true;
+    }
+    return false;
+}
+void HoldSparkPool::advance() {
+    for (unsigned i = 0; i < extent; ++i) slots[i].advance();
+    while (extent && !slots[extent-1].active) --extent;
+}
 struct StageSession::Impl {
     struct Slot {
         size_t object = 0;
@@ -135,6 +195,7 @@ struct StageSession::Impl {
         bool active = false;
     };
     std::array<Effect,6> effects{};
+    HoldSparkPool holdSparks;
     MusicSheet sheet;
     uint32_t rivalSoundCursor = 0;
     int32_t rivalSoundKind = 6;
@@ -595,10 +656,19 @@ struct StageSession::Impl {
                         MotionTimeline::initialize(s->route.route, s->note.judgment.relativeTick,
                                                    s->route.route.intermediateCount);
                 };
+                c.holdPresentation = [this,s] {
+                    if (options.noteDisplay == 1 && s->note.side == 1) return;
+                    const auto &f = s->frame;
+                    holdSparks.emit({f.x,f.y},{f.endpointX,f.endpointY},s->note.touch.phase,
+                                    sheet.objects[s->object].attributes[1] != 0,random);
+                };
                 advanceNoteState(s->note, s->frame, s->position, s->motion, c);
                 if (c.reflectionDestination >= 0 && options.onReflection)
                     options.onReflection(unsigned(s->note.side),unsigned(c.reflectionDestination));
             }
+        // 1015FC60 calls the reserve actor update between note motion
+        // and judgment dispatch. New particles advance on their birth tick.
+        holdSparks.advance();
         for (size_t i = 0; i < order.size(); ++i) {
             auto *s = order[i];
             if (!s->frame.active)
@@ -728,6 +798,10 @@ SessionSnapshot StageSession::snapshot() const {
     out.effects.classic = impl->options.classicMarkers;
     for (const auto &effect : impl->effects)
         if (effect.active) out.trails.push_back(effect.trail);
+    for (unsigned i = 0; i < impl->holdSparks.extent; ++i) {
+        const auto &spark = impl->holdSparks.slots[i];
+        if (spark.active) out.holdSparks.push_back(spark);
+    }
     out.failure = impl->failure;
     out.processed = impl->scoring[0].processed + impl->scoring[1].processed;
     for (auto *s : impl->order)

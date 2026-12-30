@@ -21,7 +21,8 @@ import pefile
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_32
 from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_ECX, UC_X86_REG_EDX, UC_X86_REG_EBX, UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_ESP, UC_X86_REG_EIP
 
-data = (ROOT.parent / 'modules/reflecbeat.dll').read_bytes()
+game_root = Path(os.environ.get('RBIOS_GAME_ROOT', ROOT.parent))
+data = (game_root / 'modules/reflecbeat.dll').read_bytes()
 digest = hashlib.sha256(data).hexdigest()
 assert digest == 'ed0ce52a403b57be4c33ee1d87f8dca6c4c4dc71d8d2ad0107216bc8866c0fa8'
 exe = ROOT / '.build' / ('rbcputests.exe' if sys.platform == 'win32' else 'rbcputests')

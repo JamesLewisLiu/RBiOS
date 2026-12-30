@@ -101,7 +101,7 @@ intercepts variation writes and playback at the audio boundary.
   default SD9 headers. The host decoded 2,057,500 PCM bytes in memory.
 - The mounted guest route requested 35, 30 and 30 opponent sounds,
   alongside 117, 130 and 130 local sounds. The WHITE HARD stage had
-  27 opponent and 466 local requests. A no-contact stage still played
+  27 opponent and 468 local requests after the hold particle update. A no-contact stage still played
   30 opponent sounds. The fixture checks the mixer return code.
 
 See [continuous sound](STAGE_CONTINUOUS_SOUND.md) for Hold and Switch.

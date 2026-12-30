@@ -79,6 +79,9 @@ The effects run in the original stage panel queue.
 cover 100A3C90, 10159CA0, 10153980, 101480E0 and 101480A0.
 Linked routing follows 10158A20 and 1015A7C0.
 
+[Hold exit particles](GAME_PRESENTATION.md#hold-exit-particles)
+cover 10159B30, 101589B0, 10157A60, 1015BB70, 1015BA70 and 1015B9D0.
+
 ## Format and platform evidence
 
 KBinXML/IFS/AVSLZ reading is checked against kbinxml/ifstools. Original PCM/MS ADPCM is compared with FFmpeg, trimming only padding outside fact frame count. Archive-wide audits and isolated function comparisons are different forms of evidence.

@@ -5,6 +5,7 @@
 #include "rb/StageSound.hpp"
 #include <algorithm>
 #include <filesystem>
+#include <cstring>
 #include <iostream>
 #include <numeric>
 using namespace rb;
@@ -83,7 +84,7 @@ void checkReflec(int32_t meter, int32_t attribute, int32_t dx, int32_t dy, bool 
             throw Error("Opponent display setting changed reflection or scoring");
     }
 }
-void checkSupplementalHold(bool enabled,bool secondFinger) {
+void checkSupplementalHold(bool enabled,bool secondFinger,unsigned display = 0) {
     Chart chart;
     chart.version = 20;
     chart.bpm = 120;
@@ -104,6 +105,12 @@ void checkSupplementalHold(bool enabled,bool secondFinger) {
     SessionOptions options;
     options.inputModes = {0,1};
     options.input.supplemental = enabled;
+    options.noteDisplay = display;
+    std::array<unsigned,2> launches{};
+    options.onPresentationFrame = [&](const SessionSnapshot &frame) {
+        for (const auto &spark : frame.holdSparks)
+            if (spark.age == 1) ++launches[spark.blue];
+    };
     options.initialBattle = initializeStageScore(StageScoreInitialization::offline(sheet,1));
     int first = -1, broken = -1, final = -1;
     unsigned kept = 0;
@@ -136,6 +143,10 @@ void checkSupplementalHold(bool enabled,bool secondFinger) {
     session.advanceToTick(1000,{});
     const auto end = session.snapshot();
     const bool covered = enabled && secondFinger;
+    if (!end.holdSparks.empty() || !launches[0] || bool(launches[1]) != (display != 1))
+        throw Error("Hold spark visibility or teardown mismatch");
+    if (covered && !display && launches[0] != launches[1])
+        throw Error("Local and automatic hold clocks diverged");
     if (!end.complete || end.processed != 12 || first != 60 || broken != (covered ? -1 : 66) ||
         kept != (covered ? 4u : 0u) || final != (covered ? 3 : 4) ||
         end.battle.score[0] != (covered ? 61 : 14))
@@ -144,6 +155,41 @@ void checkSupplementalHold(bool enabled,bool secondFinger) {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc > 1 && std::string(argv[1]) == "--hold-sparks") {
+            auto bits = [](float value) {
+                uint32_t raw;
+                std::memcpy(&raw,&value,4);
+                return raw;
+            };
+            OriginalRandom random;
+            unsigned ticks;
+            while (std::cin >> ticks >> random.words[0] >> random.words[1] >> random.words[2] >> random.words[3]) {
+                HoldSparkPool pool;
+                for (unsigned tick = 0; tick < ticks; ++tick) {
+                    unsigned count;
+                    if (!(std::cin >> count)) throw Error("Missing spark frame");
+                    for (unsigned i = 0; i < count; ++i) {
+                        MotionPoint head, tail;
+                        int remaining, color;
+                        if (!(std::cin >> head.x >> head.y >> tail.x >> tail.y >> remaining >> color))
+                            throw Error("Missing spark request");
+                        pool.emit(head,tail,remaining,color != 0,random);
+                    }
+                    pool.advance();
+                    for (auto w : random.words) std::cout << w << ' ';
+                    for (unsigned i = 0; i < pool.extent; ++i) {
+                        const auto &p = pool.slots[i];
+                        if (!p.active) continue;
+                        std::cout << i << ' ' << p.position.x << ' ' << p.position.y << ' '
+                                  << bits(p.origin.x) << ' ' << bits(p.origin.y) << ' '
+                                  << p.age << ' ' << p.duration << ' ' << bits(p.opacity) << ' '
+                                  << bits(p.velocity.x) << ' ' << bits(p.velocity.y) << ' ' << p.blue << ' ';
+                    }
+                    std::cout << '\n';
+                }
+            }
+            return 0;
+        }
         if (argc > 1 && std::string(argv[1]) == "--hit-effects") {
             FieldGeometry field;
             int side, top, kind, grade, x;
@@ -187,6 +233,28 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (argc < 2) {
+            {
+                HoldSparkPool sparks;
+                auto rng = OriginalRandom::seeded(1701), reference = rng;
+                for (unsigned i = 0; i < 200; ++i) {
+                    if (!sparks.emit({100,300},{20,450},i ? 50 : 2,i%2 != 0,rng))
+                        throw Error("Hold spark pool exhausted early");
+                    for (int j = 0; j < 4; ++j) reference.next();
+                }
+                if (sparks.emit({0,0},{20,10},20,false,rng) || rng.words != reference.words)
+                    throw Error("Full hold pool consumed RNG");
+                sparks.advance();
+                if (!sparks.slots[0].active || sparks.slots[1].opacity != .25f ||
+                    !sparks.slots[1].blue || sparks.slots[1].duration != 25)
+                    throw Error("Hold spark launch mismatch");
+                sparks.advance();
+                if (sparks.slots[0].active || !sparks.emit({0,0},{1,1},0,true,rng) ||
+                    !sparks.slots[0].active || rng.words != reference.words)
+                    throw Error("Hold spark slot reuse mismatch");
+                for (int tick = 2; tick < 25; ++tick) sparks.advance();
+                if (sparks.extent || rng.words != reference.words)
+                    throw Error("Hold sparks did not drain");
+            }
             MotionPosition motion;
             motion.position = {400.875f,1090.125f};
             motion.delta = {8.5f,-7.75f};
@@ -210,6 +278,7 @@ int main(int argc, char **argv) {
             checkReflec(95,0,0,49,true,false);
             checkReflec(95,0,50,10,true,false);
             checkSupplementalHold(true,true);
+            checkSupplementalHold(true,true,1);
             checkSupplementalHold(false,true);
             checkSupplementalHold(true,false);
             Chart chart;

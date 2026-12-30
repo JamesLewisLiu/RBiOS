@@ -72,6 +72,53 @@ Before the frame integration, all 2,309 enabled catalog charts passed with 522,0
 
 Reports remain in ignored .build output inside the analysis directory. They contain metadata, not exported media. Host command/bitmap checks do not establish SpriteKit pixels, device performance or audible synchronization. The frame implementation at `9cbc657` passed the Apple archive and all 21 simulator tests, including nested-mask GPU checks at 50/75/100%. A user screenshot shows stage completion after the earlier viewport correction. The new original frame graphics require device installation testing.
 
+## Hold exit particles
+
+10159B30 interpolates the remaining hold endpoint and calls 101589B0
+at three-tick intervals in states 2 and 3. The local exit counter comes
+from note +300. The current endpoint is at +316/+320. A side-one note
+with option +236 set to one skips the request.
+
+| Address | Behavior |
+| --- | --- |
+| 10157A60 | Reserve the first inactive actor out of 200 at note pool +36. A full pool consumes no random values. |
+| 101589B0 | Reserve before testing remaining time. Only a positive value launches a particle. |
+| 1015BB70 | Draw an angle, distance cap, rotation and sign using 100658E0. Limit the tail vector to 80 through 150 pixels, rotate it and advance back toward a center sampled on an 18-pixel semicircle around the head. Duration is at most 25 ticks. |
+| 1015FC60 and 10006770 | Update the reserve after processing note motion and before CPU and player judgments. A new particle advances immediately. |
+| 1015BA70 | Derive integer coordinates from the initial position plus velocity times age. Increment age and hide at expiry. |
+| 10157BB0 and 100067A0 | Visit visible slots in original order after the note head actors. |
+| 1015B9D0 | Draw eff_just_red_00 or eff_just_blue_00 from gmobject with centered alignment, layer 63, additive blend and 0.25 opacity. |
+
+The original scene allocates 0x90 bytes per slot. Native publication
+updates the active flag, position, origin, age, duration, opacity and
+velocity. The typed color chooses the texture without a Windows string
+pointer. If the sampled endpoint exactly equals the randomized center,
+the original SSE float-to-integer conversion produces INT32_MIN. The
+renderer omits that offscreen sprite and retains its RNG consumption.
+
+### Verification
+
+With RBIOS_GAME_ROOT set, `tools/verify_original_hold_sparks.py` runs
+979 frames through the original allocation, launch, update and draw
+routines. Scratch receivers capture sprite submission and alignment.
+The test compares 33,424 visible particle states, float fields, four
+random words, color, opacity, slot reuse, saturation and final retirement.
+
+The mounted --multi-hold guest route holds all three local long notes
+on song 700 using the cabinet input port, including simultaneous contact.
+The three heads receive JUST and the three tails receive KEEP. The
+fixture saw 272 visible local launches, 520 across both sides, 11,980
+visible updates and a peak of 36 simultaneous particles. It scored 817,
+784 and 784 before returning to title.
+
+The shared RNG now advances by four words on each valid launch.
+The scripted WHITE HARD round changed from 3,332 to 3,348 local points,
+with 557 JUST judgments and 468 local sound commands. The 174 Switch
+boundaries remained JUST. The 9,236 automatic and no-contact summaries
+still match their saved counts and completion ticks. Those summaries
+do not compare individual manual judgments or prove whole-game parity.
+A cabinet trace and physical iPad run remain necessary.
+
 ## Wall actors and display options
 
 The active stage copies row +0x414 into note +236 at 1015B7B0.
@@ -117,8 +164,8 @@ restarts. The same tool supplies success and failure at the gesture
 boundary for 1,536 four-successor chains across three tick ages.
 
 The resident guest fixture checks the slot, start tick, position and
-lifetime. WHITE HARD produced 494 distinct requests and 494 starts,
-including 329 end-of-movie callbacks. Repeated contacts can restart
+lifetime. WHITE HARD produced 495 distinct requests and 495 starts,
+including 328 end-of-movie callbacks. Repeated contacts can restart
 an active actor before its prior movie ends. The display-setting test
 also checks that hiding the opponent leaves the counterparty score
 intact.
@@ -173,8 +220,8 @@ and the three Big Bang label requests.
 The mounted guest fixture compares every presented restart against
 the requested lane and tick. Two judgments sharing the same lane and
 tick produce one visible text restart. Different slots sharing one
-movie can have different ages. The WHITE HARD route observed 1,694
-grade restarts and 1,791 impacts across 1,800 processed events.
+movie can have different ages. The WHITE HARD route observed 1,692
+grade restarts and 1,790 impacts across 1,800 processed events.
 The separate --multi-bigbang route used cabinet contacts for all 14
 local Big Bang notes on song 700. The round had 131 JUST judgments,
 83 damage flashes and a score of 799. Both routes returned to title.
@@ -256,9 +303,9 @@ display list at frame zero. Later placement changes are unverified.
   boundary covers the earlier out-of-range failure. Song 700 emitted
   397 particles with 792 moving and 152 detached actor updates containing
   visible sprites. The local results stayed at 769, 784 and 784. The
-  opponent results changed from 585, 639 and 707 to 595, 652 and 703 as
-  the stage now advances the shared random stream. These are repeatable
-  host results. Original full-stage random ordering still needs a trace.
+  opponent results were 595, 652 and 703 before the hold particle pass
+  and are now 585, 685 and 692. These are repeatable host results.
+  Original full-stage random ordering still needs a trace.
 
 ## Stage preparation and display sampling
 

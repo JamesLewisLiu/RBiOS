@@ -35,6 +35,7 @@ def run(root, executable):
         ("--multi-switch", "slot1", False),
         ("--multi-reflec", "slot1", False),
         ("--multi-bigbang", "slot1", False),
+        ("--multi-hold", "slot1", False),
         ("--multi-service", "service", False),
         ("--multi-coin-timeout", "slot1", True),
     ):
@@ -75,6 +76,12 @@ def run(root, executable):
                 if count != expected_count or int(after.split("score=")[1].split()[0]) != expected_score:
                     raise ValueError(f"Unexpected Just Reflec score {launch} {before} {after}")
                 print("PASS", launch, after, flush=True)
+        if route == "--multi-hold":
+            contacts = [line for line in lines if line.startswith("hold contacts ")]
+            if (len(results) != 3 or " score=817 " not in results[0] or
+                    contacts != ["hold contacts down=3 up=3 heads=3 tails=3 local sparks=272"]):
+                raise ValueError(f"Unexpected long note feedback {contacts} {results}")
+            print("PASS", contacts[0], results[0], flush=True)
         if route == "--multi-bigbang":
             bursts = [line for line in lines if line.startswith("flash local=")]
             if (len(results) != 3 or len(bursts) != 3 or " score=799 " not in results[0]
