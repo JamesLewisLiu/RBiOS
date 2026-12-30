@@ -3,9 +3,16 @@ namespace rb {
 void StageContinuousSound::observe(int32_t side, int32_t kind, bool held, bool enabled) {
     if (enabled && side == 0 && (kind == 1 || kind == 4) && held) desired_ = true;
 }
-LoopChange StageContinuousSound::endFrame() {
-    const auto change = desired_ == active_ ? LoopChange::none :
-                        desired_ ? LoopChange::start : LoopChange::stop;
+LoopChange StageContinuousSound::transition(bool current, bool desired, bool typeFour,
+                                            int32_t attractVolume) {
+    if (current == desired) return LoopChange::none;
+    if (!desired) return LoopChange::stop;
+    // 10163DCE suppresses only the start. The manager still stores
+    // the requested ID in +100 until all local holds have ended.
+    return typeFour && !attractVolume ? LoopChange::none : LoopChange::start;
+}
+LoopChange StageContinuousSound::endFrame(bool typeFour, int32_t attractVolume) {
+    const auto change = transition(active_,desired_,typeFour,attractVolume);
     active_ = desired_;
     return change;
 }

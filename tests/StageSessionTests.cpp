@@ -242,12 +242,18 @@ int main(int argc, char **argv) {
             };
             options.onPresentationFrame = [&](const SessionSnapshot &snapshot) {
                 ++observedTicks;
+                sounds.submitRival(snapshot.tick,snapshot.rivalSoundKind);
                 for (const auto &cue : sounds.drain(snapshot.tick)) played.push_back(cue.id);
             };
-            StageSession audible(sheet, options);
+            // The local press wins at tick 60. Later opponent cues have
+            // no matching CPU judgments and must still play once each.
+            auto soundSheet = sheet;
+            soundSheet.rivalSounds = {{60,0},{64,3},{67,1}};
+            StageSession audible(soundSheet, options);
             audible.advanceToTick(1000, {});
-            if (observedTicks != 1151 || played != std::vector<int32_t>{10192})
-                throw Error("batched stage callbacks lost local sound or synthesized CPU sound");
+            if (observedTicks != 1151 || played != std::vector<int32_t>{10192,14992,13552} ||
+                audible.snapshot().rivalSoundCursor != 3)
+                throw Error("Batched local/rival sound arbitration mismatch");
             bool rejected = false;
             try {
                 b.advanceToTick(999, {});

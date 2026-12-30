@@ -1592,15 +1592,14 @@ clock is initialized. The stage owner at 10A71058 selects row +4 with
 stride 0x6F4 and index +0x29BC (0..5, otherwise zero). Row +0 and +0x434
 supply bank bytes +4 and +5. Row +0x3E8 indexes the four 14-entry tables
 at 100B08B0, 100B0820, 100B0790 and 100B0700. 10163960 fills +8..+34.
-SETNE changes only AL before PUSH EAX, leaving the upper bytes of the
-original row pointer nonzero. Slot +18 therefore receives 0x3AE0 even
-when byte +5 is clear. No host pointer is truncated to model this.
+The low byte of the pushed argument is the only byte tested at
+10163993. Slot +18 stays at 0x2500 when the flag is clear and becomes
+0x3AE0 when set. The expanded [sound trace](STAGE_SOUND.md) supersedes
+the earlier inference from the nonzero upper bytes of the row pointer.
 
-OriginalProcessesTests checks all options, invalid option 14, stage 5,
-fallback from stage 6, both flags and all twelve slots against the static
-instruction trace. The next boundary is the first 10051CF0 call with
-ECX zero at 10163E80 and following. Sound updates and playback remain
-unverified on hardware.
+OriginalProcessesTests covers options 0 through 14, stage 5, index
+fallback at 6, both flags and all twelve slots. The priming trace
+below covers 10051CF0. Hardware playback remains unverified.
 
 ### Tutorial effect priming
 
@@ -2003,7 +2002,7 @@ six scoring. The scene owns completion even after all actors drain.
 | 10051960 and 1013A9C0 | Read the front stream sample cursor in milliseconds and seek the movie when the error reaches two ticks. The logic clock remains monotonic. |
 | 1013ACE0, 1013AC80 and 1013AEF0 | Start the tutorial and end-button movies, ramp opacity over 15 ticks, test the prior press, and switch local control at auto_off. |
 | 1015FC60, 10160620 and 1015DF70 | Advance active notes, dispatch judgments, launch initial objects, and publish the presentation snapshot. The live path uses the existing StageSession actor pool. |
-| 10158910 and 10163CE0 | Drain local judgment cues with the selected shot bank, start or halt the held-note loop, and preserve other effect voices. |
+| 10158910, 1015E7C0 and 10163CE0 | Drain local and chart-timed rival cues through shared lanes, then update the held-note loop. |
 | 100BE130 and 100BE230 | Stop scene voices, request the original dummy bank, prepare the capture transition and submit the return destination. Clean up the session and resume the menu loop. |
 
 BM2D resolves the tutorial, notes and long-object textures through

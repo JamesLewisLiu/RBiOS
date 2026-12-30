@@ -77,7 +77,7 @@ def main():
     resources = []
     for suffix, sound_id in [('just', 10192), ('great', 11312), ('good', 12432),
                              ('long_end', 14752), ('long_on', 14832), ('bigbang', 14912),
-                             ('damage', 15072)]:
+                             ('damage', 15072), ('rival', 13552), ('bigbang_rival', 14992)]:
         name = 'sys_shot_damage' if suffix == 'damage' else 'sys_shot_default1_' + suffix
         path = args.game_root / 'data/sound/sys_sd_rb6' / (name + '.sd9')
         raw = path.read_bytes()

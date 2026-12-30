@@ -150,7 +150,77 @@ MusicSheet MusicSheet::load(Chart chart, const SheetOptions &options) {
     if (!options.unequalSidesAllowed && counts.total[0] != counts.total[1]) throw Error("original chart side event counts differ");
     return out;
 }
+namespace {
+int32_t soundBoundary(const ChartExtra &extra) {
+    // 1014A860 stores the two converted values separately at +16/+20.
+    return checked(int64_t(millisecondsToTicks(extra.timeMs)) + millisecondsToTicks(extra.durationMs));
+}
+bool localSoundNear(const MusicSheet &sheet, int32_t tick) {
+    // 10149570 stops each scan at the first future local object. Preserve
+    // the source order and the use of the hold end for that early exit.
+    const auto near = [tick](int32_t value) { return std::abs(int64_t(value)-tick) <= 1; };
+    for (const auto &o : sheet.objects) {
+        if (o.side) continue;
+        auto at = o.targetTick();
+        if (near(at)) return true;
+        if (o.attributes[3] == 1) {
+            at = checked(int64_t(at)+o.duration);
+            if (near(at)) return true;
+        }
+        if (at > tick) break;
+    }
+    for (const auto &extra : sheet.chart.extras) {
+        const auto &o = sheet.objects.at(size_t(extra.object));
+        if (o.side) continue;
+        if (near(soundBoundary(extra))) return true;
+        if (o.targetTick() > tick) break;
+    }
+    return false;
+}
+void prepareRivalSounds(MusicSheet &sheet) {
+    // 1014B270 allocates additional space for extras, but sorts and
+    // consumes only the opponent's event count. Preserve unused sentinels.
+    const auto side = sheet.options.localChartSide ? 0u : 1u;
+    const auto count = size_t(sheet.counts.total[side]);
+    auto &rows = sheet.rivalSounds;
+    rows.assign(count,RivalSoundEvent{});
+    size_t index = 0;
+    for (const auto &o : sheet.objects) {
+        if (index == count) break;
+        if ((o.source.flags & 4) || o.side != 1) continue;
+        const auto kind = o.attributes[3];
+        rows[index++] = {o.targetTick(),kind};
+        if (kind == 1 && index < count) {
+            const auto end = checked(int64_t(o.targetTick())+o.duration);
+            if (!localSoundNear(sheet,end)) rows[index++] = {end,1};
+        }
+    }
+    for (const auto &extra : sheet.chart.extras) {
+        if (index == count) break;
+        if (!sheet.objects.at(size_t(extra.object)).side) continue;
+        const auto end = soundBoundary(extra);
+        if (!localSoundNear(sheet,end)) rows[index++] = {end,4};
+    }
+    sortRivalSounds(rows);
+}
+} // namespace
+int32_t MusicSheet::takeRivalSound(int32_t tick, uint32_t &cursor) const {
+    int32_t result = 6;
+    for (auto i = cursor; i < rivalSounds.size(); ++i) {
+        const auto &row = rivalSounds[i];
+        if (tick < row.tick) {
+            cursor = i;
+            break;
+        }
+        if (tick == row.tick) {
+            cursor = i+1;
+            result = row.kind;
+        }
+    }
+    return result;
+}
 void MusicSheet::prepare() {
+    prepareRivalSounds(*this);
     auto objectAt = [&](int32_t index) -> SheetObject & {
         if (index < 0 || size_t(index) >= objects.size()) throw Error("original note link outside sheet");
         return objects[size_t(index)];

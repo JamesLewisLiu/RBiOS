@@ -1457,7 +1457,7 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 }
                 stages[0x29bc] = 6;
                 const auto s = Dispatch::PostCaution::selectSounds(stages.data(),stages.size());
-                CHECK(!s.typeFour && !s.alternate && s.ids[4] == 0x3ae0);
+                CHECK(!s.typeFour && !s.alternate && s.ids[4] == 0x2500);
                 return s;
             };
             post.prepareTutorial = [&] { ++prepared; return 41000u; };
@@ -1811,10 +1811,10 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 CHECK(requestedEnd && finishes == 1 && musicStarts == 1 && timelineCalls == 22);
                 CHECK(effectTicks == 16 && polls == 377 && displayTicks == polls);
                 CHECK(readyTicks == 131 && readySounds == 1);
-                CHECK(restored == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,0x3a40,
+                CHECK(restored == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x2500,0x3a40,
                       0x34f0,0x34f0,0x34f0,0x34f0,0x2500,0x3a90}));
                 CHECK(controller.expired());
-                CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x3ae0,
+                CHECK(primed == std::vector<uint32_t>({0x27d0,0x2c30,0x3090,0x27d0,0x2500,
                                                       0x3a40,0x34f0,0x2500,0x3a90}));
                 CHECK(post.tutorialClock.bpm == 148 && post.tutorialClock.tick == 22);
                 CHECK(post.tutorialClock.end == 7005 && post.tutorialClock.timingOption == 0);

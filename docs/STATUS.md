@@ -1,5 +1,7 @@
 # Current status
 
+[Stage audio](STAGE_SOUND.md) now dispatches profile-selected rival events from the prepared chart. The complete catalog matched the supplied sound tables in both directions. Device playback remains unmeasured.
+
 [Local Just Reflec](STAGE_SESSION.md#local-just-reflec) now uses calibrated touch history and accounts for offline launch bonuses. The [launch movies, particle trails and meter](GAME_PRESENTATION.md#just-reflec-presentation) follow original draw and playback data. The mounted guest route is a host fixture. Production still stops at the unavailable cabinet security device.
 
 Updated 2026-12-21. Implementation, host validation, Apple builds and device play are separate claims. The complete migration is not finished. The native menu/harness flow does not meet the corrected original-execution requirement and is not the production runtime.

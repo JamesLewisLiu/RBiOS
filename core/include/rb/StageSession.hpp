@@ -72,6 +72,8 @@ struct SessionSnapshot {
     int32_t tick = -150, created = 0, processed = 0;
     bool complete = false;
     bool holdSoundActive = false;
+    int32_t rivalSoundKind = 6;
+    uint32_t rivalSoundCursor = 0;
     std::array<PlayerScore, 2> players;
     BattleScore battle;
     std::vector<SessionNoteView> notes;

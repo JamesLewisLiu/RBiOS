@@ -103,6 +103,7 @@ UIImage *originalImage(const rb::AfpBitmap &bitmap) {
         options.onNoteReleased = [presentation](int32_t id) { presentation->noteReleased(id); };
         options.onPresentationFrame = [presentation, soundQueue, soundEvents](const auto &snapshot) {
             presentation->advance(snapshot);
+            soundQueue->submitRival(snapshot.tick, snapshot.rivalSoundKind);
             for (const auto &cue : soundQueue->drain(snapshot.tick))
                 [soundEvents addObject:@(cue.key)];
         };

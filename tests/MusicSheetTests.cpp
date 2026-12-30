@@ -1,4 +1,5 @@
 #include "rb/MusicSheet.hpp"
+#include "rb/Assets.hpp"
 #include <filesystem>
 #include <iostream>
 using namespace rb;
@@ -23,6 +24,17 @@ void print(const MusicSheet &s) {
 }
 int main(int argc,char **argv) {
     try {
+        if (argc == 3 && std::string(argv[1]) == "--sound-list") {
+            const std::filesystem::path root = argv[2];
+            const auto songs = readCatalog(readFile((root/"modules/reflecbeat.dll").string()));
+            for (const auto &song : songs)
+                for (unsigned i = 0; i < 4; ++i) {
+                    auto path = root/song.chartPath(i);
+                    if (song.levels[i] > 0 && song.levels[i] < 128 && std::filesystem::exists(path))
+                        std::cout << i << ' ' << path.filename().string() << '\n';
+                }
+            return 0;
+        }
         if (argc>1 && std::string(argv[1])=="--batch") {
             char op;
             while(std::cin>>op) {
@@ -40,6 +52,23 @@ int main(int argc,char **argv) {
                     std::string bytes;SheetOptions options;options.unequalSidesAllowed=true;
                     std::cin>>options.localChartSide>>options.difficulty>>options.seed>>bytes;
                     auto sheet=MusicSheet::load(Chart::parse(hex(bytes)),options);
+                    if (op == 'R') {
+                        sheet.prepare();
+                        std::cout << sheet.rivalSounds.size();
+                        for (const auto &r : sheet.rivalSounds)
+                            std::cout << ' ' << r.tick << ' ' << r.kind;
+                        unsigned n;
+                        std::cin >> n;
+                        uint32_t cursor = 0;
+                        for (unsigned i = 0; i < n; ++i) {
+                            int32_t tick;
+                            std::cin >> tick;
+                            const auto kind = sheet.takeRivalSound(tick,cursor);
+                            std::cout << ' ' << kind << ' ' << cursor;
+                        }
+                        std::cout << '\n';
+                        continue;
+                    }
                     if(op=='P')sheet.prepare();else if(op!='L')throw Error("bad operation");
                     print(sheet);
                 }
@@ -58,6 +87,22 @@ int main(int argc,char **argv) {
         expect(sheet.counts.total[0]==1 && sheet.counts.total[1]==6);
         sheet.prepare();expect(sheet.initialObjects.size()==2 && sheet.objects[0].routeDestination==15);
         expect(sheet.objects[0].launchLane==0 && sheet.objects[1].launchLane==6);
+        uint32_t cursor = 0;
+        expect(sheet.rivalSounds.size() == 6);
+        expect(sheet.takeRivalSound(-91,cursor) == 6 && !cursor);
+        expect(sheet.takeRivalSound(-90,cursor) == 1 && cursor == 1);
+        expect(sheet.takeRivalSound(-30,cursor) == 1 && cursor == 2);
+        expect(sheet.takeRivalSound(300,cursor) == 6 && cursor == 2);
+        // A local head within one tick suppresses the remote release.
+        sheet.objects[0].start = -89;
+        sheet.prepare();
+        cursor = 0;
+        expect(sheet.takeRivalSound(-90,cursor) == 1 && cursor == 1);
+        expect(sheet.takeRivalSound(-30,cursor) == 6 && cursor == 1);
+        sheet.rivalSounds = {{4,1},{4,3},{8,4}};
+        cursor = 0;
+        expect(sheet.takeRivalSound(4,cursor) == 3 && cursor == 2);
+        expect(sheet.takeRivalSound(8,cursor) == 4 && cursor == 3);
         DestinationMaker maker(77);std::array<uint8_t,10> mask{};mask[3]=1;
         expect(maker.choose(7,100,0,false,mask)==3);
         expect(maker.reservations[0][3].end[2]==107 && maker.reservations[0][3].end[1]==137);

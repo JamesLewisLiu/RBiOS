@@ -1,6 +1,7 @@
 #pragma once
 #include "CPU.hpp"
 #include "Chart.hpp"
+#include "StageOrder.hpp"
 
 namespace rb {
 // Recovered CMusicSheet2 object fields. Pointer-bearing x86 records are replaced
@@ -34,6 +35,8 @@ struct MusicSheet {
     SheetCounts counts;
     std::vector<size_t> initialObjects; // original flag 0x10, sorted by time and id
     SheetOptions options;
+    std::vector<RivalSoundEvent> rivalSounds; // counted prefix at +152/+156
+    int32_t takeRivalSound(int32_t tick, uint32_t &cursor) const; // 10149230
     static MusicSheet load(Chart, const SheetOptions &); // 0x1014A230 / 10149E90
     // Default original destination option (no top-lane RANDOM/S-RANDOM option).
     void prepare(); // logic from 0x1014B270 / 10149BB0 / 1014AD20 / 10149670

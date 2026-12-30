@@ -19,6 +19,15 @@ The resource is `data/sound/sys_sd_rb6/sys_shot_default1_long_loop.sd9`, ID 1467
 
 ## Validation and limits
 
-153 native checks cover side, kind, held/enabled flags, overlapping notes, state retention, stop/restart and reset. `verify_continuous_sound.py` compares all four default-bank current/desired state combinations with the original `0x10163CE0` instructions, stubbing only hardware start/stop calls. It also checks the loop SD9 identity. These checks do not establish device audibility or exact loop seam/mixer parity.
+The 156 native checks cover overlapping holds, transitions, release,
+muted startup, and retention when volume changes. The bounded original
+fixture in verify_continuous_sound.py checks sixteen combinations of
+current and desired state, manager type and cabinet volume. It intercepts
+device calls and verifies the original SD9 loop identity.
 
-The migration covers normal offline gameplay. Original attract-mode mute gating, other loop sources, rival sound streams and hardware mixer configuration are not included. Pause/background silence and resumption are explicit platform lifecycle adaptations; they do not emulate cabinet suspension. Device tests must confirm release, overlapping holds, Switch transitions, pause/resume and stage exit all stop or retain the loop as intended.
+10163CE0 suppresses starting the loop for a type-four stage when the
+cabinet attract volume at +200 is zero. It still records the requested
+ID at manager +100. Raising the volume during that hold does not restart
+the voice. A subsequent release clears the ID. The scene adapter reads
+the cabinet value captured during attract initialization. Device audibility,
+live cabinet changes and the loop seam require separate validation.

@@ -1,4 +1,5 @@
 #include "rb/OriginalProcesses.hpp"
+#include "rb/StageContinuousSound.hpp"
 #include "rb/Assets.hpp"
 #include "rb/OriginalGameData.hpp"
 #include "rb/AvsNativeFilesystem.hpp"
@@ -387,11 +388,13 @@ OriginalProcesses::PostCaution::selectSounds(const uint8_t *stages,size_t length
     constexpr unsigned order[] = {0,1,2,3,4,5,11,8,6,9,10,12,13,7};
     const uint32_t first = 0x27d0 + 80*order[option <= 13 ? option : 0];
     const uint32_t second = first+0x460, third = second+0x460, fourth = third+0x460;
-    // The pushed argument retains the upper bytes of the stage pointer after SETNE AL.
+    // 10163993 tests only the low byte written by SETNE at 10163E52.
+    const auto damage = uint8_t(word(row+0x434) != 0);
     constexpr uint32_t levels[] = {0,60,65,70,75,80,87,96,106,117,127};
     const auto percent = std::clamp(int32_t(word(row+0x3f8)),0,100);
-    return {uint8_t(word(row)==4),uint8_t(word(row+0x434)!=0),
-            {first,second,third,first,0x3ae0,fourth,fourth,fourth,fourth,0x2500,0x3a40,0x3a90},levels[percent/10]};
+    return {uint8_t(word(row)==4),damage,
+            {first,second,third,first,damage ? 0x3ae0u : 0x2500u,
+             fourth,fourth,fourth,fourth,0x2500,0x3a40,0x3a90},levels[percent/10]};
 }
 
 FieldGeometry OriginalProcesses::PostCaution::StageRequest::geometry() const {
@@ -3579,7 +3582,6 @@ struct OriginalProcesses::Impl {
     Title::StartButton tutorialEndButton{};
     TouchState tutorialTouch{};
     StageSoundQueue tutorialCues;
-    bool tutorialHolding = false;
     std::shared_ptr<TutorialController> activeController;
     PostCaution *following = nullptr;
     uint32_t followingId = 0;
@@ -4570,6 +4572,10 @@ struct OriginalProcesses::Impl {
                 if (word(manager+off)) release(target(manager+off));
             dropTutorialPanel(panel);
         }
+        if (word(at(game,0x3c))) {
+            auto *sheet = at(target(at(game,0x3c)));
+            if (word(sheet+0x98)) release(target(sheet+0x98));
+        }
         for (unsigned field : {4,8,0x50,0x3c,0x4c})
             if (word(at(game,field))) release(target(at(game,field)));
         release(game);
@@ -4601,7 +4607,6 @@ struct OriginalProcesses::Impl {
             stageRequest = {};
             tutorialTouch = {};
             tutorialCues.reset();
-            tutorialHolding = false;
             stageRuntime = {};
             touchField = {};
             if (following->cleanupTutorial) following->cleanupTutorial(false);
@@ -4677,7 +4682,6 @@ struct OriginalProcesses::Impl {
             tutorialTouch = {};
             tutorialEndButton = {};
             tutorialCues.reset();
-            tutorialHolding = false;
             if (following->cleanupTutorial) following->cleanupTutorial(p[0x4e] != 0);
             activeController.reset();
             activeSheet.reset();
@@ -6306,6 +6310,21 @@ struct OriginalProcesses::Impl {
         const auto &counts = activeSheet->counts;
         put(q+4,chart.version);
         put(q+0x40,uint32_t(activeSheet->objects.size()));
+        const auto &sounds = activeSheet->rivalSounds;
+        const auto capacity = sounds.size()+size_t(counts.extra[!activeSheet->options.localChartSide]);
+        if (capacity > UINT32_MAX/8) throw Error("Rival sound table too large");
+        if (capacity) {
+            const auto rows = create(uint32_t(8*capacity));
+            link(sheet,0x98,rows);
+            auto *data = at(rows);
+            for (size_t i = 0; i < capacity; ++i) {
+                const auto row = i < sounds.size() ? sounds[i] : RivalSoundEvent{};
+                put(data+8*i,uint32_t(row.tick));
+                put(data+8*i+4,uint32_t(row.kind));
+            }
+        }
+        put(q+0x9c,uint32_t(sounds.size()));
+        put(q+0xa0,0);
         for (unsigned i = 0; i < 2; ++i) {
             put(q+0x58+4*i,counts.total[i]);
             if (!tutorial) {
@@ -7108,7 +7127,7 @@ struct OriginalProcesses::Impl {
                 options.gaugeMode = stage.frameOption;
                 options.onJustReflec = [recording](int16_t id) { recording.markJust(id); };
             }
-            options.onJudgment = [this,observe,recording](const SessionJudgmentEvent &event) {
+            options.onJudgment = [this,observe,recording,game](const SessionJudgmentEvent &event) {
                 if (recording.header.data && event.side == 0 && event.result.scored) {
                     const auto &source = activeSheet->objects.at(size_t(event.object)).source;
                     const auto &judgment = event.result.normalized;
@@ -7116,8 +7135,12 @@ struct OriginalProcesses::Impl {
                 }
                 if (observe) observe(event);
                 const auto &result = event.result.original;
+                const auto *bank = at(target(game+0x4c));
+                if (!word(bank+0x38)) return;
+                const bool damage = word(bank+0x18) == 0x3ae0;
                 tutorialCues.submit(event.tick,event.side,event.kind,result.grade,result.reason,
-                                    event.switchDirection,true);
+                                    event.switchDirection,damage,
+                                    event.result.scored ? word(game+0xb8) : 0);
             };
             const auto present = options.onPresentationFrame;
             options.onPresentationFrame = [this,present,game,hadTrails=false]
@@ -7128,19 +7151,35 @@ struct OriginalProcesses::Impl {
                 if (present) present(snapshot);
                 stageRuntime.complete = snapshot.complete;
                 put(game+108,snapshot.processed);
-                const auto *bank = at(target(game+0x4c));
+                auto *bank = at(target(game+0x4c));
+                put(at(target(game+0x3c),0xa0),snapshot.rivalSoundCursor);
+                if (word(bank+0x38))
+                    tutorialCues.submitRival(snapshot.tick,snapshot.rivalSoundKind);
                 const auto cues = tutorialCues.drain(snapshot.tick);
                 if (!word(bank+0x38)) return;
+                constexpr unsigned pending[] = {0x3c,0x48,0x50,0x58};
+                constexpr unsigned elapsed[] = {0x44,0x4c,0x54,0x5c};
                 for (const auto &cue : cues) {
-                    auto id = uint32_t(cue.id);
-                    for (unsigned i = 0; i < 3; ++i)
-                        if (cue.id == stageSoundResources()[i].id) id = word(bank+8+4*i);
+                    const auto id = cue.profileSlot < 0 ? uint32_t(cue.id)
+                                                       : word(bank+8+4*cue.profileSlot);
+                    put(bank+pending[cue.lane()],id);
+                    if (!cue.lane()) put(bank+0x40,uint32_t(cue.priority));
+                }
+                for (unsigned i = 0; i < 4; ++i) {
+                    const auto id = word(bank+pending[i]);
+                    if (id == 0x2500) continue;
                     following->play(int32_t(id));
+                    put(bank+elapsed[i],0);
                 }
-                if (snapshot.holdSoundActive != tutorialHolding && following->tutorialHoldSound) {
-                    tutorialHolding = snapshot.holdSoundActive;
-                    following->tutorialHoldSound(tutorialHolding);
-                }
+                // 10160620 aggregates local holds before the manager drains.
+                const auto desired = snapshot.holdSoundActive ? 0x3950u : 0x2500u;
+                put(bank+0x60,desired);
+                const auto change = StageContinuousSound::transition(
+                    word(bank+0x64) == 0x3950,snapshot.holdSoundActive,
+                    bank[4] != 0,flow4 ? flow4->volume : 0);
+                if (change != LoopChange::none && following->tutorialHoldSound)
+                    following->tutorialHoldSound(change == LoopChange::start);
+                put(bank+0x64,desired);
             };
             activeSession = std::make_unique<StageSession>(*activeSheet,std::move(options),
                                                             stage,*following->tutorialRandom);
@@ -9221,8 +9260,11 @@ struct OriginalProcesses::Impl {
             if (!word(callback+32)) {
                 for (auto &player : activeController->players) player.retired = true;
                 following->stopTutorialStream();
-                if (tutorialHolding && following->tutorialHoldSound) following->tutorialHoldSound(false);
-                tutorialHolding = false;
+                auto *bank = at(target(game+0x4c));
+                if (word(bank+0x64) != 0x2500 && following->tutorialHoldSound)
+                    following->tutorialHoldSound(false);
+                put(bank+0x60,0x2500);
+                put(bank+0x64,0x2500);
             }
             if (word(callback+32) >= 120) game[176] = 1;
         } else if (word(callback+4) == 0x1015e9c0 && !tutorial) {

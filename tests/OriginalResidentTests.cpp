@@ -1629,6 +1629,16 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CabinetControls::Contact flick{};
         unsigned flickMoves = 0, flicks = 0, reflected = 0;
         unsigned emitted = 0, fadingFrames = 0, movingFrames = 0;
+        unsigned rivalRows = 0, rivalPlays = 0, localPlays = 0, damagePlays = 0;
+        const auto savedPlay = post.play;
+        post.play = [&](int32_t id) {
+            if (stageTicks && id >= 10192 && id <= 15072) {
+                if ((id >= 13552 && id <= 14592) || id == 14992) ++rivalPlays;
+                else if (id == 15072) ++damagePlays;
+                else ++localPlays;
+                CHECK(audio.play(id) == int32_t(OriginalSoundTable::effects));
+            } else savedPlay(id);
+        };
         std::shared_ptr<MusicSheet> played;
         std::weak_ptr<OriginalStageController> actors;
         OriginalProcesses::PostCaution::StageRequest request{};
@@ -1781,6 +1791,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             options.onPresentationFrame = [&,present](const SessionSnapshot &snapshot) {
                 present(snapshot);
                 CHECK(snapshot.tick == int(stageTicks)-150);
+                if (snapshot.rivalSoundKind != 6) ++rivalRows;
+                CHECK(snapshot.rivalSoundCursor <= played->rivalSounds.size());
                 if (reflecRoute) {
                     for (const auto &trail : snapshot.trails) {
                         if (trail.side != 1) continue;
@@ -2133,6 +2145,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " moved=" << moved << " switched=" << switched << " next=" << boundary << '\n';
         std::cerr << "VS flow=" << id << " rendered=" << vsTicks << " ready=" << readyTicks
                   << " stamps=" << stampCount << " resources=" << stagePackages << '\n';
+        post.play = savedPlay;
+        std::cerr << "stage audio round=" << pass+1 << " events=" << rivalRows << " rival=" << rivalPlays
+                  << " local=" << localPlays << " damage=" << damagePlays << '\n';
         std::cerr << "stage flow=" << id << " ticks=" << stageTicks << " draws=" << stageDraws
                   << " objects=" << stageCreated << " processed=" << stageProcessed
                   << " hits=" << stageHits << "/" << stageTouches << " end=" << endFrames
@@ -2168,6 +2183,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(endFrames == (forceRetire ? 121u : 0u));
         CHECK(played && stageCreated == int(played->objects.size()) && stageProcessed > 0);
         CHECK(songPosition > 1000 && songStarts == startsBefore+1 && actors.expired());
+        if (multiStage || versusTrace) {
+            CHECK(rivalRows == (switchStage ? 27u : pass ? 30u : 35u));
+            CHECK(rivalPlays == rivalRows && damagePlays == 0);
+            CHECK(localPlays == (id == 7 ? 0u : switchStage ? 466u : pass ? 130u : 117u));
+        }
         if (switchStage) {
             CHECK(gestures.idle() && gestures.presses == 104 && gestures.releases == 104);
             CHECK(switchDraws && boundaries == gestures.objects+gestures.segments && switchJust == boundaries);

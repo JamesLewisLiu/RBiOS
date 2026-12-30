@@ -4,15 +4,18 @@
 #include <stdexcept>
 
 namespace rb {
-const std::array<StageSoundCue, 7> &stageSoundResources() {
-    static const std::array<StageSoundCue, 7> resources{{
-        {10192, "sys_shot_default1_just", "data/sound/sys_sd_rb6/sys_shot_default1_just.sd9"},
-        {11312, "sys_shot_default1_great", "data/sound/sys_sd_rb6/sys_shot_default1_great.sd9"},
-        {12432, "sys_shot_default1_good", "data/sound/sys_sd_rb6/sys_shot_default1_good.sd9"},
+const std::array<StageSoundCue, 9> &stageSoundResources() {
+    static const std::array<StageSoundCue, 9> resources{{
+        {10192, "sys_shot_default1_just", "data/sound/sys_sd_rb6/sys_shot_default1_just.sd9", 50, 0},
+        {11312, "sys_shot_default1_great", "data/sound/sys_sd_rb6/sys_shot_default1_great.sd9", 50, 1},
+        {12432, "sys_shot_default1_good", "data/sound/sys_sd_rb6/sys_shot_default1_good.sd9", 50, 2},
         {14752, "sys_shot_default1_long_end", "data/sound/sys_sd_rb6/sys_shot_default1_long_end.sd9"},
         {14832, "sys_shot_default1_long_on", "data/sound/sys_sd_rb6/sys_shot_default1_long_on.sd9"},
-        {14912, "sys_shot_default1_bigbang", "data/sound/sys_sd_rb6/sys_shot_default1_bigbang.sd9"},
-        {15072, "sys_shot_damage", "data/sound/sys_sd_rb6/sys_shot_damage.sd9"},
+        {14912, "sys_shot_default1_bigbang", "data/sound/sys_sd_rb6/sys_shot_default1_bigbang.sd9", 50, 10},
+        {15072, "sys_shot_damage", "data/sound/sys_sd_rb6/sys_shot_damage.sd9", 50, 4},
+        {13552, "sys_shot_default1_rival", "data/sound/sys_sd_rb6/sys_shot_default1_rival.sd9", 50, 5},
+        {14992, "sys_shot_default1_bigbang_rival",
+         "data/sound/sys_sd_rb6/sys_shot_default1_bigbang_rival.sd9", 50, 11},
     }};
     return resources;
 }
@@ -65,16 +68,30 @@ void StageSoundQueue::beginTick(int32_t tick) {
     tick_ = tick;
 }
 void StageSoundQueue::submit(int32_t tick, int32_t side, int32_t kind, int32_t grade,
-                             int32_t reason, int32_t switchDirection, bool missSound) {
+                             int32_t reason, int32_t switchDirection, bool missSound,
+                             unsigned scoredGaugeMode) {
     beginTick(tick);
     const auto cue = selectStageSound(side, kind, grade, reason, switchDirection, missSound);
-    if (!cue)
-        return;
-    const auto id = cue->id;
-    const size_t lane = id == 14912 ? 1 : id == 14832 ? 2 : id == 14752 ? 3 : 0;
-    if (lane) {
-        if (elapsed_[lane] > 2)
-            pending_[lane] = id;
+    if (cue) enqueue(*cue);
+    // 1015F9E5 sends a second damage request after a scored local
+    // GOOD or MISS in modes 1..4. A separate bigbang lane survives.
+    if (!side && missSound && scoredGaugeMode >= 1 && scoredGaugeMode <= 4 &&
+        (grade == 2 || grade == 4))
+        enqueue(stageSoundResources()[6]);
+}
+void StageSoundQueue::submitRival(int32_t tick, int32_t kind) {
+    beginTick(tick);
+    if (kind != 6) enqueue(stageSoundResources()[kind == 3 ? 8 : 7]);
+}
+unsigned StageSoundCue::lane() const {
+    return id == 14912 || id == 14992 ? 1 : id == 14832 ? 2 : id == 14752 ? 3 : 0;
+}
+void StageSoundQueue::enqueue(const StageSoundCue &cue) {
+    const auto id = cue.id;
+    const auto index = cue.lane();
+    if (index) {
+        if (elapsed_[index] > 2)
+            pending_[index] = id;
     } else if (pending_[0] != 15072 && (id == 15072 || elapsed_[0] > 2) &&
                (pending_[0] == 9472 || id == 15072 ||
                 ((pending_[0] == 14912 || pending_[0] == 14992) && id < pending_[0]))) {

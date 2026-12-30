@@ -10,8 +10,8 @@ int compare(const StageOrderEntry &a, const StageOrderEntry &b) {
         return a.relativeTick > b.relativeTick ? 1 : -1;
     return -1;
 }
-} // namespace
-void sortStageOrder(std::vector<StageOrderEntry> &a) {
+template<typename Entry, typename Compare>
+void sortOriginal(std::vector<Entry> &a, Compare compare) {
     if (a.size() < 2)
         return;
     std::vector<std::pair<int, int>> stack;
@@ -87,5 +87,14 @@ void sortStageOrder(std::vector<StageOrderEntry> &a) {
         hi = stack.back().second;
         stack.pop_back();
     }
+}
+} // namespace
+void sortStageOrder(std::vector<StageOrderEntry> &a) {
+    sortOriginal(a,compare);
+}
+void sortRivalSounds(std::vector<RivalSoundEvent> &a) {
+    sortOriginal(a,[](const auto &x,const auto &y) {
+        return int64_t(x.tick)-y.tick;
+    });
 }
 } // namespace rb

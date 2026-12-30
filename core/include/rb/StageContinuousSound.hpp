@@ -8,7 +8,8 @@ class StageContinuousSound {
   public:
     void beginFrame() { desired_ = false; }
     void observe(int32_t side, int32_t kind, bool held, bool enabled = true);
-    LoopChange endFrame();
+    LoopChange endFrame(bool typeFour = false, int32_t attractVolume = 0);
+    static LoopChange transition(bool current, bool desired, bool typeFour, int32_t attractVolume);
     bool active() const { return active_; }
     void reset() { desired_ = active_ = false; }
     static const StageSoundCue &resource();

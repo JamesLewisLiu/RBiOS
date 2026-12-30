@@ -5,12 +5,12 @@ using namespace rb;
 int main(int argc, char **) {
     try {
         if (argc > 1) {
-            int current, desired;
-            while (std::cin >> current >> desired) {
+            int current, desired, typeFour, volume;
+            while (std::cin >> current >> desired >> typeFour >> volume) {
                 StageContinuousSound s;
                 s.beginFrame(); s.observe(0, 1, current != 0); s.endFrame();
                 s.beginFrame(); s.observe(0, 4, desired != 0);
-                std::cout << int(s.endFrame()) << ' ' << s.active() << '\n';
+                std::cout << int(s.endFrame(typeFour != 0,volume)) << ' ' << s.active() << '\n';
             }
             return 0;
         }
@@ -31,6 +31,12 @@ int main(int argc, char **) {
         s.beginFrame(); expect(s.endFrame() == LoopChange::none);
         s.beginFrame(); s.observe(0, 4, true); expect(s.endFrame() == LoopChange::start);
         s.reset(); expect(!s.active()); s.beginFrame(); expect(s.endFrame() == LoopChange::none);
+        s.beginFrame(); s.observe(0,1,true);
+        expect(s.endFrame(true,0) == LoopChange::none && s.active());
+        s.beginFrame(); s.observe(0,1,true);
+        expect(s.endFrame(true,8) == LoopChange::none && s.active());
+        s.beginFrame();
+        expect(s.endFrame(true,0) == LoopChange::stop && !s.active());
         expect(StageContinuousSound::resource().id == 14672);
         std::cout << "PASS " << checks << " continuous sound checks\n";
         return 0;

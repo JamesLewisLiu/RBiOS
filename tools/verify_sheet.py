@@ -40,18 +40,21 @@ def hook(uc,address,size,user):
         pointer,stride,count,ctor=[read(sp+4*i) for i in range(1,5)]
         template=templates[ctor];assert len(template)==stride
         u.mem_write(pointer,template*count);ret(pop=20)
-u.hook_add(UC_HOOK_CODE,hook)
+# Trap only the CRT boundaries. The inner destination and sound scans
+# must run without a Python callback on every instruction.
+for address in (0x1002f218,0x1002f35d,0x1002f427,0x1002f29a,0x1002f337,0x1003005b,0x10030072):
+    u.hook_add(UC_HOOK_CODE,hook,begin=address,end=address)
 
-def invoke(va,args=(),**regs):
+def invoke(va,args=(),until=end,**regs):
     sp=stack+60000;u.mem_write(sp,word(end)+b''.join(word(v) for v in args))
     u.reg_write(UC_X86_REG_ESP,sp);u.reg_write(UC_X86_REG_EFLAGS,2)
     for name,reg in [('eax',UC_X86_REG_EAX),('ebx',UC_X86_REG_EBX),('ecx',UC_X86_REG_ECX),('edx',UC_X86_REG_EDX),('esi',UC_X86_REG_ESI),('edi',UC_X86_REG_EDI)]:u.reg_write(reg,regs.get(name,0)&0xffffffff)
-    try:u.emu_start(va,end,count=30000000)
+    try:u.emu_start(va,until,count=30000000)
     except Exception as e:raise RuntimeError(f'{hex(va)} failed at {hex(u.reg_read(UC_X86_REG_EIP))}: {e}') from e
-    assert u.reg_read(UC_X86_REG_EIP)==end, f'instruction bound {hex(va)} at {hex(u.reg_read(UC_X86_REG_EIP))}'
+    assert u.reg_read(UC_X86_REG_EIP)==until, f'instruction bound {hex(va)} at {hex(u.reg_read(UC_X86_REG_EIP))}'
     return u.reg_read(UC_X86_REG_EAX)
 
-def original(raw,side,difficulty,seed,prepare=False):
+def original(raw,side,difficulty,seed,prepare=False,*,sound_only=False):
     global heap
     heap=heap_base
     put(0x1250c3b0,0) # original temporary shuffle vector is allocated per fixture arena
@@ -64,6 +67,11 @@ def original(raw,side,difficulty,seed,prepare=False):
     u.mem_write(settings,bytes(1792));put(settings+4,6);put(settings+12,difficulty);put(settings+20,side)
     assert invoke(0x1014a230,args=(sheet,source+16,settings))&255
     assert invoke(0x10149e90,esi=sheet,args=(settings,))&255
+    if sound_only:
+        # Stop after the original sound sort and before the unrelated
+        # destination preparation. The caller reads the resident table.
+        invoke(0x1014b270,edi=sheet,args=(settings,),until=0x1014b626)
+        return
     if prepare:assert invoke(0x1014b270,edi=sheet,args=(settings,))&255
     values=[]
     for off in [88,92,96,100,104,108,112,116,120,124]:values.append(si(sheet+off))

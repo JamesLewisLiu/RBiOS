@@ -68,6 +68,9 @@ The gauge seek in 10073E30 is bounded by libafp-win32.dll at 100B22B0.
 1015CAB0, 1015C920, 10065880 and 1015C790 drive the
 [particle lifecycle](GAME_PRESENTATION.md#particle-emission-and-release).
 
+[Rival sound](STAGE_SOUND.md) covers 1014B270, 10149570 and 10149230,
+then 1015E7C0 and the four shared lanes at 10163CE0.
+
 ## Format and platform evidence
 
 KBinXML/IFS/AVSLZ reading is checked against kbinxml/ifstools. Original PCM/MS ADPCM is compared with FFmpeg, trimming only padding outside fact frame count. Archive-wide audits and isolated function comparisons are different forms of evidence.
@@ -76,7 +79,7 @@ ViewportTransform, UIKit, Metal, SpriteKit, AVAudioEngine and NetworkTransport a
 
 ## Critical unfinished behavior
 
-- Final JR/collection effect consumers, rival/menu sound paths and complete AFP side effects.
+- Remaining collection effects, complete menu audio and AFP side effects.
 - Complete original title, selection and result scene controllers, font layout, dynamic bindings, full VM, masks and nonrectangular geometry; static menu artwork and difficulty switching are now migrated.
 - Original full pool exhaustion behavior and independent same-tick cross-note cleanup ordering.
 - EA3 envelope/negotiation, discovery/card handling, account lifecycle, complete read/write and score submission.

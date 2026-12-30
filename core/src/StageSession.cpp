@@ -100,6 +100,8 @@ struct StageSession::Impl {
     };
     std::array<Effect,6> effects{};
     MusicSheet sheet;
+    uint32_t rivalSoundCursor = 0;
+    int32_t rivalSoundKind = 6;
     SessionOptions options;
     std::vector<std::unique_ptr<Slot>> pool;
     std::vector<Slot *> order;
@@ -634,6 +636,9 @@ struct StageSession::Impl {
                 }
             }
         updateReflecs();
+        // 1015FC60 calls virtual +96 before 10163CE0, independently
+        // of whether a CPU note was judged or stage audio is muted.
+        rivalSoundKind = sheet.takeRivalSound(tick,rivalSoundCursor);
         bool any = false;
         for (auto *s : order)
             any = any || s->frame.active;
@@ -689,6 +694,8 @@ SessionSnapshot StageSession::snapshot() const {
     out.tick = impl->tick;
     out.complete = impl->complete;
     out.holdSoundActive = impl->continuousSound.active();
+    out.rivalSoundKind = impl->rivalSoundKind;
+    out.rivalSoundCursor = impl->rivalSoundCursor;
     out.created = impl->createdCount;
     out.players = impl->players;
     out.battle = impl->battle;

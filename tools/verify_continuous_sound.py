@@ -34,8 +34,12 @@ def main():
         u.reg_write(UC_X86_REG_ESP,sp+4);u.reg_write(UC_X86_REG_EIP,ret)
     u.hook_add(UC_HOOK_CODE,hook)
     rows=[];expected=[]
-    for current,desired in itertools.product((0,1),repeat=2):
+    cabinet=manager+512
+    put(0x10a71078,cabinet)
+    for current,desired,type_four,volume in itertools.product((0,1),(0,1),(0,1),(0,8)):
         calls.clear();u.mem_write(manager,bytes(104))
+        put(manager+4,type_four)
+        put(cabinet+200,volume)
         for offset in (60,72,80,88):put(manager+offset,9472)
         put(manager+96,14672 if desired else 9472);put(manager+100,14672 if current else 9472)
         sp=stack+60000;put(sp,end);u.reg_write(UC_X86_REG_ESP,sp);u.reg_write(UC_X86_REG_ESI,manager)
@@ -46,7 +50,7 @@ def main():
         assert len(starts)<=1 and len(stops)<=1
         transition=1 if starts else 2 if stops else 0
         active=struct.unpack('<I',u.mem_read(manager+100,4))[0]==14672
-        rows.append(f'{current} {desired}');expected.append(f'{transition} {int(active)}')
+        rows.append(f'{current} {desired} {type_four} {volume}');expected.append(f'{transition} {int(active)}')
     actual=subprocess.check_output([str(a.executable),'--batch'],input='\n'.join(rows)+'\n',text=True).splitlines()
     assert actual==expected,(actual,expected)
     asset=a.game_root/'data/sound/sys_sd_rb6/sys_shot_default1_long_loop.sd9';sound=asset.read_bytes()
@@ -55,6 +59,6 @@ def main():
     a.report.parent.mkdir(parents=True,exist_ok=True)
     a.report.write_text(json.dumps({'status':'passed','transition_cases':len(rows),'dll_sha256':digest,
         'loop_sha256':hashlib.sha256(sound).hexdigest(),'loop_bytes':len(sound),
-        'limits':'Default offline SD9 loop lifecycle; hardware calls stubbed. No device audio capture.'},indent=2)+'\n')
-    print('PASS four original loop transitions and SD9 loop identity')
+        'limits':'SD9 loop transitions and attract volume gate with stubbed hardware calls. No device capture.'},indent=2)+'\n')
+    print('PASS 16 original loop transitions and SD9 loop identity')
 if __name__=='__main__':main()
