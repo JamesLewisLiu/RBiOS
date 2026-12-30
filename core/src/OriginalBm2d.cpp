@@ -3652,8 +3652,15 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         }
         const auto title = marker(s.tutorialLayers.at(1),"mn");
         s.tutorialLayers[1].options.hiddenObjects.insert("mn");
-        s.tutorialLabels.push_back({int(title.matrix.tx+(title.bounds[0]+title.bounds[1])*.5f),
-                                    int(title.matrix.ty),0xffffffff,stage.mode == 6 ? stage.frameTitle : stage.songTitle,true,15});
+        // 1014C440 uses the fixed label for mode 6 and a width-aware
+        // 10129060 caption on the same mn anchor during regular play.
+        const auto left = title.matrix.project(title.bounds[0],0);
+        const auto right = title.matrix.project(title.bounds[1],0);
+        const auto width = unsigned(std::abs(right[0]-left[0]));
+        if (!width || width > 768) throw Error("Invalid stage title anchor");
+        s.tutorialLabels.push_back({int((left[0]+right[0])*.5f),int(title.matrix.ty),
+                                    0xffffffff,stage.mode == 6 ? stage.frameTitle : stage.songTitle,true,15,
+                                    false,stage.mode == 6 ? 0u : width});
     };
     services.bindTutorialBackground = [this,appendTutorial](unsigned package) {
         const std::array<Post::TutorialLayer,2> background{{
@@ -3911,6 +3918,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         }
         layers.at(5).visible = false;
         impl_->tutorialSubmitted = true;
+        if (!impl_->tutorialLabels.empty()) impl_->tutorialLabels.back().captionAge = elapsed;
         impl_->tutorialLineAlpha = std::min(1.f,float(elapsed+1)*.02f);
         if (impl_->tutorialField.empty()) {
             auto add = [&](const SpriteDraw &draw,const AfpPackage &pkg,const std::string &name) {

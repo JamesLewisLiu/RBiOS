@@ -462,9 +462,10 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
         float pen = float(label.x);
         int lineY = label.y, lineHeight = 0;
         float scaleX = 1.f;
-        const auto leftEdge = pen, rightEdge = pen+float(label.captionWidth);
+        const auto leftEdge = pen-(label.centered ? float(label.captionWidth/2) : 0.f);
+        const auto rightEdge = leftEdge+float(label.captionWidth);
         if (label.captionWidth) {
-            if (label.formatted || label.centered) throw Error("Invalid song caption alignment");
+            if (label.formatted || label.rightAligned) throw Error("Invalid song caption alignment");
             // 10129060 measures the original string before duplicating it.
             // A caption up to twice the box width scales in X only.
             unsigned advance = 0;
@@ -479,15 +480,20 @@ std::vector<FontVertex> OriginalFonts::compose(const std::vector<BootLabel> &lab
                 const auto *space = s.lookup(label.style,u' ');
                 const unsigned period = advance+4*unsigned(space ? std::max(0,space->advance) : 0);
                 const auto tick = label.captionAge%(period+119);
+                pen = leftEdge;
                 if (tick >= 120) pen -= float(tick-119);
                 codes += u"    "+codes;
-            } else if (advance > label.captionWidth)
+            } else if (advance > label.captionWidth) {
+                pen = leftEdge;
                 scaleX = float(label.captionWidth)/float(advance);
+            } else if (label.centered) {
+                pen -= float(advance/2);
+            }
         }
         const auto start = s.drawCursor;
         auto lineStart = start;
         auto alignLine = [&] {
-            if (!label.centered && !label.rightAligned) return;
+            if (label.captionWidth || (!label.centered && !label.rightAligned)) return;
             const auto shift = int32_t((double(pen)-label.x)*(label.rightAligned ? -1. : -0.5));
             for (uint32_t k = lineStart; k < s.drawCursor; ++k) {
                 for (unsigned v = 0; v < 6; ++v) {

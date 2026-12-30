@@ -24,7 +24,7 @@ Original 0x10155A00 supplies X/Y, center alignment(3,3), rotation, uniform scale
 
 Styles 0/1/5/6 use original float pi=3.1415927 on side 1 and zero on side 0; other styles use the supplied trajectory angle. Hold background layer is 61. Original blend argument 4102 becomes AFP8 through 1002B0F0->1002A2D0 and is retained in afpBlend.
 
-Switch style 7 selects swich_on and style 8 selects swich_off. held selects the movie's internal on/off label, not its resource name. A movie description requires actual AFP sampling; it is not already a static sprite. needsSpecialOverlay exposes unresolved JR presentation.
+Switch style 7 selects swich_on and style 8 selects swich_off. The held bit selects the internal on or off label. The renderer samples the AFP movie. The needsSpecialOverlay flag feeds the [simultaneous marker queues](GAME_PRESENTATION.md#simultaneous-markers-and-note-links).
 
 ## Background observations
 

@@ -331,6 +331,16 @@ PresentationFrame GamePresentation::noteFrame(const SessionSnapshot &snapshot) {
                              d.afpBlend);
         }
     }
+    for (unsigned i = 0; i < snapshot.effects.groups.size(); ++i) {
+        const auto &group = snapshot.effects.groups[i];
+        const auto style = snapshot.effects.style(i);
+        for (size_t j = 0; j < group.size(); ++j) {
+            const auto &item = group[j];
+            impl->sprite(out,"note-effect:"+std::to_string(i)+":"+std::to_string(j),
+                         "gmobject",style.texture,float(item.x),float(item.y),style.layer,
+                         item.angle,item.scaleX,item.scaleY,item.alpha,.5f,style.anchorY,style.blend);
+        }
+    }
     for (const auto &item : snapshot.unsupportedPresentation)
         if (item.rfind("AFP movie: ", 0) != 0)
             out.unresolved.push_back(item);

@@ -271,6 +271,17 @@ void synthetic(const fs::path &root) {
         const auto clipped = caption(8,121);
         CHECK(clipped[0].x == 10 && clipped[0].u > moving[0].u);
         for (const auto &point : clipped) CHECK(point.x >= 10 && point.x <= 18);
+        auto stageCaption = [&](unsigned width,unsigned age) {
+            batch.beginFrame();
+            return batch.compose({{384,20,0xffffffff,"AAAA",true,2,false,width,age}},flags.data());
+        };
+        const auto shortTitle = stageCaption(40,0);
+        CHECK(shortTitle.size() == 24 && shortTitle.front().x == 375);
+        const auto fitTitle = stageCaption(10,0);
+        CHECK(fitTitle.size() == 24 && fitTitle.front().x == 380 && fitTitle.back().x <= 389);
+        const auto still = stageCaption(8,119), scroll = stageCaption(8,120);
+        CHECK(!still.empty() && !scroll.empty() && scroll.front().x == still.front().x-1);
+        for (const auto &point : scroll) CHECK(point.x >= 380 && point.x <= 388);
         batch.beginFrame();
         const auto formatted = batch.compose(
             {{384, 16, 0x80ffffff, "<color=2b6F07ff>A</color>B", true, 2, true}}, flags.data());

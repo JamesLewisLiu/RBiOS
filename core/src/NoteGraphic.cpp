@@ -1,6 +1,47 @@
 #include "rb/NoteGraphic.hpp"
+#include <cmath>
 
 namespace rb {
+NoteEffectQueue::Style NoteEffectQueue::style(unsigned group) const {
+    // 10157BB0 uses the layer table at 1028DEFC and two texture tables
+    // at 10374218 and 1037422C. Blend selector 1 becomes AFP blend 8.
+    constexpr Style styles[] = {
+        {"eff_douji_normal",64,.5f,0}, {"eff_douji_naname_red",64,.5f,0},
+        {"eff_douji_naname_blue",64,.5f,0}, {"eff_chain_red",65,1.f,8},
+        {"eff_chain_blue",66,1.f,8}
+    };
+    if (group >= groups.size()) throw Error("Unknown stage marker group");
+    if (classic && group < 3) return {"eff_douji_classic",64,.5f,8};
+    return styles[group];
+}
+void NoteEffectQueue::head(unsigned group,int32_t x,int32_t y,float scale,float alpha,
+                          int32_t relativeTick) {
+    // 10155D14 modulates the classic head only. Segment markers use
+    // their own alpha even when the classic texture is selected.
+    if (classic) {
+        const float phase = float(double(relativeTick)/5.);
+        const float wave = float(std::cos(double(phase)));
+        const float strength = float((double(wave)+1.)*.5);
+        const float pulse = float(double(strength)*double(.3f));
+        alpha *= pulse+.7f;
+    }
+    marker(group,x,y,scale,alpha);
+}
+void NoteEffectQueue::marker(unsigned group,int32_t x,int32_t y,float scale,float alpha) {
+    if (group >= 3) throw Error("Unknown simultaneous marker");
+    auto &rows = groups[group];
+    if (rows.size() < capacity) rows.push_back({x,y,0.f,scale,scale,alpha});
+}
+void NoteEffectQueue::chain(unsigned color,int32_t x,int32_t y,int32_t nextX,int32_t nextY,float alpha) {
+    // 1015D0F0 anchors the bottom edge of the 24 x 46 strip to the first note.
+    auto &rows = groups[color ? 4 : 3];
+    if (rows.size() >= capacity) return;
+    const double dx = double(nextX)-x, dy = double(nextY)-y;
+    const float distance = float(std::sqrt(double(float(dx*dx+dy*dy))));
+    if (distance < 36.f) return;
+    const float angle = float(std::atan2(1.,0.))-float(std::atan2(-dy,dx));
+    rows.push_back({x,y,angle,1.f,float(double(distance)/46.),alpha});
+}
 NoteGraphic selectNoteGraphic(const NoteGraphicInput &in) {
     if (in.color < 0 || in.color > 1 || in.side < 0 || in.side > 1)
         throw Error("note graphic color/side outside original table");

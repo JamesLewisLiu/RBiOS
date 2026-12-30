@@ -201,7 +201,7 @@ struct StageSession::Impl {
             g.velocity = s.position.delta;
             g.trailTicks = f.trailTicks;
             g.secondaryTrailTicks = f.secondaryTrailTicks;
-            g.scale = f.scale;
+            g.scale = f.scale*options.input.touchScale;
             g.alpha = f.opacity;
             g.held = s.note.judgment.held;
             updateSwitchLongGraphic(g);
@@ -604,6 +604,7 @@ SessionSnapshot StageSession::snapshot() const {
     out.created = impl->createdCount;
     out.players = impl->players;
     out.battle = impl->battle;
+    out.effects.classic = impl->options.classicMarkers;
     out.failure = impl->failure;
     out.processed = impl->scoring[0].processed + impl->scoring[1].processed;
     for (auto *s : impl->order)
@@ -628,16 +629,35 @@ SessionSnapshot StageSession::snapshot() const {
                                           double(float(std::atan2(-double(s->position.delta.y),
                                                                   double(s->position.delta.x)))));
             v.direction = direction;
-            v.graphic = drawNoteGraphic(s->graphic, v.x, v.y, direction, v.scale, v.opacity, 1,
-                                        s->layer, v.held);
+            const auto scale = impl->options.input.touchScale;
+            v.graphic = drawNoteGraphic(s->graphic, v.x, v.y, direction, v.scale, v.opacity,
+                                        scale, s->layer, v.held);
+            const auto &source = impl->sheet.objects[s->object];
+            // 1015AC00 clears the two marker flags on the Switch head
+            // once the first boundary has selected a segment.
+            if (v.kind == 4 && s->note.judgment.segmentIndex >= 0)
+                v.graphic.needsSpecialOverlay = false;
+            const auto color = unsigned(source.attributes[1]);
+            if (v.graphic.needsSpecialOverlay)
+                out.effects.head(s->graphic.secondaryOverlay ? 1+color : 0,v.x,v.y,
+                                 v.scale*scale,v.opacity,v.relativeTick);
+            // 10158A60 publishes both endpoints and the product of their opacities.
+            if (s->note.next && (s->note.flags & 8) && source.next >= 0) {
+                const auto *next = impl->lookup(int16_t(source.next));
+                if (next && s->note.next == &next->note)
+                    out.effects.chain(color,v.x,v.y,next->frame.x,next->frame.y,
+                                      v.opacity*next->frame.opacity);
+            }
             if (!v.graphic.movie.empty())
                 out.unsupportedPresentation.push_back("AFP movie: " + v.graphic.movie);
-            if (v.graphic.needsSpecialOverlay || v.special)
+            if (v.special)
                 out.unsupportedPresentation.push_back("original JR overlay");
-            if (!v.longGraphic.overlays.empty())
-                out.unsupportedPresentation.push_back("original switch JR overlay queue");
             out.notes.push_back(std::move(v));
         }
+    // The note pool draws the head actors before the secondary actor list.
+    for (const auto &note : out.notes)
+        for (const auto &part : note.longGraphic.overlays)
+            out.effects.marker(unsigned(part.category),part.x,part.y,part.scale,part.alpha);
     std::sort(out.unsupportedPresentation.begin(), out.unsupportedPresentation.end());
     out.unsupportedPresentation.erase(
         std::unique(out.unsupportedPresentation.begin(), out.unsupportedPresentation.end()),

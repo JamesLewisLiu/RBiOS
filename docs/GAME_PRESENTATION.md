@@ -14,6 +14,38 @@ OriginalAfpMoviePool owns all 37 descriptor types and independent persistent clo
 
 RBGameSession uses this same host-audited pipeline and bridges corners, in-memory images and transient scores to Swift. GameViewController drives it with the audio sample clock. UIKit menus/results are platform entry, not recovered original page scenes.
 
+## Simultaneous markers and note links
+
+10157BB0 clears five counts at CNotePool +25640 before the draw callbacks.
+101576F0 accepts up to 128 records per group. Each 40-byte record contains
+the origin, rotation, X and Y scales, opacity and alignment. The native
+snapshot owns a fresh queue. Each group retains insertion order and drops
+only its own excess entries. The renderer reads the original gmobject atlas.
+
+| Group | Texture | Layer | Alignment | AFP blend |
+| --- | --- | --- | --- | --- |
+| 0 | eff_douji_normal | 64 | center | 0 |
+| 1 | eff_douji_naname_red | 64 | center | 0 |
+| 2 | eff_douji_naname_blue | 64 | center | 0 |
+| 3 | eff_chain_red | 65 | bottom center | 8 |
+| 4 | eff_chain_blue | 66 | bottom center | 8 |
+
+10157EA0 and 101563C0 read stage row +1032. Value 1 selects
+eff_douji_classic with additive blending for the first three groups.
+10155A00 modulates classic head opacity with the note countdown.
+1015AC00 clears both head flags once a Switch enters its first segment.
+10156D40 emits eligible intermediate markers with their own opacity.
+10158A60 supplies endpoints and combined opacity for a linked note.
+1015D0F0 omits links shorter than 36 pixels and scales a 46-pixel strip
+to the measured distance. Just Reflec redirection and replay collection
+remain separate from these markers.
+
+Run `tools/verify_original_note_effects.py` with RBIOS_GAME_ROOT set to
+the mounted game directory. The isolated comparison intercepts the
+sprite creation and transform setters. It compares 1,358 commands
+across both styles, empty frames, mixed groups and overflow. The existing
+long graphic comparison covers the Switch cap producer separately.
+
 ## Validation
 
 10159E10 calls 101568E0 or 10156870 on Switch reasons 5, 7 and 8.

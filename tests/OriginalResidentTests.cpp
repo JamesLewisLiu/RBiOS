@@ -2,6 +2,7 @@
 #include <cmath>
 #include "OriginalDisplayRecorder.hpp"
 #include "OriginalProcessRig.hpp"
+#include "SwitchGestures.hpp"
 #include "PropertyWire.hpp"
 #include "rb/OriginalGameNetwork.hpp"
 #include "rb/Ea3Pos.hpp"
@@ -27,7 +28,7 @@ namespace fs = std::filesystem;
 using Fixture = rb::test::ResidentFixture;
 bool versusTrace = false, rankTrace = false, multiStage = false, skipEnd = false;
 bool timeoutFirst = false;
-bool extraLineContact = false;
+bool extraLineContact = false, switchRoute = false;
 std::optional<CabinetControls::Key> creditKey;
 using Kind = AvsFilesystemResources::Kind;
 void check(bool ok, int line) {
@@ -1160,7 +1161,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         return layout;
     };
     const auto bindInfo = post.bindMusicInfo;
-    OriginalProcesses::StartArea decideArea{}, levelArea{};
+    OriginalProcesses::StartArea decideArea{}, levelArea{}, hardArea{};
     unsigned infoBound = 0;
     unsigned shopBound = 0;
     post.bindMusicInfo = [&](bool shop) {
@@ -1174,6 +1175,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         for (bool attached : info.attached) CHECK(attached);
         decideArea = info.controls[0];
         levelArea = info.controls[1];
+        hardArea = info.controls[5];
         for (unsigned i = 0; i < info.controls.size(); ++i) {
             const auto &area = info.controls[i];
             const float x = (area.bounds[0]+area.bounds[1])/2, y = (area.bounds[2]+area.bounds[3])/2;
@@ -1349,6 +1351,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     OriginalProcesses::StartArea genreArea{};
     int initialX = 0, tapX = 0, tapY = 0;
     unsigned tapSong = 0, guideSong = 0;
+    bool switchStage = false;
     bool cardSelected = false;
     bool moved = false, switched = false, originalLevels = false;
     post.drawMusic = [&](const auto &current,std::vector<BootLabel> &labels) {
@@ -1371,6 +1374,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             }
             if (inputTicks == 23) {
                 const auto card = std::find_if(current.cards.begin(),current.cards.end(),[&](const auto &row) {
+                    if (switchStage) return row.song == 761 && row.enabled && row.x >= 0 && row.x+170 < 768;
                     return row.x >= 0 && row.x < 440 && row.song != current.song && row.enabled;
                 });
                 CHECK(card != current.cards.end());
@@ -1379,6 +1383,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 tapSong = card->song;
             }
             if (inputTicks > 24 && current.song == tapSong) cardSelected = true;
+            if (switchStage && inputTicks >= 26) {
+                CHECK(current.song == 761);
+                CHECK(current.difficulty == (inputTicks < 30 ? 0u : inputTicks < 34 ? 2u : 3u));
+            }
             if (current.cards.front().x != initialX) moved = true;
             if (current.levels != originalLevels) switched = true;
             ++inputTicks;
@@ -1421,6 +1429,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     bool expectingSelection = false;
     std::vector<Bytes> priorRows;
     for (unsigned pass = 0; pass < (multiStage ? 6u : 2u); ++pass) {
+        switchStage = switchRoute && pass == 2;
         const bool continuing = multiStage && pass;
         const unsigned id = !multiStage && pass ? 7u : 8u;
         if (!multiStage) session = std::make_unique<OriginalProcesses>();
@@ -1604,6 +1613,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
 
         unsigned stageTicks = 0, stageHits = 0, stageTouches = 0, stageDraws = 0, songPosition = 0;
         unsigned linePairs = 0;
+        test::SwitchGestures gestures;
+        std::map<int,unsigned> edges;
+        unsigned boundaries = 0, switchJust = 0, switchDraws = 0;
+        unsigned markerDraws = 0, chainDraws = 0, titleTicks = 0;
         int stageCreated = 0, stageProcessed = 0;
         unsigned endFrames = 0;
         // A trace-only fixture also tests the retirement transition at
@@ -1700,6 +1713,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(!audio.musicPending() && r.chartPath == request.chartPath);
             played = loadSheet(r);
             CHECK(!played->objects.empty() && played->options.seed == request.stamp);
+            if (switchStage) {
+                CHECK(request.song == 761 && request.difficulty == 3);
+                gestures.prepare(*played);
+                CHECK(gestures.objects == 40 && gestures.segments == 134);
+            }
             CHECK(played->options.localChartSide == int(request.side));
             CHECK(played->options.difficulty == int(request.difficulty) && !played->options.unequalSidesAllowed);
             return played;
@@ -1746,6 +1764,15 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 drained = snapshot.complete;
                 if (drained && forceRetire) game[177] = 1;
                 liveInput = {};
+                if (switchStage) {
+                    gestures.sample(port,snapshot);
+                    const auto &groups = snapshot.effects.groups;
+                    markerDraws += unsigned(groups[0].size()+groups[1].size()+groups[2].size());
+                    chainDraws += unsigned(groups[3].size()+groups[4].size());
+                    for (const auto &note : snapshot.notes)
+                        if (!note.side && note.kind == 4 && note.held && !note.longGraphic.draws.empty())
+                            ++switchDraws;
+                }
                 if (!snapshot.notes.empty()) sawNotes = true;
                 if (id == 8) {
                     for (const auto &note : snapshot.notes) {
@@ -1769,6 +1796,15 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             const auto observe = options.onJudgment;
             options.onJudgment = [&,observe](const SessionJudgmentEvent &event) {
                 if (observe) observe(event);
+                if (switchStage && !event.side && event.kind == 4 && event.result.original.reason == 5) {
+                    const auto &o = played->objects.at(event.object);
+                    auto &count = edges[o.source.id];
+                    CHECK(event.result.scored && event.switchDirection == int(count%2));
+                    if (++count == o.extraIndices.size()+1)
+                        gestures.complete(o.source.id,event.tick);
+                    ++boundaries;
+                    if (!event.result.original.grade) ++switchJust;
+                }
                 if (event.side == 0 && event.result.original.grade == 0) ++stageHits;
             };
         };
@@ -1904,7 +1940,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     sample.contacts[0] = {70,true,inputTicks == 4,false,575-80*int(inputTicks-4),944,false};
                 if (inputTicks == 15) press(levelArea,71);
                 if (inputTicks == 24) sample.contacts[0] = {72,true,true,false,tapX,tapY,false};
-                if (inputTicks == 37) press(decideArea,73);
+                if (switchStage && (inputTicks == 29 || inputTicks == 33)) press(hardArea,81+inputTicks);
+                if (inputTicks == (switchStage ? 41u : 37u)) press(decideArea,73);
                 if (versus && vsFrame.ready) {
                     if (readyTicks == 3) press(vsLayout.controls[1],74);
                     if (readyTicks == 7) press(vsLayout.controls[3],75);
@@ -1943,7 +1980,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     }
                     CHECK(live == 1);
                     ++linePairs;
-                } else if (multiStage && flow.state().supplementalTouch && !sample.contacts[0].active) {
+                } else if (multiStage && flow.state().supplementalTouch &&
+                           std::none_of(sample.contacts.begin(),sample.contacts.end(),
+                                        [](const auto &point) { return point.active; })) {
                     CHECK(!flow.state().supplementalPoints);
                 }
                 if (resultScene && resultScene[66] && !resultJoined) {
@@ -1954,7 +1993,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     CHECK(tasks.wait(word(resultScene+68)) == 0);
                     resultJoined = true;
                 }
-                if (select && selectionTicks >= (pass == 0 ? 156u : 86u) && word(select+88)) {
+                if (select && selectionTicks >= (switchStage ? 102u : pass == 0 ? 156u : 86u) && word(select+88)) {
                     exitMethods.push_back(word(select+88));
                     if (id == 7 && exitMethods.size() == 1) {
                         const auto &record = network.record();
@@ -1975,6 +2014,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     stageJoined = true;
                 }
                 const auto commands = flow.draw(tables.bootText,guestIdentity);
+                if (switchStage && game) {
+                    for (const auto &label : commands.labels) {
+                        if (label.style != 15 || label.text != tables.unlockSongs.at(761).name) continue;
+                        CHECK(label.centered && label.captionWidth && label.captionWidth < 500);
+                        CHECK(label.x > 370 && label.x < 400);
+                        titleTicks = std::max(titleTicks,label.captionAge);
+                    }
+                }
                 OriginalBm2d::FrameLayers layers;
                 auto frame = compose(commands,layers);
                 if (resultScene && resultSound) {
@@ -2063,7 +2110,17 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(endFrames == (forceRetire ? 121u : 0u));
         CHECK(played && stageCreated == int(played->objects.size()) && stageProcessed > 0);
         CHECK(songPosition > 1000 && songStarts == startsBefore+1 && actors.expired());
-        if (continuing) CHECK(stageTouches == 130 && stageHits == stageTouches);
+        if (switchStage) {
+            CHECK(gestures.idle() && gestures.presses == 104 && gestures.releases == 104);
+            CHECK(switchDraws && boundaries == gestures.objects+gestures.segments && switchJust == boundaries);
+            CHECK(stageProcessed == 1800 && stageTouches == 384 && stageHits == 554);
+            std::cerr << "stage effects markers=" << markerDraws << " links=" << chainDraws
+                      << " caption ticks=" << titleTicks << '\n';
+            CHECK(markerDraws && chainDraws && titleTicks > 120);
+            std::cerr << "WHITE HARD switches=" << gestures.objects << " boundaries=" << boundaries
+                      << " JUST=" << switchJust << " presses=" << gestures.presses
+                      << " releases=" << gestures.releases << " held views=" << switchDraws << '\n';
+        } else if (continuing) CHECK(stageTouches == 130 && stageHits == stageTouches);
         else CHECK(id == 8 ? stageHits == 117 && stageTouches == stageHits : !stageTouches && !stageHits);
         if (extraLineContact) {
             CHECK(linePairs > 0);
@@ -2071,7 +2128,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                       << " hits=" << stageHits << '\n';
         }
         CHECK((!guideTicks || guideSong != startSong) && confirmedSong == tapSong && retired && versusBound);
-        CHECK(vsPackages == 5 && versusJoined && selectionTicks == (pass == 0 ? 159u : id == 7 ? 92u : 89u));
+        CHECK(vsPackages == 5 && versusJoined && selectionTicks == (switchStage ? 105u : pass == 0 ? 159u : id == 7 ? 92u : 89u));
         CHECK(vsRetired && stageJoined && stagePackages == 14);
         CHECK(!flow.state().supplementalTouch && !flow.state().supplementalPoints);
         CHECK(showedStamp == (stampCount > 0));
@@ -2115,15 +2172,16 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         CHECK(word(config+204) == vsFrame.just && word(stage+1068) == vsFrame.just);
         CHECK(word(config+200) == 2 && word(stage+1064) == 2);
         CHECK(stage[128] && stage[204] && !word(stage+1656));
-        CHECK(word(stage+1660) == (multiStage && pass == 2 ? 130u : 0u));
+        CHECK(word(stage+1660) == (multiStage && pass == 2 && !switchStage ? 130u : 0u));
         if (multiStage) {
             constexpr unsigned xp[] = {709,1493,2277};
             CHECK(pass < 3 && terminal == (pass == 2));
-            CHECK(confirmedSong == (pass ? 646u : 700u) && !confirmedDifficulty);
-            CHECK(currentCard[0] == pass && currentCard[1] == xp[pass]);
+            CHECK(confirmedSong == (switchStage ? 761u : pass ? 646u : 700u));
+            CHECK(confirmedDifficulty == (switchStage ? 3u : 0u));
+            CHECK(currentCard[0] == pass && currentCard[1] == (switchStage ? 2603u : xp[pass]));
             const auto *record = data.block(data.owner(OriginalGameData::Kind::musicRecord)).bytes+
                                  4+148*(confirmedSong+945*confirmedDifficulty);
-            CHECK(word(record+8) == (pass == 2 ? 2u : 1u));
+            CHECK(word(record+8) == (pass == 2 && !switchStage ? 2u : 1u));
         }
         for (unsigned side = 0; side < 2; ++side) {
             const auto &notes = data.battle().notes[request.index][side];
@@ -3149,11 +3207,13 @@ int main(int argc, char **argv) {
         if (argc == 3 && (std::string(argv[1]) == "--multi" || std::string(argv[1]) == "--multi-skip" ||
                           std::string(argv[1]) == "--multi-guest" || std::string(argv[1]) == "--multi-coin" ||
                           std::string(argv[1]) == "--multi-service" || std::string(argv[1]) == "--multi-coin-timeout" ||
-                          std::string(argv[1]) == "--multi-coin-touch")) {
+                          std::string(argv[1]) == "--multi-coin-touch" ||
+                          std::string(argv[1]) == "--multi-switch")) {
             const std::string_view route(argv[1]);
             skipEnd = route == "--multi-skip";
             extraLineContact = route == "--multi-coin-touch";
-            if (route == "--multi-coin" || route == "--multi-coin-timeout" || extraLineContact)
+            switchRoute = route == "--multi-switch";
+            if (route == "--multi-coin" || route == "--multi-coin-timeout" || extraLineContact || switchRoute)
                 creditKey = CabinetControls::Key::coin;
             if (route == "--multi-service") creditKey = CabinetControls::Key::service;
             timeoutFirst = route == "--multi" || route == "--multi-coin-timeout";

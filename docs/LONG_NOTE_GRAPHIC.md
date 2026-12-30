@@ -15,7 +15,7 @@ LongNoteGraphic.hpp/.cpp returns original texture/AFP draw descriptions. No proc
 | 10157250 | Cumulative segment geometry; velocity extrapolation beyond secondaryTrailTicks; integer truncation toward zero |
 | 10156D40 | clipY clipping, alternating original body/cap movies and final even static tail/background |
 | 10156870 / 101568E0 | Body/final-background held on/off labels; intermediate caps always use off |
-| 101576F0 | Explicit LongGraphicOverlay effect requests, not substitute pictures |
+| 101576F0 | Queue the Switch segment marks for the 10157BB0 draw pass |
 | 1002B250 | Original alignment 1=0,2=size,3=half-size -> anchor 0/1/.5 |
 
 Original 1017A1AA implements x87 atan2. Hex-Rays loses its floating arguments and shows misleading expressions. Actual instructions load one/zero to obtain float pi/2, then subtract a second float atan2.
@@ -69,4 +69,4 @@ Renderer virtuals capture parameters; geometry, clipping and branches execute or
 
 tools/verify_long_graphic_assets.py compares ten original visible bitmap BGRA results with an independent reader. Seven required AFP movies,902 frames total, parse/sample: swich_long_body_on/off, long_tail_bg_switch, eff_long_tail_red/blue, eff_justcollection and exp_loop. Report: .build/long-graphic-assets.json. This is decoding coverage, not original-engine pixel parity.
 
-[STAGE_LONG_PRESENTATION](STAGE_LONG_PRESENTATION.md) now connects these components across the full catalog. Replay collection, special queue consumers, full exhaustion semantics and ARM64/device pixels remain unfinished or unverified.
+[STAGE_LONG_PRESENTATION](STAGE_LONG_PRESENTATION.md) connects these components across the catalog. [GamePresentation](GAME_PRESENTATION.md#simultaneous-markers-and-note-links) binds the queued markers and link strips. Replay collection, full pool exhaustion semantics and ARM64 device pixels remain unverified.

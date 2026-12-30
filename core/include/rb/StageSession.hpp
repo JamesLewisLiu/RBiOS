@@ -35,6 +35,7 @@ struct SessionOptions {
     std::function<void(int32_t, const std::vector<SessionMovieBinding> &)> onNoteCreated;
     std::function<void(int32_t)> onNoteReleased;
     int32_t endTick = 1000; // original minimum completion tick, global 1247930C (10149010)
+    bool classicMarkers = false;
 };
 struct SessionNoteView {
     int32_t object = 0, side = 0, kind = 0, x = 0, y = 0, relativeTick = 0;
@@ -54,6 +55,7 @@ struct SessionSnapshot {
     std::array<PlayerScore, 2> players;
     BattleScore battle;
     std::vector<SessionNoteView> notes;
+    NoteEffectQueue effects;
     std::vector<std::string> unsupportedPresentation;
     std::string failure;
 };

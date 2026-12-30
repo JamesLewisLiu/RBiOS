@@ -1195,6 +1195,7 @@ decline through the native coordinate conversion.
 | --- | --- | --- | --- |
 | `--multi-coin` | n/a | 1 | 0 |
 | `--multi-coin-touch` | n/a | 1 | 0 |
+| `--multi-switch` | n/a | 1 | 0 |
 | `--multi-service` | n/a | 1 | 0 |
 | `--multi-coin-timeout` | 2 | 1 | 0 |
 
@@ -1212,6 +1213,32 @@ points, the calibrated coordinates and the remaining live slot after
 dispatch. Both calibrated points remain available to the
 [supplemental hold query](TOUCH_INPUT.md#supplemental-hold-coverage).
 The reference results match across 117, 130 and 130 pairs.
+
+### Mounted WHITE HARD stage
+
+The `--multi-switch` route retains the first two COIN stages and uses
+the existing guest permissions for the final song. It taps the visible
+card for catalog index 761 and the same difficulty control twice. The
+selection advances from 0 to 2 to 3 through 100E68D0. The test asserts
+the selected chart before loading the original stream and chart.
+
+The host schedules the same Switch gestures used in the
+[catalog runs](STAGE_SESSION.md#manual-switch-sequences) alongside the
+ordinary taps. This route uses the live cabinet and application dispatcher,
+with no direct touch-slot creation. The last stage contains 40 local
+Switch heads and 134 transitions. It observed 174 JUST boundary events,
+104 complete finger press and release pairs, and 2,836 held note views.
+The fixture checked 1,800 processed events across both players. It scored
+3,332 local points at an 80.28 percent rate and returned to title. This
+is a scripted host run with a controlled clock and service status.
+
+1014C440 attaches the regular title to the width-aware caption at +1884.
+The native renderer measures the mounted mn marker and uses the stage
+clock for its 10129060 caption. Short strings remain centered, strings
+up to twice the available width scale horizontally and longer strings
+scroll within the marker after 120 ticks. The tutorial retains the
+independent fixed title. Host tests cover centering, clipping, the
+first moving tick and the long title in this route.
 
 ### Card continuation and result display
 

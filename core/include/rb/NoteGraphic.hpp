@@ -36,8 +36,28 @@ struct NoteGraphicDraws {
     float movieAngle = 0, movieScale = 1, movieAlpha = 1;
     bool needsSpecialOverlay = false;
 };
-// The static-head portion of 0x10155A00. Original movie and JR overlay effects
-// remain explicit rather than being replaced with invented pictures.
+// 101576F0 reserves five disjoint groups of 128 draws in CNotePool.
+// Each snapshot owns a new queue. Coordinates are in game pixels.
+struct NoteEffectQueue {
+    struct Draw {
+        int32_t x, y;
+        float angle, scaleX, scaleY, alpha;
+    };
+    struct Style {
+        const char *texture;
+        int32_t layer;
+        float anchorY;
+        uint32_t blend;
+    };
+    static constexpr size_t capacity = 128;
+    std::array<std::vector<Draw>,5> groups;
+    bool classic = false;
+    Style style(unsigned group) const;
+    void head(unsigned group,int32_t x,int32_t y,float scale,float alpha,int32_t relativeTick);
+    void marker(unsigned group,int32_t x,int32_t y,float scale,float alpha);
+    void chain(unsigned color,int32_t x,int32_t y,int32_t nextX,int32_t nextY,float alpha);
+};
+// The static-head portion of 0x10155A00. The caller queues simultaneous markers.
 NoteGraphicDraws drawNoteGraphic(const NoteGraphic &, int32_t x, int32_t y, float direction,
                                  float scale, float alpha, float appearanceScale,
                                  int32_t layer = 40, bool switchHeld = false);

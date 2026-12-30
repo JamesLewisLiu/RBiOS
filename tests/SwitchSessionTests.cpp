@@ -9,7 +9,7 @@
 #include <filesystem>
 #include <iostream>
 #include <map>
-#include <set>
+#include "SwitchGestures.hpp"
 #include <cstring>
 #include <numeric>
 
@@ -40,12 +40,12 @@ std::vector<Event> exercise(unsigned count, const std::string &samples, const fs
         source.id = side;
         source.group = -1;
         source.travelMs = 1000;
-        source.flags = 16;
+        source.flags = side ? 16 : 19;
         source.attributes[1] = uint8_t(side);
         source.attributes[3] = 4;
         chart.objects.push_back(source);
         for (unsigned i = 0; i < count; ++i)
-            chart.extras.push_back({side,0,1000+int(i)*1000,1000,0});
+            chart.extras.push_back({side,0,1000+int(i)*1000,1000,1});
     }
     auto sheet = MusicSheet::load(std::move(chart),{});
     sheet.prepare();
@@ -68,11 +68,12 @@ std::vector<Event> exercise(unsigned count, const std::string &samples, const fs
     }
     std::vector<Event> events;
     int lastSeek = 0;
-    bool lit = false;
+    bool lit = false, firstBoundary = false, sawCap = false;
     options.onJudgment = [&](const SessionJudgmentEvent &e) {
         if (e.side) return;
         const auto &r = e.result.original;
         CHECK(e.kind == 4);
+        if (r.reason == 5) firstBoundary = true;
         if (r.reason == 5 || r.reason == 7 || r.reason == 8) {
             lastSeek = e.tick;
             lit = r.reason == 7 || (r.reason == 5 && r.grade != 4);
@@ -83,6 +84,10 @@ std::vector<Event> exercise(unsigned count, const std::string &samples, const fs
         if (presenter) presenter->advance(s);
         for (const auto &note : s.notes) {
             if (note.side) continue;
+            CHECK(note.graphic.needsSpecialOverlay == !firstBoundary);
+            CHECK(s.effects.groups[1].size() == unsigned(!firstBoundary));
+            CHECK(s.effects.groups[0].size() == note.longGraphic.overlays.size());
+            sawCap |= !s.effects.groups[0].empty();
             CHECK(note.movieLabelTick == lastSeek && note.held == lit);
             if (!events.empty() && events.back().tick == s.tick) {
                 events.back().seek = note.movieLabelTick;
@@ -110,6 +115,7 @@ std::vector<Event> exercise(unsigned count, const std::string &samples, const fs
     session.advanceToTick(1100,{});
     const auto end = session.snapshot();
     CHECK(end.complete && end.notes.empty() && end.processed == int(2*(1+count*5)));
+    CHECK(sawCap);
     if (presenter) {
         for (unsigned i = 0; i <= count; ++i) {
             const auto &movie = i == count ? pool.state(29,0) : pool.state(27+i%2,i/2);
@@ -147,10 +153,6 @@ struct Totals {
     unsigned presses = 0, earlyEnds = 0, interrupted = 0, sustainMisses = 0;
     std::array<unsigned,5> boundaryGrades{};
 };
-struct Edge {
-    size_t index;
-    bool down;
-};
 struct Observed {
     unsigned boundaries = 0, sustain = 0, scored = 0;
     size_t expectedBoundaries = 0;
@@ -165,27 +167,13 @@ void play(const Chart &chart,unsigned difficulty,unsigned level,int side,Totals 
     so.unequalSidesAllowed = true;
     auto sheet = MusicSheet::load(chart,so);
     sheet.prepare();
-    std::map<int,std::vector<Edge>> timeline;
+    test::SwitchGestures gestures;
+    gestures.prepare(sheet);
+    totals.segments += gestures.segments;
     std::map<size_t,Observed> observed;
     for (size_t i = 0; i < sheet.objects.size(); ++i) {
         const auto &o = sheet.objects[i];
-        if (o.side || o.attributes[3] != 4) continue;
-        auto &expected = observed[i];
-        expected.expectedBoundaries = o.extraIndices.size()+1;
-        CHECK(!o.extraIndices.empty());
-        timeline[o.targetTick()].push_back({i,true});
-        bool down = true;
-        int tick = o.targetTick();
-        for (auto index : o.extraIndices) {
-            const auto &part = chart.extras.at(index);
-            const auto end = int64_t(part.timeMs)+part.durationMs;
-            CHECK(end >= INT32_MIN && end <= INT32_MAX);
-            tick = millisecondsToTicks(int32_t(end));
-            down = !down;
-            timeline[tick].push_back({i,down});
-            ++totals.segments;
-        }
-        if (down) timeline[tick+1].push_back({i,false});
+        if (!o.side && o.attributes[3] == 4) observed[i].expectedBoundaries = o.extraIndices.size()+1;
     }
     CHECK(!observed.empty());
     ++totals.runs;
@@ -205,6 +193,7 @@ void play(const Chart &chart,unsigned difficulty,unsigned level,int side,Totals 
             ++totals.boundaryGrades.at(size_t(r.grade));
             ++o.boundaries;
             o.ended = o.boundaries == o.expectedBoundaries;
+            if (o.ended) gestures.complete(chart.objects.at(size_t(e.object)).id,e.tick);
         } else {
             CHECK(r.reason == 4 || r.reason == 7 || r.reason == 8);
             if (r.reason != 4) ++totals.interrupted;
@@ -228,37 +217,10 @@ void play(const Chart &chart,unsigned difficulty,unsigned level,int side,Totals 
     std::array<int32_t,8> endpoints{};
     std::memcpy(endpoints.data(),cabinet.data()+212,32);
     const auto calibration = OriginalCabinetInput::Calibration::fromCabinet(endpoints);
-    std::set<size_t> pressed;
     std::vector<TouchPoint> points;
-    for (const auto &[tick,edges] : timeline) {
-        session.advanceToTick(tick-1,points);
-        const auto snapshot = session.snapshot();
-        for (const auto &edge : edges) {
-            if (edge.down) continue;
-            if (pressed.erase(edge.index)) {
-                CHECK(controls.endContact(uint32_t(edge.index+1)));
-                ++totals.releases;
-            }
-        }
-        for (const auto &edge : edges) {
-            if (!edge.down) continue;
-            const auto &o = observed.at(edge.index);
-            if (o.ended) {
-                // A competing press in the boundary window may already
-                // have completed this object. There is no longer a head.
-                CHECK(o.previous < tick && tick-o.previous <= 9);
-                ++totals.earlyEnds;
-                continue;
-            }
-            const auto &source = chart.objects.at(edge.index);
-            auto head = std::find_if(snapshot.notes.begin(),snapshot.notes.end(),[&](const auto &v) {
-                return v.object == source.id;
-            });
-            CHECK(head != snapshot.notes.end() && !head->side && head->kind == 4);
-            CHECK(pressed.insert(edge.index).second);
-            CHECK(controls.beginContact(uint32_t(edge.index+1),head->x,head->y));
-            ++totals.presses;
-        }
+    for (const auto &row : gestures.edges()) {
+        session.advanceToTick(row.first-1,points);
+        gestures.sample(controls,session.snapshot());
         auto sample = controls.sample();
         points.clear();
         for (auto &p : sample.contacts) {
@@ -266,9 +228,12 @@ void play(const Chart &chart,unsigned difficulty,unsigned level,int side,Totals 
             calibration.apply(p);
             points.push_back({p.x,p.y});
         }
-        CHECK(points.size() == pressed.size());
+        CHECK(points.size() == gestures.presses-gestures.releases);
     }
-    CHECK(pressed.empty() && !controls.nativeState().contacts);
+    CHECK(gestures.idle() && !controls.nativeState().contacts);
+    totals.presses += gestures.presses;
+    totals.releases += gestures.releases;
+    totals.earlyEnds += gestures.earlyEnds;
     controls.retire();
     session.advanceToTick(millisecondsToTicks(chart.durationMs)+661,{});
     const auto last = session.snapshot();

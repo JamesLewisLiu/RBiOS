@@ -32,6 +32,7 @@ def run(root, executable):
     for route, key, timeout in (
         ("--multi-coin", "slot1", False),
         ("--multi-coin-touch", "slot1", False),
+        ("--multi-switch", "slot1", False),
         ("--multi-service", "service", False),
         ("--multi-coin-timeout", "slot1", True),
     ):
@@ -62,6 +63,11 @@ def run(root, executable):
             if len(pairs) != 3 or results != reference:
                 raise ValueError(f"{route} unexpected filtered touch results {pairs} {results}")
             print("PASS matched three reference results", *pairs, flush=True)
+        if route == "--multi-switch":
+            switches = [line for line in lines if line.startswith("WHITE HARD switches=")]
+            if len(switches) != 1 or len(results) != 3 or results[:2] != reference[:2]:
+                raise ValueError("Incomplete WHITE HARD route or unexpected earlier results")
+            print("PASS", *switches, results[2], flush=True)
         if "guest return -> 13 -> 14 -> 15 -> 16, balance=0" not in lines:
             raise ValueError(f"{route} failed to return to title")
         if config.read_bytes() != original or options.read_bytes() != coin:

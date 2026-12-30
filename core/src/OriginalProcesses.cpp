@@ -7055,6 +7055,7 @@ struct OriginalProcesses::Impl {
             options.input.supplemental = info.supplementalTouch;
             options.input.degradeMiddle = (stage.stageParameter & 0x20) != 0;
             options.input.touchScale = stage.objectScale;
+            options.classicMarkers = stage.noteOption == 1;
             options.input.timingMode = stage.timingMode;
             options.input.rejectOuter = stage.goodOff;
             if (!following->bindTutorialSession || !following->tutorialRandom)
