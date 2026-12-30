@@ -4126,6 +4126,15 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             layers[i].options.playbackTicks = 0;
         }
     };
+    services.updateShutter = [this](uint32_t elapsed) {
+        auto &movie = impl_->tutorialLayers.back();
+        if (movie.name != "shutter" || !movie.timeline)
+            throw Error("Missing stage shutter");
+        movie.visible = movie.playing = true;
+        movie.tick = movie.timeline->playFromIndex(movie.name,0,elapsed);
+        movie.options.playbackTicks = elapsed;
+        return movie.tick;
+    };
     services.bindShutter = [this,appendTutorial] {
         const std::array<Post::TutorialLayer,1> row{{{34,"shutter",27,false}}};
         appendTutorial(impl_->tutorialLayers.size(),row,0);

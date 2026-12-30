@@ -1,6 +1,8 @@
 # Current status
 
-[Stage clock correction](STAGE_CLOCK.md) consumes the rendered stream position after display submission. Twelve mounted guest routes include clock drift, one touch across an extra update, and health warning recovery.
+[Early retirement](GAME_PRESENTATION.md#early-stage-retirement) keeps note actors moving without further scoring, plays the failed-stage cue and advances the shutter before results. The mounted suite now exercises thirteen guest routes.
+
+[Stage clock correction](STAGE_CLOCK.md) consumes the rendered stream position after display submission. Mounted routes include clock drift, one touch across an extra update, and health warning recovery.
 
 [Life warning](GAME_PRESENTATION.md#life-warning) and simultaneous award and particle sequencing are covered by eleven mounted guest routes and isolated original comparisons. See [parallel validation](CI_PARALLELISM.md) for host and CI changes.
 

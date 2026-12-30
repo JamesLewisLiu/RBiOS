@@ -4083,6 +4083,17 @@ int main(int argc, char **argv) {
         if (argc == 1) {
             musicPreviewTrace(false);
             using Post = Dispatch::PostCaution;
+            {
+                Post retire;
+                OriginalStageController stage;
+                unsigned stops = 0, cues = 0;
+                retire.stopTutorialStream = [&] { ++stops; };
+                retire.play = [&](int id) { CHECK(stops == 1 && id == 26352); ++cues; };
+                for (unsigned i = 0; i <= 120; ++i) {
+                    CHECK(retire.stepRetirement(i,stage) == (i == 120));
+                    CHECK(stops == 1 && cues == 1 && stage.players[0].retired && stage.players[1].retired);
+                }
+            }
             StageClockCorrection correction;
             CHECK(correction.decide(2,-1,100,0,1600,-51) == std::make_pair(true,false));
             CHECK(!correction.advanceClock() && correction.advanceClock());
@@ -4151,6 +4162,25 @@ int main(int argc, char **argv) {
                 while (std::cin >> tick >> timing >> stream >> counter) {
                     const auto drift = StageClockCorrection::measure(tick,timing,stream,counter);
                     std::cout << drift << ' ' << counter << '\n';
+                }
+                return 0;
+            }
+            if (std::string_view(argv[1]) == "--stage-retirement") {
+                unsigned age;
+                while (std::cin >> age) {
+                    Dispatch::PostCaution post;
+                    OriginalStageController stage;
+                    int stopped = 0, cue = 0;
+                    post.stopTutorialStream = [&] {
+                        CHECK(stage.players[0].retired && stage.players[1].retired);
+                        ++stopped;
+                    };
+                    post.play = [&](int id) { CHECK(stopped == 1 && !cue); cue = id; };
+                    post.tutorialClock.tick = 1500;
+                    const auto done = post.stepRetirement(age,stage);
+                    post.tutorialClock.increment();
+                    std::cout << stage.players[0].retired << ' ' << stage.players[1].retired << ' '
+                              << done << ' ' << stopped << ' ' << cue << ' ' << post.tutorialClock.tick << '\n';
                 }
                 return 0;
             }

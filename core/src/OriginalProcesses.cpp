@@ -488,6 +488,14 @@ void OriginalProcesses::PostCaution::ComboPanel::advance(
         finished = true;
     }
 }
+bool OriginalProcesses::PostCaution::stepRetirement(uint32_t age,OriginalStageController &stage) const {
+    if (!age) {
+        for (auto &player : stage.players) player.retired = true;
+        stopTutorialStream();
+        play(0x2000+227*80); // sys_failed_close, variation zero
+    }
+    return age >= 120;
+}
 bool OriginalProcesses::PostCaution::StageEnd::ready() const {
     if (retired) return true;
     if (tick < minimum) return false;
@@ -7359,6 +7367,7 @@ struct OriginalProcesses::Impl {
                     stageRuntime.combo.award(unsigned(event.side),event.result.medal,word(combo+0x8c) != 0);
                 }
                 if (observe) observe(event);
+                if (word(game+12) == 3) return;
                 const auto &result = event.result.original;
                 const auto *bank = at(target(game+0x4c));
                 if (!word(bank+0x38)) return;
@@ -7382,6 +7391,7 @@ struct OriginalProcesses::Impl {
                 // judgments separately, including repeated hold events.
                 put(game+108,snapshot.created);
                 put(game+120,snapshot.processed);
+                if (word(game+12) == 3) return;
                 auto *bank = at(target(game+0x4c));
                 put(at(target(game+0x3c),0xa0),snapshot.rivalSoundCursor);
                 if (word(bank+0x38))
@@ -7415,7 +7425,7 @@ struct OriginalProcesses::Impl {
             activeSession = std::make_unique<StageSession>(*activeSheet,std::move(options),
                                                             stage,*following->tutorialRandom);
         }
-        if (!game[0x66] && clock.tick >= clock.timingOption) {
+        if (word(game+12) == 2 && !game[0x66] && clock.tick >= clock.timingOption) {
             if (!following->playTutorialStream || !following->playTutorialStream())
                 throw Error(stage.mode == 6 ? "Tutorial music playback failed" : "Stage music playback failed");
             game[0x66] = 1;
@@ -7443,6 +7453,7 @@ struct OriginalProcesses::Impl {
             contact.blocked = src.claimed || tutorialEndButton.captured == src.id;
             if (slot) std::memcpy(&contact.reuseDelay,slot+60,4);
         }
+        stage.scoringDisabled = game[177] != 0;
         activeSession->advanceLiveTick(clock.tick,{int32_t(word(game+0x5c)),int32_t(word(game+0x60))},
                                        tutorialTouch,advanceChart);
         for (unsigned i = 0; touchActive && i < tutorialTouch.contacts.size(); ++i) {
@@ -9355,7 +9366,7 @@ struct OriginalProcesses::Impl {
     }
     void advanceStageClock() {
         auto &clock = following->tutorialClock;
-        clock.lastTick = clock.tick++;
+        clock.increment();
         clock.previousBpm = clock.bpm;
         clock.previousRate = clock.rate;
         // 10148E20 selects tempo entries by their original 60 Hz tick.
@@ -9445,16 +9456,13 @@ struct OriginalProcesses::Impl {
             put(callback+0x10,0x1015e6c0);
             next(0);
         } else if (word(callback+4) == 0x1015fb80 && !tutorial) {
-            if (!word(callback+32)) {
-                for (auto &player : activeController->players) player.retired = true;
-                following->stopTutorialStream();
-                auto *bank = at(target(game+0x4c));
-                if (word(bank+0x64) != 0x2500 && following->tutorialHoldSound)
-                    following->tutorialHoldSound(false);
-                put(bank+0x60,0x2500);
-                put(bank+0x64,0x2500);
-            }
-            if (word(callback+32) >= 120) game[176] = 1;
+            // 1015FB80 still advances both actor pools, the unscored
+            // judgment pass, source launches, stage display and cleanup.
+            const auto age = word(callback+32);
+            if (following->stepRetirement(age,*activeController)) game[176] = 1;
+            playStageTick(game,false,true);
+            if (!following->updateShutter) throw Error("Missing failed stage movie service");
+            following->updateShutter(age);
         } else if (word(callback+4) == 0x1015e9c0 && !tutorial) {
             render[741] = 0;
             render[742] = 1;
@@ -9464,7 +9472,7 @@ struct OriginalProcesses::Impl {
             put(render+756,0);
             game[105] = 1;
         } else if (word(callback+4) != 0x1015e6c0) throw Error("Unknown stage callback");
-        if (word(game+12) != 2) stepStageCombo(panel);
+        if (word(game+12) != 2 && word(game+12) != 3) stepStageCombo(panel);
         updateStageDisplay(panel,elapsed);
         if (!tutorial && word(callback+4) == 0x10160800 && word(callback+20) == 2)
             stepStagePrompt(panel);
@@ -9505,6 +9513,11 @@ struct OriginalProcesses::Impl {
                 put(state+0x10,word(game+0x14+4*requested+20*i));
                 put(state+0x18,0);
                 state[0x1c] = 1;
+            }
+            if (requested == 3) {
+                // 101536F0 -> 101532D0 -> 101504D0 -> 10150490.
+                auto *shutter = at(target(panel+0x88));
+                if (word(shutter+0x3c) == requested) shutter[0x14] = shutter[0x15] = 1;
             }
             if (requested == 4) {
                 // 10161BF0 uses the live score owners before restoring

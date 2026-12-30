@@ -93,6 +93,9 @@ uses the 1015E750 launch count and 1015EA10 gates.
 [Stage clock correction](STAGE_CLOCK.md) covers 10051960, 10148C10,
 10160510, 1015EFD0, 1015F040, 1015FC60 and the 10169898 sample.
 
+[Early retirement](GAME_PRESENTATION.md#early-stage-retirement) covers
+1015FB80, 101536F0, 101532D0, 101504D0 and 10150490.
+
 ## Format and platform evidence
 
 KBinXML/IFS/AVSLZ reading is checked against kbinxml/ifstools. Original PCM/MS ADPCM is compared with FFmpeg, trimming only padding outside fact frame count. Archive-wide audits and isolated function comparisons are different forms of evidence.

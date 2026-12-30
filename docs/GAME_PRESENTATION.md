@@ -72,6 +72,44 @@ Before the frame integration, all 2,309 enabled catalog charts passed with 522,0
 
 Reports remain in ignored .build output inside the analysis directory. They contain metadata, not exported media. Host command/bitmap checks do not establish SpriteKit pixels, device performance or audible synchronization. The frame implementation at `9cbc657` passed the Apple archive and all 21 simulator tests, including nested-mask GPU checks at 50/75/100%. A user screenshot shows stage completion after the earlier viewport correction. The new original frame graphics require device installation testing.
 
+## Early stage retirement
+
+The life gauge check in 10160620 can latch game +177 while live actors
+remain. 1015EA10 then requests phase 3. The phase transition passes
+through 101536F0 and 101532D0. 101504D0 and 10150490 enable the
+shutter and seek it to the start. The original 10150530 descriptor
+uses package 34 and layer 27. The supplied 120-frame export stops at
+frame 49 and stays closed during the rest of the retirement callback.
+
+At age zero 1015FB80 sets both players' retirement flags, stops the
+first stream and plays sys_failed_close in SD9 slot 227, variation 0.
+Ages 0 through 120 continue advancing primary note actors, the 200-slot
+particle reserve, unscored judgments, source launches and panel effects.
+The stage clock increments and actors retire through the frame-end pass.
+The retirement callback omits the ordinary score-display pass, opponent
+sound cursor and sound drain. The existing score gate at 1015F8C0 keeps
+later events out of the score and stage recording. The done byte at game
++176 is set at age 120 before the last actor update. Phase 4 writes
+the result and restores the previous sound bank.
+
+### Verification
+
+With RBIOS_GAME_ROOT set, `tools/verify_original_stage_retirement.py`
+compares six boundary ages with the original routine. Scratch receivers
+check the order of the original calls, flags and audio requests. Native
+state, single-shot stop and cue, and clock progression are checked through
+the host test adapter.
+
+The --multi-retire route selects WHITE HARD in round three. The host
+fixture supplies the life option in memory and sends no play contacts
+during that round. The real judgments exhaust the gauge. The host checks
+121 retirement updates, motion between all 120 adjacent frames, 19
+subsequent unscored judgments, and an increase from 37 to 43 launched
+objects. The stage records eight local events. Both scores stay unchanged
+through the shutter sequence. The failed result uses the original failure
+layers and the session returns to title. This test does not set the
+retirement flag directly.
+
 ## Life warning
 
 The frame controller at 1014BFF0 commits its queued callback before

@@ -966,7 +966,9 @@ class OriginalProcesses {
             int32_t lastTick = -1;
             int32_t drift = 0, correctionFrames = 0;
             bool sampled = false;
+            void increment() { lastTick = tick++; }
         } tutorialClock;
+        bool stepRetirement(uint32_t age, OriginalStageController &) const; // 1015FB80
         struct SoundSelection {
             uint8_t typeFour, alternate;
             std::array<uint32_t,12> ids;
@@ -1014,6 +1016,7 @@ class OriginalProcesses {
         std::function<void(unsigned,unsigned)> bindTutorialJR;
         std::function<void(const std::string &,const std::string &)> bindGaugePart;
         std::function<void()> bindShutter;
+        std::function<uint32_t(uint32_t)> updateShutter;
         OriginalRandom *tutorialRandom = nullptr;
         std::function<void()> stopTutorialStream;
         void bindModeSession(OriginalGameData &,const OriginalGameTables &,OriginalGameNetwork &,

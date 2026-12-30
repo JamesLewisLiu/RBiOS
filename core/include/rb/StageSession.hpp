@@ -33,6 +33,7 @@ struct SessionActors {
     std::array<CPUState,2> cpus{};
     BattleScore battle{};
     std::vector<uint8_t> objectFlags; // CMusicSheet2 object +336, indexed by chart position
+    bool scoringDisabled = false; // game +177, latched on gauge exhaustion
 };
 struct SessionOptions {
     BattleScore initialBattle; // supply recovered original 101554C0 configuration

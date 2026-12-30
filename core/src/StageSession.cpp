@@ -616,6 +616,7 @@ struct StageSession::Impl {
         ++tick;
         chartTick = nextChartTick;
         if (advanceChart) ++nextChartTick;
+        const bool retiring = live && players[0].retired;
         continuousSound.beginFrame();
         if (!live) touch.advance(points, TouchInputConfig::stage(options.input.field));
         if (dirty)
@@ -680,6 +681,7 @@ struct StageSession::Impl {
             auto rules = options.input;
             rules.mode = options.inputModes[unsigned(s->note.side)];
             auto &score = scoring[unsigned(s->note.side)];
+            score.scoringDisabled = retiring || actors.scoringDisabled;
             auto *cpu = rules.mode == 3 && (live || s->note.side) ? &actors.cpus[unsigned(s->note.side)] : nullptr;
             auto result = evaluateNote(s->note,touch.state,rules,battle,players[unsigned(s->note.side)],
                                        score,cpu,&random);
@@ -739,7 +741,7 @@ struct StageSession::Impl {
         updateReflecs();
         // 1015FC60 calls virtual +96 before 10163CE0, independently
         // of whether a CPU note was judged or stage audio is muted.
-        rivalSoundKind = sheet.takeRivalSound(chartTick,rivalSoundCursor);
+        rivalSoundKind = retiring ? 6 : sheet.takeRivalSound(chartTick,rivalSoundCursor);
         bool any = false;
         for (auto *s : order)
             any = any || s->frame.active;
@@ -765,7 +767,8 @@ void StageSession::advanceLiveTick(int32_t chartTick, std::array<int32_t,2> mode
     impl->options.inputModes = modes;
     impl->touch.state = contacts;
     impl->step({},advanceChart);
-    impl->updateDisplay();
+    // 1015FB80 retains the chart and panel callbacks but omits 10164FC0.
+    if (!impl->players[0].retired) impl->updateDisplay();
     contacts = impl->touch.state;
     if (impl->options.onPresentationFrame) impl->options.onPresentationFrame(snapshot());
 }

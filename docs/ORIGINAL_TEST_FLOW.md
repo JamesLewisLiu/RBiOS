@@ -2795,9 +2795,11 @@ exercise the pending phase, timeout and retirement flags.
 | Normal | 700 | 6,007 | 272 | 428 | 117 of 117 |
 | Local | 662 | 7,145 | 268 | 380 | No input |
 
-The ordinary runs drain directly. The VS trace fixture also raises the
-retirement flag on the last local tick and checks the extra 121 display
-frames. All three paths release the session on unwind. These are host
+The ordinary runs drain directly. The VS trace fixture raises the
+retirement flag on the last local tick. The separate
+[early retirement route](GAME_PRESENTATION.md#early-stage-retirement)
+exhausts a life gauge through misses and checks active notes across
+121 shutter updates. All three paths release the session on unwind. These are host
 checks with the original mounted assets and controlled contacts. The
 separate 9,236 StageSession runs compare to the saved native baseline.
 Neither check establishes end-to-end parity with a physical cabinet.

@@ -22,6 +22,7 @@ ROUTES = (
     ("--multi-excellent", "slot1", False),
     ("--multi-danger", "slot1", False),
     ("--multi-clock", "slot1", False),
+    ("--multi-retire", "slot1", False),
     ("--multi-service", "service", False),
     ("--multi-coin-timeout", "slot1", True),
 )
@@ -111,6 +112,13 @@ def run(root, executable, jobs=DEFAULT_JOBS):
                     contacts != ["hold contacts down=3 up=3 heads=3 tails=3 local sparks=272"]):
                 raise ValueError(f"Unexpected long note feedback {contacts} {results}")
             print("PASS", contacts[0], results[0], flush=True)
+        if route == "--multi-retire":
+            exits = [line for line in lines if line.startswith("retirement ticks=")]
+            if (exits != ["retirement ticks=121 moving=120 judgments=19 cue=1 launched=37/43"]
+                    or len(results) != 3 or results[:2] != reference[:2]
+                    or " score=0 rival=42 rate=0 recorded=8 just=0 clear=1 outcome=2" not in results[2]):
+                raise ValueError(f"Unexpected stage retirement {exits} {results}")
+            print("PASS", exits[0], results[2], flush=True)
         if route == "--multi-clock":
             clocks = [line for line in lines if line.startswith("clock lead=")]
             if (clocks != ["clock lead=67 lag=-67 extra=3 held=3 frames=6006"] or results != reference):

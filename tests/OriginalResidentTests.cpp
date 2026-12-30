@@ -32,7 +32,7 @@ bool versusTrace = false, rankTrace = false, multiStage = false, skipEnd = false
 bool timeoutFirst = false;
 bool extraLineContact = false, switchRoute = false, reflecRoute = false, bigbangRoute = false;
 bool holdRoute = false, comboRoute = false, excellentRoute = false, dangerRoute = false;
-bool clockRoute = false;
+bool clockRoute = false, retireRoute = false;
 std::optional<CabinetControls::Key> creditKey;
 using Kind = AvsFilesystemResources::Kind;
 void check(bool ok, int line) {
@@ -1436,7 +1436,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     bool expectingSelection = false;
     std::vector<Bytes> priorRows;
     for (unsigned pass = 0; pass < (multiStage ? 6u : 2u); ++pass) {
-        switchStage = switchRoute && pass == 2;
+        const bool earlyRetire = retireRoute && pass == 2;
+        switchStage = (switchRoute || retireRoute) && pass == 2;
         const bool continuing = multiStage && pass;
         const unsigned id = !multiStage && pass ? 7u : 8u;
         if (!multiStage) session = std::make_unique<OriginalProcesses>();
@@ -1464,8 +1465,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(word(resultScene+172) == 8 && links.size() == 8);
             const auto &song = tables.catalog[confirmedSong];
             CHECK(links[1].child == (song.minimumBpm == song.maximumBpm ? 2u : 3u));
-            CHECK(links[4].child == (id == 8 ? 12u : 13u));
-            CHECK(word(resultScene+316) == (id == 8 ? 15u : 16u));
+            CHECK(links[4].child == (id == 8 && !earlyRetire ? 12u : 13u));
+            CHECK(word(resultScene+316) == (id == 8 && !earlyRetire ? 15u : 16u));
             bindResultMovies(links);
         };
         unsigned windows = 0, resultFrames = 0, resultSound = 0, entryFrames = 0, readyFrames = 0;
@@ -1629,6 +1630,19 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         // A trace-only fixture also tests the retirement transition at
         // the last tick. Neither regular mounted route sets this flag.
         const bool forceRetire = versusTrace && id == 7;
+        const bool expectRetire = forceRetire || earlyRetire;
+        unsigned failureCues = 0, retiredTicks = 0, retiredJudgments = 0, motionTicks = 0;
+        unsigned shutterTicks = 0;
+        const auto shutter = post.updateShutter;
+        post.updateShutter = [&](uint32_t age) {
+            CHECK(expectRetire && age == shutterTicks++);
+            const auto frame = shutter(age);
+            CHECK(frame == std::min(age,49u));
+            return frame;
+        };
+        int createdAtRetirement = 0;
+        std::array<int32_t,2> lastScores{};
+        std::map<int,MotionPoint> priorPositions;
         bool drained = false, sawNotes = false;
         const auto startsBefore = songStarts;
         OriginalCabinetInput::Frame liveInput{};
@@ -1649,7 +1663,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         post.updateTutorialDisplay = [&](unsigned opacity,unsigned elapsed,
                                          const OriginalProcesses::PostCaution::DangerFrame &warning) {
             if (warning.visible) {
-                CHECK(dangerStage && warning.opacity >= 0 && warning.opacity <= 1);
+                CHECK((dangerStage || earlyRetire) && warning.opacity >= 0 && warning.opacity <= 1);
                 if (warningStart < 0) warningStart = int(stageTicks);
                 if (warning.opacity == 1) ++warningPeak;
                 ++warningUpdates;
@@ -1728,7 +1742,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         };
         const auto savedPlay = post.play;
         post.play = [&](int32_t id) {
-            if (comboStage && (id == 18752 || (id >= 16832 && id <= 17232))) {
+            if (id == 26352) {
+                CHECK(expectRetire && !audio.firstStreamMilliseconds() && ++failureCues == 1);
+                CHECK(audio.play(id) == int32_t(OriginalSoundTable::effects));
+            } else if (comboStage && (id == 18752 || (id >= 16832 && id <= 17232))) {
                 CHECK(comboStart >= 0 && int(stageTicks)+1 == comboStart+20);
                 if (id == 18752) ++comboCues;
                 else {
@@ -1828,7 +1845,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 const auto &actor = stage.players[i];
                 CHECK(word(p+44) == unsigned(actor.maxCombo));
                 CHECK(word(p+64) == unsigned(actor.performanceScore(stage.difficulty)));
-                CHECK(word(p+72) == modes[i] && (word(p+56) == 1) == forceRetire);
+                CHECK(word(p+72) == modes[i] && (word(p+56) == 1) == expectRetire);
             }
             std::cerr << "result flow=" << id << " score=" << word(row+1468)
                       << " rival=" << word(row+1552) << " rate=" << (word(row+1508)&65535)
@@ -1837,11 +1854,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             resultWritten = true;
         };
         post.stageRequest = [&] {
-            if (dangerStage) {
+            if (dangerStage || earlyRetire) {
                 // Only the operator option is supplied in this in-memory
                 // fixture. The real score events drive all health changes.
-                CHECK(stageRows && !word(stageRows+0x29bc));
-                auto *row = stageRows+4;
+                CHECK(stageRows && word(stageRows+0x29bc) == pass);
+                auto *row = stageRows+4+1780*pass;
                 CHECK(!word(row+0x434) && word(row+1692) == 10000 && word(row+1712) == 10000);
                 row[0x434] = 1;
             }
@@ -1972,12 +1989,28 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     }
                     if (snapshot.complete) CHECK(snapshot.trails.empty());
                 }
+                if (snapshot.players[0].retired) {
+                    CHECK(snapshot.players[1].retired && expectRetire && snapshot.battle.score == lastScores);
+                    CHECK(snapshot.rivalSoundKind == 6 && !audio.firstStreamMilliseconds());
+                    if (!retiredTicks) createdAtRetirement = stageCreated;
+                    ++retiredTicks;
+                    bool moved = false;
+                    for (const auto &v : snapshot.notes) {
+                        const auto prior = priorPositions.find(v.object);
+                        if (prior != priorPositions.end() &&
+                            (prior->second.x != v.x || prior->second.y != v.y)) moved = true;
+                        priorPositions[v.object] = {v.x,v.y};
+                    }
+                    if (moved) ++motionTicks;
+                } else lastScores = snapshot.battle.score;
                 ++stageTicks;
                 stageCreated = snapshot.created;
                 stageProcessed = snapshot.processed;
                 drained = snapshot.complete;
-                if (drained && forceRetire) game[177] = 1;
+                if (drained && forceRetire && !snapshot.players[0].retired) game[177] = 1;
                 liveInput = {};
+                if (!snapshot.notes.empty()) sawNotes = true;
+                if (earlyRetire || snapshot.players[0].retired) return;
                 if (switchStage) {
                     gestures.sample(port,snapshot);
                     const auto &groups = snapshot.effects.groups;
@@ -1987,7 +2020,6 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                         if (!note.side && note.kind == 4 && note.held && !note.longGraphic.draws.empty())
                             ++switchDraws;
                 }
-                if (!snapshot.notes.empty()) sawNotes = true;
                 if (holdStage || comboStage || dangerStage) {
                     // Keep a real cabinet contact on each local head through
                     // its final judgment. Simultaneous taps use the usual input.
@@ -2067,7 +2099,12 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             const auto observe = options.onJudgment;
             options.onJudgment = [&,observe](const SessionJudgmentEvent &event) {
                 if (observe) observe(event);
-                if (dangerStage && !event.side && event.result.scored &&
+                if (word(game+12) == 3) {
+                    CHECK(!event.result.scored && !event.visual.has_value());
+                    ++retiredJudgments;
+                    return;
+                }
+                if ((dangerStage || earlyRetire) && !event.side && event.result.scored &&
                     (event.result.original.grade == 2 || event.result.original.grade == 4))
                     damageTicks.insert(event.tick);
                 if (comboStage && !event.side) {
@@ -2083,7 +2120,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     labelRequests.emplace(event.tick,2*event.visual->lane+unsigned(event.side));
                     if (event.visual->drawImpact) ++impactRequests;
                 }
-                if (switchStage && !event.side && event.kind == 4 && event.result.original.reason == 5) {
+                if (switchStage && !earlyRetire && !event.side && event.kind == 4 && event.result.original.reason == 5) {
                     const auto &o = played->objects.at(event.object);
                     auto &count = edges[o.source.id];
                     CHECK(event.result.scored && event.switchDirection == int(count%2));
@@ -2252,8 +2289,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 }
                 if (game && word(game+16) == 4) {
                     const auto live = actors.lock();
-                    CHECK(live && drained && word(game+12) == (forceRetire ? 3u : 2u));
-                    for (const auto &p : live->players) CHECK(p.retired == forceRetire);
+                    CHECK(live && (drained || earlyRetire) && word(game+12) == (expectRetire ? 3u : 2u));
+                    for (const auto &p : live->players) CHECK(p.retired == expectRetire);
                 }
                 bm.advanceBootFrame(1.f/60.f);
                 const auto drawnBefore = selectionTicks, vsBefore = vsTicks;
@@ -2421,6 +2458,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             std::cerr << "danger start=" << warningStart << " end=" << warningEnd
                       << " frames=" << warningUpdates << " opaque=" << warningPeak
                       << " skipped=" << skippedHeads << '\n';
+        if (expectRetire) std::cerr << "retirement ticks=" << retiredTicks << " moving=" << motionTicks
+                                    << " judgments=" << retiredJudgments << " cue=" << failureCues
+                                    << " launched=" << createdAtRetirement << "/" << stageCreated << '\n';
+        post.updateShutter = shutter;
         post.play = savedPlay;
         post.updateStageCombo = displayCombo;
         if (comboStage)
@@ -2472,13 +2513,18 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(extraPasses && repeatedTicks && maxLead > 50 && maxLag < -50);
             CHECK(catchupHits == 1);
         }
-        CHECK(resultWritten && drained && sawNotes && stageTicks > 150);
-        CHECK(stageDraws == renderedStageFrames+endFrames && stageTicks == renderedStageFrames+extraPasses);
-        CHECK(endFrames == (forceRetire ? 121u : 0u));
-        CHECK(played && stageCreated == int(played->objects.size()) && stageProcessed > 0);
+        CHECK(resultWritten && (drained || earlyRetire) && sawNotes && stageTicks > 150);
+        CHECK(stageDraws == renderedStageFrames && stageTicks == renderedStageFrames+extraPasses);
+        CHECK(endFrames == (expectRetire ? 121u : 0u) && retiredTicks == endFrames);
+        CHECK(failureCues == unsigned(expectRetire) && shutterTicks == endFrames);
+        CHECK(played && stageProcessed > 0);
+        if (earlyRetire) {
+            CHECK(!drained && !stageTouches && !stageHits && retiredJudgments && motionTicks > 0);
+            CHECK(stageCreated > createdAtRetirement && stageCreated < int(played->objects.size()));
+        } else CHECK(stageCreated == int(played->objects.size()));
         CHECK(songPosition > 1000 && songStarts == startsBefore+1 && actors.expired());
         if (multiStage || versusTrace) {
-            CHECK(rivalRows == (switchStage ? 27u : pass ? 30u : 35u));
+            if (!earlyRetire) CHECK(rivalRows == (switchStage ? 27u : pass ? 30u : 35u));
             CHECK(rivalPlays == rivalRows && damagePlays == damageTicks.size());
             if (dangerStage) {
                 CHECK(warningStart > 0 && warningPeak && warningEnd > warningStart);
@@ -2500,13 +2546,13 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             } else if (bigbangStage) {
                 CHECK(bigbangHits == 14 && flashes[2] == bigbangHits && flashes[0] == 83);
                 CHECK(localPlays == stageHits);
-            } else CHECK(localPlays == (id == 7 ? 0u : switchStage ? 468u : pass ? 130u : 117u));
+            } else CHECK(localPlays == (id == 7 || earlyRetire ? 0u : switchStage ? 468u : pass ? 130u : 117u));
             if (!holdStage && !comboStage) CHECK(flashes[0] > 0);
             CHECK(labelsStarted && impactsStarted && concurrent > 0);
             // The CPU can place two judgments on the same lane in a tick.
             // Only the final restart of that lane is presented.
             CHECK(labelsStarted == labelRequests.size() && impactsStarted == impactRequests);
-            if (switchStage) {
+            if (switchStage && !earlyRetire) {
                 // Exit particles consume the shared stream before CPU decisions.
                 CHECK(sparkStarts == 795 && sparkViews == 17844 && sparkPeak == 18);
                 CHECK(labelsStarted == 1692 && impactsStarted == 1790);
@@ -2518,7 +2564,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 if (multiStage && !holdStage && !comboStage && !dangerStage) CHECK(sparkStarts == 248 && sparkViews == 5752 && sparkPeak == 18);
             }
         }
-        if (switchStage) {
+        if (earlyRetire) {
+            CHECK(flashes[0] && damagePlays && warningStart >= 0);
+        } else if (switchStage) {
             CHECK(gestures.idle() && gestures.presses == 104 && gestures.releases == 104);
             CHECK(switchDraws && boundaries == gestures.objects+gestures.segments && switchJust == boundaries);
             CHECK(stageProcessed == 1800 && stageTouches == 384 && stageHits == 557);
@@ -2606,9 +2654,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 CHECK(word(stage+1468) == 912 && (word(stage+1508)&65535) == 9664);
                 holdPoints = word(stage+1468)-709;
             }
-            const auto total = switchStage ? 1493u+3348u/3 :
+            if (earlyRetire) CHECK(!word(stage+1732) && !word(stage+1468) && word(stage+1516) == 1);
+            const auto total = earlyRetire ? 1493u : switchStage ? 1493u+3348u/3 :
                                xp[pass]+reflecBonus+holdPoints+(bigbangRoute ? 90u : 0u);
-            CHECK(currentCard[0] == pass && currentCard[1] == total);
+            CHECK(currentCard[0] == (earlyRetire ? priorCard[0] : pass) && currentCard[1] == total);
             const auto *record = data.block(data.owner(OriginalGameData::Kind::musicRecord)).bytes+
                                  4+148*(confirmedSong+945*confirmedDifficulty);
             CHECK(word(record+8) == (pass == 2 && !switchStage ? 2u : 1u));
@@ -3663,6 +3712,7 @@ int main(int argc, char **argv) {
                           std::string(argv[1]) == "--multi-excellent" ||
                           std::string(argv[1]) == "--multi-danger" ||
                           std::string(argv[1]) == "--multi-clock" ||
+                          std::string(argv[1]) == "--multi-retire" ||
                           std::string(argv[1]) == "--multi-switch")) {
             const std::string_view route(argv[1]);
             skipEnd = route == "--multi-skip";
@@ -3675,8 +3725,9 @@ int main(int argc, char **argv) {
             excellentRoute = route == "--multi-excellent";
             dangerRoute = route == "--multi-danger";
             clockRoute = route == "--multi-clock";
+            retireRoute = route == "--multi-retire";
             if (route == "--multi-coin" || route == "--multi-coin-timeout" || extraLineContact ||
-                switchRoute || reflecRoute || bigbangRoute || holdRoute || comboRoute || excellentRoute || dangerRoute || clockRoute)
+                switchRoute || reflecRoute || bigbangRoute || holdRoute || comboRoute || excellentRoute || dangerRoute || clockRoute || retireRoute)
                 creditKey = CabinetControls::Key::coin;
             if (route == "--multi-service") creditKey = CabinetControls::Key::service;
             timeoutFirst = route == "--multi" || route == "--multi-coin-timeout";
