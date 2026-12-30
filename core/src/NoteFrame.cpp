@@ -140,8 +140,20 @@ void selectInitialState(RuntimeNote &n, NoteFrame &f) {
     f.state = f.pendingState = f.stateFrame = f.stateTimer = 0;
     f.transitionPending = false;
 }
+int32_t NotePathState::wallDestination(const MotionTimeline &motion) const {
+    // 100A3C90 returns the first matching index. A hit on the final
+    // extension (+348) has no index and cannot start a wall actor.
+    for (int32_t i = 0; i < reflectionCount && i < 3; ++i) {
+        if (motion.tick != truncate(double(motion.reflectionTimes[size_t(i)])+.5)) continue;
+        const auto id = intermediates[size_t(i)];
+        if (id == -1 || (id >= 9 && id <= 15) || (id >= 25 && id <= 27)) return -1;
+        return uint32_t(id) <= 34 ? id : 0;
+    }
+    return -1;
+}
 void advanceNoteState(RuntimeNote &n, NoteFrame &f, MotionPosition &p, MotionTimeline &m,
                       NoteFrameContext &c) {
+    c.reflectionDestination = -1;
     if (!f.active)
         return;
     if (f.pendingPhase != NotePhase::none) {
@@ -181,6 +193,10 @@ void advanceNoteState(RuntimeNote &n, NoteFrame &f, MotionPosition &p, MotionTim
         float after = before + .050000001f;
         f.opacity = std::max(before, std::min(1.f, after));
     };
+    auto wallEffect = [&] {
+        if (c.noteDisplay != 1 || n.side != 1)
+            c.reflectionDestination = c.path.wallDestination(m);
+    };
     auto reflected = [&] {
         return c.path.reflectionCount > 0 && c.path.reflectionCount <= 3 &&
                m.tick >=
@@ -196,7 +212,15 @@ void advanceNoteState(RuntimeNote &n, NoteFrame &f, MotionPosition &p, MotionTim
             if (age == 3) {
                 if (!c.tryLocalReflec)
                     throw Error("missing local Just Reflec handler");
-                bool accepted = c.tryLocalReflec();
+                const bool accepted = c.tryLocalReflec();
+                if (!accepted && f.phase == NotePhase::normal && (n.flags & 8) && n.next) {
+                    // 1015B3F0 calls 10158A20 only for an unsuccessful
+                    // outgoing chain head. Intermediate normal notes do
+                    // not terminate the walk to a later top hold.
+                    for (auto *linked = n.next; linked; linked = linked->next)
+                        if (linked->judgment.kind == 1 && linked->touch.region == 1)
+                            linked->forceTravel = true;
+                }
                 if (n.touch.region == 1)
                     force = !accepted;
             }
@@ -247,7 +271,8 @@ void advanceNoteState(RuntimeNote &n, NoteFrame &f, MotionPosition &p, MotionTim
             f.endpointX = f.x;
             f.endpointY = f.y;
         }
-        if (force || reflected() || f.forceTravel)
+        wallEffect();
+        if (force || reflected() || n.forceTravel)
             transition(f.phase == NotePhase::holdRoute ? NotePhase::holdEntry
                                                        : NotePhase::switchTravel);
         break;
@@ -261,6 +286,7 @@ void advanceNoteState(RuntimeNote &n, NoteFrame &f, MotionPosition &p, MotionTim
         dynamicPath();
         integrate();
         opacityUp();
+        wallEffect();
         if ((n.flags & 8) && m.tick == truncate(m.specialReflectionTime)) {
             bool event = m.tick == truncate(double(m.specialReflectionTime) + .5);
             for (int32_t k = 0; k < c.path.reflectionCount && k < 3; ++k)

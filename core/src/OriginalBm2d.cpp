@@ -360,7 +360,7 @@ struct OriginalBm2d::Impl {
         throw Error("Unbound tutorial sprite package: "+name);
     }
     std::vector<SpriteDraw> tutorialLines, tutorialSparks;
-    std::array<std::vector<LogoLayer>,13> stageEffects{};
+    std::array<std::vector<LogoLayer>,15> stageEffects{};
     std::array<std::optional<uint32_t>,2> damageAges{};
     std::optional<uint32_t> bigbangAge;
     struct LongSprite {

@@ -39,6 +39,8 @@ struct SessionOptions {
     std::array<int32_t, 2> inputModes{{0, 3}}; // local manual / opponent CPU
     InputRules input;
     unsigned gaugeMode = 0;
+    uint32_t noteDisplay = 0; // 1015B7B0 reads the active row +0x414
+    std::function<void(unsigned,unsigned)> onReflection; // side, destination
     std::function<void(int16_t)> onJustReflec; // linked local object, 1008FA90
     std::function<void(const SessionJudgmentEvent &)> onJudgment;     // in-memory observer only
     std::function<void(const SessionSnapshot &)> onPresentationFrame; // exact 60 Hz, after step

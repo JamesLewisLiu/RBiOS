@@ -10,7 +10,7 @@
 using namespace rb;
 namespace {
 void checkReflec(int32_t meter, int32_t attribute, int32_t dx, int32_t dy, bool release,
-                 bool accepted) {
+                 bool accepted, unsigned display = 0) {
     Chart chart;
     chart.version = 20;
     chart.bpm = 120;
@@ -34,6 +34,12 @@ void checkReflec(int32_t meter, int32_t attribute, int32_t dx, int32_t dy, bool 
     auto rng = OriginalRandom::seeded(7);
     unsigned recorded = 0;
     SessionOptions options;
+    options.noteDisplay = display;
+    unsigned reflections = 0;
+    options.onReflection = [&](unsigned side, unsigned destination) {
+        if (side != 1 || destination > 34) throw Error("Unexpected linked reflection");
+        ++reflections;
+    };
     options.onJustReflec = [&](int16_t group) {
         if (group != 0) throw Error("Wrong initiating Just Reflec note");
         ++recorded;
@@ -69,6 +75,13 @@ void checkReflec(int32_t meter, int32_t attribute, int32_t dx, int32_t dy, bool 
         actors.players[0].justReflec != meter+5-100*accepted ||
         actors.battle.score[0] != 56+10*accepted || actors.players[1].usedJustReflec)
         throw Error("Incorrect Just Reflec charge or recording");
+    if (accepted && dx == 48 && dy == -12) {
+        if (target->graphic.sprites.empty() != (display == 1))
+            throw Error("Opponent visibility did not follow the stage setting");
+        for (int tick = 65; tick <= 151; ++tick) step(tick,{});
+        if (reflections != (display == 1 ? 0u : 2u) || actors.players[1].counts[0] != 1)
+            throw Error("Opponent display setting changed reflection or scoring");
+    }
 }
 void checkSupplementalHold(bool enabled,bool secondFinger) {
     Chart chart;
@@ -188,6 +201,8 @@ int main(int argc, char **argv) {
                 throw Error("Judgment position or effect selection mismatch");
             checkReflec(95,0,0,-40,true,true);
             checkReflec(95,0,48,-12,false,true);
+            checkReflec(95,0,48,-12,false,true,1);
+            checkReflec(95,0,48,-12,false,true,2);
             checkReflec(95,0,-30,40,true,true);
             checkReflec(94,0,0,-60,false,false);
             checkReflec(95,1,0,-60,false,false);

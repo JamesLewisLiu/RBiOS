@@ -1637,6 +1637,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         unsigned labelsStarted = 0, impactsStarted = 0, concurrent = 0, actorTicks = 0;
         std::set<std::pair<int32_t,unsigned>> labelRequests;
         unsigned impactRequests = 0;
+        std::set<std::pair<unsigned,unsigned>> wallRequests;
+        std::multiset<std::array<int32_t,4>> expectedWalls;
+        unsigned wallStarts = 0, wallEnds = 0;
         std::map<unsigned,unsigned> instances;
         std::map<unsigned,unsigned> lastAge;
         const auto flash = post.stageFlash;
@@ -1649,7 +1652,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         post.updateStageEffect = [&](const OriginalProcesses::PostCaution::StageEffectFrame &frame) {
             if (stageTicks) {
                 const auto id = 32*frame.movie+frame.slot;
-                CHECK(frame.movie < 13 && frame.slot < OriginalAfpMoviePool::descriptor(frame.movie).capacity);
+                CHECK(frame.movie < 15 && frame.slot < OriginalAfpMoviePool::descriptor(frame.movie).capacity);
                 if (actorTicks != stageTicks) {
                     instances.clear();
                     actorTicks = stageTicks;
@@ -1657,14 +1660,27 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 if (++instances[frame.movie] == 2) ++concurrent;
                 if (!frame.elapsed) {
                     if (frame.movie < 5) ++labelsStarted;
-                    else ++impactsStarted;
+                    else if (frame.movie < 13) ++impactsStarted;
+                    else {
+                        const std::array<int32_t,4> key{int32_t(stageTicks),int32_t(frame.movie),
+                                                        frame.x,frame.y};
+                        const auto at = expectedWalls.find(key);
+                        CHECK(at != expectedWalls.end());
+                        expectedWalls.erase(at);
+                        ++wallStarts;
+                    }
                 } else {
                     CHECK(lastAge.count(id) && lastAge.at(id)+1 == frame.elapsed);
                 }
                 if (frame.movie < 5) CHECK(frame.elapsed < 29);
                 lastAge[id] = frame.elapsed;
             }
-            return displayEffect(frame);
+            const auto ended = displayEffect(frame);
+            if (frame.movie >= 13) {
+                CHECK(frame.elapsed < 60 && ended == (frame.elapsed == 59));
+                if (ended) ++wallEnds;
+            }
+            return ended;
         };
         const auto savedPlay = post.play;
         post.play = [&](int32_t id) {
@@ -1809,10 +1825,31 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             bindMovies(stage);
             CHECK(stage.timelines.size() == 37);
             for (const auto &t : stage.timelines) CHECK(t);
+            for (unsigned movie : {13u,14u}) {
+                const auto &t = *stage.timelines[movie];
+                const auto d = OriginalAfpMoviePool::resolve(movie,stage.movieSettings);
+                const auto id = t.exports.at(d.movieName);
+                const auto tag = std::find_if(t.root->tags.begin(),t.root->tags.end(),
+                    [id](const auto &v) { return v.id == id && v.sprite; });
+                CHECK(tag != t.root->tags.end());
+                CHECK(tag->sprite->frames.size() == 60 && tag->sprite->tags.empty());
+            }
         };
         post.bindTutorialSession = [&](SessionOptions &options,OriginalStageController &stage) {
             CHECK(stage.mode != 6 && stage.song == confirmedSong && played);
             CHECK(options.input.supplemental && touchSettings == pass+1);
+            CHECK(options.noteDisplay == stage.noteDisplay);
+            options.onReflection = [&](unsigned side,unsigned destination) {
+                CHECK(side < 2 && (destination <= 8 || (destination >= 16 && destination <= 24) ||
+                                   (destination >= 28 && destination <= 34)));
+                if (wallRequests.emplace(stageTicks,2*destination+side).second) {
+                    const auto geometry = request.geometry();
+                    auto point = geometry.destination(-1,destination,side == 0);
+                    if (destination <= 24)
+                        point.x = geometry.x(point.x >= (geometry.x(0)+geometry.x(1))/2);
+                    expectedWalls.insert({int32_t(stageTicks+1),int32_t(13+side),point.x,point.y});
+                }
+            };
             const auto field = request.geometry();
             const auto &actual = options.input.field;
             std::cerr << "field speed=" << request.speed << " offsets=" << actual.bottomOffset << ','
@@ -2189,6 +2226,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                   << " moved=" << moved << " switched=" << switched << " next=" << boundary << '\n';
         std::cerr << "VS flow=" << id << " rendered=" << vsTicks << " ready=" << readyTicks
                   << " stamps=" << stampCount << " resources=" << stagePackages << '\n';
+        std::cerr << "wall effects round=" << pass+1 << " requests=" << wallRequests.size()
+                  << " started=" << wallStarts << " ended=" << wallEnds << '\n';
+        CHECK(expectedWalls.empty() && wallStarts == wallRequests.size() && wallEnds <= wallStarts);
         post.play = savedPlay;
         post.updateStageEffect = displayEffect;
         post.stageFlash = flash;
@@ -2245,7 +2285,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             // The CPU can place two judgments on the same lane in a tick.
             // Only the final restart of that lane is presented.
             CHECK(labelsStarted == labelRequests.size() && impactsStarted == impactRequests);
-            if (switchStage) CHECK(labelsStarted == 1694 && impactsStarted == 1791);
+            if (switchStage) {
+                CHECK(labelsStarted == 1694 && impactsStarted == 1791);
+                CHECK(wallStarts > 0 && wallEnds > 0 && wallStarts > wallEnds);
+            }
+            if (reflecRoute && !pass) CHECK(wallStarts && wallEnds);
         }
         if (switchStage) {
             CHECK(gestures.idle() && gestures.presses == 104 && gestures.releases == 104);

@@ -110,6 +110,24 @@ struct StageSession::Impl {
         int layer = 40;
         int32_t graphicLabelTick = 0;
         bool graphicHeld = false, attachedReflec = false;
+
+        // 1015A7C0 is shared by initial chain creation and Just Reflec.
+        void copyMotion(const Slot &previous, bool ready) {
+            config = previous.config;
+            routeInput = previous.routeInput;
+            route = previous.route;
+            const auto point = (note.flags & 0x10) ? config.start
+                                                   : MotionPoint{previous.frame.x,previous.frame.y};
+            note.touch.x = frame.x = point.x;
+            note.touch.y = frame.y = point.y;
+            position.position = {float(point.x),float(point.y)};
+            position.rounded = point;
+            motion = MotionTimeline::initialize(route.route,note.judgment.relativeTick,
+                                                route.route.intermediateCount);
+            position.delta = motion.velocity;
+            frame.copiedPath = true;
+            frame.pathReady = ready;
+        }
     };
     struct Effect {
         Slot *owner = nullptr;
@@ -346,19 +364,7 @@ struct StageSession::Impl {
             auto *previous = lookup(int16_t(o.previous));
             if (!previous)
                 throw Error("original linked note has no active predecessor");
-            s.config = previous->config;
-            s.routeInput = previous->routeInput;
-            s.route = previous->route;
-            auto point = (n.flags & 0x10) ? s.config.start
-                                          : MotionPoint{previous->frame.x, previous->frame.y};
-            f.x = point.x;
-            f.y = point.y;
-            s.position.rounded = point;
-            s.position.position = {float(point.x), float(point.y)};
-            s.motion = MotionTimeline::initialize(s.route.route, n.judgment.relativeTick,
-                                                  s.route.route.intermediateCount);
-            s.position.delta = s.motion.velocity;
-            f.copiedPath = true;
+            s.copyMotion(*previous,false);
         } else {
             RouteSeedConfig seed;
             seed.start = config.start;
@@ -490,7 +496,9 @@ struct StageSession::Impl {
         // 10160620 upgrades the initiating local note. Sheet +12 is
         // the signed group from PLY +10, expanded by 1014A230.
         if (o.side && options.onJustReflec) options.onJustReflec(o.source.group);
-        // Original propagates copied route to the active linked successors.
+        // 1015A7C0 copies each immediately preceding actor and writes
+        // integer coordinates back to the new motion position.
+        auto *previous = &s;
         for (auto *n = s.note.next; n; n = n->next) {
             Slot *linked = nullptr;
             for (auto *candidate : order)
@@ -500,18 +508,8 @@ struct StageSession::Impl {
                 }
             if (!linked)
                 throw Error("active linked route missing from pool");
-            linked->config = s.config;
-            linked->routeInput = s.routeInput;
-            linked->route = s.route;
-            linked->motion = MotionTimeline::initialize(s.route.route, n->judgment.relativeTick,
-                                                        s.route.route.intermediateCount);
-            linked->frame.x = s.frame.x;
-            linked->frame.y = s.frame.y;
-            linked->position.position = s.position.position;
-            linked->position.rounded = s.position.rounded;
-            linked->position.delta = linked->motion.velocity;
-            linked->frame.copiedPath = true;
-            linked->frame.pathReady = true;
+            linked->copyMotion(*previous,true);
+            previous = linked;
         }
     }
     void sortNotes() {
@@ -567,13 +565,16 @@ struct StageSession::Impl {
                 c.chartStartTick = o.start;
                 c.bpm = bpmAt(o.targetTick());
                 c.field = options.input.field;
-                c.path = {s->config.pathKind, int(s->route.route.intermediateCount),
-                          s->config.overrideKind};
+                c.noteDisplay = options.noteDisplay;
+                const auto currentPath = [&] {
+                    return NotePathState{s->config.pathKind,int(s->route.route.intermediateCount),
+                                         s->config.overrideKind,s->routeInput.intermediates};
+                };
+                c.path = currentPath();
                 const bool eligible = s->config.parameter == 0 && o.attributes[0] == 0;
                 const auto redirect = [&](int32_t kind) {
                     specialRoute(*s, kind);
-                    c.path = {s->config.pathKind, int(s->route.route.intermediateCount),
-                              s->config.overrideKind};
+                    c.path = currentPath();
                 };
                 c.tryLocalReflec = [&] {
                     // 1015A9F0 uses note +216, even if another finger has since scored.
@@ -595,6 +596,8 @@ struct StageSession::Impl {
                                                    s->route.route.intermediateCount);
                 };
                 advanceNoteState(s->note, s->frame, s->position, s->motion, c);
+                if (c.reflectionDestination >= 0 && options.onReflection)
+                    options.onReflection(unsigned(s->note.side),unsigned(c.reflectionDestination));
             }
         for (size_t i = 0; i < order.size(); ++i) {
             auto *s = order[i];
@@ -750,8 +753,10 @@ SessionSnapshot StageSession::snapshot() const {
                                                                   double(s->position.delta.x)))));
             v.direction = direction;
             const auto scale = impl->options.input.touchScale;
-            v.graphic = drawNoteGraphic(s->graphic, v.x, v.y, direction, v.scale, v.opacity,
-                                        scale, s->layer, v.held);
+            // 10159520 keeps the opponent actor alive but omits its head draw.
+            if (!v.side || impl->options.noteDisplay != 1)
+                v.graphic = drawNoteGraphic(s->graphic, v.x, v.y, direction, v.scale, v.opacity,
+                                            scale, s->layer, v.held);
             const auto &source = impl->sheet.objects[s->object];
             // 1015AC00 clears the two marker flags on the Switch head
             // once the first boundary has selected a segment.
@@ -762,7 +767,8 @@ SessionSnapshot StageSession::snapshot() const {
                 out.effects.head(s->graphic.secondaryOverlay ? 1+color : 0,v.x,v.y,
                                  v.scale*scale,v.opacity,v.relativeTick);
             // 10158A60 publishes both endpoints and the product of their opacities.
-            if (s->note.next && (s->note.flags & 8) && source.next >= 0) {
+            if ((!v.side || !impl->options.noteDisplay) && s->note.next &&
+                (s->note.flags & 8) && source.next >= 0) {
                 const auto *next = impl->lookup(int16_t(source.next));
                 if (next && s->note.next == &next->note)
                     out.effects.chain(color,v.x,v.y,next->frame.x,next->frame.y,

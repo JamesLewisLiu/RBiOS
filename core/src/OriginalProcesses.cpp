@@ -7178,11 +7178,22 @@ struct OriginalProcesses::Impl {
             options.input.degradeMiddle = (stage.stageParameter & 0x20) != 0;
             options.input.touchScale = stage.objectScale;
             options.classicMarkers = stage.noteOption == 1;
+            options.noteDisplay = stage.noteDisplay;
             options.input.timingMode = stage.timingMode;
             options.input.rejectOuter = stage.goodOff;
             if (!following->bindTutorialSession || !following->tutorialRandom)
                 throw Error("Missing stage session binding");
             following->bindTutorialSession(options,stage);
+            const auto reflection = options.onReflection;
+            options.onReflection = [this,game,reflection](unsigned side,unsigned destination) {
+                // 10153980 -> 101480E0. Each destination owns two
+                // independent actors at the coordinates chosen by 10148150.
+                auto *panel = at(target(game+0x58));
+                auto *destinations = at(target(panel+0x94));
+                const auto *entry = destinations+0x64+8*destination+4*side;
+                if (word(entry)) bindStageEffect(panel,target(entry),13+side);
+                if (reflection) reflection(side,destination);
+            };
             const auto observe = options.onJudgment;
             PostCaution::StageRecording recording{};
             if (stage.mode != 6) {

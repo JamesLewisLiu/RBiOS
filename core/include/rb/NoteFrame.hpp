@@ -31,7 +31,7 @@ struct NoteFrame {
     int32_t entryRemaining = 0;
     int32_t trailX = 0, trailY = 0;
     int16_t previousId = -1;
-    bool pathReady = false, copiedPath = false, pathPacket = false, forceTravel = false;
+    bool pathReady = false, copiedPath = false, pathPacket = false;
     bool holdTrail = false, switchTrail = false;
     float scale = 1;
     float tempoMarker = 0;
@@ -56,6 +56,8 @@ bool finishNoteFrame(RuntimeNote &, NoteFrame &);
 void selectInitialState(RuntimeNote &, NoteFrame &); // 1015B720
 struct NotePathState {
     int32_t type = 0, reflectionCount = 0, direction = 0;
+    std::array<int32_t,3> intermediates{-1,-1,-1}; // motion +76
+    int32_t wallDestination(const MotionTimeline &) const; // 10159CA0, 10153980
 };
 struct NoteFrameContext {
     int32_t tick = 0;
@@ -69,7 +71,9 @@ struct NoteFrameContext {
     std::function<bool()> tryLocalReflec;
     std::function<bool()> specialRouteAvailable;
     std::function<void()> buildSpecialRoute, applyPathPacket;
-    std::function<void()> reflectionPresentation, holdPresentation;
+    uint32_t noteDisplay = 0;
+    int32_t reflectionDestination = -1;
+    std::function<void()> holdPresentation;
     std::function<void()> initializeTopTimeline;
 };
 // Original scheduler 10008D60 then state function. Frame-end remains separate.

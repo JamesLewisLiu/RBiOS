@@ -24,7 +24,7 @@ advanceNoteState restores scheduler 0x10008D60. It commits a pending phase first
 | 1015A740 | missFade | Integration and missed-note fade |
 | 1015B590 | topEntry | Current original BPM controls entry, followed by timeline rebuild |
 
-NoteFrameContext supplies route kind, reflection count, direction, current BPM and dynamic route callbacks. A required missing builder throws. Top BPM comes from the stage query, not a guessed constant in the adapter. Position and timeline remain owned by the same note.
+NoteFrameContext supplies route kind, reflection count, intermediate selectors, display option, direction, current BPM and dynamic route callbacks. See [wall and linked route checks](GAME_PRESENTATION.md#wall-actors-and-display-options). A required missing builder throws. Top BPM comes from the stage query, not a guessed constant in the adapter. Position and timeline remain owned by the same note.
 
 Frame-end follows 0x1015AC00: update presentation, advance the motion timeline unless phase is exit, then finishNoteFrame. It decrements relative tick, increments elapsed, clears inputBlocked, decrements cooldown and returns the original 0x101587C0 deletion condition. Inactive notes do not advance. The caller owns display-object release.
 

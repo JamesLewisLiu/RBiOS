@@ -1,5 +1,7 @@
 # Current status
 
+[Wall actors and opponent visibility](GAME_PRESENTATION.md#wall-actors-and-display-options) now follow the supplied movement and display state. The two exported wall timelines have empty display lists. The mounted tests check actor placement, timing and release.
+
 [Judgment text and hit effects](GAME_PRESENTATION.md#judgment-text-and-hit-effects) now use the original grade lanes, impact actors, damage clips and Big Bang labels. The mounted guest fixtures cover simultaneous restarts and independent animation clocks.
 
 [Stage audio](STAGE_SOUND.md) now dispatches profile-selected rival events from the prepared chart. The complete catalog matched the supplied sound tables in both directions. Device playback remains unmeasured.

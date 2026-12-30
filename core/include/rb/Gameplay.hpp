@@ -14,6 +14,7 @@ struct RuntimeNote {
     int32_t chartIndex = -1, deviation = 0, side = 0;
     uint32_t flags = 0;
     bool successful = false, special = false, specialPenalty = false; // +377/379/426
+    bool forceTravel = false; // +416, propagated through the actor chain by 10158A20
     std::vector<int32_t> switchDurations;
     RuntimeNote *previous = nullptr, *next = nullptr; // original +248/+252
 };

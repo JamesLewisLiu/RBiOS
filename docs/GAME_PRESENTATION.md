@@ -72,6 +72,57 @@ Before the frame integration, all 2,309 enabled catalog charts passed with 522,0
 
 Reports remain in ignored .build output inside the analysis directory. They contain metadata, not exported media. Host command/bitmap checks do not establish SpriteKit pixels, device performance or audible synchronization. The frame implementation at `9cbc657` passed the Apple archive and all 21 simulator tests, including nested-mask GPU checks at 50/75/100%. A user screenshot shows stage completion after the earlier viewport correction. The new original frame graphics require device installation testing.
 
+## Wall actors and display options
+
+The active stage copies row +0x414 into note +236 at 1015B7B0.
+The setting is scoped to the current session. A value of one suppresses
+the opponent head at 10159520 and the corresponding wall request at
+10159CA0. The linked belt at 10158F20 is allocated for a local note
+or when the option is zero. The actor stays in the simulation and its
+judgments, score and sound cursor continue to advance.
+
+| Address | Original behavior |
+| --- | --- |
+| 1015B3F0, 1015B250, 1015B0D0 | Test the current motion tick after position integration in normal, long-route and Switch-entry states. |
+| 100A3C90 | Scan the indexed times at +324 in order. The first time whose value plus 0.5 truncates to the current tick wins. The extension at +348 has no index. |
+| 10159CA0, 10153980 | Look up the selected intermediate at +76 and resolve the actor in the panel's +148 table. The sentinel -1 produces no request. |
+| 10147FB0, 10148150 | Allocate side pairs for selectors 0 through 8, 16 through 24 and 28 through 34. Snap lateral positions to the field edge. |
+| 101480E0 | Return the prior slot, acquire pool 13 or 14, apply the actor position and additive blend, seek frame zero and play. Active actors restart in place. |
+| 101480A0 | Release on the end-of-movie signal and remove the inactive entry on the queue cleanup pass. |
+
+The supplied gmparts exports exp_kabe_red and exp_kabe_blue each have
+60 frames at 60 Hz and a 172 by 172 registration area. Their exported
+sprite timelines contain no display-list tags. The native player follows
+the actual slots and timing. It adds no replacement artwork. Global
+binding behavior and the final appearance on the cabinet remain open.
+
+### Linked route decisions
+
+On a rejected age-three local flick, 1015B3F0 calls 10158A20 for the
+first successor of a normal chain head. Only top holds receive the +416
+transition flag. Traversal continues through other kinds. On an accepted
+redirect 1015A7C0 copies motion from the immediate predecessor and uses
+integer X and Y as the new floating-point position. Source-flagged
+successors take the motion start. Initial linked creation uses the same
+position rule.
+
+### Verification
+
+With RBIOS_GAME_ROOT pointing to the original directory, run
+`python -B tools/verify_original_wall_effects.py`. The isolated original
+functions drive real queue and allocation logic with scratch display
+receivers and an explicit end signal. The 3,744 cases include threshold
+ties, absent destinations, hidden opponents, all 50 actors and 1,005
+restarts. The same tool supplies success and failure at the gesture
+boundary for 1,536 four-successor chains across three tick ages.
+
+The resident guest fixture checks the slot, start tick, position and
+lifetime. WHITE HARD produced 494 distinct requests and 494 starts,
+including 329 end-of-movie callbacks. Repeated contacts can restart
+an active actor before its prior movie ends. The display-setting test
+also checks that hiding the opponent leaves the counterparty score
+intact.
+
 ## Judgment text and hit effects
 
 The mounted stage sends scored events through the two original visual

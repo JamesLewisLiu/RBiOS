@@ -70,7 +70,7 @@ void run(char op, int32_t tick, bool remote) {
     f.pathReady = wire[378];
     f.copiedPath = wire[425];
     f.pathPacket = wire[381];
-    f.forceTravel = wire[416];
+    n.forceTravel = wire[416];
     f.holdTrail = wire[328];
     f.switchTrail = wire[340];
     f.entryRemaining = get(324);
@@ -198,8 +198,64 @@ void run(char op, int32_t tick, bool remote) {
     std::cout << ' ' << effect << '\n';
 }
 } // namespace
-int main(int argc, char **) {
+int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--chain") {
+            int mask, regions, accepted, age;
+            while (std::cin >> mask >> regions >> accepted >> age) {
+                std::array<RuntimeNote,5> notes{};
+                auto &head = notes.front();
+                head.flags = 8;
+                head.side = 1;
+                for (unsigned i = 1; i < notes.size(); ++i) {
+                    notes[i-1].next = &notes[i];
+                    notes[i].previous = &notes[i-1];
+                    notes[i].judgment.kind = (mask >> (i-1)) & 1;
+                    notes[i].touch.region = (regions >> (i-1)) & 1;
+                }
+                NoteFrame frame;
+                frame.active = true;
+                frame.phase = NotePhase::normal;
+                frame.stateFrame = 1;
+                MotionPosition position;
+                MotionTimeline motion;
+                motion.tick = 5;
+                NoteFrameContext context;
+                context.tick = frame.initializedAt+age;
+                context.path.type = 1;
+                context.tryLocalReflec = [&] { return accepted != 0; };
+                advanceNoteState(head,frame,position,motion,context);
+                unsigned bits = 0;
+                for (unsigned i = 1; i < notes.size(); ++i)
+                    bits |= unsigned(notes[i].forceTravel) << (i-1);
+                std::cout << bits << '\n';
+            }
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--walls") {
+            int tick, display, side, count;
+            while (std::cin >> tick >> display >> side >> count) {
+                RuntimeNote note;
+                note.side = side;
+                NoteFrame frame;
+                frame.active = frame.pathReady = true;
+                frame.phase = NotePhase::normal;
+                frame.stateFrame = 1;
+                MotionPosition position;
+                MotionTimeline motion;
+                motion.tick = tick;
+                NoteFrameContext context;
+                context.noteDisplay = display;
+                context.path.reflectionCount = count;
+                for (auto &value : motion.reflectionTimes) std::cin >> value;
+                for (auto &id : context.path.intermediates) std::cin >> id;
+                std::cin >> motion.specialReflectionTime;
+                if (!std::cin) throw Error("Truncated wall trace");
+                advanceNoteState(note,frame,position,motion,context);
+                std::cout << context.reflectionDestination << '\n';
+            }
+            return 0;
+        }
         if (argc > 1) {
             char op;
             std::string hex;
@@ -219,6 +275,30 @@ int main(int argc, char **) {
             if (!v)
                 throw Error("note frame assertion");
         };
+        for (const auto phase : {NotePhase::normal, NotePhase::holdRoute, NotePhase::switchEntry,
+                                 NotePhase::holdTravel, NotePhase::switchTravel}) {
+            RuntimeNote note;
+            note.side = 1;
+            note.judgment.relativeTick = 50;
+            note.judgment.durationTicks = 30;
+            NoteFrame frame;
+            frame.active = frame.pathReady = true;
+            frame.phase = phase;
+            frame.stateFrame = 1;
+            MotionPosition position;
+            MotionTimeline motion;
+            motion.reflectionTimes = {4.5f,5.25f,10.f};
+            motion.tick = 5;
+            NoteFrameContext context;
+            context.path = {1,3,0,{2,18,30}};
+            advanceNoteState(note,frame,position,motion,context);
+            const bool routed = phase == NotePhase::normal || phase == NotePhase::holdRoute ||
+                                phase == NotePhase::switchEntry;
+            check(context.reflectionDestination == (routed ? 2 : -1));
+            context.noteDisplay = 1;
+            advanceNoteState(note,frame,position,motion,context);
+            check(context.reflectionDestination == -1);
+        }
         RuntimeNote n;
         NoteFrame f;
         NoteInitialization i;

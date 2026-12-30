@@ -75,6 +75,10 @@ then 1015E7C0 and the four shared lanes at 10163CE0.
 covers 1015ED80, 1015ECD0, 101539E0, 10153A50, 10150670 and 10153630.
 The effects run in the original stage panel queue.
 
+[Wall actors](GAME_PRESENTATION.md#wall-actors-and-display-options)
+cover 100A3C90, 10159CA0, 10153980, 101480E0 and 101480A0.
+Linked routing follows 10158A20 and 1015A7C0.
+
 ## Format and platform evidence
 
 KBinXML/IFS/AVSLZ reading is checked against kbinxml/ifstools. Original PCM/MS ADPCM is compared with FFmpeg, trimming only padding outside fact frame count. Archive-wide audits and isolated function comparisons are different forms of evidence.
