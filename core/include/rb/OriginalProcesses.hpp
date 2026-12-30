@@ -1040,7 +1040,13 @@ class OriginalProcesses {
         std::function<bool()> tutorialMovieEnded, tutorialPromptsDone;
         struct ReadyFrame { uint32_t index, count; };
         std::function<ReadyFrame(unsigned)> advanceReady;
-        std::function<bool(unsigned,unsigned)> tutorialEffectEnded;
+        struct StageEffectFrame {
+            unsigned movie, slot, elapsed;
+            int32_t x, y;
+        };
+        enum class StageFlash { localDamage, rivalDamage, bigbang };
+        std::function<void(StageFlash)> stageFlash;
+        std::function<bool(const StageEffectFrame &)> updateStageEffect;
         struct GaugeFrame {
             std::array<int32_t,10> jr{};
             int32_t clear = 0;

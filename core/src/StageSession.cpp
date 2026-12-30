@@ -40,6 +40,24 @@ int pathKind(int reason, const SheetObject &o) {
     return result == 7 && o.attributes[0] > 0 ? 6 : result;
 }
 } // namespace
+JudgmentVisual JudgmentVisual::resolve(const FieldGeometry &field, unsigned side, bool top,
+                                         int32_t kind, int32_t grade, int32_t x,
+                                         const MotionPosition &motion) {
+    if (side > 1 || unsigned(grade) > 4) throw Error("Invalid judgment visual");
+    JudgmentVisual result;
+    result.lane = unsigned(field.region(x,top && grade != 4));
+    result.drawImpact = !top || grade != 4;
+    // 10165540 selects four consecutive effects for each receiving side.
+    result.movie = 5 + 4*side + (grade == 4 ? 3 : kind == 3 ? 1 : grade == 3 ? 2 : 0);
+    // 101588A0 subtracts the last displacement except on long notes.
+    auto point = motion.position;
+    if (kind != 1) {
+        point.x -= motion.delta.x;
+        point.y -= motion.delta.y;
+    }
+    result.impact = {int32_t(point.x), grade == 4 ? field.y(side) : int32_t(point.y)};
+    return result;
+}
 ReflecEffectView ReflecEffectView::follow(unsigned side, bool top, MotionVector delta) {
     // 1015CB90 and 1015CCD0. The effect uses the opposite reference
     // vector to the note head at 1015A100, with two separate float stores.
@@ -591,11 +609,16 @@ struct StageSession::Impl {
             continuousSound.observe(s->note.side, s->note.judgment.kind, s->note.judgment.held);
             if (result) {
                 presentationJudgment(*s, result->original);
-                if (options.onJudgment)
-                    options.onJudgment({tick, int32_t(s->object), s->note.side,
-                                        s->note.judgment.kind, s->note.judgment.relativeTick,
-                                        *result, s->note.judgment.switchDirection,
-                                        s->note.judgment.replayCursor});
+                if (options.onJudgment) {
+                    const auto &n = s->note;
+                    SessionJudgmentEvent event{tick,int32_t(s->object),n.side,n.judgment.kind,
+                                               n.judgment.relativeTick,*result,n.judgment.switchDirection,
+                                               n.judgment.replayCursor,{}};
+                    if (result->scored && (result->original.grade != 4 || n.specialPenalty))
+                        event.visual = JudgmentVisual::resolve(rules.field,unsigned(n.side),
+                            n.touch.region == 1,n.judgment.kind,result->original.grade,s->frame.x,s->position);
+                    options.onJudgment(event);
+                }
                 launchLinks(*s, *result);
                 dirty = dirty || score.dirty;
                 score.dirty = false;

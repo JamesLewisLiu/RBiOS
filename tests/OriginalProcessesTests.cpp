@@ -1328,7 +1328,9 @@ void scene4(unsigned seconds, bool busy, int diagnostic = -1, unsigned route = 0
                 } else ++polls;
                 return requestedEnd;
             };
-            post.tutorialEffectEnded = [&](unsigned movie,unsigned elapsed) {
+            post.updateStageEffect = [&](const Dispatch::PostCaution::StageEffectFrame &frame) {
+                const auto movie = frame.movie, elapsed = frame.elapsed;
+                CHECK(frame.x == 0 && frame.y == 1360 && !frame.slot);
                 constexpr unsigned ids[] = {5,9,6,10};
                 CHECK(movie == ids[effectTicks%4] && elapsed == effectTicks/4);
                 ++effectTicks;

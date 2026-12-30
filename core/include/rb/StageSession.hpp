@@ -12,11 +12,20 @@ struct SessionMovieBinding {
     int32_t slot = -1, poolIndex = -1;
     std::string resource, package = "gmobject";
 };
+struct JudgmentVisual {
+    unsigned lane = 0, movie = 0;
+    MotionPoint impact{};
+    bool drawImpact = true;
+    // 101539E0 and 1015ECD0 choose different origins for the two actors.
+    static JudgmentVisual resolve(const FieldGeometry &, unsigned side, bool top, int32_t kind,
+                                  int32_t grade, int32_t x, const MotionPosition &);
+};
 struct SessionJudgmentEvent {
     int32_t tick = 0, object = 0, side = 0, kind = 0, relativeTick = 0;
     SubmittedJudgment result;
     int32_t switchDirection = -1; // recovered note +372 after evaluation
     int8_t replayCursor = -1; // +417 after the original base note mutation
+    std::optional<JudgmentVisual> visual;
 };
 struct SessionActors {
     uint32_t mode = 0;

@@ -360,7 +360,9 @@ struct OriginalBm2d::Impl {
         throw Error("Unbound tutorial sprite package: "+name);
     }
     std::vector<SpriteDraw> tutorialLines, tutorialSparks;
-    std::array<LogoLayer,37> tutorialEffects{};
+    std::array<std::vector<LogoLayer>,13> stageEffects{};
+    std::array<std::optional<uint32_t>,2> damageAges{};
+    std::optional<uint32_t> bigbangAge;
     struct LongSprite {
         SpriteDraw draw;
         uint32_t priority;
@@ -418,7 +420,9 @@ struct OriginalBm2d::Impl {
         tutorialLayers.clear();
         tutorialLines.clear();
         tutorialSparks.clear();
-        tutorialEffects = {};
+        stageEffects = {};
+        damageAges = {};
+        bigbangAge.reset();
         tutorialLongSprites.clear();
         tutorialPortraits = {};
         tutorialField.clear();
@@ -3895,14 +3899,22 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         }
         return true;
     };
-    services.tutorialEffectEnded = [this](unsigned pool,unsigned elapsed) {
-        auto &effect = impl_->tutorialEffects.at(pool);
-        effect.tick = effect.timeline->playFromIndex(effect.name,0,elapsed);
-        effect.options.playbackTicks = elapsed;
-        effect.visible = effect.tick+1 < effect.frames;
+    services.stageFlash = [this](Post::StageFlash flash) {
+        if (flash == Post::StageFlash::bigbang) impl_->bigbangAge = 0;
+        else impl_->damageAges[flash == Post::StageFlash::rivalDamage] = 0;
+    };
+    services.updateStageEffect = [this](const Post::StageEffectFrame &frame) {
+        auto &effect = impl_->stageEffects.at(frame.movie).at(frame.slot);
+        effect.originX = frame.x;
+        effect.originY = frame.y;
+        effect.tick = effect.timeline->playFromIndex(effect.name,0,frame.elapsed);
+        effect.options.playbackTicks = frame.elapsed;
+        effect.visible = frame.movie < 5 || effect.tick+1 < effect.frames;
         return !effect.visible;
     };
     services.updateTutorialDisplay = [this](unsigned backgroundOpacity,unsigned elapsed) {
+        for (auto &pool : impl_->stageEffects)
+            for (auto &effect : pool) effect.visible = false;
         auto &layers = impl_->tutorialLayers;
         // 1014BB40 runs after the ready label request in the same callback.
         auto &ready = layers.at(6);
@@ -3911,10 +3923,24 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             ready.tick = ready.timeline->playFromIndex(ready.name,0,elapsed);
             ready.options.playbackTicks = elapsed;
         }
+        // 100297F0 -> 1002A520 requests opcode 0xF09. libafp
+        // 100235D0 passes the stored label index to 1002F040 unchanged.
+        auto &burst = impl_->bigbangAge;
         for (unsigned index : {0u,1u,28u}) {
             auto &movie = layers.at(index);
-            movie.options.playbackTicks = elapsed;
-            movie.tick = movie.timeline->playFromIndex(movie.name,0,elapsed);
+            movie.options.playbackTicks = burst.value_or(elapsed);
+            movie.tick = burst ? movie.timeline->resolveMovieClipFrame(movie.name,"on",*burst)
+                               : movie.timeline->playFromIndex(movie.name,0,elapsed);
+        }
+        if (burst && ++*burst >= layers[28].frames) burst.reset();
+        for (unsigned side = 0; side < 2; ++side) {
+            auto &age = impl_->damageAges[side];
+            auto &movie = layers.at(7+side);
+            movie.visible = age.has_value();
+            if (!age) continue;
+            movie.options.playbackTicks = *age;
+            movie.tick = movie.timeline->playFromIndex(movie.name,0,*age);
+            if (++*age >= movie.frames) age.reset();
         }
         layers.at(5).visible = false;
         impl_->tutorialSubmitted = true;
@@ -4031,6 +4057,8 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             layer.options.playbackTicks = 0;
             layer.playing = play;
         };
+        impl_->bigbangAge.reset();
+        impl_->damageAges = {};
         seek(layers[28],true);
         layers[28].visible = true;
         for (unsigned i = 31; i < 33; ++i) {
@@ -4085,18 +4113,22 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             }
             timelines[i] = std::make_shared<AfpTimeline>(package->movieBytes(d.movieName),
                                                          package->bitStreamBytes(d.movieName));
-            auto &effect = impl_->tutorialEffects[i];
+            if (i >= impl_->stageEffects.size()) continue;
+            Impl::LogoLayer effect;
             effect.source = package;
             effect.packageId = d.package;
             effect.timeline = timelines[i];
             effect.name = d.movieName;
             effect.level = d.layer;
-            effect.originY = 1360;
-            effect.afpBlend = 8;
+            // 10164A10 centers each layer. 10148980 enables additive
+            // blending for impacts. Grade movies retain their own blend.
+            effect.centered = true;
+            effect.afpBlend = i >= 5 ? 8 : 0;
             const auto symbol = effect.timeline->exports.at(effect.name);
             for (const auto &tag : effect.timeline->root->tags)
                 if (tag.sprite && tag.id == symbol) effect.frames = uint32_t(tag.sprite->frames.size());
-            if (!effect.frames) throw Error("Empty tutorial effect export");
+            if (!effect.frames) throw Error("Empty stage effect export");
+            impl_->stageEffects[i].assign(d.capacity,effect);
         }
 
         stage.timelines = std::move(timelines);
@@ -4833,8 +4865,9 @@ void OriginalBm2d::appendTutorial(BootFrame &frame) {
     std::vector<Impl::LogoLayer *> active;
     for (auto &layer : s.tutorialLayers)
         if (layer.visible && layer.opacity > 0) active.push_back(&layer);
-    for (auto &effect : s.tutorialEffects)
-        if (effect.visible) active.push_back(&effect);
+    for (auto &pool : s.stageEffects)
+        for (auto &effect : pool)
+            if (effect.visible) active.push_back(&effect);
     for (auto &movie : s.postLayers)
         if (movie.visible) active.push_back(&movie);
     std::stable_sort(active.begin(),active.end(),[](const auto *a,const auto *b) {

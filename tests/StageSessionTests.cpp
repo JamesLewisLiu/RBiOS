@@ -131,6 +131,20 @@ void checkSupplementalHold(bool enabled,bool secondFinger) {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc > 1 && std::string(argv[1]) == "--hit-effects") {
+            FieldGeometry field;
+            int side, top, kind, grade, x;
+            MotionPosition motion;
+            while (std::cin >> field.left >> field.right >> field.topOffset >> field.bottomOffset
+                            >> side >> top >> kind >> grade >> x >> motion.position.x >> motion.position.y
+                            >> motion.delta.x >> motion.delta.y) {
+                const auto hit = JudgmentVisual::resolve(field,unsigned(side),top != 0,kind,grade,x,motion);
+                std::cout << hit.lane << ' ' << (hit.drawImpact ? int(hit.movie) : -1) << ' '
+                          << (hit.drawImpact ? hit.impact.x : 0) << ' '
+                          << (hit.drawImpact ? hit.impact.y : 0) << '\n';
+            }
+            return 0;
+        }
         if (argc > 1 && std::string(argv[1]) == "--reflec") {
             TouchState state;
             int32_t x, y, phase;
@@ -160,6 +174,18 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (argc < 2) {
+            MotionPosition motion;
+            motion.position = {400.875f,1090.125f};
+            motion.delta = {8.5f,-7.75f};
+            const auto just = JudgmentVisual::resolve({},0,false,0,0,400,motion);
+            const auto keep = JudgmentVisual::resolve({},1,true,1,3,512,motion);
+            const auto miss = JudgmentVisual::resolve({},1,true,0,4,512,motion);
+            const auto damage = JudgmentVisual::resolve({},0,false,3,4,255,motion);
+            if (just.lane != 1 || just.movie != 5 || just.impact.x != 392 || just.impact.y != 1097 ||
+                keep.lane != 5 || keep.movie != 11 || keep.impact.x != 400 || keep.impact.y != 1090 ||
+                miss.lane != 2 || miss.drawImpact || damage.lane || damage.movie != 8 ||
+                damage.impact.y != FieldGeometry{}.y(0))
+                throw Error("Judgment position or effect selection mismatch");
             checkReflec(95,0,0,-40,true,true);
             checkReflec(95,0,48,-12,false,true);
             checkReflec(95,0,-30,40,true,true);

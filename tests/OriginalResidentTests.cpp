@@ -1,10 +1,12 @@
 #include <cstring>
+#include <set>
 #include <cmath>
 #include "OriginalDisplayRecorder.hpp"
 #include "OriginalProcessRig.hpp"
 #include "SwitchGestures.hpp"
 #include "PropertyWire.hpp"
 #include "rb/OriginalGameNetwork.hpp"
+#include "rb/OriginalAfpMoviePool.hpp"
 #include "rb/Ea3Pos.hpp"
 #include "SoundFixture.hpp"
 #include "WindowsFontDevice.hpp"
@@ -28,7 +30,7 @@ namespace fs = std::filesystem;
 using Fixture = rb::test::ResidentFixture;
 bool versusTrace = false, rankTrace = false, multiStage = false, skipEnd = false;
 bool timeoutFirst = false;
-bool extraLineContact = false, switchRoute = false, reflecRoute = false;
+bool extraLineContact = false, switchRoute = false, reflecRoute = false, bigbangRoute = false;
 std::optional<CabinetControls::Key> creditKey;
 using Kind = AvsFilesystemResources::Kind;
 void check(bool ok, int line) {
@@ -1628,8 +1630,42 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         OriginalCabinetInput::Frame liveInput{};
         CabinetControls::Contact flick{};
         unsigned flickMoves = 0, flicks = 0, reflected = 0;
+        const bool bigbangStage = bigbangRoute && pass == 0;
+        unsigned bigbangHits = 0;
         unsigned emitted = 0, fadingFrames = 0, movingFrames = 0;
         unsigned rivalRows = 0, rivalPlays = 0, localPlays = 0, damagePlays = 0;
+        unsigned labelsStarted = 0, impactsStarted = 0, concurrent = 0, actorTicks = 0;
+        std::set<std::pair<int32_t,unsigned>> labelRequests;
+        unsigned impactRequests = 0;
+        std::map<unsigned,unsigned> instances;
+        std::map<unsigned,unsigned> lastAge;
+        const auto flash = post.stageFlash;
+        std::array<unsigned,3> flashes{};
+        post.stageFlash = [&](OriginalProcesses::PostCaution::StageFlash request) {
+            ++flashes.at(unsigned(request));
+            flash(request);
+        };
+        const auto displayEffect = post.updateStageEffect;
+        post.updateStageEffect = [&](const OriginalProcesses::PostCaution::StageEffectFrame &frame) {
+            if (stageTicks) {
+                const auto id = 32*frame.movie+frame.slot;
+                CHECK(frame.movie < 13 && frame.slot < OriginalAfpMoviePool::descriptor(frame.movie).capacity);
+                if (actorTicks != stageTicks) {
+                    instances.clear();
+                    actorTicks = stageTicks;
+                }
+                if (++instances[frame.movie] == 2) ++concurrent;
+                if (!frame.elapsed) {
+                    if (frame.movie < 5) ++labelsStarted;
+                    else ++impactsStarted;
+                } else {
+                    CHECK(lastAge.count(id) && lastAge.at(id)+1 == frame.elapsed);
+                }
+                if (frame.movie < 5) CHECK(frame.elapsed < 29);
+                lastAge[id] = frame.elapsed;
+            }
+            return displayEffect(frame);
+        };
         const auto savedPlay = post.play;
         post.play = [&](int32_t id) {
             if (stageTicks && id >= 10192 && id <= 15072) {
@@ -1832,7 +1868,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 if (!snapshot.notes.empty()) sawNotes = true;
                 if (id == 8) {
                     for (const auto &note : snapshot.notes) {
-                        if (note.side || note.kind || note.relativeTick) continue;
+                        if (note.side || note.relativeTick || (note.kind && !(bigbangStage && note.kind == 3)))
+                            continue;
                         liveInput.contacts[0] = {1000+stageTouches++,true,true,false,note.x,note.y,false};
                         flickMoves = 0;
                         if (reflecRoute && !played->objects.at(size_t(note.object)).source.links.empty()) {
@@ -1866,6 +1903,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             const auto observe = options.onJudgment;
             options.onJudgment = [&,observe](const SessionJudgmentEvent &event) {
                 if (observe) observe(event);
+                if (event.visual && !(event.side == 1 && word(game+208) == 1)) {
+                    labelRequests.emplace(event.tick,2*event.visual->lane+unsigned(event.side));
+                    if (event.visual->drawImpact) ++impactRequests;
+                }
                 if (switchStage && !event.side && event.kind == 4 && event.result.original.reason == 5) {
                     const auto &o = played->objects.at(event.object);
                     auto &count = edges[o.source.id];
@@ -1875,7 +1916,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     ++boundaries;
                     if (!event.result.original.grade) ++switchJust;
                 }
-                if (event.side == 0 && event.result.original.grade == 0) ++stageHits;
+                if (event.side == 0 && event.result.original.grade == 0) {
+                    ++stageHits;
+                    if (event.kind == 3) ++bigbangHits;
+                }
             };
         };
 
@@ -2146,6 +2190,12 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         std::cerr << "VS flow=" << id << " rendered=" << vsTicks << " ready=" << readyTicks
                   << " stamps=" << stampCount << " resources=" << stagePackages << '\n';
         post.play = savedPlay;
+        post.updateStageEffect = displayEffect;
+        post.stageFlash = flash;
+        std::cerr << "flash local=" << flashes[0] << " rival=" << flashes[1]
+                  << " bigbang=" << flashes[2] << '\n';
+        std::cerr << "hit effects round=" << pass+1 << " labels=" << labelsStarted
+                  << " impacts=" << impactsStarted << " simultaneous=" << concurrent << '\n';
         std::cerr << "stage audio round=" << pass+1 << " events=" << rivalRows << " rival=" << rivalPlays
                   << " local=" << localPlays << " damage=" << damagePlays << '\n';
         std::cerr << "stage flow=" << id << " ticks=" << stageTicks << " draws=" << stageDraws
@@ -2186,7 +2236,16 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         if (multiStage || versusTrace) {
             CHECK(rivalRows == (switchStage ? 27u : pass ? 30u : 35u));
             CHECK(rivalPlays == rivalRows && damagePlays == 0);
-            CHECK(localPlays == (id == 7 ? 0u : switchStage ? 466u : pass ? 130u : 117u));
+            if (bigbangStage) {
+                CHECK(bigbangHits == 14 && flashes[2] == bigbangHits && flashes[0] == 83);
+                CHECK(localPlays == stageHits);
+            } else CHECK(localPlays == (id == 7 ? 0u : switchStage ? 466u : pass ? 130u : 117u));
+            CHECK(flashes[0] > 0);
+            CHECK(labelsStarted && impactsStarted && concurrent > 0);
+            // The CPU can place two judgments on the same lane in a tick.
+            // Only the final restart of that lane is presented.
+            CHECK(labelsStarted == labelRequests.size() && impactsStarted == impactRequests);
+            if (switchStage) CHECK(labelsStarted == 1694 && impactsStarted == 1791);
         }
         if (switchStage) {
             CHECK(gestures.idle() && gestures.presses == 104 && gestures.releases == 104);
@@ -2199,7 +2258,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                       << " JUST=" << switchJust << " presses=" << gestures.presses
                       << " releases=" << gestures.releases << " held views=" << switchDraws << '\n';
         } else if (continuing) CHECK(stageTouches == 130 && stageHits == stageTouches);
-        else CHECK(id == 8 ? stageHits == 117 && stageTouches == stageHits : !stageTouches && !stageHits);
+        else CHECK(id == 8 ? stageHits == 117+bigbangHits && stageTouches == stageHits :
+                             !stageTouches && !stageHits);
         if (extraLineContact) {
             CHECK(linePairs > 0);
             std::cerr << "line pairs stage=" << pass+1 << " samples=" << linePairs
@@ -2257,7 +2317,10 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             CHECK(confirmedSong == (switchStage ? 761u : pass ? 646u : 700u));
             CHECK(confirmedDifficulty == (switchStage ? 3u : 0u));
             reflecBonus += 10*reflected;
-            CHECK(currentCard[0] == pass && currentCard[1] == (switchStage ? 2603u : xp[pass]+reflecBonus));
+            // 14 extra JUSTs add 84 and the larger max combo adds six
+            // more at 1015F6E0, taking song 700 from 709 to 799.
+            const auto total = switchStage ? 2603u : xp[pass]+reflecBonus+(bigbangRoute ? 90u : 0u);
+            CHECK(currentCard[0] == pass && currentCard[1] == total);
             const auto *record = data.block(data.owner(OriginalGameData::Kind::musicRecord)).bytes+
                                  4+148*(confirmedSong+945*confirmedDifficulty);
             CHECK(word(record+8) == (pass == 2 && !switchStage ? 2u : 1u));
@@ -2874,7 +2937,7 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
                 post.startTutorialReady();
                 post.updateTutorialDisplay(1,0);
                 CHECK(post.tutorialPromptsDone() && !post.tutorialMovieEnded());
-                for (unsigned movie : {5,9,6,10}) CHECK(!post.tutorialEffectEnded(movie,0));
+                for (unsigned movie : {5,9,6,10}) CHECK(!post.updateStageEffect({movie,0,0,0,1360}));
                 // Four base attachments and the first JR slot per side at frame zero.
                 CHECK(post.updateTutorialGauges({}) == 0x21f);
                 post.resetTutorialMovies(7,2);
@@ -2891,7 +2954,7 @@ void run(const fs::path &root, const Temporary *tmp,bool integrated = false) {
                     }
                     unsigned i = 0;
                     for (unsigned movie : {5,9,6,10}) {
-                        if (!ended[i]) ended[i] = post.tutorialEffectEnded(movie,tick);
+                        if (!ended[i]) ended[i] = post.updateStageEffect({movie,0,tick,0,1360});
                         ++i;
                     }
                     BootFrame display;
@@ -3288,13 +3351,16 @@ int main(int argc, char **argv) {
                           std::string(argv[1]) == "--multi-service" || std::string(argv[1]) == "--multi-coin-timeout" ||
                           std::string(argv[1]) == "--multi-coin-touch" ||
                           std::string(argv[1]) == "--multi-reflec" ||
+                          std::string(argv[1]) == "--multi-bigbang" ||
                           std::string(argv[1]) == "--multi-switch")) {
             const std::string_view route(argv[1]);
             skipEnd = route == "--multi-skip";
             extraLineContact = route == "--multi-coin-touch";
             switchRoute = route == "--multi-switch";
             reflecRoute = route == "--multi-reflec";
-            if (route == "--multi-coin" || route == "--multi-coin-timeout" || extraLineContact || switchRoute || reflecRoute)
+            bigbangRoute = route == "--multi-bigbang";
+            if (route == "--multi-coin" || route == "--multi-coin-timeout" || extraLineContact ||
+                switchRoute || reflecRoute || bigbangRoute)
                 creditKey = CabinetControls::Key::coin;
             if (route == "--multi-service") creditKey = CabinetControls::Key::service;
             timeoutFirst = route == "--multi" || route == "--multi-coin-timeout";

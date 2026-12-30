@@ -1947,7 +1947,9 @@ is the skip button update at 10153E0F, before queue processing.
 
 10153E0F updates the parentless skip button through the hidden branch
 of 1005DB70. 10006BC0 sorts live effect references before 10148940
-tests movie completion and returns finished slots. Native tokens give
+tests movie completion and returns finished slots. 10153840 removes
+inactive entries. The [live judgment path](GAME_PRESENTATION.md#judgment-text-and-hit-effects)
+now uses this queue for the grade and impact actors. Native tokens give
 deterministic allocation order. 1013AE70 and 1007C390 use the offline
 network flag at +3274. Live session polling and the exit transition
 are still separate unimplemented paths.

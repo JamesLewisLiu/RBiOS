@@ -6922,36 +6922,80 @@ struct OriginalProcesses::Impl {
         if (!following->updateTutorialDisplay) throw Error("Missing tutorial display update");
         following->updateTutorialDisplay(opacity,elapsed);
     }
-    void startStageEffects(uint8_t *panel) {
-        auto *pool = at(target(panel+0x90));
+    void releaseStageEffect(uint8_t *actor) {
+        if (const auto token = word(actor+0x74))
+            activeController->movies->release(word(actor+0x70),token-1);
+        put(actor+0x70,UINT32_MAX);
+        put(actor+0x74,0);
+        actor[0x14] = 0;
+    }
+    void bindStageEffect(uint8_t *panel,uint32_t id,unsigned movie) {
+        auto *actor = at(id);
+        const bool queued = actor[0x14] != 0;
+        // 10164C30 returns any previous binding before taking a new slot.
+        releaseStageEffect(actor);
+        const auto slot = activeController->movies->acquire(movie);
+        if (!slot) return;
+        auto &state = activeController->movies->state(movie,*slot);
+        state = {};
+        state.visible = state.layerPlaying = true;
+        put(actor+0x70,movie);
+        put(actor+0x74,*slot+1);
+        actor[0x14] = 1;
+        if (queued) return;
         auto *queue = at(target(panel+0x8c));
         auto *entries = at(target(queue+4));
-        unsigned column = 0;
+        unsigned index = 0;
+        while (index < word(queue+8) && word(entries+index*4)) ++index;
+        if (index == word(queue+8)) {
+            releaseStageEffect(actor);
+            return;
+        }
+        link(target(queue+4),4*index,id);
+        put(queue+12,word(queue+12)+1);
+    }
+    void stageImpact(uint8_t *panel,unsigned side,unsigned grade,unsigned movie,MotionPoint point) {
+        // 10153A50 shares each grade cursor between the two columns.
+        auto *pool = at(target(panel+0x90));
+        auto *counter = pool+0x1f4+4*grade;
+        const auto cursor = word(counter);
+        put(counter,(cursor+1)%10);
+        const auto id = target(pool+0x64+8*(10*grade+cursor)+4*side);
+        put(at(id,0x64),uint32_t(point.x));
+        put(at(id,0x68),uint32_t(point.y));
+        bindStageEffect(panel,id,movie);
+    }
+    void stageJudgment(uint8_t *game,const SessionJudgmentEvent &event) {
+        if (!event.visual || (word(game+0xd0) == 1 && event.side == 1)) return;
+        const auto &v = *event.visual;
+        auto *panel = at(target(game+0x58));
+        auto *lanes = at(target(panel+0x98));
+        const unsigned side = unsigned(event.side), grade = unsigned(event.result.original.grade);
+        const auto id = target(lanes+0x64+8*v.lane+4*side);
+        // 101539E0 -> 10148510 restarts the lane even for the same grade.
+        put(at(id,0x78),30);
+        put(at(id,0x80),grade);
+        bindStageEffect(panel,id,grade);
+        if (!v.drawImpact) return;
+        stageImpact(panel,side,grade,v.movie,v.impact);
+        // 10153A50 sends MISS to the damage panel. Its +116 flag
+        // suppresses only the opponent flash at 10150670.
+        using Flash = PostCaution::StageFlash;
+        if (grade == 4 && (!side || !word(at(target(panel+0x68),0x74)))) {
+            if (!following->stageFlash) throw Error("Missing damage movie service");
+            following->stageFlash(side ? Flash::rivalDamage : Flash::localDamage);
+        }
+        // 1015FA24 calls 10153630 for a successful local bigbang.
+        if (!side && event.kind == 3 && grade != 4 && !word(game+0xd4)) {
+            if (!following->stageFlash) throw Error("Missing bigbang movie service");
+            following->stageFlash(Flash::bigbang);
+        }
+    }
+    void startStageEffects(uint8_t *panel) {
+        unsigned side = 0;
         for (unsigned movie : {5,9,6,10}) {
-            const unsigned cursor = word(pool+0x1f4);
-            put(pool+0x1f4,(cursor+1)%10);
-            const auto id = target(pool+0x64+8*cursor+4*column);
-            column ^= 1;
-            auto *effect = at(id);
-            put(effect+0x64,0);
-            put(effect+0x68,1360);
-            auto slot = activeController->movies->acquire(movie);
-            if (!slot) continue;
-            auto &state = activeController->movies->state(movie,*slot);
-            state = {};
-            state.visible = state.layerPlaying = true;
-            put(effect+0x70,movie);
-            put(effect+0x74,*slot+1);
-            unsigned index = 0;
-            while (index < word(queue+8) && word(entries+index*4)) ++index;
-            if (index == word(queue+8)) {
-                activeController->movies->release(movie,*slot);
-                put(effect+0x74,0);
-                continue;
-            }
-            link(target(queue+4),4*index,id);
-            put(queue+12,word(queue+12)+1);
-            effect[0x14] = 1;
+            stageImpact(panel,side,0,movie,{0,1360});
+            side ^= 1;
         }
         if (!following->startTutorialReady) throw Error("Missing tutorial ready service");
         following->startTutorialReady();
@@ -6969,24 +7013,43 @@ struct OriginalProcesses::Impl {
         // 10006BC0 sorts live entries by allocation, with empty entries last.
         auto *queue = at(target(panel+0x8c));
         auto *entries = at(target(queue+4));
-        std::vector<uint32_t> live;
-        for (unsigned i = 0; i < word(queue+8); ++i)
-            if (word(entries+4*i)) live.push_back(word(entries+4*i));
-        if (live.size() != word(queue+12)) throw Error("Invalid tutorial effect queue");
-        std::sort(live.begin(),live.end());
-        std::memset(entries,0,4*word(queue+8));
-        for (unsigned i = 0; i < live.size(); ++i) {
+        std::array<uint32_t,512> live;
+        if (word(queue+8) != live.size()) throw Error("Invalid stage effect capacity");
+        unsigned count = 0;
+        for (unsigned i = 0; i < live.size(); ++i)
+            if (const auto token = word(entries+4*i)) live[count++] = token;
+        if (count != word(queue+12)) throw Error("Invalid stage effect queue");
+        std::sort(live.begin(),live.begin()+count);
+        std::memset(entries+4*count,0,4*(live.size()-count));
+        for (unsigned i = 0; i < count; ++i) {
             put(entries+4*i,live[i]);
             auto *effect = at(target(entries+4*i));
             if (!effect[0x14] || !word(effect+0x74)) continue;
             const unsigned movie = word(effect+0x70), slot = word(effect+0x74)-1;
             auto &state = activeController->movies->state(movie,slot);
-            if (following->tutorialEffectEnded(movie,unsigned(state.labelTick))) {
-                activeController->movies->release(movie,slot);
-                put(effect+0x74,0);
-                put(effect+0x70,UINT32_MAX);
-                effect[0x14] = 0;
-            } else ++state.labelTick;
+            // 101485A0 owns the grade's 30-tick timer. Impacts instead
+            // use the movie's end test at 10148940.
+            if (movie < 5) {
+                const auto remaining = word(effect+0x78);
+                put(effect+0x78,remaining ? remaining-1 : 0);
+                if (remaining <= 1) {
+                    releaseStageEffect(effect);
+                    continue;
+                }
+            }
+            const bool ended = following->updateStageEffect({
+                movie,slot,unsigned(state.labelTick),int32_t(word(effect+0x64)),int32_t(word(effect+0x68))});
+            if (movie >= 5 && ended) releaseStageEffect(effect);
+            else ++state.labelTick;
+        }
+        // 10153840 removes inactive entries against the shrinking count.
+        // The next update sorts the remaining nonempty tokens to the front.
+        for (unsigned i = 0; i < word(queue+12); ++i) {
+            auto *entry = entries+4*i;
+            if (word(entry) && !*at(target(entry),0x14)) {
+                put(entry,0);
+                put(queue+12,word(queue+12)-1);
+            }
         }
     }
     void startStageTouch() {
@@ -7133,6 +7196,7 @@ struct OriginalProcesses::Impl {
                     const auto &judgment = event.result.normalized;
                     recording.append(source.id,event.replayCursor,judgment.grade,judgment.reason);
                 }
+                stageJudgment(game,event);
                 if (observe) observe(event);
                 const auto &result = event.result.original;
                 const auto *bank = at(target(game+0x4c));
@@ -10113,7 +10177,7 @@ struct OriginalProcesses::Impl {
         if (followingId == 23 && phase == 3) stepModeEntry(scene,seq,app);
         if (followingId == 27 && phase == 3) {
             if (!following->tutorialMovieEnded || !following->tutorialPromptsDone ||
-                !following->tutorialCompletion || !following->tutorialEffectEnded)
+                !following->tutorialCompletion || !following->updateStageEffect)
                 throw Error("Missing tutorial pre-roll services");
             auto *tutorial = at(target(scene+0x48));
             auto *game = at(target(tutorial+0x44));

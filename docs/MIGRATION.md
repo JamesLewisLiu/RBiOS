@@ -71,6 +71,10 @@ The gauge seek in 10073E30 is bounded by libafp-win32.dll at 100B22B0.
 [Rival sound](STAGE_SOUND.md) covers 1014B270, 10149570 and 10149230,
 then 1015E7C0 and the four shared lanes at 10163CE0.
 
+[Judgment feedback](GAME_PRESENTATION.md#judgment-text-and-hit-effects)
+covers 1015ED80, 1015ECD0, 101539E0, 10153A50, 10150670 and 10153630.
+The effects run in the original stage panel queue.
+
 ## Format and platform evidence
 
 KBinXML/IFS/AVSLZ reading is checked against kbinxml/ifstools. Original PCM/MS ADPCM is compared with FFmpeg, trimming only padding outside fact frame count. Archive-wide audits and isolated function comparisons are different forms of evidence.

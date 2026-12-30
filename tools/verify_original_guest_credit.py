@@ -34,6 +34,7 @@ def run(root, executable):
         ("--multi-coin-touch", "slot1", False),
         ("--multi-switch", "slot1", False),
         ("--multi-reflec", "slot1", False),
+        ("--multi-bigbang", "slot1", False),
         ("--multi-service", "service", False),
         ("--multi-coin-timeout", "slot1", True),
     ):
@@ -74,6 +75,12 @@ def run(root, executable):
                 if count != expected_count or int(after.split("score=")[1].split()[0]) != expected_score:
                     raise ValueError(f"Unexpected Just Reflec score {launch} {before} {after}")
                 print("PASS", launch, after, flush=True)
+        if route == "--multi-bigbang":
+            bursts = [line for line in lines if line.startswith("flash local=")]
+            if (len(results) != 3 or len(bursts) != 3 or " score=799 " not in results[0]
+                    or bursts[0] != "flash local=83 rival=0 bigbang=14"):
+                raise ValueError(f"Unexpected Big Bang feedback {bursts} {results}")
+            print("PASS", bursts[0], results[0], flush=True)
         if route == "--multi-switch":
             switches = [line for line in lines if line.startswith("WHITE HARD switches=")]
             if len(switches) != 1 or len(results) != 3 or results[:2] != reference[:2]:

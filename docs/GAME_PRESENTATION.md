@@ -72,6 +72,63 @@ Before the frame integration, all 2,309 enabled catalog charts passed with 522,0
 
 Reports remain in ignored .build output inside the analysis directory. They contain metadata, not exported media. Host command/bitmap checks do not establish SpriteKit pixels, device performance or audible synchronization. The frame implementation at `9cbc657` passed the Apple archive and all 21 simulator tests, including nested-mask GPU checks at 50/75/100%. A user screenshot shows stage completion after the earlier viewport correction. The new original frame graphics require device installation testing.
 
+## Judgment text and hit effects
+
+The mounted stage sends scored events through the two original visual
+callbacks in 1015F8C0. A MISS with note +426 clear skips both callbacks.
+Game +208 equal to one hides side-one feedback. The note exports the
+judgment-time position and velocity before the frame-end transition.
+
+| Address | Native behavior |
+| --- | --- |
+| 1015ED80, 101539E0, 100A50B0 | Select one of six lanes from note X and region. A missed top uses the lower lane. |
+| 101484D0, 10148510 | Position each side's six actors at the original anchors. Restart the grade movie from pools 0 through 4. |
+| 101485A0 | Count down from 30 on the update pass. Return the movie on reaching zero. The first decrement is on the launch tick. |
+| 1015ECD0, 101588A0 | Use the integer part of position minus displacement. Long notes use current position. A regular miss uses the field edge for Y. Top misses have no impact. |
+| 10153A50 | Advance one modulo-ten cursor per grade, shared between two player columns. The original pre-roll uses the same ring. |
+| 10148980, 10165540 | Select hit, Big Bang, KEEP and damage movies from pools 5 through 8 or 9 through 12. Center the layer, position the movie and restart it with additive blending. |
+| 10148940, 1002A7B0 | Release an impact at the last frame of its own export. |
+| 10006530, 10153D20, 10153840 | Insert requests into the first free entry, sort the 512-entry queue by allocation token, update, then remove inactive entries against the changing count. |
+
+The BM2D adapter shares each original timeline across its instances.
+Each slot has an independent playhead and origin. Allocation order is
+represented by native tokens. Exact ties in original heap addresses and
+hardware blend output have no full-device comparison.
+
+### Damage and Big Bang feedback
+
+10150670 restarts the corresponding damage clip. The panel option at
++116 suppresses a rival flash when nonzero. The current adapter plays
+one export length per request and resets the clock on a new hit.
+The precise end of an unbroken damage animation still needs a cabinet
+trace.
+
+For a local non-miss on kind 3, 1015FA24 checks game +212 before
+10153630 seeks the frame, foreground and background clips to "on".
+100297F0 and 1002A520 forward opcode 0xF09. In libafp-win32.dll,
+100B2050 calls 100235D0 and forwards the stored label index directly
+to 1002F040. The three clips use the raw movie-clip label API. The
+frame's preceding stop would hold it still if the seek were one tick
+early.
+
+### Host checks
+
+Set RBIOS_GAME_ROOT and run `tools/verify_original_judgment_effects.py`
+after building the host tests. The original game functions use scratch
+display receivers. The fixture compares 3,000 grade lanes, effect pools
+and positions, checks all 30 label ticks, and records four damage gates
+and the three Big Bang label requests.
+
+The mounted guest fixture compares every presented restart against
+the requested lane and tick. Two judgments sharing the same lane and
+tick produce one visible text restart. Different slots sharing one
+movie can have different ages. The WHITE HARD route observed 1,694
+grade restarts and 1,791 impacts across 1,800 processed events.
+The separate --multi-bigbang route used cabinet contacts for all 14
+local Big Bang notes on song 700. The round had 131 JUST judgments,
+83 damage flashes and a score of 799. Both routes returned to title.
+These are host renderer checks. A physical iPad comparison is pending.
+
 ## Just Reflec presentation
 
 The outgoing note owns the launch effect. 10154563 installs six effect
