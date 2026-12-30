@@ -47,6 +47,32 @@ ReflecEffectView ReflecEffectView::follow(unsigned side, bool top, MotionVector 
     const float travel = float(std::atan2(-double(delta.y), double(delta.x)));
     return {17u + side + (top ? 2u : 0u), 21u + side, vertical - travel};
 }
+bool ReflecTrail::advance(OriginalRandom &random) {
+    // 1015CCD0 advances existing particles before considering a new one.
+    // 1015C790 hides the sprite on the same tick its opacity reaches zero.
+    Particle *free = nullptr;
+    bool visible = false;
+    for (auto &p : particles) {
+        if (p.opacity) p.opacity = std::max(0,p.opacity-3);
+        if (p.opacity) visible = true;
+        else if (!free) free = &p;
+    }
+    if (!following) return visible;
+    if (++phase == 2) {
+        phase = 0;
+        if (free) {
+            // 1015CAB0 -> 1015C920 consumes three inclusive 10065880
+            // draws in order from the shared game stream.
+            auto pick = [&](unsigned count) { return int((random.next() & 0x7fffffffu) % count); };
+            const auto texture = 3*color + unsigned(pick(3));
+            free->texture = texture <= 5 ? texture : 0;
+            free->x = x + (pick(37) - 18);
+            free->y = y + (pick(37) - 18);
+            free->opacity = 80;
+        }
+    }
+    return true;
+}
 struct StageSession::Impl {
     struct Slot {
         size_t object = 0;
@@ -65,8 +91,14 @@ struct StageSession::Impl {
         std::vector<SessionMovieBinding> movieBindings;
         int layer = 40;
         int32_t graphicLabelTick = 0;
-        bool graphicHeld = false;
+        bool graphicHeld = false, attachedReflec = false;
     };
+    struct Effect {
+        Slot *owner = nullptr;
+        ReflecTrail trail;
+        bool active = false;
+    };
+    std::array<Effect,6> effects{};
     MusicSheet sheet;
     SessionOptions options;
     std::vector<std::unique_ptr<Slot>> pool;
@@ -389,6 +421,37 @@ struct StageSession::Impl {
             create(size_t(link), configureChartRoute(in));
         }
     }
+    void attachReflec(Slot &s, const SheetObject &o) {
+        // 10153BA0 cannot reuse an actor whose final particles are fading.
+        for (unsigned i = 0; i < effects.size(); ++i) {
+            auto &effect = effects[i];
+            if (effect.active) continue;
+            effect.active = s.attachedReflec = true;
+            effect.owner = &s;
+            effect.trail = {};
+            effect.trail.index = i;
+            effect.trail.side = unsigned(o.side);
+            effect.trail.color = o.attributes[1];
+            effect.trail.following = true;
+            return;
+        }
+    }
+    void updateReflecs() {
+        for (auto &effect : effects) {
+            if (!effect.active) continue;
+            auto &trail = effect.trail;
+            if (auto *s = effect.owner) {
+                if (!s->frame.active || s->note.judgment.ended) {
+                    effect.owner = nullptr;
+                    s->attachedReflec = trail.following = false;
+                } else {
+                    trail.x = s->frame.x;
+                    trail.y = s->frame.y;
+                }
+            }
+            effect.active = trail.advance(random);
+        }
+    }
     void specialRoute(Slot &s, int32_t kind) {
         // 100A3340 and 1015A970 share the redirect for local and CPU launches.
         s.config.pathClass = kind == 2 ? 0 : 2 - (s.config.noteVariant != 0);
@@ -403,6 +466,7 @@ struct StageSession::Impl {
         const auto sender = unsigned(o.oppositeSide);
         players[sender].consumeJustReflec();
         battle.applyEffect(5, sender, 0, 0, actors.mode == 6);
+        attachReflec(s,o);
         // 10160620 upgrades the initiating local note. Sheet +12 is
         // the signed group from PLY +10, expanded by 1014A230.
         if (o.side && options.onJustReflec) options.onJustReflec(o.source.group);
@@ -569,6 +633,7 @@ struct StageSession::Impl {
                     dirty = true;
                 }
             }
+        updateReflecs();
         bool any = false;
         for (auto *s : order)
             any = any || s->frame.active;
@@ -628,6 +693,8 @@ SessionSnapshot StageSession::snapshot() const {
     out.players = impl->players;
     out.battle = impl->battle;
     out.effects.classic = impl->options.classicMarkers;
+    for (const auto &effect : impl->effects)
+        if (effect.active) out.trails.push_back(effect.trail);
     out.failure = impl->failure;
     out.processed = impl->scoring[0].processed + impl->scoring[1].processed;
     for (auto *s : impl->order)
@@ -673,10 +740,9 @@ SessionSnapshot StageSession::snapshot() const {
             }
             if (!v.graphic.movie.empty())
                 out.unsupportedPresentation.push_back("AFP movie: " + v.graphic.movie);
-            if (v.special && !s->note.judgment.ended) {
+            if (s->attachedReflec) {
                 v.reflec = ReflecEffectView::follow(unsigned(v.side), source.attributes[2] == 1,
                                                      s->position.delta);
-                out.unsupportedPresentation.push_back("Just Reflec trailing particles");
             }
             out.notes.push_back(std::move(v));
         }

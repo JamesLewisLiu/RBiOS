@@ -350,7 +350,8 @@ PresentationFrame GamePresentation::frame(const SessionSnapshot &snapshot) {
     for (auto &item : notes.unresolved) out.unresolved.push_back(std::move(item));
     return out;
 }
-PresentationFrame GamePresentation::noteFrame(const SessionSnapshot &snapshot) {
+PresentationFrame GamePresentation::noteFrame(const SessionSnapshot &snapshot,
+                                               std::vector<SpriteDraw> *sceneSparks) {
     if (snapshot.tick != impl->tick) throw Error("Unprepared note presentation tick");
     PresentationFrame out;
     unsigned part = 0;
@@ -414,6 +415,26 @@ PresentationFrame GamePresentation::noteFrame(const SessionSnapshot &snapshot) {
             impl->sprite(out,"note-effect:"+std::to_string(i)+":"+std::to_string(j),
                          "gmobject",style.texture,float(item.x),float(item.y),style.layer,
                          item.angle,item.scaleX,item.scaleY,item.alpha,.5f,style.anchorY,style.blend);
+        }
+    }
+    if (sceneSparks)
+        for (auto &sprite : *sceneSparks) sprite.alpha = 0;
+    // 1036BF34 is indexed by original chart color. 1015C920 sets
+    // alignment (3,3), layer 63 and blend selector 1 (1002A2D0 -> 8).
+    constexpr const char *textures[] = {"eff_just_red_00","eff_just_red_01","eff_just_red_02",
+                                        "eff_just_blue_00","eff_just_blue_01","eff_just_blue_02"};
+    for (const auto &trail : snapshot.trails) {
+        for (unsigned i = 0; i < trail.particles.size(); ++i) {
+            const auto &p = trail.particles[i];
+            if (!p.opacity) continue;
+            if (p.texture >= 6 || trail.index >= 6) throw Error("Invalid Just Reflec particle");
+            const auto slot = 32*trail.index+i;
+            SpriteDraw local;
+            auto &d = sceneSparks ? sceneSparks->at(slot) : local;
+            d = {textures[p.texture],p.x,p.y,63,0,1,float(p.opacity)/100,.5f,.5f,8};
+            impl->sprite(out,"reflec-particle:" + std::to_string(slot),"gmobject",d.name,
+                         float(d.x),float(d.y),d.layer,d.angle,d.scale,d.scale,d.alpha,
+                         d.anchorX,d.anchorY,d.afpBlend);
         }
     }
     for (const auto &item : snapshot.unsupportedPresentation)

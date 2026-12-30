@@ -43,6 +43,19 @@ struct ReflecEffectView {
     float angle;
     static ReflecEffectView follow(unsigned side, bool top, MotionVector delta);
 };
+// 1015CF30 allocates 32 particles per effect actor. Coordinates and
+// opacity are integer fields until the BM2D draw call.
+struct ReflecTrail {
+    struct Particle {
+        int32_t x = 0, y = 0, opacity = 0;
+        unsigned texture = 7;
+    };
+    std::array<Particle,32> particles{};
+    unsigned index = 0, side = 0, color = 0, phase = 0;
+    int32_t x = 0, y = 0;
+    bool following = false;
+    bool advance(OriginalRandom &);
+};
 struct SessionNoteView {
     int32_t object = 0, side = 0, kind = 0, x = 0, y = 0, relativeTick = 0;
     float scale = 1, opacity = 1, direction = 0;
@@ -63,6 +76,7 @@ struct SessionSnapshot {
     BattleScore battle;
     std::vector<SessionNoteView> notes;
     NoteEffectQueue effects;
+    std::vector<ReflecTrail> trails;
     std::vector<std::string> unsupportedPresentation;
     std::string failure;
 };

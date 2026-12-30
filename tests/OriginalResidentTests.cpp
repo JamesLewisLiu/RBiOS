@@ -1628,6 +1628,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         OriginalCabinetInput::Frame liveInput{};
         CabinetControls::Contact flick{};
         unsigned flickMoves = 0, flicks = 0, reflected = 0;
+        unsigned emitted = 0, fadingFrames = 0, movingFrames = 0;
         std::shared_ptr<MusicSheet> played;
         std::weak_ptr<OriginalStageController> actors;
         OriginalProcesses::PostCaution::StageRequest request{};
@@ -1686,8 +1687,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                           << " charged=" << stage.players[0].usedJustReflec << " marked=" << marked
                           << " meter=" << stage.players[0].justReflec << '\n';
                 CHECK(reflected == unsigned(stage.players[0].usedJustReflec) && marked == reflected);
-                if (pass == 0) CHECK(flicks == 38 && reflected == 6 && stage.players[0].justReflec == 65);
-                else CHECK(!flicks && !reflected && stage.players[0].justReflec == 500);
+                std::cerr << "JR particles emitted=" << emitted << " moving=" << movingFrames
+                          << " detached=" << fadingFrames << '\n';
+                if (pass == 0) {
+                    CHECK(flicks == 38 && reflected == 6 && stage.players[0].justReflec == 65);
+                    CHECK(emitted == 397 && movingFrames == 792 && fadingFrames == 152);
+                }
+                else CHECK(!flicks && !reflected && !emitted && !movingFrames && !fadingFrames &&
+                           stage.players[0].justReflec == 500);
             }
             CHECK((word(header+12)&65535) == (word(row+1508)&65535));
             CHECK(word(header+12)>>16 == word(row+1468));
@@ -1774,6 +1781,27 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             options.onPresentationFrame = [&,present](const SessionSnapshot &snapshot) {
                 present(snapshot);
                 CHECK(snapshot.tick == int(stageTicks)-150);
+                if (reflecRoute) {
+                    for (const auto &trail : snapshot.trails) {
+                        if (trail.side != 1) continue;
+                        unsigned visible = 0;
+                        for (const auto &p : trail.particles) {
+                            if (!p.opacity) continue;
+                            ++visible;
+                            CHECK(p.opacity <= 80 && (80-p.opacity)%3 == 0 && p.texture/3 == trail.color);
+                            if (p.opacity == 80) {
+                                CHECK(trail.following && !trail.phase);
+                                CHECK(std::abs(p.x-trail.x) <= 18 && std::abs(p.y-trail.y) <= 18);
+                                ++emitted;
+                            }
+                        }
+                        if (!trail.following) {
+                            CHECK(visible);
+                            ++fadingFrames;
+                        } else if (visible) ++movingFrames;
+                    }
+                    if (snapshot.complete) CHECK(snapshot.trails.empty());
+                }
                 ++stageTicks;
                 stageCreated = snapshot.created;
                 stageProcessed = snapshot.processed;

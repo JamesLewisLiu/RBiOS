@@ -3808,7 +3808,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         options.onPresentationFrame = [this](const SessionSnapshot &snapshot) {
             auto &s = *impl_;
             s.tutorialPresentation->advance(snapshot);
-            s.tutorialDraws = s.tutorialPresentation->noteFrame(snapshot);
+            s.tutorialDraws = s.tutorialPresentation->noteFrame(snapshot,&s.tutorialSparks);
         };
     };
     services.tutorialTimeline = [this](uint32_t age,float alpha) {

@@ -7045,6 +7045,46 @@ struct OriginalProcesses::Impl {
         }
         return {{header,blocks.at(record).size},entries};
     }
+    void publishReflecTrails(uint8_t *panel, const SessionSnapshot &frame) {
+        // Existing 1015CF30 actor records belong to this stage. Preserve
+        // the 0x28 sprite handles installed by createTutorialSpark.
+        auto *group = at(target(panel+0x9c));
+        unsigned active = 0;
+        for (const auto &trail : frame.trails) {
+            auto *actor = at(target(group+0x64+4*trail.index));
+            active |= 1u << trail.index;
+            actor[0x14] = 1;
+            put(actor+0x64,uint32_t(trail.x));
+            put(actor+0x68,uint32_t(trail.y));
+            put(actor+0x118,trail.side);
+            put(actor+0x11c,trail.color);
+            put(actor+0x124,trail.phase);
+            actor[0x128] = trail.following;
+            for (unsigned j = 0; j < trail.particles.size(); ++j) {
+                const auto &p = trail.particles[j];
+                auto *record = at(target(actor+0x94+4*j));
+                record[4] = p.opacity > 0;
+                put(record+0x20,uint32_t(p.opacity));
+                if (!p.opacity) continue;
+                put(record+8,uint32_t(p.x));
+                put(record+12,uint32_t(p.y));
+                put(record+0x1c,63);
+                put(record+0x2c,p.texture);
+                for (unsigned offset : {0x30,0x34,0x38}) put(record+offset,0x3f800000);
+            }
+        }
+        for (unsigned i = 0; i < 6; ++i) {
+            if (active & (1u << i)) continue;
+            auto *actor = at(target(group+0x64+4*i));
+            if (!actor[0x14]) continue;
+            actor[0x14] = actor[0x128] = 0;
+            for (unsigned j = 0; j < 32; ++j) {
+                auto *record = at(target(actor+0x94+4*j));
+                record[4] = 0;
+                put(record+0x20,0);
+            }
+        }
+    }
     void playStageTick(uint8_t *game) {
         auto &clock = following->tutorialClock;
         auto &stage = *activeController;
@@ -7080,7 +7120,11 @@ struct OriginalProcesses::Impl {
                                     event.switchDirection,true);
             };
             const auto present = options.onPresentationFrame;
-            options.onPresentationFrame = [this,present,game](const SessionSnapshot &snapshot) {
+            options.onPresentationFrame = [this,present,game,hadTrails=false]
+                                          (const SessionSnapshot &snapshot) mutable {
+                if (hadTrails || !snapshot.trails.empty())
+                    publishReflecTrails(at(target(game+0x58)),snapshot);
+                hadTrails = !snapshot.trails.empty();
                 if (present) present(snapshot);
                 stageRuntime.complete = snapshot.complete;
                 put(game+108,snapshot.processed);

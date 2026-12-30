@@ -30,7 +30,8 @@ class GamePresentation {
     using PackageLookup = std::function<const AfpPackage &(const std::string &)>;
     GamePresentation(PackageLookup, class OriginalAfpMoviePool &,
                      std::array<uint32_t,4> movieSettings = {0,1,0,0});
-    PresentationFrame noteFrame(const SessionSnapshot &);
+    PresentationFrame noteFrame(const SessionSnapshot &,
+                                std::vector<SpriteDraw> *sceneSparks = nullptr);
     ~GamePresentation();
     void noteCreated(int32_t,const std::vector<SessionMovieBinding>&);
     void noteReleased(int32_t);

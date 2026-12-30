@@ -65,6 +65,8 @@ scoring path at 1015A9F0, 10178850, 100A2CC0, 100A3340 and 10164DC0.
 See [Just Reflec presentation](GAME_PRESENTATION.md#just-reflec-presentation)
 for 10153BA0, 1015CB90, 1015CCD0, 1015CC90 and the 10164FC0 display pass.
 The gauge seek in 10073E30 is bounded by libafp-win32.dll at 100B22B0.
+1015CAB0, 1015C920, 10065880 and 1015C790 drive the
+[particle lifecycle](GAME_PRESENTATION.md#particle-emission-and-release).
 
 ## Format and platform evidence
 

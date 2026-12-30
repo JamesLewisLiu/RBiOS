@@ -1823,7 +1823,8 @@ per-frame use remain open.
 100069C0 creates six 0x12C children. Each 1015CF30 call owns two
 inactive 0x78 panels and a 10005AC0 array of 32 particles. 1015C870
 selects eff_just_red_00 and 1015C720 hides it. BM2D retains 192
-scene-local sprite records. 101483C0 allocates both sides of six lanes
+scene-local sprite records. The [particle update](GAME_PRESENTATION.md#particle-emission-and-release)
+now publishes the active subset, including detached fades. 101483C0 allocates both sides of six lanes
 and 101484D0 selects their coordinates using laneX and laneY.
 10157DF0 initializes 640 records at +28 with stride 40 and five
 zero counters. 10157EA0 selects scale from stage +400 and 102924C8.

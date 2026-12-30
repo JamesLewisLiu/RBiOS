@@ -2,6 +2,7 @@
 #include "rb/OriginalAfpMoviePool.hpp"
 #include <cstring>
 #include "rb/StageScoreInitialization.hpp"
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -62,6 +63,25 @@ void checkReflecMovies(const std::filesystem::path &root) {
             ++frame.tick;
         }
     }
+    // A detached trail stays on layer 63 without either of the launch movies.
+    frame.notes.clear();
+    frame.trails.emplace_back();
+    auto &trail = frame.trails.front();
+    trail.index = 5;
+    trail.particles[31] = {320,500,80,4};
+    std::vector<SpriteDraw> sprites(192);
+    presenter.advance(frame);
+    const auto residual = presenter.noteFrame(frame,&sprites);
+    if (residual.sprites.size() != 1 || residual.sprites[0].blend != 8 ||
+        residual.sprites[0].layer != 63 || residual.sprites[0].alpha != .8f ||
+        sprites[191].name != "eff_just_blue_01" || sprites[191].x != 320 || sprites[191].y != 500)
+        throw Error("Incorrect detached Just Reflec sprite");
+    frame.trails.clear();
+    ++frame.tick;
+    presenter.advance(frame);
+    if (!presenter.noteFrame(frame,&sprites).sprites.empty() || sprites[191].alpha)
+        throw Error("Stale Just Reflec particle after drain");
+    ++frame.tick;
     // Six effect actors share five movies of each type. The seventh
     // request cannot attach an actor or start playing later on its own.
     frame.notes.resize(7);
@@ -91,6 +111,31 @@ int main(int argc, char **argv) {
             checkReflecMovies(argv[2]);
             return 0;
         }
+        if (argc == 2 && std::string(argv[1]) == "--reflec-trail") {
+            OriginalRandom rng;
+            ReflecTrail trail;
+            unsigned frames;
+            while (std::cin >> frames >> trail.color >> rng.words[0] >> rng.words[1]
+                            >> rng.words[2] >> rng.words[3]) {
+                for (unsigned tick = 0; tick < frames+30; ++tick) {
+                    trail.following = tick < frames;
+                    trail.x = 128+int(tick);
+                    trail.y = 1100-int(tick)*5;
+                    const auto active = trail.advance(rng);
+                    std::cout << active << ' ' << trail.phase;
+                    for (auto word : rng.words) std::cout << ' ' << word;
+                    for (unsigned i = 0; i < trail.particles.size(); ++i) {
+                        const auto &p = trail.particles[i];
+                        if (p.opacity)
+                            std::cout << ' ' << i << ' ' << p.x << ' ' << p.y << ' '
+                                      << p.texture << ' ' << p.opacity;
+                    }
+                    std::cout << '\n';
+                }
+                trail = {};
+            }
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--reflec-motion") {
             unsigned side, top;
             MotionVector delta;
@@ -102,6 +147,24 @@ int main(int argc, char **argv) {
             }
             return 0;
         }
+        auto rng = OriginalRandom::seeded(19);
+        auto reference = rng;
+        ReflecTrail trail;
+        trail.following = true;
+        trail.x = 300;
+        trail.y = 500;
+        trail.color = 1;
+        if (!trail.advance(rng) || rng.words != reference.words)
+            throw Error("Early Just Reflec particle");
+        for (int i = 0; i < 3; ++i) reference.next();
+        if (!trail.advance(rng) || rng.words != reference.words || trail.particles[0].opacity != 80 ||
+            trail.particles[0].texture < 3 || trail.particles[0].texture > 5)
+            throw Error("Incorrect Just Reflec particle launch");
+        trail.following = false;
+        for (int i = 1; i <= 27; ++i)
+            if (trail.advance(rng) != (i < 27) || trail.particles[0].opacity != std::max(0,80-3*i) ||
+                rng.words != reference.words)
+                throw Error("Incorrect Just Reflec particle fade");
         const auto straight = ReflecEffectView::follow(1,false,{0,-3});
         const auto top = ReflecEffectView::follow(0,true,{0,1});
         if (straight.bodyPool != 18 || straight.headPool != 22 || straight.angle != 0 ||

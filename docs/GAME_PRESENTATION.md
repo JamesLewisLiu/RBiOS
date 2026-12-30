@@ -10,7 +10,7 @@ The initial background is original gmbg_00. Local finalRate >=0.69999999 switche
 
 The stage frame uses the original `gmframe_00/gmframe` movie at (-15,0), layer 22, with a top-left anchor. Its normal root stops at frame 3 while bottom-panel children continue from the stage clock. Original same-package textures supply round, difficulty, player labels and orbs. Inherited rectangular clip quadrilaterals pass through the same outer transform as sprite corners and become nested SpriteKit crop nodes. Unbound account text and portrait dummy shapes are hidden and reported in `PresentationFrame.unresolved`. See [STAGE_FRAME](STAGE_FRAME.md).
 
-OriginalAfpMoviePool owns all 37 descriptor types and independent persistent clocks. prepareSwitchMovieDraw preserves hidden playback. Cleanup follows [AFP_RELEASE_ORDER](AFP_RELEASE_ORDER.md): long components, complete Switch body/cap/collection arrays and tail, then head on/off. Same-tick cross-note ordering and complete exhaustion semantics need separate validation. Missing JR particle and collection consumers remain in PresentationFrame.unresolved.
+OriginalAfpMoviePool owns all 37 descriptor types and independent persistent clocks. prepareSwitchMovieDraw preserves hidden playback. Cleanup follows [AFP_RELEASE_ORDER](AFP_RELEASE_ORDER.md): long components, complete Switch body/cap/collection arrays and tail, then head on/off. Same-tick cross-note ordering and complete exhaustion semantics need separate validation. The remaining collection consumers still require comparison.
 
 RBGameSession uses this same host-audited pipeline and bridges corners, in-memory images and transient scores to Swift. GameViewController drives it with the audio sample clock. UIKit menus/results are platform entry, not recovered original page scenes.
 
@@ -90,9 +90,28 @@ vertical reference and its velocity, using separate float stores. The
 In the supplied gmobject package, the body exports contain 124 frames.
 Both 20-frame head exports have an empty display list. Playback still
 occupies the original slot on layer 63. The visible body uses layer 36.
-1015CAB0 requests a separate particle every second update. The particle
-pool and the period after movie detachment while particles drain remain
-unimplemented. The current actor limit covers the movie lifetime only.
+Each actor keeps its slot until the final detached particle has faded.
+The two movie slots can return to their own pools sooner.
+
+### Particle emission and release
+
+1015CF30 creates 32 particle records per actor. 1015CCD0 updates live
+particles first. Every second attached update, 1015CAB0 selects the
+first inactive record. 1015C920 draws a texture index in [0,2], then
+two offsets in [-18,18] from 10065880 in the shared stage stream.
+The original chart color at +280 selects a group of three textures in
+1036BF34. 1002A2D0 maps blend selector 1 to 8. BM2D centers the sprite
+on layer 63. Each particle starts at opacity 80, stays at its launch
+position and loses three units per update at 1015C790. It goes inactive
+on the 27th subsequent update.
+
+The attached actor retains the typed note owner in StageSession. The
+panel publishes actor position, color, phase and active state in the
+existing 0x12C records and writes the integer attributes into their
+0x3C children. Sprite handles at +40 remain owned by the scene. No
+native pointer is stored in the old 32-bit owner field. The stage
+consumes these random numbers once per logical tick even when no
+display frame is requested.
 
 ### Meter and frame limits
 
@@ -114,7 +133,11 @@ display list at frame zero. Later placement changes are unverified.
 - Run `tools/verify_original_reflec.py` with RBIOS_GAME_ROOT set. In
   addition to the gesture cases, it compares both original pool indices
   and angle bits for 1,152 vectors and side/region combinations. Scratch
-  receivers collect the original positions and orientations.
+  receivers collect the original positions and orientations. A further
+  828 ticks cover twelve emission and release sequences. The fixture
+  drives the active-child pass and compares original particle selection,
+  coordinates, texture, opacity, phase, actor lifetime and all four
+  random words after each tick.
 - Run `rbgamepresentation --reflec-movies GAME_ROOT` to test 500 frames,
   2,500 layer commands, restart, release and pool exhaustion using the
   original files. This is a host display-list test.
@@ -122,7 +145,12 @@ display list at frame zero. Later placement changes are unverified.
   the override-rate branch, with 101645C0.
 - The mounted `--multi-reflec` route exercises a full meter and six local
   launches. Its successful completion after reaching the 98-frame cell
-  boundary covers the earlier out-of-range failure.
+  boundary covers the earlier out-of-range failure. Song 700 emitted
+  397 particles with 792 moving and 152 detached actor updates containing
+  visible sprites. The local results stayed at 769, 784 and 784. The
+  opponent results changed from 585, 639 and 707 to 595, 652 and 703 as
+  the stage now advances the shared random stream. These are repeatable
+  host results. Original full-stage random ordering still needs a trace.
 
 ## Stage preparation and display sampling
 

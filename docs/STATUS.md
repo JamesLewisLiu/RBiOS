@@ -1,6 +1,6 @@
 # Current status
 
-[Local Just Reflec](STAGE_SESSION.md#local-just-reflec) now uses calibrated touch history and accounts for offline launch bonuses. The [launch movies and meter](GAME_PRESENTATION.md#just-reflec-presentation) follow original draw and playback data. The mounted guest route is a host fixture. Production still stops at the unavailable cabinet security device.
+[Local Just Reflec](STAGE_SESSION.md#local-just-reflec) now uses calibrated touch history and accounts for offline launch bonuses. The [launch movies, particle trails and meter](GAME_PRESENTATION.md#just-reflec-presentation) follow original draw and playback data. The mounted guest route is a host fixture. Production still stops at the unavailable cabinet security device.
 
 Updated 2026-12-21. Implementation, host validation, Apple builds and device play are separate claims. The complete migration is not finished. The native menu/harness flow does not meet the corrected original-execution requirement and is not the production runtime.
 
@@ -12,7 +12,7 @@ Updated 2026-12-21. Implementation, host validation, Apple builds and device pla
 | Scope | Historical plans preserved; score/profile persistence removed | Future account data will come from a server |
 | Restored core | Chart preparation, destinations, routes, states, pool ordering, touch, CPU, judgment, scoring and stage initialization | Full original page state machines, account eligibility and some presentation side effects |
 | Complete-song audit | 2,309 catalog charts x both sides x auto/no-contact: 9,236 runs passed | No full original-game trace or device replay comparison |
-| Hold/Switch presentation | Original geometry, textures, hidden movie bindings and updates; 62,563,101 audited ticks | JR particles, collection effects and device presentation |
+| Hold/Switch presentation | Original geometry, textures, hidden movie bindings and updates; 62,563,101 audited ticks | Collection effects and device presentation |
 | Original resources | Direct PLY/IFS/texture/SD9/2dx reading and memory decoding; all 86 large character cards verified complete | Scene text layout and device font parity, full AFP VM, dynamic page bindings, general masks and nonrectangular geometry |
 | Score display | Original score/combo glyphs, score labels, normal-layout anchors and per-tick score counter; 120 drawing and 2,400 counter cases match original instructions | Animated layout and device validation of the new score labels |
 | Stage frame | Original top/bottom panels, round/difficulty labels, player/orb graphics, rectangular mask and independent child clocks; 908 reference samples passed | Account text/portrait bindings, score widgets and device verification of the newly restored frame |
