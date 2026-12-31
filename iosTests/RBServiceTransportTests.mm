@@ -56,7 +56,9 @@ NSData *postedBytes(NSURLRequest *request) {
     if (!stream)
         return nil;
     [stream open];
-    uint8_t buffer[sizeof(xml)];
+    // The full startup envelope includes the XML declaration and model.
+    // The tiny POST used by the low-level test is shorter than this request.
+    uint8_t buffer[4096];
     NSUInteger used = 0;
     while (used < sizeof(buffer)) {
         NSInteger count = [stream read:buffer + used maxLength:sizeof(buffer) - used];
@@ -139,8 +141,12 @@ NSData *postedBytes(NSURLRequest *request) {
     [client URLProtocol:self
         didReceiveResponse:response
         cacheStoragePolicy:NSURLCacheStorageNotAllowed];
-    if ([path isEqualToString:@"/declared"])
-        return; // Reject the advertised length without waiting for any data.
+    if ([path isEqualToString:@"/declared"]) {
+        // NSURLProtocol can coalesce the response until the first body
+        // chunk. Deliver a small prefix well below the limit, without EOF.
+        [client URLProtocol:self didLoadData:[NSMutableData dataWithLength:16384]];
+        return;
+    }
     if ([path isEqualToString:@"/services"]) {
         NSData *body = postedBytes(request);
         NSString *xml = [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding];
@@ -239,6 +245,24 @@ NSData *postedBytes(NSURLRequest *request) {
           transport.send(discovery("https://service.invalid/redirect"), std::atomic_bool{false});
       XCTAssertEqual(response.status, 307);
     }];
+}
+
+- (void)testRejectsOversizedHeaderWithoutBody {
+    id<NSURLSessionDataDelegate> receiver = [[NSClassFromString(@"RBServiceReceiver") alloc] init];
+    XCTAssertNotNil(receiver);
+    NSURL *url = [NSURL URLWithString:@"https://service.invalid/declared"];
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+    NSURLSessionDataTask *task = [session dataTaskWithURL:url]; // Never resumed.
+    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:url statusCode:200
+        HTTPVersion:@"HTTP/1.1" headerFields:@{@"Content-Length": @"262145"}];
+    __block NSUInteger callbacks = 0;
+    [receiver URLSession:session dataTask:task didReceiveResponse:response
+        completionHandler:^(NSURLSessionResponseDisposition disposition) {
+            ++callbacks;
+            XCTAssertEqual(disposition, NSURLSessionResponseCancel);
+        }];
+    XCTAssertEqual(callbacks,1u);
+    [session invalidateAndCancel];
 }
 
 - (void)testStreamingLimitIncludesExactBoundary {
