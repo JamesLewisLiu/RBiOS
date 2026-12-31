@@ -81,6 +81,7 @@ class OriginalTestMain {
     void mode(bool event);
     const OriginalTestContent &content_;
     const OriginalControlTable &controls_;
+    OriginalCabinetInput::TestButtons buttons_;
     OriginalCabinet::TestAccess cabinet_;
     Services services_;
     State state_;

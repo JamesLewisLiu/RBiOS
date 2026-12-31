@@ -176,6 +176,9 @@ struct Owner : OriginalTestReadinessSource {
             if (slot)
                 input.contacts[0] = {99, true, true, true};
         }
+        frame(input, output);
+    }
+    void frame(const OriginalCabinetInput::Frame &input, bool output = false) {
         CHECK(d.update({}, input));
         if (output)
             snapshot();
@@ -280,6 +283,71 @@ void parent(const OriginalGameTables &tables, uint32_t phase, uint32_t last, uin
     flow.leave();
     CHECK(!display.active && display.clearColor == UINT32_MAX);
 }
+void surfaceButtons(const OriginalGameTables &tables) {
+    Owner o(tables);
+    o.start();
+    o.frame();
+    o.frame();
+    o.frame();
+    const auto &s = o.d.state();
+    const auto &buttons = tables.controls.buttons;
+    const auto &down = buttons[1], &enter = buttons[4];
+    auto press = [](const OriginalControlTable::Button &b, int32_t dx = 32, int32_t dy = 32) {
+        OriginalCabinetInput::Frame input;
+        input.contacts[0] = {17, true, true, false, b.x + dx, b.y + dy};
+        return input;
+    };
+    auto claimed = press(enter);
+    claimed.contacts[0].claimed = true;
+    for (const auto &ignored : {press(enter, 0, 32), press(enter, 64, 32), press(enter, 32, 0),
+                                press(enter, 32, 64), claimed}) {
+        o.frame(ignored);
+        CHECK(o.progress && !o.d.contains(39));
+        o.frame();
+    }
+    o.frame(press(enter, 1, 63));
+    CHECK(o.d.contains(39) && !o.progress);
+    o.frame();
+    CHECK(s.ioPage == 39);
+    o.frame(press(buttons[2])); // LEFT is disabled on the I/O menu.
+    CHECK(!s.ioKeys.pressed && !s.ioKeys.held && !s.ioKeys.repeated);
+    o.frame();
+
+    auto drag = press(down);
+    o.frame(drag);
+    CHECK(s.ioKeys.pressed == 2 && s.ioKeys.held == 2 && s.ioKeys.repeated == 2);
+    auto &point = drag.contacts[0];
+    point.pressed = false;
+    o.frame(drag);
+    CHECK(!s.ioKeys.pressed && s.ioKeys.held == 2 && !s.ioKeys.repeated);
+    point.x = down.x;
+    o.frame(drag);
+    CHECK(!s.ioKeys.held);
+    point.x = down.x + 32;
+    o.frame(drag);
+    CHECK(!s.ioKeys.pressed && !s.ioKeys.held && !s.ioKeys.repeated);
+    o.frame();
+
+    o.frame(press(enter));
+    CHECK(o.d.contains(41));
+    o.frame();
+    CHECK(s.ioPage == 41);
+    o.frame(press(enter));
+    CHECK(o.d.contains(41)); // Lamp consumes the previous frame's keys.
+    o.frame();
+    CHECK(!o.d.contains(41));
+    o.frame();
+    CHECK(s.ioPage == 39);
+    // From the retained lamp row, two UP presses wrap to EXIT.
+    for (int i = 0; i < 2; ++i) {
+        o.frame(press(buttons[0]));
+        o.frame();
+    }
+    o.frame(press(enter));
+    CHECK(!o.d.contains(39));
+    o.frame();
+    CHECK(!s.ioPage && s.testReturns == 1 && o.progress);
+}
 void lampCycle(const OriginalGameTables &tables) {
     Owner o(tables);
     o.start();
@@ -317,6 +385,7 @@ void lampCycle(const OriginalGameTables &tables) {
     CHECK(s.ioPage == 39 && !s.lampRequestCount && !s.ioWatch);
 }
 void local(const OriginalGameTables &tables) {
+    surfaceButtons(tables);
     lampCycle(tables);
     parent(tables, 2, 67, 0, 7, false);
     parent(tables, 2, 38, 0, 7, false);

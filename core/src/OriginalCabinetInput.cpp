@@ -109,6 +109,12 @@ bool CabinetControls::moveContact(uint32_t id, int32_t x, int32_t y) {
     return false;
 }
 bool CabinetControls::endContact(uint32_t id) {
+    return finishContact(id,true);
+}
+bool CabinetControls::cancelContact(uint32_t id) {
+    return finishContact(id,false);
+}
+bool CabinetControls::finishContact(uint32_t id, bool keepTap) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!active_ || (native_.enabled && !native_.attached))
         return false;
@@ -116,7 +122,7 @@ bool CabinetControls::endContact(uint32_t id) {
         if (contact.active && contact.id == id && !contact.transient) {
             // Deliver a short UIKit tap once even if both edges arrived
             // before the next 60 Hz poll.
-            if (native_.enabled && contact.pressed) contact.transient = true;
+            if (keepTap && native_.enabled && contact.pressed) contact.transient = true;
             else contact = {};
             return true;
         }
@@ -336,6 +342,51 @@ OriginalCabinetInput::Masks OriginalCabinetInput::merge(Masks cabinet, Masks tou
         pressed = cabinet.pressed & 0x8000 ? 0x20u : cabinet.pressed & 0x4000 ? 0x40u : 0;
     return {pressed, first(touch.held) | both(cabinet.held),
             first(touch.repeated) | both(cabinet.repeated)};
+}
+OriginalCabinetInput::Masks OriginalCabinetInput::TestButtons::update(
+        const Frame &frame, const OriginalControlTable &table, uint8_t enabled) {
+    auto touch = frame.touch;
+    for (size_t i = 0; i < controls_.size(); ++i) {
+        const auto bit = 1u << i;
+        auto &control = controls_[i];
+        if (!(enabled & bit)) {
+            control = {};
+            continue;
+        }
+        const auto &area = table.buttons[i];
+        // 1005EE10 -> 10061E20 -> 10061CB0. The device owner has already
+        // calibrated logical coordinates. Strictly nearer wins, ties keep
+        // the first slot. Dragging back inside requires another down edge.
+        std::optional<uint32_t> next;
+        int best = 2 * 32 * 32;
+        for (const auto &point : frame.contacts) {
+            if (!point.active || point.claimed || point.sensorCoordinates ||
+                !area.contains(point.x,point.y))
+                continue;
+            if (!point.pressed) {
+                if (control.contact == point.id) {
+                    next = point.id;
+                    break;
+                }
+                continue;
+            }
+            const auto dx = point.x - area.x - 32, dy = point.y - area.y - 32;
+            const int distance = dx*dx + dy*dy;
+            if (distance < best) {
+                next = point.id;
+                best = distance;
+            }
+        }
+        if (control.contact != next)
+            control.button = {};
+        control.contact = next;
+        control.button.update(next.has_value());
+        if (control.button.pressed) touch.pressed |= bit;
+        if (control.button.held) touch.held |= bit;
+        if (control.button.repeated) touch.repeated |= bit;
+    }
+    return merge(frame.cabinet, {touch.pressed & enabled, touch.held & enabled,
+                                 touch.repeated & enabled});
 }
 OriginalCabinetInput::Masks OriginalCabinetInput::Frame::testKeys(uint8_t enabled) const {
     return merge(cabinet,

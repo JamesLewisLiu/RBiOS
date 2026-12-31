@@ -139,7 +139,8 @@ OriginalTestDecision OriginalTestIo::update(uint32_t id, uint8_t *p,
                                             OriginalProcesses::State &s) {
     const auto previous = s.ioKeys;
     auto &keys = s.ioKeys;
-    keys = frame.testKeys(mask(id));
+    if (resume) buttons_ = {};
+    keys = buttons_.update(frame, controls_, mask(id));
     put(p + 52, word(p + 52) + 1);
     constexpr OriginalTestDecision leave{OriginalTestAction::exit, 0, false};
     if (id == lamp) {

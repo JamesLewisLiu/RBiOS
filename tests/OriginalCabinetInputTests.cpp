@@ -179,6 +179,7 @@ void print(Input::Masks m) {
 void compare(const OriginalControlTable &table) {
     Input::Driver driver;
     Input controls;
+    Input::TestButtons buttons;
     std::string command;
     while (std::cin >> command) {
         uint32_t a, b, c, d;
@@ -208,6 +209,15 @@ void compare(const OriginalControlTable &table) {
             print(hardware);
             std::cout << ' ';
             print(Input::merge(hardware, v));
+        } else if (command == "surface") {
+            Input::Frame frame;
+            CHECK(std::cin >> a >> b && a <= 31 && b <= frame.contacts.size());
+            for (unsigned i=0; i<b; ++i) {
+                auto &point = frame.contacts[i];
+                point.active = true;
+                CHECK(std::cin >> point.id >> point.x >> point.y >> point.pressed >> point.claimed);
+            }
+            print(buttons.update(frame,table,uint8_t(a)));
         } else if (command == "panel") {
             CHECK(std::cin >> a && a <= 255);
             auto &f = controls.advance({uint8_t(a), false, false});
@@ -248,6 +258,14 @@ int main(int argc, char **argv) {
             native.enableNativeInput();
             CHECK(!native.set(Key::test,true) && !native.nativeState().attached);
             native.setSurfaceActive(true);
+            CHECK(native.beginContact(7,636,849) && native.beginContact(8,636,977));
+            CHECK(native.cancelContact(7) && !native.endContact(7));
+            CHECK(native.endContact(8));
+            const auto tap = native.sample();
+            CHECK(!tap.contacts[0].active && tap.contacts[1].pressed);
+            CHECK(native.beginContact(9,636,849) && native.sample().contacts[0].active);
+            CHECK(native.cancelContact(9) && !native.moveContact(9,636,849));
+            CHECK(!native.sample().contacts[0].active);
             CHECK(native.beginContact(11,384,680) && native.beginContact(22,384,100));
             CHECK(native.set(Key::service,true) && native.set(Key::test,true));
             CHECK(native.moveContact(11,384,681) && native.endContact(11));
@@ -308,6 +326,30 @@ int main(int argc, char **argv) {
             CHECK(summary.lastPressed == 2 && summary.held == after.panelHeld);
             port.setSurfaceActive(false);
             CHECK(!port.nativeState().lastPressed && !port.nativeState().lastPressSample);
+        }
+        {
+            OriginalControlTable table;
+            table.buttons[0] = {"up",604,817};
+            table.buttons[4] = {"enter",540,1080};
+            Input::TestButtons buttons;
+            Input::Frame frame;
+            frame.contacts[0] = {0,true,true,false,636,849};
+            frame.contacts[1] = {9,true,true,false,572,1112};
+            frame.cabinet.pressed = 0x8000;
+            CHECK(buttons.update(frame,table,17).pressed == 1);
+            frame.cabinet = {};
+            frame.contacts[0].pressed = false;
+            frame.contacts[1].pressed = false;
+            frame.contacts[0].claimed = true;
+            CHECK(buttons.update(frame,table,17).held == 16);
+            frame.contacts[0].claimed = false;
+            CHECK(!buttons.update(frame,table,1).held);
+            CHECK(!buttons.update(frame,table,17).held);
+            frame.contacts[1].pressed = frame.contacts[1].sensorCoordinates = true;
+            CHECK(!buttons.update(frame,table,17).pressed);
+            frame.contacts[1].sensorCoordinates = false;
+            frame.touch = {8,8,8};
+            CHECK(buttons.update(frame,table,31).pressed == 8);
         }
         CabinetControls panel;
         Input input;

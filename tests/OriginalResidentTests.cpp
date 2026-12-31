@@ -45,6 +45,22 @@ uint32_t word(const uint8_t *p) {
     std::memcpy(&n, p, 4);
     return n;
 }
+// Concurrent mounted sessions exercise the real loopback drivers. The
+// service query must fail because the interface table is empty, even when
+// another host process already owns the cabinet port.
+struct GuestLoopback final : OriginalGameNetwork::Driver {
+    using Driver = OriginalGameNetwork::Driver;
+    std::unique_ptr<Driver> sockets;
+    explicit GuestLoopback(std::unique_ptr<Driver> driver) : sockets(std::move(driver)) {}
+    int32_t open(OriginalGameNetwork::Kind kind) override { return sockets->open(kind); }
+    int32_t bind(int32_t id, uint16_t port) override {
+        CHECK(port == 5700);
+        return sockets->bind(id,0);
+    }
+    int32_t enable(int32_t id, unsigned option) override { return sockets->enable(id,option); }
+    int32_t listen(int32_t id, unsigned backlog) override { return sockets->listen(id,backlog); }
+    void close(int32_t id) noexcept override { sockets->close(id); }
+};
 struct Thread {
     AvsDescriptors descriptors{128};
     AvsMutexes mutexes{descriptors, 24};
@@ -504,7 +520,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     AvsBlockHeap heap(thread.descriptors,thread.mutexes,arena.tail(),AvsBlockHeap::Kind::privateHeap);
     OriginalGameNetwork network;
     OriginalGameNetwork::Inputs net;
-    net.driver = OriginalGameNetwork::loopback(thread.descriptors,local,boot,heap);
+    net.driver = std::make_unique<GuestLoopback>(
+        OriginalGameNetwork::loopback(thread.descriptors,local,boot,heap));
     AvsInterfaceTable interfaces;
     // An empty interface table drives the normal offline publication.
     // The loopback driver releases both sockets on the failed address query.
@@ -743,6 +760,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     unsigned panels = 0;
     bool joinedNotice = false;
     bool testDrawn = false;
+    unsigned touchCheckGrids = 0, touchCheckMarkers = 0;
+    int32_t markerX = 0;
     OriginalEntryIdentity guestIdentity;
     guestIdentity.apply({'M','B','R','J','A','A','2','0','1','9','1','2','1','1','0','0'});
     uint8_t *loading = nullptr;
@@ -850,6 +869,21 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             const auto tint = frame.sprites.back().vertices[0].color;
             CHECK((tint>>24)==unsigned(end.state().fadeOpacity*255));
             ++fades;
+        }
+        if (end.state().displayCheck == 42) {
+            CHECK(commands.geometry.lines.size() == 992 && frame.geometry.lines.size() == 992);
+            ++touchCheckGrids;
+            for (const auto &marker : commands.sprites) {
+                if (marker.image != "t_white") continue;
+                CHECK(marker.x > markerX && marker.y > 0);
+                CHECK(std::any_of(frame.sprites.begin(),frame.sprites.end(),[&](const auto &sprite) {
+                    const auto &v = sprite.vertices;
+                    return v[0].x + v[5].x + 1 == 2*marker.x &&
+                           v[0].y + v[5].y + 1 == 2*marker.y;
+                }));
+                markerX = marker.x;
+                ++touchCheckMarkers;
+            }
         }
         if (end.state().currentScene == 38 && !commands.labels.empty()) {
             CHECK(!frame.glyphs.empty());
@@ -2891,6 +2925,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 book.begin(41000);
                 OriginalTestBindings test{};
                 test.render = post.render;
+                test.content = &tables.test;
+                test.checkLayers = [&](uint32_t id) { bm.setDisplayCheck(id); };
                 test.ticks = [] { return 41000u; };
                 test.gates = [] { return OriginalTestMain::Gates{}; };
                 test.transferActive = [] { return false; };
@@ -2928,6 +2964,46 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 for (unsigned n = 0; n < 12 && !testDrawn; ++n) parentFrame();
                 CHECK(end.contains(38) && end.state().testActive && testDrawn && wait.starts == 1);
                 std::cerr << "TEST from service notice via 20 -> 4 -> 2 -> 3 -> 38\n";
+                // Submit iPad taps at the centers from the five-button table.
+                // Every tap goes through the grid, calibration and active page.
+                unsigned tapId = 60000;
+                auto tap = [&](unsigned key) {
+                    const auto &b = tables.controls.buttons[key];
+                    CHECK(port.beginContact(++tapId,b.x+32,b.y+32));
+                    parentFrame();
+                    CHECK(port.endContact(tapId));
+                    parentFrame();
+                };
+                parentFrame();
+                tap(4);
+                CHECK(end.contains(39) && end.state().ioPage == 39);
+                tap(1);
+                tap(1);
+                tap(4);
+                CHECK(end.contains(42) && end.state().displayCheck == 42);
+                CHECK(port.beginContact(++tapId,384,680));
+                parentFrame();
+                CHECK(port.moveContact(tapId,544,788));
+                parentFrame();
+                CHECK(port.endContact(tapId));
+                parentFrame();
+                CHECK(end.state().displayCheck == 42 && touchCheckMarkers == 2 && touchCheckGrids >= 4);
+                CHECK(port.set(CabinetControls::Key::service,true));
+                parentFrame();
+                CHECK(port.set(CabinetControls::Key::service,false));
+                parentFrame();
+                CHECK(!end.contains(42) && end.state().ioPage == 39);
+                for (unsigned i = 0; i < 3; ++i) tap(0);
+                tap(4);
+                CHECK(!end.contains(39) && end.contains(38) && end.state().testReturns == 1);
+                tap(0);
+                tap(4);
+                for (unsigned i=0; i<8 && !end.contains(4); ++i) parentFrame();
+                CHECK(!end.contains(38) && !end.contains(3) && end.contains(4) && end.contains(2));
+                CHECK(!end.state().testActive && !runtime.shop.testing && entries.back() == 4);
+                CHECK(!bm.state().progressLayers[0] && word(post.render.data+736) == 0xffffffffu);
+                std::cerr << "TEST touch 38 -> 39 -> 42 -> 39 -> 38 -> 3 -> 2 -> 4 grids="
+                          << touchCheckGrids << " markers=" << touchCheckMarkers << '\n';
                 end.stop();
             } else end.stop();
             CHECK(!bm.state().progressLayers[0] && tasks.freeCount() == beforeApplication);

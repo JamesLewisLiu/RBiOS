@@ -41,6 +41,13 @@ Pass `--jobs 1` for sequential diagnosis or select up to four workers.
 Only read-only input paths are shared. Output and reference checks are
 processed in route order. Each process has a separate clock and memory.
 
+The mounted resident fixture checks both requests for port 5700, then
+binds real TCP and UDP loopback sockets on OS-assigned ports. This keeps
+the expected failure at the empty interface query even when another
+worker owns port 5700. An exclusive local UDP binding reproduced the old
+failure before the change. The original network tests, launcher and
+production code retain their fixed port behavior.
+
 ## Apple job
 
 The first overlap trial built the simulator manifest separately, then ran

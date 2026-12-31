@@ -124,7 +124,8 @@ OriginalTestDecision OriginalTestMain::update(const OriginalCabinetInput::Frame 
     if (!state_.started || state_.closed)
         throw Error("Inactive TEST scene");
     // 100DCF60 merges before 100D5830 processes a return from a child.
-    state_.keys = frame.testKeys(state_.enabled);
+    if (resume) buttons_ = {};
+    state_.keys = buttons_.update(frame, controls_, state_.enabled);
     ++state_.frames;
     if (resume) {
         state_.keys.pressed = 0;

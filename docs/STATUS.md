@@ -1,5 +1,7 @@
 # Current status
 
+[TEST surface navigation](ORIGINAL_CABINET_INPUT.md#surface-navigation-in-test) now consumes calibrated contacts on enabled main and I/O buttons. The mounted service-notice fixture reaches TOUCH PANEL CHECK, returns through GAME MODE and admits scene 4. Production startup still stops on the security device error.
+
 [iPad lifecycle](IPAD_LIFECYCLE.md) coordinates the game display, cabinet controls and live audio session. Production reaches the security service error on a working native input surface. The USB I/O error remains the no-input path. Mounted TEST and guest routes are separate from production entry.
 
 [Early retirement](GAME_PRESENTATION.md#early-stage-retirement) keeps note actors moving without further scoring, plays the failed-stage cue and advances the shutter before results. The mounted suite now exercises thirteen guest routes.

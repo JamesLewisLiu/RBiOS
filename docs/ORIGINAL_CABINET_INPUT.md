@@ -2,7 +2,7 @@
 
 Swipe inward from the **right edge** of the game display to open Cabinet controls. The panel is available after the first game draw. It offers TEST, SERVICE, COIN, the four directions, ENTER and a session card field. Close it with the close control, the dimmed area or the accessibility escape action. The display also has a Cabinet controls accessibility action.
 
-**These are input requests.** The panel cannot make a USB device, coin mechanism, card reader or EA3 account available. The original [USB error](ORIGINAL_DEVICE_BOOT.md) is row 1 and permits neither switch action. TEST therefore does not leave that error. No TEST view is opened over the game and no check, scene, eligibility or cabinet option is edited by UIKit.
+**These are input requests.** The panel cannot make a USB device, coin mechanism, card reader or EA3 account available. The original [device checks](ORIGINAL_DEVICE_BOOT.md) reach row 1 without an input provider or row 2 with iPad input and no security service. Neither row admits TEST. No TEST view is opened over the game and no check, scene, eligibility or cabinet option is edited by UIKit.
 
 ## From the panel to CApp
 
@@ -24,11 +24,52 @@ Closing the panel releases every key and discards any queued taps. If a held key
 | `100DCF60` -> `100DCD80` | The three TEST words at `12477D3C/40/44` are fresh per pass. Priority is up, down, right, left, enter. The press channel then chooses SERVICE before TEST. The held and repeat channels independently OR both cabinet bits. `updateOriginalTestMenu` can consume this merged frame without a separate UI navigation algorithm. |
 | `100EAC8B` | The boot error handler reads new edges only. It consults the two action fields in each of the 30 rows at `10272D80/84`, stride 32. A TEST request has priority; SERVICE is conditional on the region setting and the row. An unimplemented positive scene-mail request is not treated as a completed transition. |
 
+## Surface navigation in TEST
+
+The main page and each I/O page now own five independent button states.
+The display only forwards contacts. After the device owner finishes calibration,
+the page checks the enabled bits and strict 64 by 64 interiors from the
+original table. Uncalibrated, inactive and claimed points are ineligible.
+A fresh point captures its ID, including ID zero. The closest eligible point
+to the center wins, with slot order breaking ties. Moving out, losing the
+contact or disabling the control releases it. A drag back in has no fresh
+press. Returning from a child clears the old page capture.
+
+The recovered chain is `100DD7C0` and `100DCBA0` for construction and enabling,
+`1005EB60` and `1005EE10` for event updates, `10061E20` and `10061CB0` for the
+15-slot search and `10061700` for lookup by ID. The active point and slot ID
+begin at offsets 0 and 4 from the record data. Current X and Y use offsets
+24 and 28, action bits use 32 and blocked input uses 56. The button uses
+offsets 32 and 36 for capture, 92 through 95 for edge state and 96 for age.
+The native adapter combines the five controls with the optional panel key
+masks before `100DCF60` and `100DCD80` priority selection. LAMP still reads
+the previous pass. UIKit cancellation and leaving the scaled viewport
+discard a pending tap, while a normal short tap survives one poll.
+
+The original-instruction comparison includes 830 surface updates across all
+five buttons. Cases cover borders, blocked input, 144 consecutive hold
+updates per button, leaving and re-entering the rectangle, and competing
+contacts. The display fixture replays its second 49-frame pass through
+logical button centers and checks the same readback as the panel pass.
+
+The mounted `--multi-skip` test uses the native contact port, grid and
+calibration after entering TEST from a service notice. It opens I/O, selects
+TOUCH PANEL CHECK, checks five grid draws with 992 line vertices each and two
+moving marker centers, then uses SERVICE to return. It leaves I/O, selects
+GAME MODE, verifies that the TEST flag and progress layers clear, and
+observes scene 4 under the existing application parent. The sequence is
+`20 → 4 → 2 → 3 → 38 → 39 → 42 → 39 → 38 → 3 → 2 → 4`.
+
+These checks cover enabled page buttons and captured contacts. They do not
+establish arbitrary AFP hit testing or physical panel latency. The production
+error handler still consults its original policy rows. See the
+[iPad lifecycle](IPAD_LIFECYCLE.md) for suspension, cancellation and diagnostics.
+
 ## Verification and limits
 
-`rboriginalcabinetinput` checks switch timing, touch acceleration, simultaneous edges, bounded event bursts, explicit release, lock contention, retired leases, in-memory identifier parsing and the native main-menu decision consumer. `rboriginallauncher` holds TEST, SERVICE and up on the actual running owner, confirms row 1 remains active, then releases all controls and checks shutdown. The Apple fixture additionally checks the bridge across two launch and detach cycles. The Swift panel tests cover button events, keyboard field clearing, background release and gesture registration.
+`rboriginalcabinetinput` checks switch timing, touch acceleration, simultaneous edges, bounded event bursts, explicit release, lock contention, retired leases, in-memory identifier parsing and the native main-menu decision consumer. `rboriginallauncher` holds TEST, SERVICE and up on the actual running owner, confirms row 1 without input or row 2 on native input remains active, then releases all controls and checks shutdown. The Apple fixture additionally checks the bridge across two launch and detach cycles. The Swift panel tests cover button events, keyboard field clearing, background release and gesture registration.
 
-`python -B tools/verify_original_cabinet_input.py --game-root <root> --dependencies <dependencies> --executable <rboriginalcabinetinput> --report <fresh-json>` compares five button definitions, 245 hit points, 260 repeat inputs, 3,724 driver/merge samples, 1,686 panel frames and 1,056 error-row cases against the original instructions. CRT allocations and copy calls, input ports, stock deltas, touch slots and the scene-transition sink are isolated fixtures. The real button constructors, state callbacks, TEST priority and error checks execute in the test only. No executable game code runs in the app.
+`python -B tools/verify_original_cabinet_input.py --game-root <root> --dependencies <dependencies> --executable <rboriginalcabinetinput> --report <fresh-json>` compares five button definitions, 245 hit points, 260 repeat inputs, 3,724 driver/merge samples, 1,686 panel frames, 830 surface updates and 1,056 error-row cases against the original instructions. CRT allocations and copy calls, input ports, stock deltas, touch slots and the scene-transition sink are isolated fixtures. The real button constructors, state callbacks, TEST priority and error checks execute in the test only. No executable game code runs in the app.
 
 This input path does not implement general multi-contact ownership of arbitrary AFP objects, physical P4IO polling, card-unit negotiation or an entire TEST scene. It does not establish physical input latency or override [TEST readiness](ORIGINAL_TEST_READINESS.md). The [main TEST controller](ORIGINAL_TEST_MAIN.md) consumes these masks when instantiated. The [TEST parent](ORIGINAL_TEST_FLOW.md) now dispatches the page and its return. The [display checks](ORIGINAL_TEST_DISPLAY.md) accept a SERVICE edge or the first unclaimed surface press. Real boot admission and general touch capture remain unverified.
 

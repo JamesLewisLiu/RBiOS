@@ -23,6 +23,7 @@ class OriginalTestIo {
     uint8_t mask(uint32_t id) const;
     const OriginalTestContent::Io &content_;
     const OriginalControlTable &controls_;
+    OriginalCabinetInput::TestButtons buttons_;
     bool resumed_ = false;
 };
 } // namespace rb

@@ -291,6 +291,17 @@ class TestMainRig {
                         check(panel.pressPanel(91), __LINE__);
                     auto sample = panel.sample();
                     sample.keys = keys[i];
+                    // Replay the second pass with the page's sprite centers.
+                    // Keep cabinet SERVICE on its own input channel. The same
+                    // Metal readback expectations must hold for both passes.
+                    if (run && sample.keys >= (1u << unsigned(Key::up))) {
+                        for (unsigned j=0; j<tables.controls.buttons.size(); ++j) {
+                            if (!(sample.keys & (1u << (unsigned(Key::up) + j)))) continue;
+                            const auto &b = tables.controls.buttons[j];
+                            sample.contacts[j] = {i,true,true,false,b.x+32,b.y+32};
+                        }
+                        sample.keys = 0;
+                    }
                     check(processes.update({}, input.advance(sample)), __LINE__);
                     const auto commands = processes.draw({}, {});
                     if (i >= 11 && i <= 17) {

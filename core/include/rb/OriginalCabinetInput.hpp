@@ -37,6 +37,7 @@ class CabinetControls {
     bool beginContact(uint32_t id, int32_t x, int32_t y);
     bool moveContact(uint32_t id, int32_t x, int32_t y);
     bool endContact(uint32_t id);
+    bool cancelContact(uint32_t id);
     void releaseAll();
     bool insert(std::string_view hex);
     bool eject();
@@ -60,6 +61,7 @@ class CabinetControls {
     NativeState nativeState() const;
 
   private:
+    bool finishContact(uint32_t id, bool keepTap);
     mutable std::mutex mutex_;
     std::array<uint8_t, size_t(Key::count)> changes_{};
     uint8_t desired_ = 0, held_ = 0;
@@ -119,6 +121,17 @@ class OriginalCabinetInput {
         CabinetControls::Contacts contacts{};
         std::optional<uint32_t> firstPanelPress() const;
         Masks testKeys(uint8_t enabled) const;
+    };
+    // One CUISpriteButton bank per TEST page. Contact identifiers may be zero.
+    class TestButtons {
+      public:
+        Masks update(const Frame &, const OriginalControlTable &, uint8_t enabled);
+      private:
+        struct Control {
+            Button button;
+            std::optional<uint32_t> contact;
+        };
+        std::array<Control, 5> controls_{};
     };
     static uint32_t translate(uint32_t raw, bool includeFourth = false);
     static Masks project(const Driver &);

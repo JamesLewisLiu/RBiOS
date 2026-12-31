@@ -1,6 +1,6 @@
 # Process mail and the TEST parent
 
-The game now uses one dispatcher for `CBootScene` (0), `CTestModeFlow` (3) and [the main TEST page](ORIGINAL_TEST_MAIN.md) (38). `OriginalGameMain::runBootFrames` passes the same cabinet frame to this dispatcher and submits its output to BM2D and the existing Metal surface. Registration does not initialize either TEST owner. The only application root is process 0. The supplied offline configuration still reaches [USB error 1](ORIGINAL_DEVICE_BOOT.md), which allows neither TEST nor SERVICE.
+The game now uses one dispatcher for `CBootScene` (0), `CTestModeFlow` (3) and [the main TEST page](ORIGINAL_TEST_MAIN.md) (38). `OriginalGameMain::runBootFrames` passes the same cabinet frame to this dispatcher and submits its output to BM2D and the existing Metal surface. Registration does not initialize either TEST owner. The only application root is process 0. The supplied offline configuration reaches [device error 2](ORIGINAL_DEVICE_BOOT.md) with native iPad input and no security service, or error 1 without an input provider. Neither admits TEST. The [mounted surface route](ORIGINAL_CABINET_INPUT.md#surface-navigation-in-test) independently checks admission from a service notice and GAME MODE return.
 
 ## Dispatcher and transfer records
 

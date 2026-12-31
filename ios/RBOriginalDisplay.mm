@@ -18,6 +18,7 @@
 - (BOOL)beginContact:(uint32_t)identifier x:(int32_t)x y:(int32_t)y;
 - (BOOL)moveContact:(uint32_t)identifier x:(int32_t)x y:(int32_t)y;
 - (BOOL)endContact:(uint32_t)identifier;
+- (BOOL)cancelContact:(uint32_t)identifier;
 - (instancetype)initWithPort:(std::shared_ptr<rb::CabinetControls>)port;
 @end
 
@@ -66,6 +67,7 @@
     return _port->moveContact(identifier, x, y);
 }
 - (BOOL)endContact:(uint32_t)identifier { return _port->endContact(identifier); }
+- (BOOL)cancelContact:(uint32_t)identifier { return _port->cancelContact(identifier); }
 - (BOOL)insertCard:(NSString *)identifier {
     // Do not create an autoreleased UTF8String, store a bookmark, or include
     // the identifier in an NSError or a diagnostic snapshot.
@@ -216,22 +218,34 @@ using Foreground = std::shared_ptr<std::atomic<bool>>;
     for (UITouch *touch in touches) {
         NSNumber *identifier=[_contacts objectForKey:touch];
         int32_t x=0,y=0;
-        if (identifier && [self convertTouch:touch x:&x y:&y])
+        if (!identifier) continue;
+        if ([self convertTouch:touch x:&x y:&y]) {
             [_cabinetControls moveContact:identifier.unsignedIntValue x:x y:y];
+        } else {
+            // Do not hold a button at the last in-bounds location. Returning
+            // from the letterbox requires a new touch, as on the panel.
+            [_cabinetControls cancelContact:identifier.unsignedIntValue];
+            [_contacts removeObjectForKey:touch];
+        }
     }
 }
-- (void)finishTouches:(NSSet<UITouch *> *)touches {
+- (void)finishTouches:(NSSet<UITouch *> *)touches cancelled:(BOOL)cancelled {
     for (UITouch *touch in touches) {
         NSNumber *identifier=[_contacts objectForKey:touch];
-        if (identifier) [_cabinetControls endContact:identifier.unsignedIntValue];
+        if (!identifier) continue;
+        int32_t x=0,y=0;
+        if (cancelled || ![self convertTouch:touch x:&x y:&y])
+            [_cabinetControls cancelContact:identifier.unsignedIntValue];
+        else
+            [_cabinetControls endContact:identifier.unsignedIntValue];
         [_contacts removeObjectForKey:touch];
     }
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [self finishTouches:touches];
+    [self finishTouches:touches cancelled:NO];
 }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    [self finishTouches:touches];
+    [self finishTouches:touches cancelled:YES];
 }
 - (void)inputSuspended:(NSNotification *)notification {
     _inactive = YES;

@@ -218,6 +218,68 @@ def compare(args, module, raw):
         row('panel', [mask], [*virtual, *merged, get(driver + 4)])
         previous = mask
 
+    # TEST sprite controls own logical contacts after cabinet calibration.
+    # Exercise the PE callbacks including movement, capture and release before
+    # sampling the same three words read by the active page.
+    u.mem_write(keys + 8, bytes(12))
+    flags = event + 256
+    u.mem_write(flags, bytes([1] * 5))
+    u.reg_write(AX, page)
+    u.reg_write(BX, flags)
+    call(0x100DCBA0)
+    for obj in allocated:
+        put(obj + 36, 0)
+        u.mem_write(obj + 92, bytes(8))
+        assert not get(obj + 48) and not get(obj + 52)
+    centers = [(get(obj + 16) + 32, get(obj + 20) + 32) for obj in allocated]
+
+    def surface(points, event_id, kind):
+        u.mem_write(contacts, bytes(15 * 64))
+        args = [31, 0 if kind == 1 else len(points)]
+        for index, (identifier, x, y, claimed) in enumerate(points):
+            slot = contacts + 64 * index
+            put(slot + 4, 1)
+            put(slot + 8, identifier)
+            put(slot + 28, x)
+            put(slot + 32, y)
+            put(slot + 36, (1, 4, 2, 2)[kind])
+            put(slot + 60, claimed)
+            if kind != 1:
+                args.extend((identifier, x, y, int(kind == 0), claimed))
+        put(event, kind)
+        put(event + 4, event_id)
+        for obj in allocated:
+            u.reg_write(CX, obj)
+            call(0x1005EB60)
+            u.reg_write(CX, obj)
+            call(0x1005EE10, event)
+        u.reg_write(CX, page)
+        call(0x100DCF60, 0, 0)
+        row('surface', args, struct.unpack('<3I', u.mem_read(0x12477D3C, 12)))
+
+    for i, (x, y) in enumerate(centers):
+        # ID zero is valid. Try all four strict edges, blocked points, and
+        # both the first repeat and accelerated repeat windows.
+        for dx, dy, claimed in ((-32, 0, 0), (32, 0, 0), (0, -32, 0),
+                                (0, 32, 0), (0, 0, 1), (31, 31, 0)):
+            points = [(i, x + dx, y + dy, claimed)]
+            surface(points, i, 0)
+            surface(points, i, 1)
+        points = [(i, x, y, 0)]
+        surface(points, i, 0)
+        for _ in range(144):
+            surface(points, i, 2)
+        surface([(i, x - 32, y, 0)], i, 3)
+        surface(points, i, 3)
+        surface(points, i, 1)
+        # Check which ID survives a contested press, including equal distance.
+        for offset, winner in ((0, 23), (7, 17)):
+            pair = [(17, x - 7, y, 0), (23, x + offset, y, 0)]
+            surface(pair, 17, 0)
+            assert get(allocated[i] + 32) == winner
+            surface([(winner, x, y, 0)], winner, 2)
+            surface([(winner, x, y, 0)], winner, 1)
+
     # Read-only dispatch boundary: record each +36 request without running a
     # scene or returning a successful transition. Never alter a policy row.
     scene, vt, callback = 0x40010000, 0x40011000, 0x40012000
