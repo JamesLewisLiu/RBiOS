@@ -264,7 +264,8 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
                     let avsReady = state["bootComplete"] as? Bool == true
                     let ea3Returned = state["ea3BootReturned"] as? Bool == true
                     let waiting = state["gameWaitingForInput"] as? Bool == true
-                    let status = waiting ? "Boot error handler" : state["failed"] as? Bool == true ? "Startup failed" :
+                    let ready = state["gameDeviceReady"] as? Bool == true
+                    let status = ready ? "Device checks complete" : waiting ? "Boot error handler" : state["failed"] as? Bool == true ? "Startup failed" :
                         (ea3Returned ? "Game entry stopped" : (avsReady ? "Launcher stopped" : "AVS startup stopped"))
                     showStatus("\(status) at \(address)\n\n\(reason)\n\n\(trace)")
                     output.setContentOffset(.zero, animated: false)

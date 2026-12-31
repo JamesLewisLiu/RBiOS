@@ -58,6 +58,7 @@ struct OriginalDeviceBoot::Impl {
     AvsTasks &tasks;
     CabinetBoard board;
     std::shared_ptr<CabinetControls> controls;
+    ReadSecuritySlots readSecuritySlots = nullptr;
     bool pollNative(State &s) {
         const auto sample = controls->nativeState();
         s.inputSamples = sample.samples;
@@ -124,10 +125,16 @@ struct OriginalDeviceBoot::Impl {
                     break;
                 case 4:
                     if (!owner.pollNative(s)) { s.phase = 3; break; }
-                    // 1005B850 reports 50 when no security service is bound.
-                    // 1005C4D0 records the failure separately from input.
-                    s.securityResult = 50;
-                    s.securityStatus = s.securityDetail = 3;
+                    // MBR expects both logical slots, in device order. Keep
+                    // the missing-service path independent of surface readiness.
+                    if (owner.readSecuritySlots)
+                        s.securitySlots = owner.readSecuritySlots();
+                    if (s.securitySlots == SecuritySlots{0x100, 0x101}) {
+                        s.securityStatus = 1;
+                    } else {
+                        s.securityResult = 50;
+                        s.securityStatus = s.securityDetail = 3;
+                    }
                     s.phase = 6;
                     break;
                 case 6:
@@ -138,7 +145,7 @@ struct OriginalDeviceBoot::Impl {
                     s.phase = 26;
                     break;
                 case 26:
-                    s.workerError = true;
+                    s.workerError = s.status != 1 || s.securityStatus != 1;
                     s.running = false;
                     lock.lock();
                     owner.info = s;
@@ -186,12 +193,13 @@ struct OriginalDeviceBoot::Impl {
     }
 };
 OriginalDeviceBoot::OriginalDeviceBoot(AvsNativeFilesystem &files, AvsTasks &tasks, OpenPort open,
-                                       std::shared_ptr<CabinetControls> controls)
+                                       std::shared_ptr<CabinetControls> controls, ReadSecuritySlots readSlots)
     : impl_(std::make_unique<Impl>(files, tasks)) {
     impl_->board.provider = std::move(open);
     if (!impl_->board.provider && controls && controls->nativeState().enabled) {
         impl_->info.nativeInput = true;
         impl_->controls = std::move(controls);
+        impl_->readSecuritySlots = readSlots;
     }
 }
 OriginalDeviceBoot::~OriginalDeviceBoot() {

@@ -1,6 +1,6 @@
 #include "rb/OriginalLauncher.hpp"
 #include "rb/AvsPropertyPath.hpp"
-#include "rb/BuildIdentity.hpp"
+#include "rb/MbrSecurityPlug.hpp"
 #include <algorithm>
 
 namespace rb {
@@ -129,9 +129,10 @@ void OriginalLauncher::loadConfiguration() {
     }
     const auto build = model+":"+dest+":"+spec+":"+rev+":"+ext;
     if (build != sourceBuild) throw Error("EA3 software identity does not match the supported original build");
-    const auto initCode = model+dest+spec+rev+ext;
-    std::copy(initCode.begin(),initCode.end(),code_.begin());
-    env_.addString("profile","soft_id_code",build);
+    const auto plug = mbrSecurityPlugProfile(build);
+    code_ = plug.initCode;
+    for (const auto &field : plug.profile.children)
+        env_.addString("profile", field.name, field.string());
     // The supplied MBR launcher applies these fixed cabinet defaults only
     // when the corresponding property is absent. Never generate a PCB ID,
     // insert a player/card identity or persist/transmit these working nodes.

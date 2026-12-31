@@ -9,6 +9,7 @@
 #include "rb/AvsDefaultFile.hpp"
 #include "rb/AvsNativeRuntime.hpp"
 #include "rb/BuildIdentity.hpp"
+#include "rb/MbrSecurityPlug.hpp"
 #include <memory>
 #include <string_view>
 
@@ -298,6 +299,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             auto audio = std::make_shared<std::atomic<rb::AppleAudioState>>(rb::AppleAudioState::ready);
             context.game.display = rb::appleGameDisplay(display,cancel,{},audio);
             context.game.display->controls()->enableNativeInput();
+            context.game.readSecuritySlots = rb::MbrSecurityPlug::update;
             context.sound = rb::appleGameAudio(nil,audio);
             __weak RBOriginalStartup *weakOwner = self;
             context.onRuntimeFailure = [weakOwner,cancel](auto stage, const std::string &detail) {
@@ -376,6 +378,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"gameBootStep": @(state.game.processes.step),
             @"gameBootError": @(state.game.processes.errorNumber),
             @"gameWaitingForInput": @(state.game.processes.waitingForInput),
+            @"gameDeviceReady": @(state.stage == rb::AvsNativeRuntime::Stage::gameDeviceReady && !state.failed),
             @"gameDeviceTaskJoined": @(state.game.processes.device.joined),
             @"gameUsbStatus": @(state.game.processes.device.nativeInput ? 0 : state.game.processes.device.status),
             @"nativeInputReady": @(state.game.processes.device.nativeReady),

@@ -118,7 +118,8 @@ class OriginalGameMain {
         deviceCollect,
         deviceError,
         devicePanel,
-        deviceWait
+        deviceWait,
+        deviceReady
     };
     using BeforeFrame = std::function<void(FramePart)>;
     struct Frames {
@@ -140,6 +141,7 @@ class OriginalGameMain {
         Wait delay;
         uint32_t windowMode = 0;
         OriginalDeviceBoot::OpenPort cabinetPort = {};
+        OriginalDeviceBoot::ReadSecuritySlots readSecuritySlots = nullptr;
     };
     struct State {
         OriginalWindow window;

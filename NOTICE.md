@@ -6,6 +6,8 @@ Format analysis references [mon/kbinxml](https://github.com/mon/kbinxml) 2.2 (MI
 
 AP2/BSI/GE2D interpretation references [DragonMinded/bemaniutils](https://github.com/DragonMinded/bemaniutils), fixed commit 1e66fcd780afb3088ce8e78c88615a143db492ee, under the Unlicense. The independent Python sampler is host-only. Its license is preserved in [docs/licenses/bemaniutils-UNLICENSE.txt](docs/licenses/bemaniutils-UNLICENSE.txt); coverage is in [AFP_TIMELINE](docs/AFP_TIMELINE.md).
 
+The offline MBR Security Plug model follows the observable device results and profile formatting in spice2x [misc/device.cpp](https://github.com/JamesLewisLiu/spice2x.github.io/blob/dfab597a65e3be25594a30bfefbebe451bf51404/src/spice2x/misc/device.cpp) and [avs/ea3.cpp](https://github.com/JamesLewisLiu/spice2x.github.io/blob/dfab597a65e3be25594a30bfefbebe451bf51404/src/spice2x/avs/ea3.cpp) (GPLv3). It does not load spice2x or install Windows hooks.
+
 KBinXML reference license:
 
 ```text

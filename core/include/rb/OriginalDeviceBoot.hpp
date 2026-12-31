@@ -19,6 +19,8 @@ class OriginalDeviceBoot {
         virtual ~Endpoint() = default;
     };
     using OpenPort = std::function<std::unique_ptr<Endpoint>(Port)>;
+    using SecuritySlots = std::array<int32_t, 2>;
+    using ReadSecuritySlots = SecuritySlots (*)() noexcept;
     struct State {
         uint32_t task = 0, phase = 0, delays = 0, timeout = 0, openAttempts = 0;
         int32_t admission = 0, factoryMount = 0, deviceResult = 0, status = 0, detail = 0;
@@ -27,9 +29,11 @@ class OriginalDeviceBoot {
         bool nativeInput = false, nativeReady = false;
         uint32_t settleTicks = 0, inputSamples = 0;
         int32_t securityStatus = 0, securityDetail = 0, securityResult = 0;
+        SecuritySlots securitySlots{};
         bool running = false, workerError = false, joined = false, failed = false;
     };
-    OriginalDeviceBoot(AvsNativeFilesystem &, AvsTasks &, OpenPort = {}, std::shared_ptr<CabinetControls> = {});
+    OriginalDeviceBoot(AvsNativeFilesystem &, AvsTasks &, OpenPort = {},
+                       std::shared_ptr<CabinetControls> = {}, ReadSecuritySlots = nullptr);
     ~OriginalDeviceBoot();
     OriginalDeviceBoot(const OriginalDeviceBoot &) = delete;
     OriginalDeviceBoot &operator=(const OriginalDeviceBoot &) = delete;
