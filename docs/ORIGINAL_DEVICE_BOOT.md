@@ -12,17 +12,24 @@ hardware. The input provider does not supply security credentials.
 
 1005C5E0 state 2 publishes the input check and makes eleven counter
 increments followed by the exit tick. A lost surface during settling
-routes to the input failure. The next state is 4. On iPad no security
-service is installed. The missing-provider result of 1005B850 is 50.
-1005C4D0 sets the second check to status 3 and detail 3. State 6 queues
-26, which joins through the existing task owner. The 100EAC50 error
-handler uses 100F4E80, original dialog row 2 and its own switch policy.
-The expected device screen is SECURITY ERROR 5-1502-0000. This is a
-real stopping point and does not establish a successful boot.
+routes to the input failure. State 4 samples the two logical Security Plug
+slots. The iPad launcher binds the offline spice2x MBR model independently
+of the input surface. The launcher publishes `security_code` and
+`secplug_b_security_code` alongside `soft_id_code` in the session profile.
+No physical plug, online authentication or player identity is provided.
+
+The native adapter accepts the MBR pair in order (0x100, 0x101). State 6
+queues 26 and the existing task owner joins. After the boot delay the
+dispatcher replaces boot with application scene 2. Diagnostics report
+this handoff, not completion of later scenes or the other cabinet checks.
+An absent or mismatched pair retains the missing-service result 50,
+status and detail 3, and SECURITY ERROR 5-1502-0000. This is an offline
+device model, not an instruction comparison of the physical success path.
 
 The mounted launcher comparison uses --native-input and --record-display
 separately. The former supplies an attached input surface to the host
-recorder. The latter retains the unavailable physical USB branch. No
+recorder without a plug provider, preserving the security error fixture.
+The latter retains the unavailable physical USB branch. No
 hardware, identity or external account is involved.
 
 ## Physical USB provider unavailable

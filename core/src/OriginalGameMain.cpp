@@ -642,6 +642,7 @@ struct OriginalGameMain::Impl {
         Tick ticks;
         OriginalEntryIdentity identity;
         OriginalDeviceBoot::OpenPort cabinetPort;
+        OriginalDeviceBoot::ReadSecuritySlots readSecuritySlots = nullptr;
         OriginalControlTable controlTable;
         OriginalProcesses::AppSelection selection;
         OriginalCabinetInput input;
@@ -792,6 +793,7 @@ struct OriginalGameMain::Impl {
         seed(identity, in.tick);
         app->identity = identity;
         app->cabinetPort = std::move(in.cabinetPort);
+        app->readSecuritySlots = in.readSecuritySlots;
         app->ticks = std::move(in.tick);
         info.window = OriginalWindow::forMode(in.windowMode);
         enter(Part::delay);
@@ -1173,7 +1175,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
         if (before)
             before(part);
     };
-    bool collecting = false, waiting = false;
+    bool collecting = false, publishing = false;
     OriginalProcesses::BootServices services;
     services.controlTable = &app.controlTable;
     OriginalProcesses::Logo logo{};
@@ -1310,7 +1312,8 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     services.startDevice = [&] {
         enter(FramePart::deviceTask);
         s.deviceBoot =
-            std::make_unique<OriginalDeviceBoot>(files, tasks, std::move(app.cabinetPort),controls);
+            std::make_unique<OriginalDeviceBoot>(files, tasks, std::move(app.cabinetPort),
+                                                 controls, app.readSecuritySlots);
         return s.deviceBoot->start();
     };
     services.collectDevice = [&] {
@@ -1413,19 +1416,27 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             frames.update = s.update->state();
             if (frames.update.failed || frames.update.transferRequested)
                 throw Error("Game package watcher cannot continue on this mount");
-            if (process.waitingForInput) {
-                if (!waiting) {
+            // finishFrame routes the scene replacement after the worker joins
+            // and the boot callback observes its delay. Publish that handoff,
+            // not just the error wait, and keep reporting subsequent frames.
+            if (!publishing) {
+                if (process.waitingForInput)
                     enter(FramePart::deviceWait);
-                    waiting = true;
-                }
-                s.info.processes = process;
-                s.info.graphics = s.graphics.state();
-                s.info.network = s.localNetwork.state();
-                if (!publish(s.info)) {
-                    app.processes->stop();
-                    s.info.mainTestBound = false;
-                    return;
-                }
+                else if (process.device.joined && !process.device.workerError && !process.callbackBound) {
+                    if (!app.processes->contains(2))
+                        throw Error("Boot could not admit application scene 2");
+                    enter(FramePart::deviceReady);
+                } else
+                    continue;
+                publishing = true;
+            }
+            s.info.processes = process;
+            s.info.graphics = s.graphics.state();
+            s.info.network = s.localNetwork.state();
+            if (!publish(s.info)) {
+                app.processes->stop();
+                s.info.mainTestBound = false;
+                return;
             }
         }
     } catch (...) {

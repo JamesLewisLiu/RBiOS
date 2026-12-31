@@ -1047,11 +1047,11 @@ struct AvsNativeRuntime::Impl {
                                                 Stage::gameUpdate,Stage::gameProgress,Stage::gameFrameDisplay,Stage::gameBootLabels,
                                                 Stage::gameFramePresent,Stage::gameFrameSound,Stage::gameDeviceTask,
                                                 Stage::gameDeviceCollect,Stage::gameDeviceError,Stage::gameDevicePanel,
-                                                Stage::gameDeviceWait};
-                                            static_assert(std::size(stages)==size_t(OriginalGameMain::FramePart::deviceWait)+1);
+                                                Stage::gameDeviceWait,Stage::gameDeviceReady};
+                                            static_assert(std::size(stages)==size_t(OriginalGameMain::FramePart::deviceReady)+1);
                                             enter(stages[size_t(part)]);
                                         },checkCancellation,[&](const OriginalGameMain::State &running) {
-                                            // Publish the first actual error wait without parking the game thread.
+                                            // Publish the boot handoff or error wait without parking the game thread.
                                             // The original callback, mailbox and Metal passes continue on the owner.
                                             const auto status=ea3->statusSnapshot();
                                             if(!published){
@@ -1066,13 +1066,17 @@ struct AvsNativeRuntime::Impl {
                                                 if (device.nativeInput) {
                                                     report.trace.push_back("iPad input samples " + std::to_string(device.inputSamples) +
                                                         ", status " + std::to_string(device.status) + ", physical P4IO unavailable");
-                                                    if (device.securityStatus) report.trace.push_back("Security service unavailable, result " +
+                                                    if (device.securityStatus == 1)
+                                                        report.trace.push_back("Offline MBR Security Plug: both slots detected");
+                                                    else if (device.securityStatus == 3) report.trace.push_back("Security service unavailable, result " +
                                                         std::to_string(device.securityResult));
                                                 } else if(device.joined)report.trace.push_back("Device task joined; USB I/O status "+
                                                     std::to_string(device.status)+", detail "+std::to_string(device.detail));
                                                 report.trace.push_back("Boot scene: "+std::to_string(frames.presented)+" frames presented, "+
                                                     std::to_string(frames.labels)+" labels and "+std::to_string(frames.vertices)+" glyph vertices on last frame");
-                                                report.message=device.securityStatus == 3 ? "Security device service unavailable. Native input is active." :
+                                                report.message=report.stage == Stage::gameDeviceReady ?
+                                                    "Native input and simulated MBR Security Plug ready. Boot handed off to scene 2." :
+                                                    device.securityStatus == 3 ? "Security device service unavailable. Native input is active." :
                                                     device.nativeInput ? "Native cabinet input is unavailable." :
                                                     device.joined?"Original USB I/O error: cabinet hardware unavailable. The scene is waiting for input.":
                                                     "Device task admission failed. The boot error handler is waiting for input.";
@@ -1492,6 +1496,7 @@ const char *AvsNativeRuntime::address(Stage stage) noexcept {
     case Stage::gameDeviceError: return "reflecbeat.dll:0x100EAC50";
     case Stage::gameDevicePanel: return "reflecbeat.dll:0x100F5300";
     case Stage::gameDeviceWait: return "reflecbeat.dll:0x100EAC8B";
+    case Stage::gameDeviceReady: return "reflecbeat.dll:0x100EB399";
     }
     return "Unknown AVS stage";
 }

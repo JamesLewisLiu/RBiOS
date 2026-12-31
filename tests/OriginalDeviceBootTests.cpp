@@ -4,6 +4,8 @@
 #include "rb/AvsTasks.hpp"
 #include "rb/AvsThreadLocal.hpp"
 #include "rb/OriginalDeviceBoot.hpp"
+#include "rb/OriginalCabinetInput.hpp"
+#include "rb/MbrSecurityPlug.hpp"
 #include <chrono>
 #include <fstream>
 #include <future>
@@ -137,6 +139,30 @@ void run(Root &root, bool inspect) {
               files.registry().mountedCount() == 1);
     }
     CHECK(fs::remove(root.file));
+    for (bool attached : {false, true}) {
+        auto controls = std::make_shared<CabinetControls>();
+        controls->enableNativeInput();
+        controls->setSurfaceActive(attached);
+        controls->sample();
+        Device::ReadSecuritySlots reversed = []() noexcept { return Device::SecuritySlots{0x101, 0x100}; };
+        Device device(files, tasks, {}, controls, attached ? reversed : MbrSecurityPlug::update);
+        CHECK(device.start());
+        const auto deadline = std::chrono::steady_clock::now() + 3s;
+        auto state = device.collect();
+        while (state.running && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(1ms);
+            state = device.collect();
+        }
+        CHECK(state.joined && !state.failed && state.workerError && !state.openAttempts);
+        if (attached) {
+            CHECK(state.status == 1 && state.securityStatus == 3 && state.securityResult == 50);
+            CHECK(state.securitySlots == reversed());
+        } else {
+            CHECK(state.status == 3 && !state.securityStatus && !state.securityResult);
+            CHECK(state.securitySlots == Device::SecuritySlots{});
+        }
+        workers.waitIdle(0);
+    }
     // No spare task record. The admission error must not be reported as
     // a completed worker or as a hardware check.
     std::promise<int> release;

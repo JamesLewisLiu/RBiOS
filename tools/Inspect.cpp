@@ -1,6 +1,7 @@
 #include "rb/Assets.hpp"
 #include "rb/Chart.hpp"
 #include "rb/Judgment.hpp"
+#include "rb/MbrSecurityPlug.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
@@ -11,6 +12,22 @@
 using namespace rb;
 int main(int argc, char **argv) {
     try {
+        if (argc >= 2 && std::string_view(argv[1]) == "--secplug") {
+            if (argc != 2)
+                throw Error("usage: rbinspect --secplug");
+            const auto slots = MbrSecurityPlug::update();
+            const auto plug = mbrSecurityPlugProfile();
+            std::cout << "{\"slots\":[" << slots[0] << ',' << slots[1] << "],\"profile\":{";
+            bool first = true;
+            for (const auto &field : plug.profile.children) {
+                if (!first)
+                    std::cout << ',';
+                std::cout << '"' << field.name << "\":\"" << field.string() << '"';
+                first = false;
+            }
+            std::cout << "}}\n";
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--property-roundtrip") {
 #ifdef _WIN32
             _setmode(_fileno(stdin), _O_BINARY);
@@ -106,7 +123,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (argc != 2)
-            throw Error("usage: rbinspect GAME_ROOT | --seed N");
+            throw Error("usage: rbinspect GAME_ROOT | --seed N | --secplug");
         std::filesystem::path root = argv[1];
         size_t charts = 0, objects = 0, ifs = 0, audio = 0, errors = 0, frames = 0, images = 0,
                imageBytes = 0;

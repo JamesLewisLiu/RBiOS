@@ -11,6 +11,7 @@
 #include "rb/AvsThreadLocal.hpp"
 #include "rb/AvsXmlProperty.hpp"
 #include "rb/OriginalLauncher.hpp"
+#include "rb/MbrSecurityPlug.hpp"
 #include <algorithm>
 #include <chrono>
 #include <future>
@@ -220,7 +221,8 @@ void soundPersistence(const Fixture &f) {
 }
 auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platform,
             const Property *config = nullptr,Runtime::BeforeStage before = {},bool interruptDelay=false,
-            std::shared_ptr<rb::test::DisplayRecorder> display={},bool failAfterStart=false) {
+            std::shared_ptr<rb::test::DisplayRecorder> display={},bool failAfterStart=false,
+            OriginalDeviceBoot::ReadSecuritySlots readSlots=nullptr) {
     auto image = importAvsBootConfig(config);
     if (!config) {
         image[88] = 2;
@@ -245,7 +247,8 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
         context.sound=audio;
         context.fonts=config?rb::test::windowsFonts():std::make_shared<rb::test::RecordingFonts>();
         context.game.display = display;
-        context.gameTables = [&root,config] {
+        context.game.readSecuritySlots = readSlots;
+        context.gameTables = [&root,config,readSlots] {
             if (config) return OriginalGameTables::read(readFile((root/"modules/reflecbeat.dll").string()));
             OriginalGameTables tables;
             tables.itemCounts.fill(2);
@@ -255,6 +258,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             tables.fonts=rb::test::FontFixture::table();
             tables.bootText=rb::test::FontFixture::labels();
             rb::test::TestMainRig::populate(tables);
+            if (readSlots) tables.processes.rows.push_back({2,4,0x10001380});
             return tables;
         };
     }
@@ -303,15 +307,19 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
         CHECK(!runtime.report().game.frames.input.panelHeld && runtime.report().game.processes.waitingForInput);
         CHECK(next.game.processes.dialogDraws>=result.game.processes.dialogDraws+2);
         CHECK(next.game.graphics.afp.allocations==result.game.graphics.afp.allocations);
-        if (failAfterStart) {
-            display->failFrame = true;
-            while (!runtime.report().failed && std::chrono::steady_clock::now()<deadline)
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
+        if (failAfterStart) display->failFrame = true;
+    }
+    if (failAfterStart) {
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+        while (!runtime.report().failed && std::chrono::steady_clock::now()<deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     runtime.stop();
     CHECK(notifications == unsigned(failAfterStart));
-    if (failAfterStart) CHECK(failure == "Boot display failed" && runtime.report().message == failure);
+    if (failAfterStart) {
+        CHECK(failure == (readSlots ? "Game window closed during startup" : "Boot display failed"));
+        CHECK(runtime.report().message == failure);
+    }
     if(display) CHECK(!display->controls()->active() && !display->controls()->cardRequested());
     if(result.stage==Stage::gameDeviceWait && !result.failed) CHECK(runtime.report().failed==failAfterStart);
     CHECK(!runtime.report().game.graphics.initialized && !runtime.report().game.graphics.allocatorMutex);
@@ -568,6 +576,24 @@ void startup(const Fixture &f) {
         CHECK(p.device.inputSamples && p.device.settleTicks==11);
         CHECK(p.device.securityStatus==3 && p.device.securityDetail==3 && p.device.securityResult==50);
         CHECK(!port->active() && !port->nativeState().attached);
+    }
+    {
+        auto display = std::make_shared<rb::test::DisplayRecorder>(3);
+        display->controls()->enableNativeInput();
+        display->controls()->setSurfaceActive(true);
+        // Close at the next poll after the real dispatcher retires boot. The
+        // fixture only supplies resources for the boot display, not gameplay.
+        const auto result = launch(f.root,f.backup,writable,nullptr,[&](Stage stage) {
+            if (stage == Stage::gameDeviceReady) display->closeAtPoll = true;
+        },false,display,true,MbrSecurityPlug::update);
+        const auto &p = result.game.processes;
+        CHECK(!result.failed && result.stage == Stage::gameDeviceReady && result.ea3BootReturned);
+        CHECK(p.device.joined && p.device.nativeReady && !p.device.workerError && !p.device.openAttempts);
+        CHECK(p.device.securitySlots == MbrSecurityPlug::update());
+        CHECK(p.device.securityStatus == 1 && !p.device.securityDetail && !p.device.securityResult);
+        CHECK(!p.waitingForInput && !p.errorHandler && !p.errorNumber && !p.dialogDraws);
+        CHECK(!p.callbackBound && p.routed == 3 && p.active == 1 && !p.testRequested);
+        CHECK(result.game.frames.labels == 30 && !display->panels);
     }
     {
         auto recorder = std::make_shared<rb::test::DisplayRecorder>(3);

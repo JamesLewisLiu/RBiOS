@@ -57,7 +57,7 @@ public:
         gameInitialized, gameLoop, gameFrameCounter, gamePump, gameFrameErrors, gameFrameNetwork,
         gameFrameGraphics, gameFrameProcesses, gameSceneEnter, gameUpdate, gameProgress,
         gameFrameDisplay, gameBootLabels, gameFramePresent, gameFrameSound, gameDeviceTask,
-        gameDeviceCollect,gameDeviceError,gameDevicePanel,gameDeviceWait };
+        gameDeviceCollect,gameDeviceError,gameDevicePanel,gameDeviceWait,gameDeviceReady };
     enum class Status { idle, starting, blocked, booted, failed, stopped };
     struct Context {
         AvsArena standard, avs;
