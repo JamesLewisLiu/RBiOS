@@ -1,5 +1,6 @@
 #pragma once
 #include "rb/OriginalGameMain.hpp"
+#include <atomic>
 #include <map>
 
 namespace rb::test {
@@ -52,7 +53,8 @@ struct DisplayRecorder final : OriginalDisplay {
     unsigned panels = 0;
     uint32_t firstVertices = 0, panelSheet = 0;
     std::array<FontVertex, 6> panel{};
-    bool closeAtPoll = false, failFrame = false;
+    bool closeAtPoll = false;
+    std::atomic<bool> failFrame{false};
     std::vector<FontVertex> lastFrame;
     bool pollGameEvents() override {
         require(bmBound && order == "WGDPTB" && polls == frames);

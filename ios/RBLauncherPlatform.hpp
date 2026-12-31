@@ -3,6 +3,7 @@
 #include "rb/OriginalGameMain.hpp"
 #include <atomic>
 #ifdef __OBJC__
+#include "RBSystemSound.hpp"
 @class RBOriginalDisplay;
 #endif
 namespace rb {
@@ -12,6 +13,7 @@ LauncherPlatform appleLauncherPlatform();
 #ifdef __OBJC__
 std::shared_ptr<OriginalDisplay> appleGameDisplay(RBOriginalDisplay *display,
                                                  std::shared_ptr<std::atomic<bool>> cancelled,
-                                                 std::function<void(const uint32_t *)> inspectTarget={});
+                                                 std::function<void(const uint32_t *)> inspectTarget={},
+                                                 AppleAudioStatus audio={});
 #endif
 }

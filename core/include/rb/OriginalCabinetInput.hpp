@@ -54,6 +54,8 @@ class CabinetControls {
         uint32_t samples = 0;
         uint8_t held = 0;
         unsigned contacts = 0;
+        uint32_t lastPressSample = 0;
+        uint8_t lastPressed = 0;
     };
     NativeState nativeState() const;
 

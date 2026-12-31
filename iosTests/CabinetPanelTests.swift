@@ -3,15 +3,20 @@ import UIKit
 @testable import RBiOS
 
 final class CabinetPanelTests: XCTestCase {
+    private let notifications = NotificationCenter()
+
     private final class Sink: CabinetInputSink {
         var active = true
+        var acceptsInput = true
         var cardRequested = false
         var held = Set<Int>()
+        var attempts = 0
         var edges = 0
         var releases = 0
         var inserts = 0
         func send(_ key: RBCabinetKey, down: Bool) -> Bool {
-            guard active else { return false }
+            attempts += 1
+            guard active, acceptsInput else { return false }
             if down { held.insert(key.rawValue) } else { held.remove(key.rawValue) }
             edges += 1
             return true
@@ -32,7 +37,7 @@ final class CabinetPanelTests: XCTestCase {
         return nil
     }
     private func panel(_ sink: Sink) -> CabinetPanel {
-        let panel = CabinetPanel(sink: sink)
+        let panel = CabinetPanel(sink: sink, notifications: notifications)
         panel.frame = CGRect(x: 0, y: 0, width: 768, height: 1024)
         panel.setNeedsLayout()
         panel.layoutIfNeeded()
@@ -73,6 +78,70 @@ final class CabinetPanelTests: XCTestCase {
         view.dismissPanel()
         XCTAssertEqual(sink.releases, 1)
     }
+    func testDragReentryEndsWithItsTouchAndLeavesOtherKeysHeld() throws {
+        let sink = Sink()
+        let view = panel(sink)
+        let service = try XCTUnwrap(find(view, "cabinet.service") as? UIButton)
+        let left = try XCTUnwrap(find(view, "cabinet.left") as? UIButton)
+        service.sendActions(for: .touchDown)
+        left.sendActions(for: .touchDragEnter)
+        XCTAssertEqual(sink.attempts, 1)
+        for end in [UIControl.Event.touchUpInside, .touchUpOutside, .touchCancel] {
+            let baseline = sink.attempts
+            left.sendActions(for: .touchDown)
+            left.sendActions(for: .touchDragOutside)
+            XCTAssertEqual(sink.held, [RBCabinetKey.service.rawValue])
+            left.sendActions(for: .touchDragExit)
+            left.sendActions(for: .touchDragEnter)
+            XCTAssertEqual(sink.held, [RBCabinetKey.service.rawValue, RBCabinetKey.left.rawValue])
+            left.sendActions(for: .touchDragExit)
+            left.sendActions(for: end)
+            left.sendActions(for: .touchDragEnter)
+            XCTAssertEqual(sink.attempts, baseline + 4)
+            XCTAssertEqual(sink.held, [RBCabinetKey.service.rawValue])
+            XCTAssertNil(left.accessibilityValue)
+        }
+        left.sendActions(for: .touchDown)
+        left.endTracking(nil, with: nil)
+        XCTAssertEqual(sink.held, [RBCabinetKey.service.rawValue])
+        XCTAssertEqual(sink.releases, 0)
+        let beforeCancel = sink.attempts
+        service.cancelTracking(with: nil)
+        XCTAssertTrue(sink.held.isEmpty)
+        service.sendActions(for: .touchCancel)
+        XCTAssertEqual(sink.attempts, beforeCancel + 1)
+        view.dismissPanel()
+    }
+    func testRejectedPressAndInactiveLeaseDoNotProduceExtraEdges() throws {
+        let sink = Sink()
+        let view = panel(sink)
+        let key = try XCTUnwrap(find(view, "cabinet.enter") as? UIButton)
+        sink.acceptsInput = false
+        XCTAssertFalse(key.accessibilityActivate())
+        key.sendActions(for: .touchDown)
+        sink.acceptsInput = true
+        key.sendActions(for: .touchDragEnter)
+        key.sendActions(for: .touchUpInside)
+        XCTAssertEqual(sink.attempts, 2)
+        XCTAssertEqual(sink.edges, 0)
+
+        key.sendActions(for: .touchDown)
+        XCTAssertEqual(key.accessibilityValue, "Held")
+        XCTAssertFalse(key.accessibilityActivate())
+        key.isEnabled = false
+        XCTAssertTrue(sink.held.isEmpty)
+        key.isEnabled = true
+        key.sendActions(for: .touchDown)
+        sink.active = false
+        key.sendActions(for: .touchCancel)
+        key.sendActions(for: .touchDown)
+        XCTAssertFalse(key.accessibilityActivate())
+        XCTAssertNil(key.accessibilityValue)
+        view.dismissPanel()
+        XCTAssertEqual(sink.attempts, 5)
+        XCTAssertEqual(sink.edges, 3)
+        XCTAssertTrue(sink.held.isEmpty)
+    }
     func testPrivateEntryAndBackgroundRelease() throws {
         let sink = Sink()
         let view = panel(sink)
@@ -96,11 +165,89 @@ final class CabinetPanelTests: XCTestCase {
         XCTAssertTrue(entry.isEnabled)
         entry.text = "unfinished"
         try XCTUnwrap(find(view, "cabinet.down") as? UIButton).sendActions(for: .touchDown)
-        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        notifications.post(name: UIApplication.willResignActiveNotification, object: nil)
+        XCTAssertTrue(view.isHidden)
         XCTAssertTrue(sink.held.isEmpty)
         XCTAssertTrue((entry.text ?? "").isEmpty)
         XCTAssertEqual(sink.releases, 1)
         XCTAssertEqual(sink.inserts, 2)
+    }
+    func testBackgroundOrActivationAloneRetiresAllTouchesOnce() throws {
+        for name in [UIApplication.didEnterBackgroundNotification, UIApplication.willEnterForegroundNotification,
+                     UIApplication.didBecomeActiveNotification] {
+            let sink = Sink()
+            let view = panel(sink)
+            let test = try XCTUnwrap(find(view, "cabinet.test") as? UIButton)
+            let up = try XCTUnwrap(find(view, "cabinet.up") as? UIButton)
+            var dismissals = 0
+            view.onDismiss = { dismissals += 1 }
+            test.sendActions(for: .touchDown)
+            up.sendActions(for: .touchDown)
+            notifications.post(name: name, object: nil)
+            XCTAssertTrue(sink.held.isEmpty)
+            XCTAssertEqual(sink.edges, 4)
+            XCTAssertNil(test.accessibilityValue)
+            XCTAssertNil(up.accessibilityValue)
+            notifications.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+            test.sendActions(for: .touchDragEnter)
+            up.sendActions(for: .touchUpInside)
+            view.dismissPanel()
+            XCTAssertEqual(sink.attempts, 4)
+            XCTAssertEqual(sink.releases, 1)
+            XCTAssertEqual(dismissals, 1)
+        }
+    }
+    func testDetachedPanelCannotAffectReopenedPanelOnSameSink() throws {
+        let sink = Sink()
+        let old = panel(sink)
+        let parent = UIView(frame: old.bounds)
+        parent.addSubview(old)
+        let oldKey = try XCTUnwrap(find(old, "cabinet.test") as? UIButton)
+        let entry = try XCTUnwrap(find(old, "cabinet.identifier") as? UITextField)
+        var dismissals = 0
+        old.onDismiss = { dismissals += 1 }
+        entry.text = "unfinished"
+        oldKey.sendActions(for: .touchDown)
+        old.removeFromSuperview()
+        XCTAssertEqual(dismissals, 1)
+        XCTAssertTrue(sink.held.isEmpty)
+        XCTAssertTrue((entry.text ?? "").isEmpty)
+        XCTAssertFalse(oldKey.isEnabled)
+
+        let current = panel(sink)
+        parent.addSubview(current)
+        let currentKey = try XCTUnwrap(find(current, "cabinet.test") as? UIButton)
+        currentKey.sendActions(for: .touchDown)
+        let baseline = sink.attempts
+        oldKey.isEnabled = true
+        oldKey.sendActions(for: .touchDown)
+        oldKey.sendActions(for: .touchUpInside)
+        XCTAssertFalse(oldKey.accessibilityActivate())
+        old.dismissPanel()
+        XCTAssertEqual(sink.attempts, baseline)
+        XCTAssertEqual(sink.held, [RBCabinetKey.test.rawValue])
+        XCTAssertEqual(sink.releases, 1)
+        XCTAssertEqual(dismissals, 1)
+        current.dismissPanel()
+    }
+    func testAncestorWindowDetachDoesNotRestoreStalePanel() throws {
+        let sink = Sink()
+        let view = panel(sink)
+        let window = UIWindow(frame: view.bounds)
+        let parent = UIView(frame: view.bounds)
+        window.addSubview(parent)
+        parent.addSubview(view)
+        XCTAssertTrue(view.window === window)
+        let key = try XCTUnwrap(find(view, "cabinet.coin") as? UIButton)
+        key.sendActions(for: .touchDown)
+        parent.removeFromSuperview()
+        XCTAssertEqual(sink.releases, 1)
+        XCTAssertTrue(sink.held.isEmpty)
+        window.addSubview(parent)
+        XCTAssertTrue(view.isHidden)
+        XCTAssertFalse(key.accessibilityActivate())
+        view.removeFromSuperview()
+        XCTAssertEqual(sink.releases, 1)
     }
     func testStartupUsesHiddenRightEdgeControls() throws {
         let nav = try XCTUnwrap((UIApplication.shared.delegate as? AppDelegate)?.window?.rootViewController as? UINavigationController)

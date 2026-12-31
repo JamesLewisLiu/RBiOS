@@ -17,7 +17,9 @@ private final class CabinetKeyButton: UIButton {
     private let color: UIColor
     private let base = UIColor(white: 0.175, alpha: 1)
     private weak var sink: CabinetInputSink?
-    private var pressed = false
+    // Only a drag out of an accepted press can arm a drag back in.
+    private enum TouchState { case idle, held, outside }
+    private var touchState = TouchState.idle
 
     init(_ key: RBCabinetKey, label: String, symbol: String? = nil,
          color: UIColor = .white, sink: CabinetInputSink) {
@@ -38,38 +40,69 @@ private final class CabinetKeyButton: UIButton {
             setTitle(label, for: .normal)
         }
         paint()
-        addTarget(self, action: #selector(down), for: [.touchDown, .touchDragEnter])
-        addTarget(self, action: #selector(up), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+        addTarget(self, action: #selector(down), for: .touchDown)
+        addTarget(self, action: #selector(dragEnter), for: .touchDragEnter)
+        addTarget(self, action: #selector(dragExit), for: [.touchDragExit, .touchDragOutside])
+        addTarget(self, action: #selector(endTouch), for: [.touchUpInside, .touchUpOutside, .touchCancel])
     }
     required init?(coder: NSCoder) { fatalError("Programmatic control") }
 
     private func paint() {
+        let pressed = touchState == .held
         backgroundColor = pressed ? color : base
         tintColor = pressed ? .black : color
         setTitleColor(tintColor, for: .normal)
         accessibilityValue = pressed ? "Held" : nil
     }
-    @objc private func down() {
-        guard isEnabled, !pressed, sink?.send(key, down: true) == true else { return }
-        pressed = true
+    private func press() -> Bool {
+        guard isEnabled, touchState == .idle, let sink = sink, sink.active,
+              sink.send(key, down: true) else { return false }
+        touchState = .held
         paint()
+        return true
     }
-    @objc func up() {
-        guard pressed else { return }
-        _ = sink?.send(key, down: false)
-        pressed = false
+    private func releaseKey() -> Bool {
+        let held = touchState == .held
+        touchState = .idle
+        guard held else { return false }
         paint()
+        guard let sink = sink, sink.active else { return false }
+        return sink.send(key, down: false)
+    }
+    @objc private func down() {
+        if touchState == .outside { touchState = .idle }
+        _ = press()
+    }
+    @objc private func dragEnter() {
+        if touchState == .outside { down() }
+    }
+    @objc private func dragExit() {
+        if touchState == .held, releaseKey() { touchState = .outside }
+    }
+    @objc private func endTouch() { _ = releaseKey() }
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        endTouch()
+        super.endTracking(touch, with: event)
+    }
+    override func cancelTracking(with event: UIEvent?) {
+        endTouch()
+        super.cancelTracking(with: event)
+    }
+    override var isEnabled: Bool {
+        didSet { if !isEnabled { endTouch() } }
+    }
+    func retire() {
+        isEnabled = false
+        sink = nil
     }
     override func accessibilityActivate() -> Bool {
-        guard isEnabled, !pressed, sink?.active == true else { return false }
-        down()
-        up()
-        return true
+        press() && releaseKey()
     }
 }
 
 final class CabinetPanel: UIView {
     private let sink: CabinetInputSink
+    private let notifications: NotificationCenter
     private let sheet = UIView()
     private let scroll = UIScrollView()
     private let contents = UIStackView()
@@ -84,8 +117,9 @@ final class CabinetPanel: UIView {
     private let secondary = UIColor(white: 0.76, alpha: 1)
     var onDismiss: (() -> Void)?
 
-    init(sink: CabinetInputSink) {
+    init(sink: CabinetInputSink, notifications: NotificationCenter = .default) {
         self.sink = sink
+        self.notifications = notifications
         super.init(frame: .zero)
         accessibilityIdentifier = "cabinet.panel"
         accessibilityViewIsModal = true
@@ -199,11 +233,12 @@ final class CabinetPanel: UIView {
         cardNote.font = .systemFont(ofSize: 13)
         contents.addArrangedSubview(cardNote)
         refreshCard()
-        let center = NotificationCenter.default
-        for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
-            center.addObserver(self, selector: #selector(deactivate(_:)), name: name, object: nil)
+        // A panel that missed suspension must not carry a touch into the next activation.
+        for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
+                     UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification] {
+            notifications.addObserver(self, selector: #selector(lifecycleChanged(_:)), name: name, object: nil)
         }
-        center.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError("Programmatic panel") }
 
@@ -243,7 +278,7 @@ final class CabinetPanel: UIView {
         if entry.isFirstResponder { scroll.scrollRectToVisible(entry.convert(entry.bounds, to: scroll).insetBy(dx: 0, dy: -10), animated: false) }
     }
     @objc private func endEntry() { entry.resignFirstResponder() }
-    @objc private func deactivate(_ note: Notification) { dismissPanel() }
+    @objc private func lifecycleChanged(_ note: Notification) { dismissPanel() }
     private func refreshCard() {
         let present = sink.cardRequested
         entry.isEnabled = !present
@@ -265,28 +300,30 @@ final class CabinetPanel: UIView {
         }
     }
     private var inputTimer: Timer?
-    private func releaseControls() {
+    private func finishDismissal(remove: Bool) {
         guard !dismissed else { return }
         dismissed = true
+        notifications.removeObserver(self)
         inputTimer?.invalidate()
         inputTimer = nil
+        for button in keys { button.retire() }
+        sink.releaseAll()
         endEntry()
         entry.text = nil
-        for button in keys { button.up(); button.isEnabled = false }
-        sink.releaseAll()
-        NotificationCenter.default.removeObserver(self)
+        // An ancestor can leave the window and later bring this subtree back.
+        isHidden = true
+        if remove { removeFromSuperview() }
+        let callback = onDismiss
+        onDismiss = nil
+        callback?()
     }
-    @objc func dismissPanel() {
-        guard !dismissed else { return }
-        releaseControls()
-        removeFromSuperview()
-        onDismiss?()
+    @objc func dismissPanel() { finishDismissal(remove: true) }
+    override func willMove(toSuperview newSuperview: UIView?) {
+        if newSuperview == nil && superview != nil { finishDismissal(remove: false) }
+        super.willMove(toSuperview: newSuperview)
     }
     override func willMove(toWindow newWindow: UIWindow?) {
-        if newWindow == nil && window != nil && !dismissed {
-            releaseControls()
-            onDismiss?()
-        }
+        if window != nil && newWindow !== window { finishDismissal(remove: false) }
         super.willMove(toWindow: newWindow)
     }
     override func accessibilityPerformEscape() -> Bool { dismissPanel(); return true }

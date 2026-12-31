@@ -92,6 +92,23 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     private lazy var diagnosticsButton = UIBarButtonItem(title: "Diagnostics", style: .plain, target: self, action: #selector(toggleDiagnostics))
     private var cancelling = false
     private var running = false
+    private var pendingRuntimeFailure: String?
+
+    private func runtimeFailed(_ message: String) {
+        guard !cancelling else { return }
+        // The owner can unwind before the first report reaches the main queue.
+        if running {
+            pendingRuntimeFailure = message
+            return
+        }
+        cabinetPanel?.dismissPanel()
+        setHeading("Game stopped")
+        navigationItem.rightBarButtonItems = [retryButton]
+        output.isHidden = false
+        output.text = message + "\n\n" + (output.text ?? "")
+        output.setContentOffset(.zero, animated: false)
+        logs.record(message)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -102,6 +119,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         display.displayFraction = UserDefaults.standard.double(forKey: "displayFraction")
         view.addSubview(display)
         startup.display = display
+        startup.onRuntimeFailure = { [weak self] message in self?.runtimeFailed(message) }
         let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(cabinetEdge(_:)))
         edge.edges = .right
         edge.delaysTouchesBegan = true
@@ -205,6 +223,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         cabinetPanel?.dismissPanel()
         running = true
         cancelling = false
+        pendingRuntimeFailure = nil
         output.isHidden = false
         setHeading("Original startup")
         navigationItem.rightBarButtonItems = [retryButton]
@@ -256,6 +275,10 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
                         diagnosticsButton.title = "Diagnostics"
                     }
                 case .failure(let error): showStatus("Startup failed\n\n\(error.localizedDescription)")
+                }
+                if let message = pendingRuntimeFailure {
+                    pendingRuntimeFailure = nil
+                    runtimeFailed(message)
                 }
             }
         }

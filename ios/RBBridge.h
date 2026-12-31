@@ -27,6 +27,7 @@ typedef NS_ENUM(NSInteger, RBCabinetKey) {
 @end
 @interface RBOriginalStartup : NSObject
 @property(nonatomic, weak, nullable) RBOriginalDisplay *display;
+@property(nonatomic, copy, nullable) void (^onRuntimeFailure)(NSString *message);
 - (void)requestStop;
 - (void)stop;
 + (nullable NSData *)propertyDocumentDataFromXML:(NSData *)xml error:(NSError **)error

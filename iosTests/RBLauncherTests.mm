@@ -54,6 +54,97 @@
     }
 }
 
+- (void)testGameDisplayWaitsForAudioAndCancelsWhileSuspended {
+    using State = rb::AppleAudioState;
+    XCTestExpectation *done = [self expectationWithDescription:@"Recover the same native input lease"];
+    auto status = std::make_shared<std::atomic<State>>(State::ready);
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    dispatch_async(dispatch_queue_create("rb.tests.display.activity", DISPATCH_QUEUE_SERIAL), ^{
+        @autoreleasepool {
+            __block UIWindow *window = nil;
+            __block RBOriginalDisplay *host = nil;
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+                window.rootViewController = [UIViewController new];
+                window.hidden = NO;
+                UIView *view = window.rootViewController.view;
+                host = [[RBOriginalDisplay alloc] initWithFrame:view.bounds];
+                [view addSubview:host];
+                [view layoutIfNeeded];
+            });
+            try {
+                auto gpu = rb::appleGameDisplay(host,cancel,{},status);
+                const auto port = gpu->controls();
+                port->enableNativeInput();
+                const auto setup = rb::OriginalDeviceSetup::prepare(true,0);
+                if (!gpu->openWindow(rb::OriginalWindow::forMode(0)) || !gpu->openGraphics() ||
+                    !gpu->createDevice(setup,rb::OriginalDeviceSetup::attempts[0]))
+                    throw rb::Error("Cannot create game surface");
+                gpu->clearAndPresent(setup);
+                gpu->createTargets(setup);
+                gpu->bindApplication();
+                XCTAssertTrue(gpu->pollGameEvents());
+                XCTAssertTrue(port->set(rb::CabinetControls::Key::test,true));
+                XCTAssertTrue(port->beginContact(1,300,640));
+                XCTAssertEqual(port->sample().keys,1u);
+                __block int suspensions = 0;
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    __weak RBOriginalDisplay *display = host;
+                    XCTAssertTrue([host.cabinetControls.inputSummary containsString:@"TEST at poll 1"]);
+                    host.onCabinetDetach = ^{
+                        ++suspensions;
+                        XCTAssertFalse(display.cabinetControls.active);
+                        XCTAssertFalse([display.cabinetControls sendKey:RBCabinetKeyService down:YES]);
+                        XCTAssertFalse(port->nativeState().attached);
+                        // Enqueue resume behind the poll that observed suspension.
+                        if (suspensions == 1)
+                            dispatch_async(dispatch_get_main_queue(), ^{ status->store(State::ready); });
+                    };
+                });
+                status->store(State::suspended);
+                XCTAssertTrue(gpu->pollGameEvents());
+                XCTAssertTrue(port->nativeState().attached);
+                const auto first = port->sample();
+                XCTAssertEqual(first.keys,0u);
+                XCTAssertFalse(first.contacts[0].active);
+                for (auto failure : {State::restartFailed,State::resumeRequired}) {
+                    status->store(failure);
+                    try {
+                        gpu->pollGameEvents();
+                        XCTFail(@"Audio failure should leave an actionable diagnostic");
+                    } catch (const rb::Error &error) {
+                        XCTAssertTrue(std::string(error.what()).find("Retry") != std::string::npos);
+                    }
+                    status->store(State::ready);
+                    XCTAssertTrue(gpu->pollGameEvents());
+                }
+                dispatch_sync(dispatch_get_main_queue(), ^{
+                    XCTAssertEqual(suspensions,3);
+                    host.onCabinetDetach = ^{ cancel->store(true); };
+                });
+                status->store(State::suspended);
+                try {
+                    gpu->pollGameEvents();
+                    XCTFail(@"Suspended display must accept shutdown");
+                } catch (const rb::Error &) {
+                    XCTAssertTrue(cancel->load());
+                }
+                gpu->close();
+                XCTAssertFalse(port->active());
+            } catch (const std::exception &error) {
+                XCTFail(@"Display activity: %s",error.what());
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                host.onCabinetDetach = nil;
+                window.hidden = YES;
+                [done fulfill];
+            });
+        }
+    });
+    [self waitForExpectationsWithTimeout:20 handler:nil];
+    cancel->store(true);
+}
+
 - (void)testMainTestOwnerOnMetal {
     [self exerciseTestDisplay:NO];
 }

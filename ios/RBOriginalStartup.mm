@@ -295,9 +295,21 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
         context.launcher = rb::appleLauncherPlatform();
         if (RBOriginalDisplay *display = self.display) {
             if (NSThread.isMainThread) throw rb::Error("Game display startup requires the launcher queue");
-            context.game.display = rb::appleGameDisplay(display,cancel);
+            auto audio = std::make_shared<std::atomic<rb::AppleAudioState>>(rb::AppleAudioState::ready);
+            context.game.display = rb::appleGameDisplay(display,cancel,{},audio);
             context.game.display->controls()->enableNativeInput();
-            context.sound = rb::appleGameAudio();
+            context.sound = rb::appleGameAudio(nil,audio);
+            __weak RBOriginalStartup *weakOwner = self;
+            context.onRuntimeFailure = [weakOwner,cancel](auto stage, const std::string &detail) {
+                @autoreleasepool {
+                    NSString *message = [NSString stringWithFormat:@"Game stopped after startup at %s\n\n%s",
+                        rb::AvsNativeRuntime::address(stage), detail.c_str()];
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        RBOriginalStartup *owner = weakOwner;
+                        if (!cancel->load() && owner.onRuntimeFailure) owner.onRuntimeFailure(message);
+                    });
+                }
+            };
             context.fonts = rb::appleGameFonts();
             context.gameTables = [module = std::move(dll)] { return rb::OriginalGameTables::read(module); };
         }

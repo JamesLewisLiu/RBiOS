@@ -32,10 +32,13 @@ void CabinetControls::setSurfaceActive(bool available) {
     if (!active_ || !native_.enabled || native_.attached == available) return;
     native_.attached = available;
     native_.samples = native_.held = native_.contacts = 0;
+    native_.lastPressSample = native_.lastPressed = 0;
     changes_.fill(0);
     contacts_ = {};
+    // A suspended owner may not poll until the same key has been pressed
+    // again. Preserve one all-up sample across detach/attach in that case.
+    neutral_ = neutral_ || held_ != 0;
     desired_ = held_ = 0;
-    neutral_ = false;
 }
 CabinetControls::NativeState CabinetControls::nativeState() const {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -125,7 +128,7 @@ void CabinetControls::releaseAll() {
     contacts_ = {};
     changes_.fill(0);
     desired_ = 0;
-    neutral_ = held_ != 0;
+    neutral_ = neutral_ || held_ != 0;
 }
 bool CabinetControls::insert(std::string_view hex) {
     if (hex.size() != 16)
@@ -200,6 +203,10 @@ CabinetControls::Sample CabinetControls::sample() {
     }
     if (native_.enabled) {
         if (native_.samples != UINT32_MAX) ++native_.samples;
+        if (const auto pressed = uint8_t(held_ & ~native_.held)) {
+            native_.lastPressSample = native_.samples;
+            native_.lastPressed = pressed;
+        }
         native_.held = held_;
         native_.contacts = 0;
         for (const auto &c : contacts_) native_.contacts += c.active;

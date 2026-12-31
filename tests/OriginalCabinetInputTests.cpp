@@ -275,6 +275,40 @@ int main(int argc, char **argv) {
             native.setSurfaceActive(true);
             CHECK(!native.nativeState().attached && !native.active());
         }
+        {
+            CabinetControls port;
+            Input pad;
+            port.enableNativeInput();
+            port.setSurfaceActive(true);
+            CHECK(port.set(Key::test,true) && port.set(Key::coin,true) && port.set(Key::up,true));
+            CHECK(port.beginContact(1,100,200));
+            const auto before = pad.advance(port.sample());
+            CHECK(before.coinPulse && before.cabinet.pressed && before.touch.pressed);
+            CHECK(port.set(Key::service,true)); // Unobserved, discard when resigning.
+            port.setSurfaceActive(false);
+            port.releaseAll();
+            CHECK(!port.set(Key::test,true) && !port.beginContact(2,10,20));
+            port.setSurfaceActive(true);
+            port.releaseAll();
+            CHECK(port.set(Key::test,true) && port.set(Key::coin,true) && port.set(Key::up,true));
+            CHECK(port.beginContact(3,200,300) && port.endContact(3));
+            const auto up = pad.advance(port.sample());
+            CHECK(!up.panelHeld && !up.coinPulse && !up.cabinet.held && !up.touch.held);
+            CHECK(up.contacts[0].id == 3 && up.contacts[0].pressed && !up.contacts[1].active);
+            const auto after = pad.advance(port.sample());
+            CHECK(after.coinPulse && after.cabinet.pressed == before.cabinet.pressed);
+            CHECK(after.touch.pressed == before.touch.pressed && after.panelHeld == before.panelHeld);
+            CHECK(!after.contacts[0].active && !pad.advance(port.sample()).coinPulse);
+            CHECK(port.nativeState().lastPressSample == 2 && port.nativeState().lastPressed == after.panelHeld);
+            CHECK(port.set(Key::service,true) && port.set(Key::service,false));
+            port.sample();
+            port.sample();
+            const auto summary = port.nativeState();
+            CHECK(summary.samples == 5 && summary.lastPressSample == 4);
+            CHECK(summary.lastPressed == 2 && summary.held == after.panelHeld);
+            port.setSurfaceActive(false);
+            CHECK(!port.nativeState().lastPressed && !port.nativeState().lastPressSample);
+        }
         CabinetControls panel;
         Input input;
         for (unsigned i = 0; i < 15; ++i)

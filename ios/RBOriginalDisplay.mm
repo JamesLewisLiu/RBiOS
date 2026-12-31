@@ -30,14 +30,25 @@
     return self;
 }
 - (void)setSurfaceActive:(BOOL)active { _port->setSurfaceActive(active); }
-- (BOOL)active { return _port->active(); }
+- (BOOL)active {
+    const auto state = _port->nativeState();
+    return _port->active() && (!state.enabled || state.attached);
+}
 - (BOOL)cardRequested { return _port->cardRequested(); }
 - (NSString *)inputSummary {
     const auto state = _port->nativeState();
     if (!state.enabled || !_port->active()) return @"Input disconnected";
     if (!state.attached) return @"Input suspended";
-    return [NSString stringWithFormat:@"iPad I/O  %u polls  |  Keys %02X  |  Touch %u",
-            state.samples, unsigned(state.held), state.contacts];
+    NSString *last = @"None";
+    if (state.lastPressed) {
+        NSArray<NSString *> *names = @[@"TEST", @"SERVICE", @"COIN", @"Up", @"Down", @"Left", @"Right", @"Enter"];
+        NSMutableArray<NSString *> *keys = [NSMutableArray array];
+        for (NSUInteger i=0; i<names.count; ++i)
+            if (state.lastPressed & (1u<<i)) [keys addObject:names[i]];
+        last = [NSString stringWithFormat:@"%@ at poll %u", [keys componentsJoinedByString:@" + "], state.lastPressSample];
+    }
+    return [NSString stringWithFormat:@"iPad I/O  %u polls  |  Keys %02X  |  Touch %u\nLast press  %@",
+            state.samples, unsigned(state.held), state.contacts, last];
 }
 - (BOOL)sendKey:(RBCabinetKey)key down:(BOOL)down {
     using Key=rb::CabinetControls::Key;
@@ -74,8 +85,10 @@
 
 // Only this object touches UIKit. Each run gets a fresh token so a queued
 // close from an older startup cannot remove the next run's surface.
+using Foreground = std::shared_ptr<std::atomic<bool>>;
 @interface RBOriginalDisplay ()
-- (BOOL)openWindow:(NSObject *)token;
+- (BOOL)openWindow:(NSObject *)token foreground:(Foreground)foreground audio:(rb::AppleAudioStatus)audio;
+- (BOOL)refreshActivity;
 - (BOOL)installDevice:(id<MTLDevice>)device token:(NSObject *)token;
 - (nullable CAMetalLayer *)surface:(NSObject *)token;
 - (BOOL)bindApplication:(NSObject *)token port:(std::shared_ptr<rb::CabinetControls>)port;
@@ -87,6 +100,10 @@
     MTKView *_metal;
     NSObject *_owner;
     NSObject *_application;
+    Foreground _foreground;
+    rb::AppleAudioStatus _audio;
+    BOOL _inactive;
+    BOOL _acceptingInput;
     uint32_t _contactSerial;
     NSMapTable<UITouch *, NSNumber *> *_contacts;
 }
@@ -98,6 +115,7 @@
         self.multipleTouchEnabled = YES;
         NSNotificationCenter *notifications = NSNotificationCenter.defaultCenter;
         [notifications addObserver:self selector:@selector(inputSuspended:) name:UIApplicationWillResignActiveNotification object:nil];
+        [notifications addObserver:self selector:@selector(inputSuspended:) name:UIApplicationDidEnterBackgroundNotification object:nil];
         [notifications addObserver:self selector:@selector(inputResumed:) name:UIApplicationDidBecomeActiveNotification object:nil];
     }
     return self;
@@ -125,9 +143,11 @@
         _metal.preferredFramesPerSecond = MIN(120,screen.maximumFramesPerSecond);
     }
 }
-- (BOOL)openWindow:(NSObject *)token {
+- (BOOL)openWindow:(NSObject *)token foreground:(Foreground)foreground audio:(rb::AppleAudioStatus)audio {
     if (!self.window || _owner) return NO;
     _owner = token;
+    _foreground = std::move(foreground);
+    _audio = std::move(audio);
     _container = [[UIView alloc] initWithFrame:self.bounds];
     _container.userInteractionEnabled = NO;
     _container.backgroundColor = UIColor.blackColor;
@@ -164,7 +184,7 @@
     if (_owner != token || !_metal || !port || !port->active()) return NO;
     _application = token;
     _cabinetControls=[[RBCabinetControls alloc] initWithPort:std::move(port)];
-    [self inputResumed:nil];
+    [self refreshActivity];
     return YES;
 }
 - (BOOL)convertTouch:(UITouch *)touch x:(int32_t *)x y:(int32_t *)y {
@@ -214,28 +234,41 @@
     [self finishTouches:touches];
 }
 - (void)inputSuspended:(NSNotification *)notification {
-    [_cabinetControls setSurfaceActive:NO];
-    [_cabinetControls releaseAll];
-    [_contacts removeAllObjects];
+    _inactive = YES;
+    [self refreshActivity];
 }
 - (void)inputResumed:(NSNotification *)notification {
-    BOOL ready = self.window && _metal.window && _application == _owner &&
-        UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
-        self.multipleTouchEnabled && !CGRectIsEmpty(_container.bounds);
-    [_cabinetControls setSurfaceActive:ready];
+    _inactive = NO;
+    [self refreshActivity];
 }
-- (void)didMoveToWindow {
-    [super didMoveToWindow];
-    if (self.window) [self inputResumed:nil];
-    else {
-        [_cabinetControls setSurfaceActive:NO];
+- (BOOL)refreshActivity {
+    if (!_foreground) return NO;
+    const BOOL foreground = !_inactive && self.window && _metal.window &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    _foreground->store(foreground);
+    const BOOL canPresent = foreground && (!_audio || _audio->load() == rb::AppleAudioState::ready);
+    const BOOL ready = canPresent && self.applicationBound && self.multipleTouchEnabled &&
+        !CGRectIsEmpty(_container.bounds);
+    if (_acceptingInput == ready) return canPresent;
+    _acceptingInput = ready;
+    [_cabinetControls setSurfaceActive:ready];
+    if (!ready) {
         [_cabinetControls releaseAll];
         [_contacts removeAllObjects];
         if (_onCabinetDetach) _onCabinetDetach();
     }
+    return canPresent;
+}
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [self refreshActivity];
 }
 - (void)closeWindow:(NSObject *)token {
     if (_owner != token) return;
+    _acceptingInput = NO;
+    if (_foreground) _foreground->store(false);
+    _foreground.reset();
+    _audio.reset();
     [_cabinetControls releaseAll];
     [_contacts removeAllObjects];
     _contacts=nil;
@@ -262,6 +295,8 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
     __weak RBOriginalDisplay *host_;
     NSObject *token_;
     Cancel cancelled_;
+    Foreground foreground_ = std::make_shared<std::atomic<bool>>(false);
+    rb::AppleAudioStatus audio_;
     id<MTLDevice> device_;
     id<MTLCommandQueue> queue_;
     id<MTLRenderPipelineState> pipeline_;
@@ -300,28 +335,58 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
             if (cancel->load()) throw rb::Error("Game display startup cancelled");
         return future.get();
     }
+    bool ready() const {
+        return foreground_->load() && (!audio_ || audio_->load() == rb::AppleAudioState::ready);
+    }
+    bool waitForSurface(bool requireBinding) {
+        // The same per-run flags gate the poll, first clear and later drawable
+        // acquisitions. Main-thread work never waits for the audio engine.
+        for (;;) {
+            __block CAMetalLayer *layer=nil;
+            __block bool wasReady=false;
+            if (!onMain(^BOOL(RBOriginalDisplay *host,NSObject *token) {
+                if (requireBinding && !host.applicationBound) return NO;
+                layer = [host surface:token];
+                if (!layer) return NO;
+                wasReady = [host refreshActivity];
+                return YES;
+            })) return false;
+            if (wasReady && ready()) {
+                surface_ = layer;
+                return true;
+            }
+            if (foreground_->load() && audio_) {
+                const auto state = audio_->load();
+                if (state == rb::AppleAudioState::restartFailed)
+                    throw rb::Error("Audio output could not restart. Check the audio route and tap Retry.");
+                if (state == rb::AppleAudioState::resumeRequired)
+                    throw rb::Error("Audio interruption ended without automatic resume. Tap Retry to restart.");
+            }
+            if (NSThread.isMainThread) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
     id<CAMetalDrawable> acquireDrawable(bool initial) {
-        const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(2);
+        auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(2);
         NSUInteger width=0,height=0;
         do {
             if (cancelled_->load()) throw rb::Error("Metal presentation cancelled");
-            if (!surface_ || width || height) {
-                __block CAMetalLayer *layer=nil;
-                if (!onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){
-                    layer=[host surface:token]; return layer!=nil;
-                })) throw rb::Error("Metal surface detached from the game window");
-                surface_=layer;
+            if (!surface_ || width || height || !ready()) {
+                const auto start = std::chrono::steady_clock::now();
+                if (!waitForSurface(!initial))
+                    throw rb::Error("Metal surface detached from the game window");
+                deadline += std::chrono::steady_clock::now() - start;
             }
             // Drain rejected drawables before requesting another buffer.
             @autoreleasepool {
                 id<CAMetalDrawable> candidate=[surface_ nextDrawable];
                 width=candidate.texture.width;
                 height=candidate.texture.height;
-                if (width==Setup::width && height==Setup::height) return candidate;
+                if (width==Setup::width && height==Setup::height && ready()) return candidate;
             }
             if (NSThread.isMainThread) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
-        } while (std::chrono::steady_clock::now()<deadline);
+        } while (!ready() || std::chrono::steady_clock::now()<deadline);
         const std::string prefix=initial ? "Initial Metal drawable" : "Boot Metal drawable";
         if (!width && !height) throw rb::Error(prefix+" unavailable. Keep the app in the foreground and retry.");
         throw rb::Error(prefix+" is "+std::to_string(width)+"x"+std::to_string(height)+", expected 768x1360");
@@ -335,10 +400,15 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
         return [device_ newTextureWithDescriptor:desc];
     }
   public:
-    AppleGameDisplay(RBOriginalDisplay *display,Cancel cancel,Inspect inspect):host_(display),token_([NSObject new]),cancelled_(std::move(cancel)),inspect_(std::move(inspect)) {}
+    AppleGameDisplay(RBOriginalDisplay *display,Cancel cancel,Inspect inspect,rb::AppleAudioStatus audio)
+        :host_(display),token_([NSObject new]),cancelled_(std::move(cancel)),audio_(std::move(audio)),inspect_(std::move(inspect)) {}
     bool openWindow(const rb::OriginalWindow &) override {
         @autoreleasepool {
-            return onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){return [host openWindow:token];});
+            const auto foreground = foreground_;
+            const auto audio = audio_;
+            return onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){
+                return [host openWindow:token foreground:foreground audio:audio];
+            });
         }
     }
     bool openGraphics() override {
@@ -408,6 +478,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
             const MTLViewport viewport{0,0,Setup::width,Setup::height,0,1};
             [encoder setViewport:viewport];
             [encoder endEncoding];
+            if (!ready() && !waitForSurface(false)) throw rb::Error("Game surface closed before initial clear");
             [command presentDrawable:drawable];
             [command commit];
             [command waitUntilCompleted];
@@ -440,20 +511,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
         }
     }
     bool pollGameEvents() override {
-        // UIKit dispatches events on the main run loop. Check the window
-        // after that queue has had a chance to process a close or cancellation.
-        @autoreleasepool {
-            for (;;) {
-                __block BOOL background=NO;
-                const bool bound=onMain(^BOOL(RBOriginalDisplay *host,NSObject *token){
-                    background=UIApplication.sharedApplication.applicationState==UIApplicationStateBackground;
-                    return host.applicationBound && [host surface:token]!=nil;
-                });
-                if (!bound || !background) return bound;
-                // Never submit a new drawable while the app is in the background.
-                std::this_thread::sleep_for(std::chrono::milliseconds(30));
-            }
-        }
+        @autoreleasepool { return waitForSurface(true); }
     }
     void retainFrameSheets(const rb::BootFrame &frame) override {
         @autoreleasepool {
@@ -588,6 +646,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
                 [copy endEncoding];
             }
             draw(drawable.texture,initialDepth_,colors_[0],quads_[0],pipeline_,true);
+            if (!ready() && !waitForSurface(true)) throw rb::Error("Game surface closed before presentation");
             if (cancelled_->load()) throw rb::Error("Game frame cancelled");
 #if TARGET_OS_SIMULATOR
             // The simulator SDK omits the minimum-duration selector. The
@@ -655,7 +714,7 @@ class AppleGameDisplay final:public rb::OriginalDisplay {
     ~AppleGameDisplay() override {close();}
 };
 } // namespace
-std::shared_ptr<rb::OriginalDisplay> rb::appleGameDisplay(RBOriginalDisplay *display,Cancel cancelled,Inspect inspect) {
+std::shared_ptr<rb::OriginalDisplay> rb::appleGameDisplay(RBOriginalDisplay *display,Cancel cancelled,Inspect inspect,rb::AppleAudioStatus audio) {
     if (!display || !cancelled) throw rb::Error("Missing native game display or cancellation state");
-    return std::make_shared<AppleGameDisplay>(display,std::move(cancelled),std::move(inspect));
+    return std::make_shared<AppleGameDisplay>(display,std::move(cancelled),std::move(inspect),std::move(audio));
 }

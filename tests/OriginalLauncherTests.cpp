@@ -126,7 +126,7 @@ struct Fixture {
 };
 auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platform,
             const Property *config = nullptr,Runtime::BeforeStage before = {},bool interruptDelay=false,
-            std::shared_ptr<rb::test::DisplayRecorder> display={}) {
+            std::shared_ptr<rb::test::DisplayRecorder> display={},bool failAfterStart=false) {
     auto image = importAvsBootConfig(config);
     if (!config) {
         image[88] = 2;
@@ -138,6 +138,13 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     }
     applyAvsProductMode(image,image[0] != 0);
     Runtime::Context context{AvsArena(0x1000000),AvsArena(0x1000000),28800,root.string(),backup.string()};
+    unsigned notifications = 0;
+    std::string failure;
+    context.onRuntimeFailure = [&](Stage, const std::string &message) {
+        ++notifications;
+        failure = message;
+        throw Error("Observer failed after runtime shutdown");
+    };
     context.launcher = std::move(platform);
     auto audio=std::make_shared<rb::test::RecordingAudio>();
     if (display) {
@@ -202,10 +209,17 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
         CHECK(!runtime.report().game.frames.input.panelHeld && runtime.report().game.processes.waitingForInput);
         CHECK(next.game.processes.dialogDraws>=result.game.processes.dialogDraws+2);
         CHECK(next.game.graphics.afp.allocations==result.game.graphics.afp.allocations);
+        if (failAfterStart) {
+            display->failFrame = true;
+            while (!runtime.report().failed && std::chrono::steady_clock::now()<deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
     }
     runtime.stop();
+    CHECK(notifications == unsigned(failAfterStart));
+    if (failAfterStart) CHECK(failure == "Boot display failed" && runtime.report().message == failure);
     if(display) CHECK(!display->controls()->active() && !display->controls()->cardRequested());
-    if(result.stage==Stage::gameDeviceWait && !result.failed) CHECK(!runtime.report().failed);
+    if(result.stage==Stage::gameDeviceWait && !result.failed) CHECK(runtime.report().failed==failAfterStart);
     CHECK(!runtime.report().game.graphics.initialized && !runtime.report().game.graphics.allocatorMutex);
     CHECK(!runtime.report().game.resident.listReady && runtime.report().game.resident.streamIds.empty());
     CHECK(!runtime.report().game.sound.task && !runtime.report().game.sound.device);
@@ -459,6 +473,11 @@ void startup(const Fixture &f) {
         CHECK(p.device.inputSamples && p.device.settleTicks==11);
         CHECK(p.device.securityStatus==3 && p.device.securityDetail==3 && p.device.securityResult==50);
         CHECK(!port->active() && !port->nativeState().attached);
+    }
+    {
+        auto recorder = std::make_shared<rb::test::DisplayRecorder>(3);
+        const auto live = launch(f.root,f.backup,writable,nullptr,{},false,recorder,true);
+        CHECK(!live.failed && live.game.processes.waitingForInput);
     }
     for(unsigned mode=0;mode<3;++mode) {
         auto recorder=std::make_shared<rb::test::DisplayRecorder>(3);

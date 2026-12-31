@@ -74,6 +74,9 @@ public:
         std::function<OriginalGameTables()> gameTables = {};
         std::shared_ptr<OriginalSoundOutput> sound = {};
         std::shared_ptr<OriginalFontDevice> fonts = {};
+        // Called on the owner only for failure after start() published a
+        // running report. Dispatch UI work asynchronously and never join here.
+        std::function<void(Stage, const std::string &)> onRuntimeFailure = {};
     };
     struct ServiceHandles {
         uint32_t filesystemMutex = 0;

@@ -1195,6 +1195,12 @@ struct AvsNativeRuntime::Impl {
         if (!report.failed) report.message = "Native AVS runtime stopped.";
         { std::lock_guard<std::mutex> lock(mutex); state = report; }
         if (!published) ready.set_value(report);
+        else if (report.failed && context.onRuntimeFailure) {
+            // The initial promise was already consumed. A faulty observer must
+            // not turn a reported runtime failure into an uncaught exception.
+            try { context.onRuntimeFailure(report.stage, report.message); }
+            catch (...) {}
+        }
     }
 };
 AvsNativeRuntime::AvsNativeRuntime() : impl_(new Impl) {}
