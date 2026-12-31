@@ -10,7 +10,10 @@
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
 <key>RBiOSCommit</key><string>$(RB_GIT_COMMIT)</string>
-<key>NSLocalNetworkUsageDescription</key><string>Share startup diagnostics with your browser over Wi-Fi when you enable log sharing.</string>
+<key>NSLocalNetworkUsageDescription</key><string>Test the service you choose and share startup logs with your browser when you enable sharing.</string>
+<key>NSAppTransportSecurity</key><dict>
+    <key>NSAllowsLocalNetworking</key><true/>
+</dict>
 <key>LSRequiresIPhoneOS</key><true/>
 <key>UIRequiresFullScreen</key><true/>
 <key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string></array>

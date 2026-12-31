@@ -1,5 +1,7 @@
 # Current status
 
+[Service URL and Test Service](SERVICE_TEST.md) provide manual, anonymous service discovery from the Release navigation bar. Saving a URL keeps startup offline. A valid list is reported separately from HTTP connectivity and login.
+
 [SOUND OPTIONS](ORIGINAL_TEST_SOUND.md) now runs as scene 63 with level previews, timed sound checks, confirmation, cabinet persistence and return to the main TEST selection. Real iPad output and online cabinet reporting remain unverified. The production security device stop still applies.
 
 [TEST surface navigation](ORIGINAL_CABINET_INPUT.md#surface-navigation-in-test) now consumes calibrated contacts on enabled main and I/O buttons. The mounted service-notice fixture reaches TOUCH PANEL CHECK, returns through GAME MODE and admits scene 4. Production startup still stops on the security device error.

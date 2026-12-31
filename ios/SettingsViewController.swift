@@ -19,8 +19,8 @@ final class SettingsViewController: UIViewController {
         let mode = UISegmentedControl(items: ["Offline", "Remote server", "Embedded service"])
         mode.selectedSegmentIndex = UserDefaults.standard.integer(forKey: "serverMode") == 1 ? 1 : 0
         mode.setEnabled(false, forSegmentAt: 2); mode.addTarget(self, action: #selector(serverChanged(_:)), for: .valueChanged)
-        endpoint.placeholder = "10.9.0.19:18083"; endpoint.borderStyle = .roundedRect; endpoint.autocapitalizationType = .none; endpoint.autocorrectionType = .no; endpoint.keyboardType = .URL
-        endpoint.text = UserDefaults.standard.string(forKey: "remoteEndpoint"); endpoint.addTarget(self, action: #selector(endpointChanged), for: .editingDidEnd)
+        endpoint.placeholder = ServiceEndpoint.suggested; endpoint.borderStyle = .roundedRect; endpoint.autocapitalizationType = .none; endpoint.autocorrectionType = .no; endpoint.keyboardType = .URL
+        endpoint.text = ServiceEndpoint().url?.absoluteString; endpoint.addTarget(self, action: #selector(endpointChanged), for: .editingDidEnd)
         let note = UILabel(); note.numberOfLines = 0; note.font = .preferredFont(forTextStyle: .footnote)
         note.text = "Configuration only; no server connection is made. Embedded service support awaits server source. The preview fits the complete original bitmap; cut edges in the source artwork are preserved."
         let preview = UIButton(type: .system); preview.setTitle("Preview first original texture", for: .normal); preview.addTarget(self, action: #selector(loadPreview), for: .touchUpInside)
@@ -34,7 +34,16 @@ final class SettingsViewController: UIViewController {
     @objc private func scaleChanged() { scaleLabel.text = "Display size: \(Int(slider.value * 100))% · fixed 768 x 1360"; surface?.fraction = Double(slider.value); UserDefaults.standard.set(Double(slider.value), forKey: "displayFraction") }
     @objc private func resetScale() { slider.value = 1; scaleChanged() }
     @objc private func serverChanged(_ sender: UISegmentedControl) { UserDefaults.standard.set(sender.selectedSegmentIndex == 1 ? 1 : 0, forKey: "serverMode") }
-    @objc private func endpointChanged() { UserDefaults.standard.set(endpoint.text, forKey: "remoteEndpoint") }
+    @objc private func endpointChanged() {
+        let store = ServiceEndpoint()
+        if !store.save(endpoint.text ?? "") {
+            let alert = UIAlertController(title: "Invalid Service URL",
+                message: "Enter a host and port or a full HTTP or HTTPS URL.", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Close", style: .default))
+            present(alert, animated: true)
+        }
+        endpoint.text = store.url?.absoluteString
+    }
     @objc private func loadPreview() {
         guard let root = root else { return }; let generation = UUID(); previewGeneration = generation
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in

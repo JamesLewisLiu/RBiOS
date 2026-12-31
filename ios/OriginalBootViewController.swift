@@ -12,8 +12,49 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     private let logs = StartupDiagnostics()
     private lazy var logsButton = UIBarButtonItem(title: "Logs", style: .plain, target: self, action: #selector(showLogs))
 
+    private lazy var serviceButton = serviceItem("Service URL", "service.settings", #selector(editService))
+    private lazy var testButton = serviceItem("Test Service", "service.test", #selector(testService))
+
+    private func serviceItem(_ title: String, _ identifier: String, _ action: Selector) -> UIBarButtonItem {
+        let item = UIBarButtonItem(title: title, style: .plain, target: self, action: action)
+        item.accessibilityIdentifier = identifier
+        return item
+    }
+
+    @objc private func editService() { showService(test: false) }
+    @objc private func testService() { showService(test: true) }
+
+    private func showService(test: Bool) {
+        guard presentedViewController == nil else { return }
+        cabinetPanel?.dismissPanel()
+        let panel = ServiceViewController(test: test) { [weak self] summary in
+            self?.logs.record(summary)
+        }
+        panel.popoverPresentationController?.barButtonItem = test ? testButton : serviceButton
+        present(panel, animated: true)
+    }
+
     private func setHeading(_ heading: String) {
         title = "\(heading) | \(StartupDiagnostics.build)"
+        let name = UILabel()
+        name.text = heading
+        name.font = .systemFont(ofSize: 16, weight: .semibold)
+        let version = UILabel()
+        version.text = StartupDiagnostics.build
+        version.textColor = .secondaryLabel
+        version.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        for line in [name, version] {
+            line.textAlignment = .center
+            line.adjustsFontSizeToFitWidth = true
+            line.minimumScaleFactor = 0.7
+            line.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        let stack = UIStackView(arrangedSubviews: [name, version])
+        stack.axis = .vertical
+        stack.isAccessibilityElement = true
+        stack.accessibilityTraits = .header
+        stack.accessibilityLabel = title
+        navigationItem.titleView = stack
     }
 
     private func showStatus(_ text: String) {
@@ -103,7 +144,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         }
         cabinetPanel?.dismissPanel()
         setHeading("Game stopped")
-        navigationItem.rightBarButtonItems = [retryButton]
+        navigationItem.rightBarButtonItems = [retryButton, testButton]
         output.isHidden = false
         output.text = message + "\n\n" + (output.text ?? "")
         output.setContentOffset(.zero, animated: false)
@@ -151,7 +192,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
             output.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16)
         ])
         let folder = UIBarButtonItem(title: "Game directory", style: .plain, target: self, action: #selector(selectDirectory))
-        navigationItem.leftBarButtonItems = [folder, logsButton]
+        navigationItem.leftBarButtonItems = [folder, logsButton, serviceButton]
         NotificationCenter.default.addObserver(self, selector: #selector(stopSharing),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
         logs.onChange = { [weak self] in
@@ -159,7 +200,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
             self.logsButton.title = self.logs.sharing ? "Sharing" :
                 (self.logs.fileStatus.hasPrefix("Cannot") ? "Logs !" : "Logs")
         }
-        navigationItem.rightBarButtonItems = [retryButton]
+        navigationItem.rightBarButtonItems = [retryButton, testButton]
         retryButton.isEnabled = false
         if let bookmark = UserDefaults.standard.data(forKey: "resourceBookmark") {
             var stale = false
@@ -226,7 +267,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         pendingRuntimeFailure = nil
         output.isHidden = false
         setHeading("Original startup")
-        navigationItem.rightBarButtonItems = [retryButton]
+        navigationItem.rightBarButtonItems = [retryButton, testButton]
         startup.stop()
         let accessed = url.startAccessingSecurityScopedResource()
         if scoped { resource?.stopAccessingSecurityScopedResource() }
@@ -270,7 +311,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
                     output.setContentOffset(.zero, animated: false)
                     if state["failed"] as? Bool != true, (state["gameFramesPresented"] as? NSNumber)?.intValue ?? 0 > 0 {
                         setHeading(waiting ? "Cabinet check" : "Original startup")
-                        navigationItem.rightBarButtonItems = [retryButton, diagnosticsButton]
+                        navigationItem.rightBarButtonItems = [retryButton, diagnosticsButton, testButton]
                         output.isHidden = true
                         diagnosticsButton.title = "Diagnostics"
                     }
