@@ -261,6 +261,125 @@ void cold(Rig &rig) {
     CHECK(!pull(8) && rig.tasks.freeCount() == free && !rig.thread.descriptors.lookup(s.task));
     rejects([&] { sound.start(Generated::table(), rig.files.registry(), rig.tasks, output); });
 }
+void soundOptions(Rig &rig, const fs::path &root) {
+    // Bind the generated alternative to variation 5 so a base-clip fallback is observable.
+    const auto folder = Generated::dir(root);
+    const auto header = readFile((folder / "sys_sound.ssh").string());
+    auto modified = header;
+    constexpr unsigned preview = 189 * 80 + 5;
+    Generated::put(modified, 72 + 4 * preview, 1u);
+    Generated::write(folder / "sys_sound.ssh", modified);
+    auto table = Generated::table();
+    table.names.emplace(preview, "alternative");
+    auto output = std::make_shared<Sink>();
+    Sound sound;
+    rejects([&] { sound.setTestLevels(20, 20); });
+    sound.start(table, rig.files.registry(), rig.tasks, output);
+    const auto capacity = sound.effect(4).frames + 1;
+    std::vector<float> left(capacity), right(capacity), rearL(capacity), rearR(capacity);
+    auto pull = [&](uint32_t frames) {
+        CHECK(frames <= left.size());
+        return output->source->render(left.data(), right.data(), frames, rearL.data(), rearR.data());
+    };
+    sound.configureCabinet(30, 30);
+    sound.setAttractVolume(5, true);
+    sound.playTestPreview();
+    CHECK(sound.effect(189).variant == 5 && sound.effect(189).next == 1);
+    CHECK(Reader(sound.library(), 132664 + 2 * 189).u16() == 5);
+    CHECK(!sound.library()[133136 + 480 * 189] && sound.library()[133136 + 6 * preview]);
+    CHECK(sound.effectSamples(189).front() == 2048 && !sound.firstStreamMilliseconds());
+    CHECK(pull(17) && left[0] > rearL[0] && rearL[0] > 0 && left[16] == left[0]);
+    const auto quiet = left[0];
+    sound.setTestLevels(30, 0);
+    CHECK(pull(1) && left[0] == quiet && !rearL[0]);
+    sound.setAttractVolume(5, false);
+    CHECK(pull(1) && left[0] > quiet);
+    sound.setTestLevels(30, 30);
+    sound.stopSceneVoices();
+    CHECK(!pull(1));
+
+    // EAX tables at 102914FC and 1029151C. Each check advances exactly
+    // one duplicate pair and leaves the recorded channel relationship intact.
+    const auto opened = sound.state().opened;
+    for (unsigned i = 0; i < 10; ++i) {
+        const auto slot = uint16_t(4 + i);
+        sound.stopSceneVoices();
+        if (i < 8)
+            sound.playTestScale(i);
+        else
+            sound.playTestPhase(i - 8);
+        const auto voice = sound.effect(slot);
+        CHECK(!voice.variant && voice.next == 1);
+        CHECK(Reader(sound.library(), 132664 + 2 * slot).u16() == 0);
+        CHECK(read(sound.library().data() + 133132 + 480 * slot) == 0x0040007f);
+        CHECK(pull(voice.frames + 1) && left[0] > 0 && left[0] == -right[0]);
+        CHECK(rearL[0] > 0 && rearL[0] == -rearR[0]);
+        CHECK(left[voice.frames - 1] == left[0] && !left[voice.frames] && !pull(1));
+    }
+    sound.playTestScale(8);
+    sound.playTestPhase(2);
+    sound.playTestScale(UINT32_MAX);
+    sound.playTestPhase(UINT32_MAX);
+    CHECK(!pull(1) && sound.state().opened == opened);
+    CHECK(sound.play(effect(0)) == 234);
+    sound.playTestPreview();
+    sound.stopSceneVoices();
+    CHECK(pull(8) && left[0] > 0 && !pull(1)); // Primary effect survives.
+
+    // The marked loop plays frames 0..4 once and repeats 2..4. Silence at
+    // frame zero and after the loop distinguishes a restart or an overrun.
+    auto clip = Generated::effect(189, true);
+    Generated::put(clip, 20, 8u);
+    Generated::put(clip, 24, 20u);
+    Generated::put(clip, 28, uint16_t(1));
+    for (unsigned i : {0u, 3u, 5u, 6u, 7u})
+        Generated::put(clip, 32 + 44 + 4 * i, 0u);
+    Generated::write(folder / "alternative.sd9", clip);
+    CHECK(sound.play(effect(189)) == 234);
+    sound.playTestPreview();
+    CHECK(sound.effect(189).next == 0 && pull(5) && !left[0] && left[1] > 0);
+    sound.setTestLevels(0, 30);
+    CHECK(pull(9) && !left[0] && rearL[0] > 0);
+    for (unsigned i = 0; i < 9; ++i)
+        CHECK(rearL[i] == (i % 3 == 1 ? 0.f : rearL[0]));
+    sound.setTestLevels(30, 0);
+    CHECK(pull(1) && left[0] > 0 && !rearL[0]);
+    sound.playTestPreview();
+    CHECK(sound.effect(189).next == 0 && pull(2) && !left[0] && left[1] > 0);
+    sound.configureCabinet(30, 30);
+    CHECK(!pull(1));
+
+    // A live edit restores the primary effect to 127, keeps secondary levels
+    // and preserves playback cursors. Only the first stream is reapplied.
+    CHECK(!sound.requestMusic("/data/sound/sys_sd_rb6/next.2dx", false));
+    CHECK(!sound.play(1) && pull(1));
+    CHECK(!sound.setEffectVolume(0, 94) && !sound.setEffectVolume(9, 32));
+    CHECK(!sound.setVariationVolume(effect(189, 1), 70));
+    auto expected = sound.library();
+    expected[133132] = 127;
+    expected[329518] = 0;
+    expected[329519] = 30;
+    sound.setTestLevels(-1, 31);
+    CHECK(sound.library() == expected && sound.state().master == 50);
+    CHECK(sound.firstStreamMilliseconds() == 1 && pull(3) && !left[0] && rearL[0] > 0);
+    CHECK(!pull(1) && !sound.play(2) && pull(4) && left[0] > 0);
+    CHECK(sound.play(effect(9)) == 234 && pull(1) && !left[0]);
+    sound.setTestLevels(30, 0);
+    CHECK(pull(7) && left[0] > 0 && !rearL[0] && !pull(1));
+    sound.configureCabinet(30, 30);
+    CHECK(sound.library()[133132] == 127 && sound.library()[133132 + 6 * 9] == 32);
+
+    // Invalid decoded byte offsets must never reach the render callback.
+    Generated::put(clip, 24, 36u);
+    Generated::write(folder / "alternative.sd9", clip);
+    CHECK(sound.play(effect(189)) == 234);
+    sound.playTestPreview();
+    CHECK(sound.state().firstFailed == 189 && !pull(1));
+    sound.stop();
+    rejects([&] { sound.setTestLevels(20, 20); });
+    Generated::write(folder / "alternative.sd9", Generated::effect(189, true));
+    Generated::write(folder / "sys_sound.ssh", header);
+}
 void interruption(Rig &rig) {
     const auto bytes = rig.heap.usage().usedBytes;
     const auto free = rig.tasks.freeCount();
@@ -549,12 +668,13 @@ int main(int argc, char **argv) {
         Temporary tmp(fs::absolute(argv[0]).parent_path() / "generated-system-sound");
         Rig rig(tmp.root);
         cold(rig);
+        soundOptions(rig, tmp.root);
         interruption(rig);
         concurrent(rig);
         pressure(rig);
         failures(rig, tmp.root);
-        std::cout << "PASS original sound banks, volume, playback, AVS music task, cancellation "
-                     "and cleanup\n";
+        std::cout << "PASS original sound banks, SOUND OPTIONS, volume, playback, AVS music task, "
+                     "cancellation and cleanup\n";
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';
         return 1;

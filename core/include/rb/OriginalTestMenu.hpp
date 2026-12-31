@@ -1,5 +1,6 @@
 #pragma once
 #include "rb/OriginalCabinetInput.hpp"
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -26,6 +27,16 @@ struct OriginalTestContent {
         std::string title;
         std::array<std::string, 2> help;
     } screen, color;
+    struct Sound {
+        std::string title, saving, unchanged, question, yes, no;
+        std::array<std::string, 9> rows;
+        std::array<std::string, 11> percent;
+        std::array<std::string, 2> scale, phase;
+        // Attract, scale/phase, main/woofer, factory/save/exit, confirmation.
+        std::array<std::vector<std::string>, 5> help;
+        std::array<uint8_t, 5> masks{};
+        std::string slash;
+    } sound;
     struct Channel {
         std::string label;
         std::array<uint8_t, 3> rgb{};

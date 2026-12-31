@@ -14,6 +14,7 @@ namespace rb {
 namespace {
 using Table = OriginalSoundTable;
 constexpr uint32_t voices = Table::effects + Table::music;
+constexpr uint32_t testPreviewKey = 189 * Table::variations + 5;
 constexpr uint32_t controlBase = 133132, selectionBase = 132664, pathBase = 329204,
                    scratchBase = 329520;
 constexpr uint32_t streamBase = 329460, headerFlag = 329200, headerCapacity = 0x1fee0;
@@ -92,6 +93,8 @@ struct OriginalSoundSource::Sample {
     // render can never consume or rewind a newly retriggered voice.
     std::array<std::atomic<uint64_t>, 5> cursor;
     std::atomic<float> front{1}, rear{1}, left{1}, right{1};
+    // Optional SD9 loop bounds in decoded stereo frames, fixed before publication.
+    uint32_t loopStart = 0, loopEnd = 0;
     uint32_t next = 0;
     int32_t attenuation = 0;
     explicit Sample(std::vector<int16_t> samples, int16_t group)
@@ -119,6 +122,12 @@ struct OriginalSoundSource::Sample {
             position(i, stopped);
     }
     void trigger(bool loop = false) {
+        if (loop && loopEnd) {
+            // 10050200 -> 10050090 uses a single pair outside the duplicate rotation.
+            halt();
+            position(0, 0, true);
+            return;
+        }
         // 1004FD00 then 100500C0: rewind this duplicate pair, not the bank.
         position(next, 0, loop);
         next = (next + 1) % copies;
@@ -166,13 +175,14 @@ bool OriginalSoundSource::render(float *left, float *right, uint32_t count, floa
                 continue;
             playing = true;
             const bool loop = (pos & Sample::looping) != 0;
+            const auto end = loop && s->loopEnd ? s->loopEnd : s->frames;
             const auto n = loop ? count : std::min(count, s->frames - start);
             uint32_t next = start;
             const float l = s->left.load() / 32768.f, r = s->right.load() / 32768.f;
             const float a = s->front.load(), b = s->rear.load();
             for (uint32_t j = 0; j < n; ++j) {
                 const auto offset = 2 * next;
-                if (++next == s->frames) next = loop ? 0u : stopped;
+                if (++next == end) next = loop ? s->loopStart : stopped;
                 const float x = l * s->pcm[offset], y = r * s->pcm[offset + 1];
                 left[j] += a * x;
                 right[j] += a * y;
@@ -344,6 +354,27 @@ struct OriginalSystemSound::Impl {
         auto scale = [&](unsigned off) { return int((db+10000.)*get<double>(stream+off)-10000.); };
         sample.volume(scale(88),scale(96));
     }
+    void cabinetLevels(int front, int rear) {
+        // 10052BA0 stores each factor for all six streams but immediately
+        // reapplies only stream zero, followed by the two effect banks.
+        const double trim = *at(329516) ? names.attract.at(*at(329517)) : 1.;
+        for (unsigned pair = 0; pair < 2; ++pair) {
+            const auto level = uint8_t(std::clamp(pair ? rear : front, 0, 30));
+            at(329518)[pair] = level;
+            const double factor = (pair ? names.rear : names.front)[level] * trim;
+            for (auto &stream : streams)
+                put(stream->bytes.data() + 88 + pair * 8, factor);
+            // 10052C6B and 10052CC6 explicitly pass 127 to stream zero
+            // and primary effect zero, including during live edits.
+            put(at(329492),127.f);
+            if (sounds[Table::effects])
+                musicGain(*sounds[Table::effects], 0);
+            for (uint16_t i = 0; i < Table::effects; ++i) {
+                put(record(i).bytes.data() + 72 + pair * 8, factor);
+                volume(i, i ? half(control(i)) : 127);
+            }
+        }
+    }
     void cabinetGain(uint8_t level) {
         // 10052910, 10050C10. The primary effect bypasses the attract trim.
         at(329517)[0] = level;
@@ -364,7 +395,7 @@ struct OriginalSystemSound::Impl {
             volume(i,i ? half(control(i)) : 127);
         }
     }
-    bool loadEffect(uint16_t index, uint32_t key) {
+    bool loadEffect(uint16_t index, uint32_t key, bool testPreview) {
         const auto found = names.names.find(key);
         if (found == names.names.end())
             return false;
@@ -389,6 +420,15 @@ struct OriginalSystemSound::Impl {
                 return false;
             auto clip =
                 std::make_unique<Sample>(decode(std::move(wave), 0x800000), half(data.data() + 14));
+            if (testPreview && half(head.data() + 28)) {
+                // 10051B50 -> 10050363 -> 1004ECF0. Play the intro once, then
+                // repeat [start, end) from the decoded buffer (1004E8DA).
+                const auto start = word(head.data() + 20), end = word(head.data() + 24);
+                if (start >= end || end > clip->frames * 4 || start % 4 || end % 4)
+                    return false;
+                clip->loopStart = start / 4;
+                clip->loopEnd = end / 4;
+            }
             auto *r = record(index).bytes.data();
             const int level = 128 - half(data.data() + 18);
             if (level <= 0)
@@ -420,7 +460,7 @@ struct OriginalSystemSound::Impl {
         const uint32_t base = index * Table::variations;
         const auto requested = base + get<uint16_t>(at(selectionBase + index * 2));
         const auto key = word(at(80 + 4 * requested)) ? requested : base;
-        if (!loadEffect(index, key)) {
+        if (!loadEffect(index, key, requested == testPreviewKey)) {
             if (info.firstFailed == UINT32_MAX)
                 info.firstFailed = index;
             return false;
@@ -736,19 +776,17 @@ void OriginalSystemSound::configureCabinet(int front,int rear) {
     put(s.at(329488),50.f);
     for (unsigned i = 0; i < Table::music; ++i)
         if (s.sounds[Table::effects+i]) s.musicGain(*s.sounds[Table::effects+i],i);
-    for (unsigned pair = 0; pair < 2; ++pair) {
-        const auto level = uint8_t(std::clamp(pair ? rear : front,0,30));
-        s.at(329518)[pair] = level;
-        double factor = (pair ? s.names.rear : s.names.front)[level];
-        if (*s.at(329516)) factor *= s.names.attract.at(*s.at(329517));
-        for (auto &stream : s.streams) put(stream->bytes.data()+88+pair*8,factor);
-        if (s.sounds[Table::effects]) s.musicGain(*s.sounds[Table::effects],0);
-        for (uint16_t i = 0; i < Table::effects; ++i) {
-            put(s.record(i).bytes.data()+72+pair*8,factor);
-            s.volume(i,i ? half(s.control(i)) : 127);
-        }
-    }
+    s.cabinetLevels(front, rear);
     for (auto &voice : s.sounds) if (voice) voice->halt();
+}
+void OriginalSystemSound::setTestLevels(int front, int rear) {
+    auto &s = *impl_;
+    std::lock_guard<std::mutex> lock(s.gate);
+    if (!s.info.reset || s.closing)
+        throw Error("Missing test sound owner");
+    // 10093FB0 applies the two cabinet gains during playback. Leave the
+    // app-entry master, secondary levels and running cursors alone.
+    s.cabinetLevels(front, rear);
 }
 void OriginalSystemSound::setAttractVolume(int level,bool enabled) {
     auto &s = *impl_;
@@ -849,6 +887,21 @@ int32_t OriginalSystemSound::loopEffect(uint32_t id) {
     const auto key = id-0x2000u;
     if (!s.info.reset || s.closing || key >= Table::effects*Table::variations) return 1;
     return s.playEffect(uint16_t(key/Table::variations),uint16_t(key%Table::variations),true);
+}
+void OriginalSystemSound::playTestPreview() {
+    // 100D2290, 100D1EA0 and 100D1D70 call 10053820(189, 5), then 1006AF80.
+    loopEffect(0x2000 + testPreviewKey);
+}
+void OriginalSystemSound::playTestScale(unsigned index) {
+    // 100D2130 loads EAX from 102914FC. The stacked 50 is pan, used only
+    // by the stream branch of 1006BC80. The SD9 pair already carries stereo.
+    if (index < 8)
+        play(0x2140 + int32_t(index * Table::variations), 50);
+}
+void OriginalSystemSound::playTestPhase(unsigned index) {
+    // 100D1FD0 uses the same one-shot path with the table at 1029151C.
+    if (index < 2)
+        play(0x23c0 + int32_t(index * Table::variations), 50);
 }
 void OriginalSystemSound::stopEffect(uint16_t index) {
     auto &s = *impl_;

@@ -251,6 +251,20 @@ void importLog(uint8_t *p, const Property &root) {
         }
     }
 }
+template <Record kind, size_t N> Bytes encodeTestSetting(const std::array<uint8_t, N> &record) {
+    static_assert(kind == Record::book || kind == Record::sound);
+    static_assert(N == entries[size_t(kind)].length);
+    // 10064760 supplies a binary field, not a decimal XML string. AVS
+    // selector 8 / 2056 writes the packed names and encoding byte zero.
+    PropertyDocument doc;
+    doc.encoding = 0;
+    doc.root.name = "cabinet";
+    auto &field = doc.root.children.emplace_back();
+    field.name = Cabinet::key(kind);
+    field.type = 10;
+    field.value.assign(record.begin(), record.end());
+    return doc.encode();
+}
 } // namespace
 const char *OriginalCabinet::key(Record k) {
     if (k == Record::playLog)
@@ -260,16 +274,14 @@ const char *OriginalCabinet::key(Record k) {
     return entries[size_t(k)].name;
 }
 Bytes OriginalCabinet::encodeBook(const BookRecord &record) {
-    // 10064760 supplies a binary field, not a decimal XML string. AVS
-    // selector 8 / 2056 writes the packed names and encoding byte zero.
-    PropertyDocument doc;
-    doc.encoding = 0;
-    doc.root.name = "cabinet";
-    auto &field = doc.root.children.emplace_back();
-    field.name = key(Record::book);
-    field.type = 10;
-    field.value.assign(record.begin(), record.end());
-    return doc.encode();
+    return encodeTestSetting<Record::book>(record);
+}
+Bytes OriginalCabinet::encodeSound(const SoundRecord &record) {
+    // Only publish levels selectable by 100D2290, 100D1EA0 and 100D1D70.
+    const auto *p = record.data();
+    if (word(p) > 10 || word(p + 4) > 30 || word(p + 8) > 30)
+        throw Error("Invalid cabinet sound levels");
+    return encodeTestSetting<Record::sound>(record);
 }
 Bytes OriginalCabinet::Prices::xml() const {
     if (start < 10 || start > 1000 || normal < 10 || normal > 1000)

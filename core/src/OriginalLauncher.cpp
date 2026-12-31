@@ -265,6 +265,11 @@ bool OriginalLauncher::writeTestBook(const OriginalCabinet::BookRecord &record) 
         return false;
     return save("rb_book.xml", OriginalCabinet::encodeBook(record), false);
 }
+bool OriginalLauncher::writeTestSound(const OriginalCabinet::SoundRecord &record) {
+    if (backupRoot_.empty())
+        return false;
+    return save("rb_sound.xml", OriginalCabinet::encodeSound(record), false);
+}
 std::optional<PropertyDocument> OriginalLauncher::readCoinOptions(AvsArenaSpan work) const {
     // The POS arena bounds the decoded tree, not the byte count of a
     // whitespace-padded XML stream. read() retains the launcher input cap.

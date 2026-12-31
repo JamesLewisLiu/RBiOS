@@ -15,7 +15,7 @@ After the [first ten game-data callbacks](ORIGINAL_GAME_DATA.md), `OriginalCabin
 | 2 | coin | 60 | 16 | Starting credit and ratio fields for `100930E0`. |
 | 3 | vcoin | 76 | 116 | Three 28-byte profiles and eight day selectors. `10093870` supplies defaults. |
 | 4 | tax | 192 | 8 | `10092310` selects direct or two-step integer conversion. Unsupported modes fail visibly. |
-| 5 | sound | 200 | 12 | Three initial level fields. |
+| 5 | sound | 200 | 12 | [Attract, main and woofer settings](ORIGINAL_TEST_SOUND.md), saved by scene 63. |
 | 6 | net | 248 | 32 | Local cabinet fields only. They do not grant network access. |
 | 7 | eco | 280 | 60 | `10091E10` initial intervals. Fixed display bounds at 212-240 are not loaded from this file. |
 | 8 | book | 244 | 4 | On failure, call bookkeeping commands 2 with `(0,1)` and 4. Live accounting writes remain declined. |

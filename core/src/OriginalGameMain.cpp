@@ -1,4 +1,5 @@
 #include "rb/OriginalGameMain.hpp"
+#include "rb/OriginalLauncher.hpp"
 #include "rb/MusicSheet.hpp"
 #include "rb/AvsBootClock.hpp"
 #include "rb/Ea3Eacoin.hpp"
@@ -1159,7 +1160,12 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                                  [&] { return s.update && s.update->state().transferRequested; },
                                  {app.textures.get(), 0x2f8},
                                  &tables.test,
-                                 [&s](uint32_t id) { s.graphics.setDisplayCheck(id); }});
+                                 [&s](uint32_t id) { s.graphics.setDisplayCheck(id); },
+                                 {s.sound.get(),
+                                  [&launcher](const OriginalCabinet::SoundRecord &record) {
+                                      return launcher.writeTestSound(record);
+                                  },
+                                  [&s] { return s.localNetwork.state().serviceState == 0; }}});
         s.info.mainTestBound = true;
     }
     auto &clock = s.info.frameClock;

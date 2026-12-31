@@ -1,6 +1,7 @@
 #pragma once
 #include "rb/OriginalProcessMail.hpp"
 #include "rb/OriginalTestMain.hpp"
+#include "rb/OriginalTestSound.hpp"
 
 namespace rb {
 // Service bindings are owned by CApp. Creating a binding is passive: only
@@ -14,6 +15,7 @@ struct OriginalTestBindings {
     AvsArenaSpan render;
     const OriginalTestContent *content = nullptr;
     OriginalTestDisplay::Layers checkLayers = {};
+    OriginalTestSound::Services sound{};
 };
 
 class OriginalTestFlow {
@@ -24,6 +26,7 @@ class OriginalTestFlow {
     void step(uint8_t *scene, uint8_t *sequence, OriginalProcessMail &, uint32_t result);
     void leave();
     std::unique_ptr<OriginalTestMain> createMain() const;
+    std::unique_ptr<OriginalTestSound> createSound(const OriginalTestMain &);
     std::unique_ptr<OriginalTestDisplay> createDisplay(uint32_t) const;
     OriginalTestMain::Gates gates() const {
         return bindings_.gates();

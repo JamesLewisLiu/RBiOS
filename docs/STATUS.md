@@ -1,5 +1,7 @@
 # Current status
 
+[SOUND OPTIONS](ORIGINAL_TEST_SOUND.md) now runs as scene 63 with level previews, timed sound checks, confirmation, cabinet persistence and return to the main TEST selection. Real iPad output and online cabinet reporting remain unverified. The production security device stop still applies.
+
 [TEST surface navigation](ORIGINAL_CABINET_INPUT.md#surface-navigation-in-test) now consumes calibrated contacts on enabled main and I/O buttons. The mounted service-notice fixture reaches TOUCH PANEL CHECK, returns through GAME MODE and admits scene 4. Production startup still stops on the security device error.
 
 [iPad lifecycle](IPAD_LIFECYCLE.md) coordinates the game display, cabinet controls and live audio session. Production reaches the security service error on a working native input surface. The USB I/O error remains the no-input path. Mounted TEST and guest routes are separate from production entry.

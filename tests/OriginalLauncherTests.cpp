@@ -11,6 +11,7 @@
 #include "rb/AvsThreadLocal.hpp"
 #include "rb/AvsXmlProperty.hpp"
 #include "rb/OriginalLauncher.hpp"
+#include <algorithm>
 #include <chrono>
 #include <future>
 #include <thread>
@@ -117,13 +118,106 @@ struct Fixture {
         rb::test::FontFixture::remove(root);
         for (const auto &dir : {root/"prop/defaults",root/"dev/nvram",backup/"dev/nvram",root/"prop"}) {
             for (auto name : {"clock.xml","coin.xml","ea3-config.xml","ea3-cfg.xml","eacoin.xml","testmode-v.xml",
-                              "app-config.xml","ea3-ident.xml","bootstrap.xml","share-config.xml","rb_tax.xml"}) fs::remove(dir/name,ec);
+                              "app-config.xml","ea3-ident.xml","bootstrap.xml","share-config.xml","rb_tax.xml",
+                              "rb_book.xml","rb_sound.xml"}) fs::remove(dir/name,ec);
             fs::remove(dir,ec);
         }
         for (auto dir : {root/"dev/raw",root/"dev/vfs/drive_e/up",root/"dev/vfs/drive_e",root/"dev/vfs",root/"dev",backup/"dev",backup,root,base})
             fs::remove(dir,ec);
     }
 };
+void soundPersistence(const Fixture &f) {
+    using C = OriginalCabinet;
+    const C::SoundRecord first{3, 0, 0, 0, 17, 0, 0, 0, 25};
+    const C::SoundRecord changed{8, 0, 0, 0, 30, 0, 0, 0, 1};
+    const auto target = f.root / "dev/nvram/rb_sound.xml";
+    const auto backup = f.backup / "dev/nvram/rb_sound.xml";
+    Bytes original;
+    const auto book = C::encodeBook({9, 0, 0, 0});
+    f.write("dev/nvram/rb_book.xml", book);
+    const auto rejects = [](auto action) {
+        try {
+            action();
+        } catch (const Error &) {
+            return;
+        }
+        CHECK(false);
+    };
+    Thread owner;
+    auto image = importAvsBootConfig();
+    std::copy_n("posix=0", 8, image.begin() + 412);
+    std::copy_n("fs", 3, image.begin() + 669);
+    std::copy_n("./dev/nvram", 12, image.begin() + 686);
+    AvsArena arena(0x180000);
+    AvsFilesystemResources resources(owner.descriptors, owner.mutexes, image, arena);
+    AvsBlockHeap heap(owner.descriptors, owner.mutexes, arena.tail(),
+                      AvsBlockHeap::Kind::privateHeap);
+    AvsAlarms alarms(owner.descriptors, 2, 2);
+    {
+        AvsNativeFilesystem files(resources, owner.descriptors, owner.mutexes, alarms, heap,
+                                  f.root);
+        CHECK(runAvsFilesystemBoot(image, files) == 0);
+        AvsBootEnvironment env(heap, false);
+        OriginalLauncher writer(files, env, {}, f.backup);
+        OriginalLauncher readOnly(files, env, {}, {});
+        OriginalLauncher overlap(files, env, {}, f.root / "backup");
+        CHECK(!readOnly.writeTestSound(first));
+        rejects([&] { overlap.writeTestSound(first); });
+        rejects([&] { writer.writeTestSound({11}); });
+        CHECK(!fs::exists(target) && !fs::exists(f.backup));
+
+        CHECK(writer.writeTestSound(first));
+        original = readFile(target.string());
+        CHECK(original == C::encodeSound(first) && !fs::exists(backup));
+        const auto saved = writer.readGameRecord(C::Record::sound);
+        CHECK(saved && saved->encoding == 0 && saved->root.name == "cabinet" &&
+              saved->root.children.size() == 1);
+        const auto *field = saved->root.child("sound");
+        CHECK(field && field->type == 10 && !field->array &&
+              field->value == Bytes(first.begin(), first.end()));
+
+        // Legal trailing padding distinguishes a byte-for-byte backup from a re-encode.
+        original.resize(original.size() + 4);
+        f.write("dev/nvram/rb_sound.xml", original);
+        CHECK(!readOnly.writeTestSound(changed));
+        CHECK(fs::create_directories(backup));
+        rejects([&] { writer.writeTestSound(changed); });
+        CHECK(readFile(target.string()) == original && fs::remove(backup));
+        CHECK(writer.writeTestSound(changed));
+        CHECK(readFile(backup.string()) == original);
+    }
+    {
+        // Start with fresh mounts, launcher and cabinet memory. Read only from disk.
+        AvsNativeFilesystem files(resources, owner.descriptors, owner.mutexes, alarms, heap,
+                                  f.root);
+        CHECK(runAvsFilesystemBoot(image, files) == 0);
+        AvsBootEnvironment env(heap, false);
+        OriginalLauncher launcher(files, env, {}, f.backup);
+        C::Services io;
+        io.read = [&](C::Record key) { return launcher.readGameRecord(key); };
+        io.book = [](C::Command, uint32_t, uint32_t) {};
+        io.clock = [] { return 1700000000000ull; };
+        io.calendar = [] { return std::nullopt; };
+        io.writeOptions = [](C::Prices) { return false; };
+        io.reloadOptions = [] { return -15; };
+        std::array<uint8_t, C::size> memory{};
+        const auto state = C::initialize({memory.data(), memory.size()}, 0, io);
+        CHECK(state.loaded ==
+                  ((1u << size_t(C::Record::sound)) | (1u << size_t(C::Record::book))) &&
+              !state.invalid && memory[244] == 9);
+        CHECK(std::equal(changed.begin(), changed.end(), memory.begin() + 200));
+        CHECK(launcher.writeTestSound({}));
+        CHECK(files.registry().unmount("/dev/nvram") == 0);
+        CHECK(files.mount({"/dev/nvram", "./dev/raw", "fs", ""}) > 0);
+        rejects([&] { launcher.writeTestSound(changed); });
+        CHECK(!fs::exists(f.root / "dev/raw/rb_sound.xml"));
+    }
+    CHECK(readFile(target.string()) == C::encodeSound({}));
+    CHECK(readFile(backup.string()) == original);
+    CHECK(readFile((f.root / "dev/nvram/rb_book.xml").string()) == book);
+    CHECK(fs::remove(target) && fs::remove(backup) && fs::remove(f.root / "dev/nvram/rb_book.xml"));
+    CHECK(fs::is_empty(target.parent_path()) && fs::is_empty(backup.parent_path()));
+}
 auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platform,
             const Property *config = nullptr,Runtime::BeforeStage before = {},bool interruptDelay=false,
             std::shared_ptr<rb::test::DisplayRecorder> display={},bool failAfterStart=false) {
@@ -396,7 +490,8 @@ void startup(const Fixture &f) {
         auto data=launch(f.root,f.backup,writable,nullptr,{},false,recorder);
         if (data.failed) throw Error(data.message);
         CHECK(data.stage==Stage::gameDeviceWait && data.game.data.initialized==33);
-        CHECK(data.game.mainTestBound && !fs::exists(f.root/"dev/nvram/rb_book.xml"));
+        CHECK(data.game.mainTestBound && !fs::exists(f.root/"dev/nvram/rb_book.xml") &&
+              !fs::exists(f.root/"dev/nvram/rb_sound.xml"));
         CHECK(data.game.initializationComplete && data.game.loopEntered && !data.game.returnCode);
         CHECK(data.game.processes.tableValid && data.game.processes.admitted && data.game.processes.active==1);
         CHECK(!data.game.processes.testRequested && !data.game.processes.testActive &&
@@ -760,6 +855,7 @@ int main(int argc, char **argv) {try {
     transport();
     Fixture f(fs::absolute(argv[0]).parent_path()/"original-launcher-test");
     if (argc == 2 && std::string(argv[1]) == "--init-batch") {initBatch(f);return 0;}
+    soundPersistence(f);
     startup(f);
     std::cout << "PASS launcher TLS ownership, cabinet defaults, EA3 selection and game entry checks\n";
 } catch (const std::exception &e) {std::cerr << e.what() << '\n';return 1;} }

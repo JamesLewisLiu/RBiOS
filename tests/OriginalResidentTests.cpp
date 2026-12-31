@@ -761,6 +761,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     bool joinedNotice = false;
     bool testDrawn = false;
     unsigned touchCheckGrids = 0, touchCheckMarkers = 0;
+    unsigned soundPages = 0, soundQuestions = 0, soundDiscard = 0, soundWrites = 0;
+    unsigned scaleSides = 0, phaseSides = 0;
     int32_t markerX = 0;
     OriginalEntryIdentity guestIdentity;
     guestIdentity.apply({'M','B','R','J','A','A','2','0','1','9','1','2','1','1','0','0'});
@@ -869,6 +871,19 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             const auto tint = frame.sprites.back().vertices[0].color;
             CHECK((tint>>24)==unsigned(end.state().fadeOpacity*255));
             ++fades;
+        }
+        if (end.state().currentScene == 63 && !commands.labels.empty()) {
+            const auto &sound = tables.test.sound;
+            CHECK(!frame.glyphs.empty() && !frame.sprites.empty());
+            for (const auto &line : commands.labels) {
+                if (line.text == sound.title) ++soundPages;
+                if (line.text == sound.question) ++soundQuestions;
+                if (line.text == sound.unchanged) ++soundDiscard;
+                for (unsigned i=0; i<2; ++i) {
+                    if (line.x == 460 && line.text == sound.scale[i]) scaleSides |= 1u<<i;
+                    if (line.x == 460 && line.text == sound.phase[i]) phaseSides |= 1u<<i;
+                }
+            }
         }
         if (end.state().displayCheck == 42) {
             CHECK(commands.geometry.lines.size() == 992 && frame.geometry.lines.size() == 992);
@@ -2926,6 +2941,9 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 OriginalTestBindings test{};
                 test.render = post.render;
                 test.content = &tables.test;
+                test.sound.audio = &audio;
+                test.sound.save = [&](const auto &) { ++soundWrites; return false; };
+                test.sound.canReport = [&] { return network.state().serviceState == 0; };
                 test.checkLayers = [&](uint32_t id) { bm.setDisplayCheck(id); };
                 test.ticks = [] { return 41000u; };
                 test.gates = [] { return OriginalTestMain::Gates{}; };
@@ -2996,13 +3014,51 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 for (unsigned i = 0; i < 3; ++i) tap(0);
                 tap(4);
                 CHECK(!end.contains(39) && end.contains(38) && end.state().testReturns == 1);
-                tap(0);
+                // Continue on the same application stack. Use calibrated
+                // contacts and discard edits so this mounted run stays read-only.
+                const auto cabinet = data.testCabinet().record;
+                std::array<uint8_t,12> opening{};
+                std::memcpy(opening.data(),cabinet.data+200,opening.size());
+                for (unsigned i=0; i<5; ++i) tap(1);
+                tap(4);
+                CHECK(end.contains(63) && audio.library()[329516] && soundPages);
+                CHECK(audio.library()[329517] == opening[0] && audio.effect(189).variant == 5);
+                tap(opening[0] ? 2 : 3);
+                CHECK(audio.library()[329517] != opening[0]);
+                tap(1);
+                CHECK(!audio.library()[329516]);
+                for (unsigned i=0; i<370; ++i) parentFrame();
+                tap(1);
+                for (unsigned i=0; i<245; ++i) parentFrame();
+                CHECK(scaleSides == 3 && phaseSides == 3);
+                tap(1);
+                tap(opening[4] ? 2 : 3);
+                CHECK(audio.library()[329518] != opening[4]);
+                tap(1);
+                tap(opening[8] ? 2 : 3);
+                CHECK(audio.library()[329519] != opening[8]);
+                tap(1);
+                tap(1);
+                tap(1);
+                tap(4);
+                CHECK(end.contains(63) && soundQuestions && !soundWrites);
+                tap(4);
+                for (unsigned n=0; n<128 && end.contains(63); ++n) parentFrame();
+                CHECK(!end.contains(63) && end.contains(38) && !soundWrites);
+                CHECK(!std::memcmp(opening.data(),cabinet.data+200,opening.size()));
+                CHECK(audio.library()[329518]==opening[4] && audio.library()[329519]==opening[8]);
+                parentFrame();
+                CHECK(end.state().testReturns == 2 && soundDiscard == 121);
+                std::cerr << "SOUND OPTIONS frames=" << soundPages << " scale=" << scaleSides
+                          << " phase=" << phaseSides << " discard=" << soundDiscard
+                          << " writes=" << soundWrites << '\n';
+                for (unsigned i=0; i<6; ++i) tap(0);
                 tap(4);
                 for (unsigned i=0; i<8 && !end.contains(4); ++i) parentFrame();
                 CHECK(!end.contains(38) && !end.contains(3) && end.contains(4) && end.contains(2));
                 CHECK(!end.state().testActive && !runtime.shop.testing && entries.back() == 4);
                 CHECK(!bm.state().progressLayers[0] && word(post.render.data+736) == 0xffffffffu);
-                std::cerr << "TEST touch 38 -> 39 -> 42 -> 39 -> 38 -> 3 -> 2 -> 4 grids="
+                std::cerr << "TEST touch 38 -> 39 -> 42 -> 39 -> 38 -> 63 -> 38 -> 3 -> 2 -> 4 grids="
                           << touchCheckGrids << " markers=" << touchCheckMarkers << '\n';
                 end.stop();
             } else end.stop();

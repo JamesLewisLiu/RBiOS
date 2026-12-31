@@ -146,14 +146,18 @@
 }
 
 - (void)testMainTestOwnerOnMetal {
-    [self exerciseTestDisplay:NO];
+    [self exerciseTestDisplay:NO soundOptions:NO];
 }
 
 - (void)testTestFlowOnMetal {
-    [self exerciseTestDisplay:YES];
+    [self exerciseTestDisplay:YES soundOptions:NO];
 }
 
-- (void)exerciseTestDisplay:(BOOL)flow {
+- (void)testSoundOptionsOnMetal {
+    [self exerciseTestDisplay:YES soundOptions:YES];
+}
+
+- (void)exerciseTestDisplay:(BOOL)flow soundOptions:(BOOL)soundOptions {
     // Isolate either the page or a TEST parent and its dispatcher. Neither
     // fixture changes startup or delivers a successful USB result.
     XCTestExpectation *done=[self expectationWithDescription:@"Main TEST service and rendering fixture"];
@@ -181,7 +185,7 @@
                         const unsigned tick=frameIndex>=21?frameIndex-12:frameIndex;
                         // The nested I/O sequence runs before the display checks.
                         const unsigned phase=tick>=20?tick-17:tick;
-                        if(flow && (tick<2 || tick==36)) {
+                        if(flow && !soundOptions && (tick<2 || tick==36)) {
                             if(!std::all_of(pixels,pixels+768*1360,[](uint32_t pixel){return pixel==0xff000000u;}))
                                 throw rb::Error("Unexpected content in a TEST parent clear pass");
                             ++passes;
@@ -194,6 +198,26 @@
                             }
                             return false;
                         };
+                        if (soundOptions) {
+                            const unsigned item=passes%7;
+                            const int row=item<5 ? int(item) : passes<7 ? 7 : 8;
+                            const unsigned masks[]={15,3,3,15,15,19,19};
+                            const unsigned enabled=passes==13 ? 28u : masks[item];
+                            if (!hasInk(364,16,40,false) || !hasInk(70,70+18*row,32,true) ||
+                                !hasInk(364,1218,40,false))
+                                throw rb::Error("SOUND OPTIONS title, instruction or selection missing");
+                            for (unsigned i=0;i<5;++i) {
+                                const auto pixel=pixels[700*768+120+i*64];
+                                if ((enabled&(1u<<i)) ? pixel!=0xff030201u : bool(pixel&0xffffffu))
+                                    throw rb::Error("SOUND OPTIONS control mask mismatch");
+                            }
+                            if (passes==6 && !hasInk(364,1190,40,true))
+                                throw rb::Error("Missing sound save notice");
+                            if (passes==13 && (!hasInk(364,1176,40,false) || !hasInk(400,1194,32,true)))
+                                throw rb::Error("Missing sound discard prompt or default choice");
+                            ++passes;
+                            return;
+                        }
                         if(flow && frameIndex>=9 && frameIndex<=20) {
                             if(frameIndex>=11 && frameIndex<=17){
                                 // The first navigation pulse is applied on the next update.
@@ -283,10 +307,10 @@
                         submitted.transitionAlpha=passes==1 ? 128 : 0;
                         gpu->retainFrameSheets(submitted);
                         gpu->presentGameFrame(submitted);
-                    },flow);
-                XCTAssertEqual(result.frames,flow?98u:8u);
-                XCTAssertEqual(result.emptyFrames,flow?6u:0u);
-                XCTAssertEqual(result.buttons,flow?244u:24u);
+                    },flow,soundOptions);
+                XCTAssertEqual(result.frames,soundOptions?14u:flow?98u:8u);
+                XCTAssertEqual(result.emptyFrames,flow && !soundOptions ? 6u : 0u);
+                XCTAssertEqual(result.buttons,soundOptions?44u:flow?244u:24u);
                 XCTAssertEqual(passes,result.frames);
                 gpu->close();
             } catch(const std::exception &e){XCTFail(@"Isolated TEST display: %s",e.what());}

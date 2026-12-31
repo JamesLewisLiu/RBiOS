@@ -71,6 +71,7 @@ class OriginalTestMain {
     const OriginalTestContent::Io &ioContent() const {
         return content_.io;
     }
+    AvsArenaSpan cabinetRecord() const { return cabinet_.record; }
     const OriginalControlTable &controls() const {
         return controls_;
     }

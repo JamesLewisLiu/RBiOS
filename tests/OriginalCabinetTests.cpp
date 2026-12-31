@@ -1,5 +1,6 @@
 #include "PropertyWire.hpp"
 #include "rb/OriginalCabinet.hpp"
+#include <algorithm>
 #include <array>
 #include <iostream>
 #include <sstream>
@@ -204,6 +205,44 @@ void options() {
     rejects([&] { C::Prices{}.xml(); });
     rejects([&] { C::defaults({f.memory.data(), 339}, 0); });
 }
+void sound() {
+    constexpr uint32_t mask = 1u << size_t(R::sound);
+    const C::SoundRecord levels{7, 0, 0, 0, 13, 0, 0, 0, 29, 0, 0, 0};
+    const auto encoded = C::encodeSound(levels);
+    // Packed cabinet/sound names, one binary field, little-endian level words.
+    CHECK(encoded == property_wire::unhex("a04200ff000000140107a269eeceae400a05e34eb3a4fefeff000000"
+                                          "000000100000000c070000000d0000001d000000"));
+    Fixture f;
+    CHECK(!f.run().loaded);
+    auto expected = f.memory;
+    CHECK(word(expected.data() + 200) == 10 && word(expected.data() + 204) == 20 &&
+          word(expected.data() + 208) == 20);
+    auto &source = f.source.at(size_t(R::sound));
+    source = PropertyDocument::decode(encoded);
+    std::copy(levels.begin(), levels.end(), expected.begin() + 200);
+    const auto saved = f.run();
+    CHECK(saved.loaded == mask && !saved.invalid && f.memory == expected);
+
+    // The original reader accepts a short binary field and keeps the default tail.
+    source = doc({binary("sound", {3, 0, 0, 0})});
+    CHECK(f.run().loaded == mask && word(f.memory.data() + 200) == 3 &&
+          word(f.memory.data() + 204) == 20 && word(f.memory.data() + 208) == 20);
+    for (const auto &bad : {binary("sound", Bytes(13)), binary("sound", Bytes(12), 11)}) {
+        source = doc({bad});
+        const auto state = f.run();
+        CHECK(state.invalid == mask && !state.loaded && word(f.memory.data() + 200) == 10);
+    }
+    CHECK(!C::encodeSound({}).empty());
+    CHECK(!C::encodeSound({10, 0, 0, 0, 30, 0, 0, 0, 30}).empty());
+    for (size_t offset : {0, 4, 8}) {
+        auto bad = levels;
+        bad[offset] = offset ? 31 : 11;
+        rejects([&] { C::encodeSound(bad); });
+        bad[offset] = 0;
+        bad[offset + 3] = 0x80;
+        rejects([&] { C::encodeSound(bad); });
+    }
+}
 void playLog() {
     Fixture f;
     std::array<uint8_t, C::logSize> memory{};
@@ -236,8 +275,9 @@ int main(int argc, char **argv) {
             return 0;
         }
         options();
+        sound();
         playLog();
-        std::cout << "PASS game cabinet defaults, NVRAM bounds, bookkeeping, XML output, failure "
+        std::cout << "PASS game cabinet defaults, NVRAM bounds, sound, bookkeeping, XML output, failure "
                      "reload and memory-only log\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

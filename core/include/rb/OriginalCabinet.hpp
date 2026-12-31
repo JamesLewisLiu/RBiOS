@@ -22,6 +22,9 @@ class OriginalCabinet {
     };
     using BookRecord = std::array<uint8_t, 4>;
     static Bytes encodeBook(const BookRecord &);
+    // Cabinet +200, three little-endian 32-bit levels for attract, main and woofer.
+    using SoundRecord = std::array<uint8_t, 12>;
+    static Bytes encodeSound(const SoundRecord &);
     struct Prices {
         uint16_t start = 0, normal = 0;
         Bytes xml() const;

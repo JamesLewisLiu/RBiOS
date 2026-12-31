@@ -26,7 +26,7 @@ OriginalTestContent OriginalTestContent::read(const Bytes &module) {
         for (unsigned i = 0; i < 5; ++i) {
             const auto flag = r.u8();
             if (flag > 1)
-                throw Error("Invalid I/O button flag");
+                throw Error("Invalid TEST button flag");
             bits |= flag << i;
         }
         return bits;
@@ -38,7 +38,7 @@ OriginalTestContent OriginalTestContent::read(const Bytes &module) {
         for (auto &line : dest)
             line = stringAt(r.u32());
         if (terminated && r.u32())
-            throw Error("Unterminated I/O instructions");
+            throw Error("Unterminated TEST instructions");
     };
     strings(io.help, 0x3673c8, true);
     strings(io.inputHelp, 0x367450, true);
@@ -97,6 +97,7 @@ OriginalTestContent OriginalTestContent::read(const Bytes &module) {
     }
     if (result.screenSprite.empty() || result.colorless.empty())
         throw Error("Missing display check data");
+    bool hasSound = false;
     for (unsigned choice = 0; choice < 2; ++choice) {
         const auto count = choice ? 16u : 18u;
         Reader r(module, gameTableOffset(module, choice ? 0x3672d8 : 0x3671e8, (count + 1) * 12));
@@ -107,6 +108,8 @@ OriginalTestContent OriginalTestContent::read(const Bytes &module) {
             const auto flags = r.u32();
             if (scene == -8 || (label.empty() && scene != INT32_MIN))
                 throw Error("Invalid TEST menu entry");
+            if (scene == 63)
+                hasSound = true;
             menu.push_back({scene, label, flags});
         }
         if (int32_t(r.u32()) != -8 || menu[count - 2].scene != -4 || menu.back().scene != -5)
@@ -121,6 +124,45 @@ OriginalTestContent OriginalTestContent::read(const Bytes &module) {
     result.resumedTitle = stringAt(0x10254d3c);
     result.markerLeft = stringAt(0x10256234);
     result.markerRight = stringAt(0x10256238);
+
+    // The reduced boot fixture has no scene 63 or percentage table.
+    if (!hasSound)
+        return result;
+    auto &sound = result.sound;
+    sound.title = stringAt(0x10253f44);
+    sound.saving = stringAt(0x10256098);
+    sound.unchanged = stringAt(0x102560a4);
+    sound.question = stringAt(0x1025606c);
+    // 100DD750 sets +0x68 to 1, selecting the English branch of 100DD550.
+    sound.yes = stringAt(0x10256148);
+    sound.no = stringAt(0x1025614c);
+    sound.slash = stringAt(0x10256134);
+    // Only row 0 has a pointer in the on-disk 24-byte records. The other
+    // pointer RVAs below are immediate operands in CRT initializer 101869A0.
+    constexpr uint32_t rowPointers[] = {0x372538, 0x186a5f, 0x186a6f, 0x186a7f, 0x186a8f,
+                                        0x186a9f, 0x186ab9, 0x186ac9, 0x186ad9};
+    for (size_t i = 0; i < sound.rows.size(); ++i) {
+        Reader pointer(module, gameTableOffset(module, rowPointers[i], 4));
+        sound.rows[i] = stringAt(pointer.u32());
+        if (sound.rows[i].empty() != (i == 5))
+            throw Error("Invalid SOUND OPTIONS row");
+    }
+    strings(sound.percent, 0x376f64, false);
+    sound.scale = {stringAt(0x10253f58), stringAt(0x10253f60)};
+    sound.phase = {stringAt(0x10253f68), stringAt(0x10253f70)};
+    // 100D17F0 selects the first four groups. 100D26A0 installs the prompt.
+    struct Group {
+        uint32_t mask, help;
+        size_t lines;
+    };
+    constexpr Group groups[] = {{0x36705c, 0x367074, 4}, {0x367064, 0x367088, 2},
+                                {0x36705c, 0x3670a8, 5}, {0x36706c, 0x367094, 4},
+                                {0x367664, 0x36766c, 4}};
+    for (size_t i = 0; i < sound.help.size(); ++i) {
+        sound.masks[i] = mask(groups[i].mask);
+        sound.help[i].resize(groups[i].lines);
+        strings(sound.help[i], groups[i].help, true);
+    }
     return result;
 }
 // Reference fixture for callers without a module. A real scene consumes

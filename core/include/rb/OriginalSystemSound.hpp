@@ -99,6 +99,16 @@ class OriginalSystemSound {
     // the selection mirror and returns its original 234-entry count.
     int32_t play(int32_t id, int32_t pan = 50);
     int32_t loopEffect(uint32_t id);
+    // SOUND OPTIONS adjusts both pairs live (0..30), preserving the master,
+    // secondary levels and playback cursors. Use configureCabinet at app entry.
+    void setTestLevels(int front, int rear);
+    // Start slot 189, variation 5 once on entering attract or the volume
+    // rows. Keep the loop running between front and woofer edits.
+    void playTestPreview();
+    // The dispatcher stops scene voices before each one-shot, then advances
+    // the index. Both checks use the bank's original stereo channels.
+    void playTestScale(unsigned index); // 0..7
+    void playTestPhase(unsigned index); // 0..1
     void stopEffect(uint16_t index);
     void stopSceneVoices();
     void stopFirstStream();

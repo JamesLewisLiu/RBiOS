@@ -19,6 +19,12 @@ OriginalTestFlow::OriginalTestFlow(OriginalTestBindings bindings) : bindings_(st
         bindings_.render.size < 760)
         throw Error("Incomplete TEST flow service bindings");
 }
+std::unique_ptr<OriginalTestSound> OriginalTestFlow::createSound(const OriginalTestMain &main) {
+    if (!display_.active || !bindings_.content)
+        throw Error("Missing TEST sound content");
+    return std::make_unique<OriginalTestSound>(bindings_.content->sound,main.controls(),
+                                               main.cabinetRecord(),bindings_.sound);
+}
 void OriginalTestFlow::enter(uint8_t *scene) {
     if (display_.active)
         throw Error("Duplicate TEST flow entry");

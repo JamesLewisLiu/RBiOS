@@ -1144,6 +1144,7 @@ struct OriginalProcesses::Impl {
     std::unique_ptr<OriginalProcessMail> router;
     std::unique_ptr<OriginalTestFlow> testFlow;
     std::unique_ptr<OriginalTestMain> testPage;
+    std::unique_ptr<OriginalTestSound> testSound;
     std::unique_ptr<OriginalTestDisplay> displayCheck;
     std::unique_ptr<FadeLayer> fade;
     uint32_t fadeBlock = emptyId;
@@ -11497,6 +11498,10 @@ struct OriginalProcesses::Impl {
                    row->factory == OriginalProcessTable::mainTestFactory) {
             scene = createScene(304, 0x10291204);
             testPage = testFlow->createMain();
+        } else if (id == OriginalTestSound::id && level == 4 && testFlow && testPage &&
+                   !testSound && row->factory == OriginalTestSound::factory) {
+            scene = createScene(OriginalTestSound::sceneSize, OriginalTestSound::tag);
+            testSound = testFlow->createSound(*testPage);
         } else if (const auto *factory = OriginalTestIo::lookup(id);
                    factory && level == 4 && testPage && row->factory == factory->address &&
                    (id == OriginalTestIo::menu || io.front())) {
@@ -11529,6 +11534,7 @@ struct OriginalProcesses::Impl {
         while (slot < 16 && word(at(layer, 16 * slot + 4)))
             ++slot;
         if (slot == 16) {
+            if (id == OriginalTestSound::id) testSound.reset();
             if (OriginalTestIo::lookup(id))
                 io[id - OriginalTestIo::menu].reset();
             if (id == OriginalTestDisplay::touchPanel || id == OriginalTestDisplay::screen || id == OriginalTestDisplay::color)
@@ -11952,6 +11958,14 @@ struct OriginalProcesses::Impl {
         case OriginalTestMain::processId:
             testPage->initialize(testFlow->gates());
             break;
+        case OriginalTestSound::id: {
+            const auto owner = target(find(id)+12);
+            const auto handler = create(OriginalTestSound::callbackSize);
+            link(owner,152,handler);
+            link(handler,0,owner);
+            testSound->initialize(scene,at(handler));
+            break;
+        }
         case OriginalTestIo::menu:
         case OriginalTestIo::input:
         case OriginalTestIo::lamp:
@@ -12197,6 +12211,9 @@ struct OriginalProcesses::Impl {
         }
         case OriginalTestFlow::id:
             testFlow->step(scene, seq, *router, argument);
+            break;
+        case OriginalTestSound::id:
+            if (testSound->update(frame)) router->pop(id,seq,0);
             break;
         case OriginalTestDisplay::touchPanel:
         case OriginalTestDisplay::screen:
@@ -12487,6 +12504,9 @@ struct OriginalProcesses::Impl {
                 if (word(row) == OriginalTestDisplay::color)
                     put(scene + 176, uint32_t(out.geometry.lines.size() / 2));
                 break;
+            case OriginalTestSound::id:
+                testSound->draw(out);
+                break;
             case OriginalTestMain::processId: {
                 auto page = testPage->draw(testFlow->gates(), testFlow->transferring());
                 out.labels.insert(out.labels.end(), std::make_move_iterator(page.labels.begin()),
@@ -12601,6 +12621,10 @@ struct OriginalProcesses::Impl {
             displayCheck->exit();
             displayCheck.reset();
             info.displayCheck = 0;
+        } else if (id == OriginalTestSound::id) {
+            testSound->exit();
+            testSound.reset();
+            if (word(at(owner,152))) release(target(at(owner,152)));
         } else if (OriginalTestIo::lookup(id)) {
             auto &page = io[id - OriginalTestIo::menu];
             page->exit(id, info);
@@ -12733,6 +12757,7 @@ struct OriginalProcesses::Impl {
         io = {};
         fade.reset();
         displayCheck.reset();
+        testSound.reset();
         testPage.reset();
         testFlow.reset();
         router.reset();

@@ -64,7 +64,18 @@ class TestMainRig {
                             {41, 4, 0x10002410},
                             {43, 4, 0x100024f0},
                             {44, 4, OriginalProcessTable::screenFactory},
-                            {45, 4, OriginalProcessTable::colorFactory}};
+                            {45, 4, OriginalProcessTable::colorFactory},
+                            {63, 4, OriginalTestSound::factory}};
+        auto &sound = t.test.sound;
+        sound.title = sound.question = sound.yes = sound.no = sound.slash = "AB";
+        sound.saving = sound.unchanged = "AB";
+        sound.rows.fill("AB");
+        sound.rows[5].clear();
+        sound.percent.fill("AB");
+        sound.scale.fill("AB");
+        sound.phase.fill("AB");
+        sound.masks = {15,3,15,19,28};
+        for (auto &lines : sound.help) lines = {"AB","AB"};
         t.test.screen = t.test.color = {"AB", {"AB", "AB"}};
         t.test.screenSprite = "tile";
         auto &io = t.test.io;
@@ -116,7 +127,7 @@ class TestMainRig {
     }
     static Result temporary(const Path &base, OriginalDisplay &display,
                             std::shared_ptr<OriginalFontDevice> fonts, Inspect inspect,
-                            bool flow = false) {
+                            bool flow = false, bool soundFlow = false) {
         namespace fs = std::filesystem;
         check(fs::create_directory(base), __LINE__);
         const auto root = base / "game", backup = base / "backup";
@@ -128,7 +139,7 @@ class TestMainRig {
                 ResidentFixture::remove(root);
                 for (const auto &p : {root, backup})
                     for (const auto &file :
-                         {p / "dev/nvram/rb_book.xml", p / "dev/nvram", p / "dev", p})
+                         {p / "dev/nvram/rb_book.xml", p / "dev/nvram/rb_sound.xml", p / "dev/nvram", p / "dev", p})
                         fs::remove(file, ec);
                 fs::remove(root.parent_path(), ec);
             }
@@ -142,7 +153,18 @@ class TestMainRig {
             f.write(reinterpret_cast<const char *>(original.data()), original.size());
             check(f.good(), __LINE__);
         }
-        auto result = exercise(root, backup, display, std::move(fonts), std::move(inspect), flow);
+        const auto initialSound = OriginalCabinet::encodeSound({5,0,0,0,12,0,0,0,17});
+        if (soundFlow) {
+            std::ofstream file(root / "dev/nvram/rb_sound.xml",std::ios::binary);
+            file.write(reinterpret_cast<const char *>(initialSound.data()),initialSound.size());
+            check(file.good(),__LINE__);
+        }
+        auto result = exercise(root, backup, display, std::move(fonts), std::move(inspect), flow,soundFlow);
+        if (soundFlow) {
+            check(readFile((backup / "dev/nvram/rb_sound.xml").string()) == initialSound,__LINE__);
+            check(readFile((root / "dev/nvram/rb_sound.xml").string()) ==
+                  OriginalCabinet::encodeSound({7,0,0,0,14,0,0,0,15}),__LINE__);
+        }
         check(readFile((backup / "dev/nvram/rb_book.xml").string()) == original, __LINE__);
         check(readFile((root / "dev/nvram/rb_book.xml").string()) ==
                   OriginalCabinet::encodeBook({9, 0, 0, 0}),
@@ -153,7 +175,7 @@ class TestMainRig {
 
   private:
     static Result exercise(const Path &root, const Path &backup, OriginalDisplay &display,
-                           std::shared_ptr<OriginalFontDevice> fonts, Inspect inspect, bool flow) {
+                           std::shared_ptr<OriginalFontDevice> fonts, Inspect inspect, bool flow, bool soundFlow = false) {
         const bool original = backup.empty();
         Thread thread;
         auto &d = thread.d;
@@ -218,7 +240,8 @@ class TestMainRig {
         cabinet.calendar = []() { return std::nullopt; };
         cabinet.book = [&](auto cmd, uint32_t a, uint32_t b) { books.command(cmd, a, b); };
         cabinet.read = [&](auto key) -> std::optional<PropertyDocument> {
-            if (key == OriginalCabinet::Record::book)
+            if (key == OriginalCabinet::Record::book ||
+                (soundFlow && key == OriginalCabinet::Record::sound))
                 return launcher.readGameRecord(key);
             return std::nullopt;
         };
@@ -252,7 +275,7 @@ class TestMainRig {
             if (flow) {
                 std::array<uint8_t, 760> render{};
                 std::fill(render.begin() + 736, render.end(), 0x71);
-                unsigned dataResets = 0, networkCalls = 0;
+                unsigned dataResets = 0, networkCalls = 0, soundWrites = 0;
                 OriginalCabinetInput input;
                 OriginalProcesses processes;
                 ProcessRig::start(processes, tables.processes,
@@ -267,8 +290,76 @@ class TestMainRig {
                                    [] { return false; },
                                    {render.data(), render.size()},
                                    &tables.test,
-                                   [&](uint32_t id) { bm.setDisplayCheck(id); }});
+                                   [&](uint32_t id) { bm.setDisplayCheck(id); },
+                                   {nullptr, [&](const auto &bytes) {
+                                       ++soundWrites;
+                                       return launcher.writeTestSound(bytes);
+                                   }, [] { return false; }}});
                 check(!dataResets && !networkCalls && !bm.state().primitiveBytes, __LINE__);
+                if (soundFlow) {
+                    check(!original,__LINE__);
+                    const auto *levels = access.record.data+200;
+                    check(levels[0] == 5+run && levels[4] == 12+run && levels[8] == 17-run,__LINE__);
+                    unsigned contact = 0;
+                    auto frame = [&](bool capture = false, int button = -1) {
+                        bm.advanceBootFrame(0.016676668f);
+                        CabinetControls::Sample sample{};
+                        if (button >= 0) {
+                            const auto &b = tables.controls.buttons[button];
+                            sample.contacts[0] = {++contact,true,true,false,b.x+32,b.y+32};
+                        }
+                        check(processes.update({},input.advance(sample)),__LINE__);
+                        const auto commands = processes.draw({},{});
+                        auto batch = bm.composeTestFrame(commands.labels,commands.sprites,commands.geometry);
+                        processes.finishFrame();
+                        if (!capture) return;
+                        check(!batch.glyphs.empty() && !batch.sprites.empty(),__LINE__);
+                        if (inspect) inspect(batch);
+                        ++result.frames;
+                        result.glyphs += uint32_t(batch.glyphs.size());
+                        result.buttons += uint32_t(batch.sprites.size());
+                    };
+                    auto tap = [&](int button, bool capture = false) {
+                        frame(false,button);
+                        frame(capture);
+                    };
+                    frame(); frame(); frame();
+                    for (unsigned j=0; j<5; ++j) tap(1);
+                    tap(4,true); // Attract
+                    check(processes.contains(63),__LINE__);
+                    tap(3);
+                    tap(1,true); // Scale
+                    frame();
+                    tap(1,true); // Phase
+                    frame();
+                    tap(1,true); // Main
+                    tap(3);
+                    tap(1,true); // Woofer
+                    tap(2);
+                    tap(1); // Factory settings, leave unchanged
+                    tap(1,!run);
+                    if (run) tap(1,true);
+                    check(!soundWrites && levels[0] == 5+run,__LINE__);
+                    tap(4,true); // SAVE AND EXIT on pass 1, EXIT on pass 2
+                    if (run) {
+                        check(!soundWrites,__LINE__);
+                        tap(2);
+                        tap(4);
+                    }
+                    check(soundWrites == 1 && levels[0] == 6+run && levels[4] == 13+run &&
+                          levels[8] == 16-run,__LINE__);
+                    for (unsigned j=0; j<121; ++j) frame();
+                    check(processes.contains(63),__LINE__);
+                    frame();
+                    check(!processes.contains(63) && soundWrites == 1,__LINE__);
+                    frame();
+                    check(processes.state().testReturns == 1,__LINE__);
+                    for (unsigned j=0; j<6; ++j) tap(0);
+                    tap(4);
+                    check(!processes.state().active && !bm.state().primitiveBytes &&
+                          processes.state().allocations == 37,__LINE__);
+                    continue;
+                }
                 const auto prior = readFile(path);
                 // Visit INPUT, LAMP and OUTPUT through I/O, return to main, visit
                 // both display checks, then wrap up to GAME MODE.
