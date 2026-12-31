@@ -15,6 +15,7 @@ namespace rb {
 class AvsFilesystemBackend;
 class AvsBootClock;
 class Ea3Eacoin;
+class Ea3EventLoop;
 class Ea3Pos;
 class Ea3ClientSetup;
 class OriginalLauncher;
@@ -206,7 +207,7 @@ class OriginalGameMain {
     void runBootFrames(const OriginalGameTables &, AvsNativeFilesystem &, AvsTasks &, Ea3Packages &,
                        AvsBootClock &, Ea3Bookkeeping &, Ea3Eacoin &, Ea3Pos &, const Ea3ClientSetup &, OriginalLauncher &,
                        const OriginalPhotoService::Context &photoService,
-                       const OriginalCabinet::Services &cabinet,
+                       const OriginalCabinet::Services &cabinet, Ea3EventLoop &,
                        const std::function<int32_t()> &gameStatus,
                        const std::function<void(unsigned)> &resetDeadline, const BeforeFrame &,
                        const std::function<void()> &cancel,

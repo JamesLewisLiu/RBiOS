@@ -108,7 +108,9 @@ struct Ea3EventLoop::Impl {
     std::condition_variable changed;
     State state;
     bool bound = false, abandoned = false;
-    bool settled = false;
+    bool settled = false, queued = false;
+    std::shared_ptr<Ea3Discovery> discovery;
+    std::atomic_bool requested{false};
     Impl(AvsTasks &tasks, Ea3PrimaryClient &client, Ea3Xrpc &registry, Ea3ServiceList &services,
          const Routes &table, Flags flags, Ea3PrimaryClient::Clock clock)
         : tasks(tasks), client(client), registry(registry), services(services), table(table),
@@ -132,7 +134,7 @@ struct Ea3EventLoop::Impl {
         client.resumeServices();
         std::unique_lock<std::mutex> lock(mutex);
         if (!changed.wait_for(
-                lock, std::chrono::seconds(5),
+                lock, std::chrono::seconds(discovery ? 10 : 5),
                 [&] { return state.failed || state.boundary != Boundary::none || settled; }) ||
             state.failed)
             throw Error("EA3 primary event worker did not complete its initial dispatch");
@@ -188,21 +190,49 @@ struct Ea3EventLoop::Impl {
                 if (!route)
                     throw Error("Unbound EA3 event bit");
                 if (route->special) {
-                    if (index == 28 || index == 30)
+                    if (index == 29 && requested.exchange(false))
+                        fetchList();
+                    else if (index == 28 || index == 30)
                         group();
                 } else {
                     client.dispatch(lookup(route->ownerOffset), route->index,
                                     [&](Kind kind, char key) { return action(kind, key); });
+                    // Dispatch holds the primary core mutex. Perform I/O only
+                    // after leaving it. Event 15 is the services cD result.
+                    if (queued) {
+                        queued = false;
+                        fetchList();
+                        if (!client.signalEvents(1u<<15))
+                            throw Error("Cannot signal service discovery completion");
+                    }
                 }
+                const bool trackerStopped = index == 30 && discovery &&
+                    client.notices().machines[size_t(Kind::tracker)].status == 1;
                 std::lock_guard<std::mutex> guard(mutex);
                 if (state.dispatches < state.firstEvents.size())
                     state.firstEvents[state.dispatches] = 1u << index;
                 ++state.dispatches;
-                if (route->special && state.attempts && state.group == 1)
+                if (route->special && state.attempts && (state.group == 1 || trackerStopped))
                     settled = true;
                 changed.notify_all();
             }
         }
+    }
+    void fetchList() {
+        auto result = discovery->fetch();
+        if (result.success) {
+            try {
+                services.publish(result.items);
+            } catch (const std::exception &) {
+                result.success = false;
+                result.summary = "Service list publication failed.";
+            }
+        }
+        std::lock_guard<std::mutex> guard(mutex);
+        state.discoverySummary = result.httpStatus ?
+            "HTTP " + std::to_string(result.httpStatus) + " / " + result.summary : std::move(result.summary);
+        state.discovered = result.success;
+        state.refreshing = false;
     }
     void group() {
         const auto decision = decide(client.notices(), flags, state.group);
@@ -211,11 +241,23 @@ struct Ea3EventLoop::Impl {
         state.group = decision.group;
     }
     Ea3StateMachine::ActionResult action(Kind kind, char key) {
+        if (discovery && kind == Kind::services && key == 'c') {
+            std::lock_guard<std::mutex> guard(mutex);
+            return {state.discovered ? 0 : -1};
+        }
+        // Discovery alone cannot register a cabinet. Refuse the unbound
+        // tracker submission locally and let its failure program run.
+        if (discovery && kind == Kind::tracker && (key == 'a' || key == 'b'))
+            return {key == 'a' ? -1 : 0};
         if (kind != Kind::services || (key != 'a' && key != 'f'))
             throw BoundaryReached{Boundary::activeMethod};
         // 10016200 returns -1 for a rejected submission. The engine must
         // execute B/R itself; neither the notice nor its detail is invented.
-        const auto admission = client.submitServices(registry, services, flags.service);
+        auto admission = client.submitServices(registry, services, flags.service, bool(discovery));
+        if (!admission && discovery) {
+            queued = true;
+            admission = 0;
+        }
         {
             std::lock_guard<std::mutex> guard(mutex);
             ++state.attempts;
@@ -249,15 +291,32 @@ struct Ea3EventLoop::Impl {
 };
 Ea3EventLoop::Ea3EventLoop(AvsTasks &tasks, Ea3PrimaryClient &client, Ea3Xrpc &registry,
                            Ea3ServiceList &services, const Routes &table, Flags flags,
-                           Ea3PrimaryClient::Clock clock, const BeforeRegister &before)
+                           Ea3PrimaryClient::Clock clock, const BeforeRegister &before, std::shared_ptr<Ea3Discovery> discovery)
     : impl_(std::make_unique<Impl>(tasks, client, registry, services, table, flags,
                                    std::move(clock))) {
+    impl_->discovery = std::move(discovery);
     impl_->start(before);
 }
 Ea3EventLoop::~Ea3EventLoop() = default;
 Ea3EventLoop::State Ea3EventLoop::state() const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     return impl_->state;
+}
+bool Ea3EventLoop::refreshDiscovery() {
+    auto &s = *impl_;
+    if (!s.discovery) return false;
+    {
+        std::lock_guard<std::mutex> guard(s.mutex);
+        if (s.state.refreshing) return true;
+        if (s.state.failed || s.state.boundary != Boundary::none) return false;
+        s.state.refreshing = true;
+    }
+    s.requested.store(true);
+    if (s.client.signalEvents(1u<<29)) return true;
+    s.requested.store(false);
+    std::lock_guard<std::mutex> guard(s.mutex);
+    s.state.refreshing = false;
+    return false;
 }
 bool Ea3EventLoop::waitForDispatches(uint32_t count, uint32_t ms) const {
     std::unique_lock<std::mutex> lock(impl_->mutex);

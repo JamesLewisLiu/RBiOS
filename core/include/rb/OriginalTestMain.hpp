@@ -59,7 +59,9 @@ class OriginalTestMain {
     OriginalTestMain &operator=(const OriginalTestMain &) = delete;
     ~OriginalTestMain();
     void initialize(Gates);
-    OriginalTestDecision update(const OriginalCabinetInput::Frame &, Gates, bool resume);
+    using Available = std::function<bool(uint32_t)>;
+    OriginalTestDecision update(const OriginalCabinetInput::Frame &, Gates, bool resume,
+                                const Available &available = {});
     Draw draw(Gates, bool updateTransferActive) const;
     void exit();
     const State &state() const {
@@ -88,5 +90,6 @@ class OriginalTestMain {
     State state_;
     std::vector<OriginalTestEntry> rows_;
     std::string title_;
+    uint32_t unavailableTicks_ = 0;
 };
 } // namespace rb

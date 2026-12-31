@@ -61,7 +61,7 @@ class Ea3PrimaryClient {
     uint32_t waitEvents(uint64_t timeout, bool &expired);
     bool signalEvents(uint32_t mask);
     void updateGroup(uint32_t group,std::optional<Kind> owner,uint32_t mask);
-    std::optional<int32_t> submitServices(Ea3Xrpc &,Ea3ServiceList &,bool enabled);
+    std::optional<int32_t> submitServices(Ea3Xrpc &,Ea3ServiceList &,bool enabled,bool external);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

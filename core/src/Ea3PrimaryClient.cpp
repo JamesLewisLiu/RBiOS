@@ -81,7 +81,7 @@ class RpcWorker {
         wake_.reset();
     }
     std::optional<int32_t> submitServices(Ea3Xrpc &registry,Ea3ServiceList &services,
-                                          AvsBlockHeap &heap,bool enabled,bool halted) {
+                                          AvsBlockHeap &heap,bool enabled,bool halted,bool external) {
         // 1000DA40 -> 1000D29C. The temporary work is released on every
         // rejected request, including a lookup without a resolved address.
         if (!mutex_ || !mutex_->token()) return -2;
@@ -95,6 +95,9 @@ class RpcWorker {
         const auto &module=registry.module(0);
         if (halted && !module.internal) return -5;
         if (module.name.empty()) return -6;
+        // A configured transport resolves its own exact URL. Keep the
+        // registry, service option and halt checks above for both routes.
+        if (external) return std::nullopt;
         const auto endpoint=services.lookup(module.name);
         if (!endpoint) return -7;
         if (endpoint->path.empty()) return -8;
@@ -380,9 +383,9 @@ void Ea3PrimaryClient::updateGroup(uint32_t group,std::optional<Kind> owner,uint
     }
     impl_->group=group;
 }
-std::optional<int32_t> Ea3PrimaryClient::submitServices(Ea3Xrpc &registry,Ea3ServiceList &services,bool enabled) {
+std::optional<int32_t> Ea3PrimaryClient::submitServices(Ea3Xrpc &registry,Ea3ServiceList &services,bool enabled,bool external) {
     // Called from dispatch with the original core lock held.
-    return impl_->rpc->submitServices(registry,services,impl_->heap,enabled,impl_->work.get()[128]!=0);
+    return impl_->rpc->submitServices(registry,services,impl_->heap,enabled,impl_->work.get()[128]!=0,external);
 }
 void Ea3PrimaryClient::haltServices() {
     std::lock_guard<AvsServiceMutex> guard(*impl_->core);

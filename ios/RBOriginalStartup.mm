@@ -1,3 +1,6 @@
+#include "RBServiceTransport.hpp"
+#include "RBServiceReply.hpp"
+#include "rb/Ea3Discovery.hpp"
 #import "RBBridge.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <Network/Network.h>
@@ -296,6 +299,14 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
         context.launcher = rb::appleLauncherPlatform();
         if (RBOriginalDisplay *display = self.display) {
             if (NSThread.isMainThread) throw rb::Error("Game display startup requires the launcher queue");
+            if (NSURL *endpoint = self.serviceURL) {
+                auto discovery = std::make_shared<rb::Ea3Discovery>();
+                discovery->endpoint = endpoint.absoluteString.UTF8String;
+                discovery->cancelled = cancel;
+                discovery->transport = rb::appleServiceTransport();
+                discovery->decodeXml = rb::decodeServiceXML;
+                context.discovery = std::move(discovery);
+            }
             auto audio = std::make_shared<std::atomic<rb::AppleAudioState>>(rb::AppleAudioState::ready);
             context.game.display = rb::appleGameDisplay(display,cancel,{},audio);
             context.game.display->controls()->enableNativeInput();
@@ -394,6 +405,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"secondaryClients": @(state.secondaryClients),
             @"diagnosticsWaiting": @(state.diagnosticsWaiting), @"statusPending": @(state.statusPending),
             @"serviceBootPhase": @(state.serviceBootPhase), @"serviceBootCode": @(state.serviceBootCode),
+            @"discoverySummary": @(state.discoverySummary.c_str()),
             @"packageWaiting": @(state.packageWaiting), @"packageUnavailableWorkers": @(state.packageUnavailableWorkers),
             @"eacoinEnabled": @(state.eacoinEnabled), @"eacoinOptions": @(state.eacoinOptions),
             @"eacoinTracking": @(state.eacoinTracking), @"eacoinWaiting": @(state.eacoinWaiting),

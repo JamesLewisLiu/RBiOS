@@ -1,6 +1,8 @@
 # Current status
 
-[Top bar controls](ORIGINAL_CABINET_INPUT.md#top-bar-controls) provide independent TEST and SERVICE switches on the native input lease. Service URL edits the existing remote server preference. Startup remains offline.
+[Configured service discovery and TEST recovery](EA3_CONFIGURED_DISCOVERY.md) connect the saved Service URL to the EA3 worker. NETWORK OPTIONS, CLOCK and SYSTEM INFORMATION now have dispatcher owners. Remaining unbound main TEST choices show an unavailable message without terminating the game.
+
+[Top bar controls](ORIGINAL_CABINET_INPUT.md#top-bar-controls) provide independent TEST and SERVICE switches on the native input lease. Without a configured URL the launcher remains offline.
 
 [SOUND OPTIONS](ORIGINAL_TEST_SOUND.md) now runs as scene 63 with level previews, timed sound checks, confirmation, cabinet persistence and return to the main TEST selection. Real iPad output and online cabinet reporting remain unverified.
 

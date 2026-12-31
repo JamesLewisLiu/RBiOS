@@ -1,4 +1,7 @@
 #include "rb/Assets.hpp"
+#include "rb/OriginalTestNetwork.hpp"
+#include "rb/OriginalTestClock.hpp"
+#include "rb/OriginalTestSystemInfo.hpp"
 #include "rb/OriginalGameData.hpp"
 #include <algorithm>
 #include <cmath>
@@ -102,6 +105,16 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
     tables.bootText = OriginalBootText::read(pe);
     tables.controls = OriginalControlTable::read(pe);
     tables.test = OriginalTestContent::read(pe);
+    // Reduced launcher fixtures omit these factories. Read a page only
+    // when the module actually registers its matching scene callback.
+    for (const auto &row : tables.processes.rows) {
+        if (row.id == OriginalTestNetwork::id && row.factory == OriginalTestNetwork::factory)
+            tables.test.network = std::make_shared<OriginalTestNetworkContent>(OriginalTestNetwork::read(pe));
+        if (row.id == OriginalTestClock::id && row.factory == OriginalTestClock::factory)
+            tables.test.clock = std::make_shared<OriginalTestClockContent>(OriginalTestClock::read(pe));
+        if (row.id == OriginalTestSystemInfo::id && row.factory == OriginalTestSystemInfo::factory)
+            tables.test.systemInfo = std::make_shared<OriginalTestSystemInfoContent>(OriginalTestSystemInfo::read(pe));
+    }
     const uint32_t names[] = {0x10240704, 0x10240714, 0x10240724, 0x1024073c, 0x1024075c};
     const size_t capacities[] = {17, 25, 33, 33, 33};
     for (size_t i = 0; i < tables.names.size(); ++i)

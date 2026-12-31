@@ -2,6 +2,9 @@
 #include "rb/OriginalProcessMail.hpp"
 #include "rb/OriginalTestMain.hpp"
 #include "rb/OriginalTestSound.hpp"
+#include "rb/OriginalTestNetwork.hpp"
+#include "rb/OriginalTestClock.hpp"
+#include "rb/OriginalTestSystemInfo.hpp"
 
 namespace rb {
 // Service bindings are owned by CApp. Creating a binding is passive: only
@@ -16,6 +19,9 @@ struct OriginalTestBindings {
     const OriginalTestContent *content = nullptr;
     OriginalTestDisplay::Layers checkLayers = {};
     OriginalTestSound::Services sound{};
+    OriginalTestNetwork::Services network{};
+    OriginalTestClock::Services clock{};
+    OriginalTestSystemInfo::Services systemInfo{};
 };
 
 class OriginalTestFlow {
@@ -28,6 +34,7 @@ class OriginalTestFlow {
     std::unique_ptr<OriginalTestMain> createMain() const;
     std::unique_ptr<OriginalTestSound> createSound(const OriginalTestMain &);
     std::unique_ptr<OriginalTestDisplay> createDisplay(uint32_t) const;
+    OriginalTestBindings &bindings() { return bindings_; }
     OriginalTestMain::Gates gates() const {
         return bindings_.gates();
     }

@@ -44,6 +44,8 @@ public:
     bool writeGameOptions(OriginalCabinet::Prices);
     bool writeTestBook(const OriginalCabinet::BookRecord &);
     bool writeTestSound(const OriginalCabinet::SoundRecord &);
+    bool writeTestClock(const OriginalCabinet::ClockRecord &);
+    bool writeTestNetwork(const OriginalCabinet::NetworkRecord &);
     std::optional<PropertyDocument> readShareConfig(std::string_view path) const;
     std::optional<PropertyDocument> readUploader() const;
     const Results &results() const { return results_; }

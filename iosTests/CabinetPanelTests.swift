@@ -304,7 +304,7 @@ final class CabinetPanelTests: XCTestCase {
         XCTAssertEqual(new.edges, 8)
     }
 
-    func testTopBarServiceEditorOnlyUpdatesEndpoint() throws {
+    func testTopBarServiceEditorSelectsDiscoveryAndCanReturnOffline() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -322,14 +322,16 @@ final class CabinetPanelTests: XCTestCase {
         field.sendActions(for: .editingChanged)
         XCTAssertTrue(save.isEnabled)
         save.sendActions(for: .touchUpInside)
-        XCTAssertEqual(endpoint.url?.absoluteString, "http://server.invalid:18083/base")
+        XCTAssertEqual(endpoint.discoveryURL?.absoluteString, "http://server.invalid:18083/base")
+        XCTAssertEqual(defaults.integer(forKey: "serverMode"), 1)
         let restored = ServiceViewController(store: endpoint)
         restored.loadViewIfNeeded()
         let clear = try XCTUnwrap(find(restored.view, "service.secondary") as? UIButton)
         XCTAssertFalse(clear.isHidden)
         clear.sendActions(for: .touchUpInside)
         XCTAssertNil(endpoint.url)
-        XCTAssertNil(defaults.object(forKey: "serverMode"))
+        XCTAssertNil(endpoint.discoveryURL)
+        XCTAssertEqual(defaults.integer(forKey: "serverMode"), 0)
     }
 
     func testStartupUsesHiddenRightEdgeControls() throws {

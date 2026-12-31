@@ -252,7 +252,8 @@ void importLog(uint8_t *p, const Property &root) {
     }
 }
 template <Record kind, size_t N> Bytes encodeTestSetting(const std::array<uint8_t, N> &record) {
-    static_assert(kind == Record::book || kind == Record::sound);
+    static_assert(kind == Record::book || kind == Record::sound || kind == Record::clock ||
+                  kind == Record::net);
     static_assert(N == entries[size_t(kind)].length);
     // 10064760 supplies a binary field, not a decimal XML string. AVS
     // selector 8 / 2056 writes the packed names and encoding byte zero.
@@ -282,6 +283,12 @@ Bytes OriginalCabinet::encodeSound(const SoundRecord &record) {
     if (word(p) > 10 || word(p + 4) > 30 || word(p + 8) > 30)
         throw Error("Invalid cabinet sound levels");
     return encodeTestSetting<Record::sound>(record);
+}
+Bytes OriginalCabinet::encodeClock(const ClockRecord &record) {
+    return encodeTestSetting<Record::clock>(record);
+}
+Bytes OriginalCabinet::encodeNetwork(const NetworkRecord &record) {
+    return encodeTestSetting<Record::net>(record);
 }
 Bytes OriginalCabinet::Prices::xml() const {
     if (start < 10 || start > 1000 || normal < 10 || normal > 1000)

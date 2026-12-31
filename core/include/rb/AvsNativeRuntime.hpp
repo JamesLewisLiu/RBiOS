@@ -12,6 +12,7 @@
 #include <vector>
 
 namespace rb {
+class Ea3Discovery;
 // Owns the recovered startup prefix on one real native thread. It does not
 // manufacture a completed AVS boot or dispatch an unrecovered game scene.
 class AvsNativeRuntime {
@@ -77,6 +78,7 @@ public:
         // Called on the owner only for failure after start() published a
         // running report. Dispatch UI work asynchronously and never join here.
         std::function<void(Stage, const std::string &)> onRuntimeFailure = {};
+        std::shared_ptr<Ea3Discovery> discovery = {};
     };
     struct ServiceHandles {
         uint32_t filesystemMutex = 0;
@@ -143,6 +145,7 @@ public:
         bool ea3BootReturned = false;
         uint32_t ea3Watchers = 0, primaryDispatches = 0, primaryGroup = 0;
         std::optional<int32_t> serviceAdmission;
+        std::string discoverySummary;
         bool diagnosticsWaiting = false;
         int32_t statusPending = -1;
         uint32_t serviceBootPhase = 0, serviceBootCode = 0;

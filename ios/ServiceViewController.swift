@@ -1,9 +1,10 @@
 import UIKit
 
-// This preference is shared with Display and server. Editing never starts a
-// network session or changes the cabinet configuration in the game directory.
+// Service discovery is opt-in. No original file is modified by the URL editor.
 final class ServiceViewController: UIViewController, UITextFieldDelegate {
     private let store: ServiceEndpoint
+    var restart: (() -> Void)?
+    var lastDiscovery = ""
     private let field = UITextField()
     private let detail = UILabel()
     private let action = UIButton(type: .system)
@@ -13,7 +14,7 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
         self.store = store
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .popover
-        preferredContentSize = CGSize(width: 400, height: 318)
+        preferredContentSize = CGSize(width: 416, height: 362)
     }
     required init?(coder: NSCoder) { fatalError("Programmatic service panel") }
 
@@ -77,10 +78,13 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
             stack.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -12)
         ])
         field.text = store.url?.absoluteString ?? ServiceEndpoint.suggested
-        action.setTitle("Save", for: .normal)
+        action.setTitle(restart == nil ? "Save" : "Save and restart", for: .normal)
         secondary.isHidden = store.url == nil
-        secondary.setTitle("Clear saved URL", for: .normal)
+        secondary.setTitle(restart == nil ? "Clear saved URL" : "Clear and restart offline", for: .normal)
         validateAddress()
+        if !lastDiscovery.isEmpty {
+            detail.text = "Last startup · " + lastDiscovery + "\nService discovery does not log in a cabinet."
+        }
     }
 
     @objc private func validateAddress() {
@@ -89,7 +93,7 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
         action.backgroundColor = valid ? .systemBlue : .systemGray
         detail.textColor = valid ? .secondaryLabel : .systemRed
         detail.text = valid
-            ? "Enter a host and port or a full HTTP or HTTPS service URL. Saving leaves startup offline."
+            ? "Startup sends services.get to this URL without a card or login. Include the service path if your server requires one."
             : "Enter a valid host and port or HTTP or HTTPS URL without credentials, query or fragment."
     }
 
@@ -99,16 +103,21 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
     }
 
     @objc private func saveAddress() {
-        guard let value = field.text, ServiceEndpoint.parse(value) != nil, store.save(value) else {
+        guard let value = field.text, ServiceEndpoint.parse(value) != nil, store.useForDiscovery(value) else {
             validateAddress()
             return
         }
-        closePanel()
+        applyChange()
     }
 
     @objc private func clearAddress() {
-        store.save("")
-        closePanel()
+        store.useForDiscovery("")
+        applyChange()
+    }
+
+    private func applyChange() {
+        field.resignFirstResponder()
+        dismiss(animated: true, completion: restart)
     }
 
     @objc private func closePanel() {

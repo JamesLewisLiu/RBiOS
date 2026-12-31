@@ -243,6 +243,34 @@ void sound() {
         rejects([&] { C::encodeSound(bad); });
     }
 }
+void clockAndNetwork() {
+    // Keep the clock's reserved bytes and signed -18000 second offset intact.
+    const C::ClockRecord clock{1, 0xa5, 0, 0xff, 0xb0, 0xb9, 0xff, 0xff};
+    C::NetworkRecord net{};
+    for (size_t i = 0; i < net.size(); ++i)
+        net[i] = uint8_t(i);
+    net.back() = 0xff;
+    const auto clockBytes = C::encodeClock(clock), netBytes = C::encodeNetwork(net);
+    CHECK(clockBytes ==
+          property_wire::unhex("a04200ff000000140107a269eeceae400a05a31d28c0fefeff000000"
+                               "0000000c0000000801a500ffb0b9ffff"));
+    CHECK(netBytes == property_wire::unhex("a04200ff000000100107a269eeceae400a03ceae40fefeff"
+                                           "0000002400000020000102030405060708090a0b0c0d0e0f"
+                                           "101112131415161718191a1b1c1d1eff"));
+
+    Fixture f;
+    CHECK(!f.run().loaded);
+    auto expected = f.memory;
+    std::copy(clock.begin(), clock.end(), expected.begin() + 52);
+    std::copy(net.begin(), net.end(), expected.begin() + 248);
+    f.source.at(size_t(R::clock)) = PropertyDocument::decode(clockBytes);
+    f.source.at(size_t(R::net)) = PropertyDocument::decode(netBytes);
+    const auto saved = f.run();
+    constexpr auto mask = (1u << size_t(R::clock)) | (1u << size_t(R::net));
+    CHECK(saved.loaded == mask && !saved.invalid && f.memory == expected);
+    const auto commands = " R1 B0:1:0 B1:" + std::to_string(uint32_t(-18000)) + ":0 R2";
+    CHECK(f.sequence.str().find(commands) != std::string::npos);
+}
 void playLog() {
     Fixture f;
     std::array<uint8_t, C::logSize> memory{};
@@ -276,9 +304,10 @@ int main(int argc, char **argv) {
         }
         options();
         sound();
+        clockAndNetwork();
         playLog();
-        std::cout << "PASS game cabinet defaults, NVRAM bounds, sound, bookkeeping, XML output, failure "
-                     "reload and memory-only log\n";
+        std::cout << "PASS game cabinet defaults, NVRAM bounds, sound, clock, network settings, "
+                     "bookkeeping, XML output, failure reload and memory-only log\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
         return 1;

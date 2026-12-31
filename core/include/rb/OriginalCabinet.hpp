@@ -25,6 +25,11 @@ class OriginalCabinet {
     // Cabinet +200, three little-endian 32-bit levels for attract, main and woofer.
     using SoundRecord = std::array<uint8_t, 12>;
     static Bytes encodeSound(const SoundRecord &);
+    // Raw TEST settings at cabinet +52 and +248, including reserved bytes.
+    using ClockRecord = std::array<uint8_t, 8>;
+    using NetworkRecord = std::array<uint8_t, 32>;
+    static Bytes encodeClock(const ClockRecord &);
+    static Bytes encodeNetwork(const NetworkRecord &);
     struct Prices {
         uint16_t start = 0, normal = 0;
         Bytes xml() const;

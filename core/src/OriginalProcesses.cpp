@@ -1145,6 +1145,9 @@ struct OriginalProcesses::Impl {
     std::unique_ptr<OriginalTestFlow> testFlow;
     std::unique_ptr<OriginalTestMain> testPage;
     std::unique_ptr<OriginalTestSound> testSound;
+    std::unique_ptr<OriginalTestNetwork> testNetwork;
+    std::unique_ptr<OriginalTestClock> testClock;
+    std::unique_ptr<OriginalTestSystemInfo> testSystemInfo;
     std::unique_ptr<OriginalTestDisplay> displayCheck;
     std::unique_ptr<FadeLayer> fade;
     uint32_t fadeBlock = emptyId;
@@ -11498,6 +11501,27 @@ struct OriginalProcesses::Impl {
                    row->factory == OriginalProcessTable::mainTestFactory) {
             scene = createScene(304, 0x10291204);
             testPage = testFlow->createMain();
+        } else if (id == OriginalTestNetwork::id && level == 4 && testFlow && testPage &&
+                   !testNetwork && row->factory == OriginalTestNetwork::factory) {
+            auto &b = testFlow->bindings();
+            if (!b.content || !b.content->network) throw Error("Missing TEST Network table");
+            scene = createScene(OriginalTestNetwork::sceneSize, OriginalTestNetwork::tag);
+            testNetwork = std::make_unique<OriginalTestNetwork>(*b.content->network, testPage->controls(),
+                testPage->cabinetRecord(), b.network);
+        } else if (id == OriginalTestClock::id && level == 4 && testFlow && testPage &&
+                   !testClock && row->factory == OriginalTestClock::factory) {
+            auto &b = testFlow->bindings();
+            if (!b.content || !b.content->clock) throw Error("Missing TEST Clock table");
+            scene = createScene(OriginalTestClock::sceneSize, OriginalTestClock::tag);
+            testClock = std::make_unique<OriginalTestClock>(*b.content->clock, testPage->controls(),
+                testPage->cabinetRecord(), b.clock);
+        } else if (id == OriginalTestSystemInfo::id && level == 4 && testFlow && testPage &&
+                   !testSystemInfo && row->factory == OriginalTestSystemInfo::factory) {
+            auto &b = testFlow->bindings();
+            if (!b.content || !b.content->systemInfo) throw Error("Missing TEST SystemInfo table");
+            scene = createScene(OriginalTestSystemInfo::sceneSize, OriginalTestSystemInfo::tag);
+            testSystemInfo = std::make_unique<OriginalTestSystemInfo>(*b.content->systemInfo, testPage->controls(),
+                testPage->cabinetRecord(), b.systemInfo);
         } else if (id == OriginalTestSound::id && level == 4 && testFlow && testPage &&
                    !testSound && row->factory == OriginalTestSound::factory) {
             scene = createScene(OriginalTestSound::sceneSize, OriginalTestSound::tag);
@@ -11534,6 +11558,9 @@ struct OriginalProcesses::Impl {
         while (slot < 16 && word(at(layer, 16 * slot + 4)))
             ++slot;
         if (slot == 16) {
+            if (id == OriginalTestNetwork::id) testNetwork.reset();
+            if (id == OriginalTestClock::id) testClock.reset();
+            if (id == OriginalTestSystemInfo::id) testSystemInfo.reset();
             if (id == OriginalTestSound::id) testSound.reset();
             if (OriginalTestIo::lookup(id))
                 io[id - OriginalTestIo::menu].reset();
@@ -11958,6 +11985,25 @@ struct OriginalProcesses::Impl {
         case OriginalTestMain::processId:
             testPage->initialize(testFlow->gates());
             break;
+        case OriginalTestSystemInfo::id:
+            testSystemInfo->initialize(scene,nullptr);
+            break;
+        case OriginalTestNetwork::id: {
+            const auto owner = target(find(id)+12);
+            const auto handler = create(OriginalTestNetwork::callbackSize);
+            link(owner,192,handler);
+            link(handler,0,owner);
+            testNetwork->initialize(scene,at(handler));
+            break;
+        }
+        case OriginalTestClock::id: {
+            const auto owner = target(find(id)+12);
+            const auto handler = create(OriginalTestClock::callbackSize);
+            link(owner,128,handler);
+            link(handler,0,owner);
+            testClock->initialize(scene,at(handler));
+            break;
+        }
         case OriginalTestSound::id: {
             const auto owner = target(find(id)+12);
             const auto handler = create(OriginalTestSound::callbackSize);
@@ -12212,6 +12258,19 @@ struct OriginalProcesses::Impl {
         case OriginalTestFlow::id:
             testFlow->step(scene, seq, *router, argument);
             break;
+        case OriginalTestNetwork::id:
+        case OriginalTestClock::id:
+        case OriginalTestSystemInfo::id: {
+            const auto request = id == OriginalTestNetwork::id ? testNetwork->update(frame,m != nullptr)
+                : id == OriginalTestClock::id ? testClock->update(frame,m != nullptr)
+                : testSystemInfo->update(frame,m != nullptr);
+            if (id == OriginalTestSystemInfo::id && testSystemInfo->exitContact())
+                info.lastContact = *testSystemInfo->exitContact();
+            if (request.action == OriginalTestAction::exit) router->pop(id,seq,0);
+            else if (request.action == OriginalTestAction::enterScene)
+                router->push(id,seq,uint32_t(request.scene),0,false);
+            break;
+        }
         case OriginalTestSound::id:
             if (testSound->update(frame)) router->pop(id,seq,0);
             break;
@@ -12233,7 +12292,19 @@ struct OriginalProcesses::Impl {
         case OriginalTestMain::processId: {
             const bool main = id == OriginalTestMain::processId;
             const auto request =
-                main ? testPage->update(frame, testFlow->gates(), m != nullptr)
+                main ? testPage->update(frame, testFlow->gates(), m != nullptr, [&](uint32_t child) {
+                    const auto *text = testFlow->bindings().content;
+                    switch (child) {
+                    case OriginalTestIo::menu:
+                    case OriginalTestDisplay::screen:
+                    case OriginalTestDisplay::color:
+                    case OriginalTestSound::id: return true;
+                    case OriginalTestNetwork::id: return text && bool(text->network);
+                    case OriginalTestClock::id: return text && bool(text->clock);
+                    case OriginalTestSystemInfo::id: return text && bool(text->systemInfo);
+                    default: return false;
+                    }
+                })
                      : io[id - OriginalTestIo::menu]->update(id, scene, frame, m != nullptr, info);
             if (main) {
                 ++info.testUpdates;
@@ -12504,6 +12575,15 @@ struct OriginalProcesses::Impl {
                 if (word(row) == OriginalTestDisplay::color)
                     put(scene + 176, uint32_t(out.geometry.lines.size() / 2));
                 break;
+            case OriginalTestNetwork::id:
+                testNetwork->draw(out);
+                break;
+            case OriginalTestClock::id:
+                testClock->draw(out);
+                break;
+            case OriginalTestSystemInfo::id:
+                testSystemInfo->draw(out);
+                break;
             case OriginalTestSound::id:
                 testSound->draw(out);
                 break;
@@ -12621,6 +12701,17 @@ struct OriginalProcesses::Impl {
             displayCheck->exit();
             displayCheck.reset();
             info.displayCheck = 0;
+        } else if (id == OriginalTestClock::id) {
+            testClock->exit();
+            testClock.reset();
+            if (word(at(owner,128))) release(target(at(owner,128)));
+        } else if (id == OriginalTestNetwork::id) {
+            testNetwork->exit();
+            testNetwork.reset();
+            if (word(at(owner,192))) release(target(at(owner,192)));
+        } else if (id == OriginalTestSystemInfo::id) {
+            testSystemInfo->exit();
+            testSystemInfo.reset();
         } else if (id == OriginalTestSound::id) {
             testSound->exit();
             testSound.reset();
@@ -12757,6 +12848,9 @@ struct OriginalProcesses::Impl {
         io = {};
         fade.reset();
         displayCheck.reset();
+        testNetwork.reset();
+        testClock.reset();
+        testSystemInfo.reset();
         testSound.reset();
         testPage.reset();
         testFlow.reset();

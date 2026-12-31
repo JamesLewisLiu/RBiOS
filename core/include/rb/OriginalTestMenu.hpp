@@ -3,10 +3,17 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <memory>
 #include <vector>
 namespace rb {
 struct OriginalTestEntry { int32_t scene; std::string label; uint32_t flags = 0; };
+struct OriginalTestNetworkContent;
+struct OriginalTestClockContent;
+struct OriginalTestSystemInfoContent;
 struct OriginalTestContent {
+    std::shared_ptr<const OriginalTestNetworkContent> network = {};
+    std::shared_ptr<const OriginalTestClockContent> clock = {};
+    std::shared_ptr<const OriginalTestSystemInfoContent> systemInfo = {};
     struct Io {
         struct Lamps {
             std::string title, subtitle, on, off;

@@ -135,10 +135,12 @@ void Ea3Bootstrap::releaseXrpc(void *context) noexcept {
 }
 Ea3ServiceList &Ea3Bootstrap::startServiceList(AvsDescriptors &d, AvsMutexes &m,
                                                AvsSynchronizationPools &sync, AvsTasks &tasks,
-                                               AvsAlarms &alarms) {
+                                               AvsAlarms &alarms, std::shared_ptr<Ea3Discovery> discovery) {
     require(Phase::xrpc);
-    auto services = std::make_unique<Ea3ServiceList>(d, m, sync, heap_, tasks, alarms,
-                                                     registry_->serviceListInput());
+    auto input = registry_->serviceListInput();
+    if (discovery) input.url = discovery->endpoint;
+    auto services = std::make_unique<Ea3ServiceList>(d, m, sync, heap_, tasks, alarms,input);
+    discovery_ = std::move(discovery);
     if (!finalizers_.push(releaseServiceList, this))
         throw Error("EA3 finalizer full at service list");
     services_ = std::move(services);
@@ -379,7 +381,7 @@ Ea3EventLoop &Ea3Bootstrap::startDispatch(AvsTasks &tasks, Ea3PrimaryClient::Clo
     const auto &options=setup_.options();
     const Ea3EventLoop::Flags flags{options[0]!=0,options[6]!=0,options[8]!=0};
     dispatch_=std::make_unique<Ea3EventLoop>(tasks,clients_->primary(),*registry_,*services_,
-                                              routes_,flags,std::move(clock),before);
+                                              routes_,flags,std::move(clock),before,discovery_);
     phase_=Phase::dispatching;
     return *dispatch_;
 }

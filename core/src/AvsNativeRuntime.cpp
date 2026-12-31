@@ -355,7 +355,9 @@ struct AvsNativeRuntime::Impl {
                             report.trace.push_back("Game entry initialization completed; cabinet APS setting matched");
                             enter(Stage::ea3Policy);
                             auto &root = launcher->prepareOfflineEa3();
-                            report.trace.push_back("EA3 software fields refreshed; external discovery disabled");
+                            report.trace.push_back(context.discovery
+                                ? "EA3 software fields refreshed; configured service discovery enabled"
+                                : "EA3 software fields refreshed; external discovery disabled");
                             enter(Stage::ea3Boot);
                             ea3 = std::make_unique<Ea3Bootstrap>(heap);
                             enter(Stage::ea3Import);
@@ -396,7 +398,7 @@ struct AvsNativeRuntime::Impl {
                             report.trace.push_back("Local XRPC tables registered: " + std::to_string(report.ea3Modules) +
                                                    " modules, " + std::to_string(report.ea3Methods) + " methods");
                             enter(Stage::ea3ServiceList);
-                            auto &services = ea3->startServiceList(descriptors,mutexes,synchronization,tasks,alarms);
+                            auto &services = ea3->startServiceList(descriptors,mutexes,synchronization,tasks,alarms,context.discovery);
                             const auto list = services.state();
                             handles.serviceListMutex = list.mutex;
                             handles.serviceListEvent = list.event;
@@ -405,10 +407,13 @@ struct AvsNativeRuntime::Impl {
                             handles.notifierPool = list.notifyPool;
                             report.serviceListCount = uint32_t(list.records.size());
                             report.serviceRetryMs = list.retryMilliseconds;
-                            report.trace.push_back("EA3 service-list worker scanned " + std::to_string(report.serviceListCount) +
-                                                   " local entries; DNS and outbound requests disabled");
+                            if (context.discovery)
+                                report.trace.push_back("EA3 Service URL supplied by iPad settings; HTTP resolution on transport");
+                            else
+                                report.trace.push_back("EA3 service-list worker scanned " + std::to_string(report.serviceListCount) +
+                                                       " local entries; DNS and outbound requests disabled");
                             if (!list.alarm) report.trace.push_back("EA3 service-list expiry alarm unavailable");
-                            if (report.serviceRetryMs && list.warnOnUnknown)
+                            if (!context.discovery && report.serviceRetryMs && list.warnOnUnknown)
                                 report.trace.push_back("EA3 service address unresolved; offline retry scheduled");
                             enter(Stage::ea3Messages);
                             if (auto *messages = ea3->startMessages(descriptors,mutexes)) {
@@ -712,13 +717,26 @@ struct AvsNativeRuntime::Impl {
                             report.trace.push_back("EA3 secondary client workspaces: " +
                                 std::to_string(report.secondaryClients) + "; primary owner retained");
                             enter(Stage::ea3Start);
-                            const auto active = ea3->startDispatch(tasks,[&clock]{return clock.milliseconds(0);},
-                                [&]{enter(Stage::ea3RegisterPrimary);}).state();
+                            auto &eventLoop = ea3->startDispatch(tasks,[&clock]{return clock.milliseconds(0);},
+                                [&]{enter(Stage::ea3RegisterPrimary);});
+                            const auto active = eventLoop.state();
                             handles.primaryEventTask = active.task;
                             report.primaryDispatches = active.dispatches;
                             report.primaryGroup = active.group;
                             report.serviceAdmission = active.admission;
                             report.trace.push_back("Primary EA3 event task admitted; first services.get attempted");
+                            if (context.discovery) {
+                                checkCancellation();
+                                report.discoverySummary = active.discoverySummary;
+                                if (!active.discoverySummary.empty())
+                                    report.trace.push_back("Configured services.get: " + active.discoverySummary);
+                                if (active.discovered) {
+                                    report.serviceListCount = uint32_t(services.state().records.size());
+                                    report.trace.push_back("EA3 services published locally: " +
+                                        std::to_string(report.serviceListCount) +
+                                        "; pcbtracker registration unavailable, no login attempted");
+                                }
+                            }
                             if (active.boundary != Ea3EventLoop::Boundary::none) {
                                 enter(Stage::ea3ServiceRequest);
                                 report.message = "EA3 request encoding is unavailable for a resolved endpoint. No request was sent.";
@@ -735,7 +753,9 @@ struct AvsNativeRuntime::Impl {
                                 report.ea3BootReturned = ea3->bootReturned();
                                 report.ea3Finalizers = uint32_t(ea3->finalizerCount());
                                 report.privateUsedBytes = heap.usage().usedBytes;
-                                report.trace.push_back("Offline EA3 boot returned; no service connection established");
+                                report.trace.push_back(active.discovered
+                                    ? "EA3 boot returned with a service list; no authenticated cabinet session"
+                                    : "Offline EA3 boot returned; no service connection established");
                                 launcher->releaseBootDocuments();
                                 enter(Stage::gameMain);
                                 if (!context.game.delay) context.game.delay = [this](uint32_t ms) {
@@ -1039,7 +1059,7 @@ struct AvsNativeRuntime::Impl {
                                         [&] { return services.lookup("uploader").has_value(); }
                                     };
                                     game->runBootFrames(tables,*backend,tasks,packages,clock,books,coin,pos,ea3->clientSetup(),*launcher,
-                                        photoService,cabinet,
+                                        photoService,cabinet,eventLoop,
                                         [&]{ return ea3->gameStatus(); },
                                         [&](unsigned n){ea3->clearGameDeadline(n);},[&](OriginalGameMain::FramePart part){
                                             static constexpr Stage stages[]={Stage::gameFrameErrors,Stage::gameFrameNetwork,

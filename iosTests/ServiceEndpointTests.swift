@@ -2,6 +2,24 @@ import XCTest
 @testable import RBiOS
 
 final class ServiceEndpointTests: XCTestCase {
+    func testSavedReleaseAddressReachesDiscoveryAndExplicitOfflineWins() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = ServiceEndpoint(defaults: defaults)
+        XCTAssertNil(settings.discoveryURL)
+        defaults.set("10.9.0.19:18083", forKey: "remoteEndpoint")
+        XCTAssertEqual(settings.discoveryURL?.absoluteString, ServiceEndpoint.suggested)
+        defaults.set(0, forKey: "serverMode")
+        XCTAssertNil(settings.discoveryURL)
+        XCTAssertFalse(settings.useForDiscovery("bad host"))
+        XCTAssertNil(settings.discoveryURL)
+        XCTAssertTrue(settings.useForDiscovery("service.invalid/path"))
+        XCTAssertEqual(settings.discoveryURL?.absoluteString, "http://service.invalid/path")
+        XCTAssertTrue(settings.useForDiscovery(""))
+        XCTAssertNil(settings.discoveryURL)
+    }
+
     func testNormalizesHostAndSchemeAndPreservesBasePath() {
         XCTAssertEqual(ServiceEndpoint.suggested, "http://10.9.0.19:18083/")
         let cases = [

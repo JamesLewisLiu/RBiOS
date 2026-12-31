@@ -52,7 +52,7 @@ class Ea3Bootstrap {
     Ea3Xrpc &startXrpc(AvsDescriptors &, AvsMutexes &, const Ea3Xrpc::Clock &,
                        const std::vector<Ea3Xrpc::Interface> &interfaces = {});
     Ea3ServiceList &startServiceList(AvsDescriptors &, AvsMutexes &, AvsSynchronizationPools &,
-                                     AvsTasks &, AvsAlarms &);
+                                     AvsTasks &, AvsAlarms &, std::shared_ptr<Ea3Discovery> = {});
     Ea3MessageBuffer *startMessages(AvsDescriptors &, AvsMutexes &);
     using Route = Ea3EventLoop::Route;
     void prepareRoutes();
@@ -171,6 +171,7 @@ class Ea3Bootstrap {
     std::unique_ptr<Ea3Diagnostics> diagnostics_;
     std::unique_ptr<Ea3ServiceStatus> status_;
     std::unique_ptr<Ea3SecondaryClients> clients_;
+    std::shared_ptr<Ea3Discovery> discovery_;
     std::unique_ptr<Ea3EventLoop> dispatch_;
     std::array<uint64_t, 2> gameDeadlines_{};
     AvsSntp *ntp_ = nullptr;

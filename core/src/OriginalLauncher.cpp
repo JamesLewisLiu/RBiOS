@@ -271,6 +271,16 @@ bool OriginalLauncher::writeTestSound(const OriginalCabinet::SoundRecord &record
         return false;
     return save("rb_sound.xml", OriginalCabinet::encodeSound(record), false);
 }
+bool OriginalLauncher::writeTestClock(const OriginalCabinet::ClockRecord &record) {
+    if (backupRoot_.empty())
+        return false;
+    return save("rb_clock.xml", OriginalCabinet::encodeClock(record), false);
+}
+bool OriginalLauncher::writeTestNetwork(const OriginalCabinet::NetworkRecord &record) {
+    if (backupRoot_.empty())
+        return false;
+    return save("rb_net.xml", OriginalCabinet::encodeNetwork(record), false);
+}
 std::optional<PropertyDocument> OriginalLauncher::readCoinOptions(AvsArenaSpan work) const {
     // The POS arena bounds the decoded tree, not the byte count of a
     // whitespace-padded XML stream. read() retains the launcher input cap.

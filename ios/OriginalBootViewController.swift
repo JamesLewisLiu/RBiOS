@@ -10,6 +10,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     private let display = RBOriginalDisplay(frame: .zero)
     private let output = UITextView()
     private let logs = StartupDiagnostics()
+    private var discoverySummary = ""
     private lazy var logsButton = UIBarButtonItem(title: "Logs", style: .plain, target: self, action: #selector(showLogs))
 
     private let barControls = CabinetBarControls()
@@ -24,6 +25,10 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         cabinetPanel?.dismissPanel()
         barControls.releaseKeys()
         let panel = ServiceViewController()
+        panel.lastDiscovery = discoverySummary
+        if resource != nil && !running {
+            panel.restart = { [weak self] in self?.retry() }
+        }
         panel.popoverPresentationController?.barButtonItem = serviceButton
         present(panel, animated: true)
     }
@@ -295,7 +300,12 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         let accessed = url.startAccessingSecurityScopedResource()
         if scoped { resource?.stopAccessingSecurityScopedResource() }
         resource = url; scoped = accessed
+        discoverySummary = ""
+        startup.serviceURL = ServiceEndpoint().discoveryURL
         logs.begin(in: url)
+        logs.record(startup.serviceURL == nil ? "Service discovery disabled. Offline startup." :
+                    "Saved Service URL selected. Anonymous discovery enabled.")
+        serviceButton.isEnabled = false
         navigationItem.leftBarButtonItem?.isEnabled = false
         retryButton.title = "Cancel"
         retryButton.isEnabled = true
@@ -312,6 +322,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
                 running = false
                 output.isHidden = false
                 retryButton.title = "Retry"
+                serviceButton.isEnabled = true
                 navigationItem.leftBarButtonItem?.isEnabled = true
                 retryButton.isEnabled = true
                 if cancelling {
@@ -322,6 +333,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
                 if let bookmark = bookmark { UserDefaults.standard.set(bookmark, forKey: "resourceBookmark") }
                 switch result {
                 case .success(let state):
+                    discoverySummary = state["discoverySummary"] as? String ?? ""
                     let trace = (state["trace"] as? [String] ?? []).joined(separator: "\n")
                     let address = state["blockedAddress"] as? String ?? "Unknown dependency"
                     let reason = state["message"] as? String ?? "Startup has not completed."

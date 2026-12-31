@@ -120,13 +120,14 @@ void OriginalTestMain::initialize(Gates gates) {
     }
 }
 OriginalTestDecision OriginalTestMain::update(const OriginalCabinetInput::Frame &frame, Gates gates,
-                                              bool resume) {
+                                              bool resume, const Available &available) {
     if (!state_.started || state_.closed)
         throw Error("Inactive TEST scene");
     // 100DCF60 merges before 100D5830 processes a return from a child.
     if (resume) buttons_ = {};
     state_.keys = buttons_.update(frame, controls_, state_.enabled);
     ++state_.frames;
+    if (unavailableTicks_) --unavailableTicks_;
     if (resume) {
         state_.keys.pressed = 0;
         title_ = content_.resumedTitle;
@@ -152,8 +153,15 @@ OriginalTestDecision OriginalTestMain::update(const OriginalCabinetInput::Frame 
         result = updateOriginalTestMenu(rows_, state_.selected, state_.keys.pressed,
                                         state_.keys.repeated);
         // +40/+44 are requests for the dispatcher, not successful transitions.
-        if (result.action == OriginalTestAction::enterScene)
-            progress(false);
+        if (state_.keys.pressed || state_.keys.repeated) unavailableTicks_ = 0;
+        if (result.action == OriginalTestAction::enterScene) {
+            if (available && !available(uint32_t(result.scene))) {
+                // Keep the same page, progress layers and selection intact.
+                // No push/pop or successful device result is generated.
+                unavailableTicks_ = 180;
+                result = {};
+            } else progress(false);
+        }
         if (result.requestEventMode)
             mode(true);
     } else
@@ -197,6 +205,9 @@ OriginalTestMain::Draw OriginalTestMain::draw(Gates gates, bool transfer) const 
             out.labels.push_back({320, y, blink, content_.markerRight});
         }
     }
+    if (unavailableTicks_)
+        out.labels.push_back({384,1190,0xffff8040u,rows_[state_.selected].label +
+                              " unavailable in this build.",true});
     return out;
 }
 void OriginalTestMain::exit() {

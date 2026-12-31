@@ -1,0 +1,221 @@
+#import "RBServiceTransport.hpp"
+#include <algorithm>
+#import <dispatch/dispatch.h>
+#include <string_view>
+#include <utility>
+
+namespace {
+using Clock = std::chrono::steady_clock;
+constexpr size_t responseLimit = 256 * 1024;
+
+NSURL *serviceURL(const std::string &endpoint) {
+    // Validate the original authority before Foundation can repair the URL.
+    const auto separator = endpoint.find("://");
+    if (separator == std::string::npos)
+        return nil;
+    const auto rest = std::string_view(endpoint).substr(separator + 3);
+    const auto authority = rest.substr(0, rest.find('/'));
+    if (authority.empty() || authority.back() == ':' ||
+        authority.find_first_of("%@") != std::string_view::npos)
+        return nil;
+
+    NSString *text = [[NSString alloc] initWithBytes:endpoint.data()
+                                              length:endpoint.size()
+                                            encoding:NSUTF8StringEncoding];
+    if (!text.length || [text rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].length ||
+        [text rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length ||
+        [text containsString:@"\\"])
+        return nil;
+
+    NSURLComponents *parts = [NSURLComponents componentsWithString:text];
+    NSString *scheme = parts.scheme.lowercaseString;
+    if (!([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) ||
+        !parts.host.length || parts.user || parts.password || parts.query || parts.fragment ||
+        (parts.port && (parts.port.integerValue < 1 || parts.port.integerValue > 65535)))
+        return nil;
+
+    NSURL *url = parts.URL;
+    return [url.absoluteString isEqualToString:text] ? url : nil;
+}
+} // namespace
+
+// A session retains its delegate through invalidation. No callback borrows the
+// worker's request, cancellation flag or stack, even after an early return.
+@interface RBServiceReceiver : NSObject <NSURLSessionDataDelegate> {
+  @public
+    dispatch_semaphore_t completed;
+    rb::NetworkResponse response;
+    NSError *error;
+    BOOL invalidResponse;
+}
+@end
+
+@implementation RBServiceReceiver
+- (instancetype)init {
+    if ((self = [super init])) {
+        completed = dispatch_semaphore_create(0);
+        response.status = 0;
+        response.body.reserve(responseLimit);
+    }
+    return self;
+}
+
+- (void)URLSession:(NSURLSession *)session
+                   task:(NSURLSessionTask *)task
+    didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
+      completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))finish {
+    NSString *method = challenge.protectionSpace.authenticationMethod;
+    finish([method isEqualToString:NSURLAuthenticationMethodServerTrust]
+               ? NSURLSessionAuthChallengePerformDefaultHandling
+               : NSURLSessionAuthChallengeRejectProtectionSpace,
+           nil);
+}
+
+- (void)URLSession:(NSURLSession *)session
+                          task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)redirect
+                    newRequest:(NSURLRequest *)request
+             completionHandler:(void (^)(NSURLRequest *))finish {
+    response.status = static_cast<int>(redirect.statusCode);
+    finish(nil);
+}
+
+- (void)URLSession:(NSURLSession *)session
+              dataTask:(NSURLSessionDataTask *)task
+    didReceiveResponse:(NSURLResponse *)reply
+     completionHandler:(void (^)(NSURLSessionResponseDisposition))finish {
+    if (![reply isKindOfClass:NSHTTPURLResponse.class] ||
+        reply.expectedContentLength > static_cast<int64_t>(responseLimit)) {
+        invalidResponse = YES;
+        finish(NSURLSessionResponseCancel);
+        return;
+    }
+    response.status = static_cast<int>(((NSHTTPURLResponse *)reply).statusCode);
+    finish(NSURLSessionResponseAllow);
+}
+
+- (void)URLSession:(NSURLSession *)session
+          dataTask:(NSURLSessionDataTask *)task
+    didReceiveData:(NSData *)data {
+    if (invalidResponse || !data.length)
+        return;
+    if (data.length > responseLimit - response.body.size()) {
+        invalidResponse = YES;
+        [task cancel];
+        return;
+    }
+    const auto *bytes = static_cast<const uint8_t *>(data.bytes);
+    response.body.insert(response.body.end(), bytes, bytes + data.length);
+}
+
+- (void)URLSession:(NSURLSession *)session
+                    task:(NSURLSessionTask *)task
+    didCompleteWithError:(NSError *)failure {
+    error = failure;
+    dispatch_semaphore_signal(completed);
+}
+@end
+
+namespace rb {
+namespace {
+void checkRequest(const NetworkRequest &request, const std::atomic_bool &cancelled) {
+    if (cancelled.load())
+        throw NetworkError(NetworkFailure::cancelled, "Service request cancelled");
+    if (Clock::now() >= request.deadline)
+        throw NetworkError(NetworkFailure::timeout, "Service request timed out");
+}
+
+class AppleServiceTransport final : public NetworkTransport {
+    NSArray<Class> *protocolClasses_;
+
+    RBServiceReceiver *post(const NetworkRequest &request, const std::atomic_bool &cancelled) {
+        NSURL *url = serviceURL(request.endpoint);
+        if (!url)
+            return nil;
+
+        auto *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+        if (protocolClasses_)
+            config.protocolClasses = protocolClasses_;
+        config.URLCache = nil;
+        config.URLCredentialStorage = nil;
+        config.HTTPCookieStorage = nil;
+        config.HTTPShouldSetCookies = NO;
+        config.HTTPCookieAcceptPolicy = NSHTTPCookieAcceptPolicyNever;
+
+        auto *message = [NSMutableURLRequest requestWithURL:url];
+        message.HTTPMethod = @"POST";
+        message.HTTPShouldHandleCookies = NO;
+        message.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+        [message setValue:@"application/octet-stream" forHTTPHeaderField:@"Content-Type"];
+        message.HTTPBody = [NSData dataWithBytes:request.body.data() length:request.body.size()];
+        const auto now = Clock::now();
+        if (cancelled.load() || now >= request.deadline)
+            return nil;
+        message.timeoutInterval = std::chrono::duration<double>(request.deadline - now).count();
+        config.timeoutIntervalForResource = message.timeoutInterval;
+
+        auto *receiver = [[RBServiceReceiver alloc] init];
+        // A nil delegate queue gives this one task its own serial callback queue.
+        auto *session = [NSURLSession sessionWithConfiguration:config
+                                                      delegate:receiver
+                                                 delegateQueue:nil];
+        auto *task = [session dataTaskWithRequest:message];
+        if (!cancelled.load() && Clock::now() < request.deadline)
+            [task resume];
+        // URLSession's inactivity timeout alone cannot bound a trickling reply.
+        while (!cancelled.load()) {
+            const auto current = Clock::now();
+            if (current >= request.deadline)
+                break;
+            const auto slice = std::min<Clock::duration>(request.deadline - current,
+                                                         std::chrono::milliseconds(10));
+            const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(slice).count();
+            if (!dispatch_semaphore_wait(receiver->completed,
+                                         dispatch_time(DISPATCH_TIME_NOW, ns))) {
+                [session finishTasksAndInvalidate];
+                return receiver;
+            }
+        }
+        [session invalidateAndCancel];
+        return nil;
+    }
+
+  public:
+    explicit AppleServiceTransport(NSURLSessionConfiguration *configuration)
+        : protocolClasses_([configuration.protocolClasses copy]) {}
+
+    NetworkResponse send(const NetworkRequest &request,
+                         const std::atomic_bool &cancelled) override {
+        checkRequest(request, cancelled);
+        if (NSThread.isMainThread)
+            throw NetworkError(NetworkFailure::unavailable, "Service request requires a worker");
+        RBServiceReceiver *receiver;
+        @autoreleasepool {
+            receiver = post(request, cancelled);
+        }
+        checkRequest(request, cancelled);
+        if (!receiver)
+            throw NetworkError(NetworkFailure::protocol, "Invalid service endpoint");
+        if (receiver->invalidResponse)
+            throw NetworkError(NetworkFailure::protocol, "Invalid or oversized service response");
+        NSError *error = receiver->error;
+        if (error) {
+            if ([error.domain isEqualToString:NSURLErrorDomain]) {
+                if (error.code == NSURLErrorTimedOut)
+                    throw NetworkError(NetworkFailure::timeout, "Service request timed out");
+                if (error.code == NSURLErrorCancelled)
+                    throw NetworkError(NetworkFailure::cancelled, "Service request cancelled");
+            }
+            throw NetworkError(NetworkFailure::unavailable, "Service request failed");
+        }
+        if (!receiver->response.status)
+            throw NetworkError(NetworkFailure::protocol, "Missing HTTP response");
+        return std::move(receiver->response);
+    }
+};
+} // namespace
+
+std::shared_ptr<NetworkTransport> appleServiceTransport(NSURLSessionConfiguration *configuration) {
+    return std::make_shared<AppleServiceTransport>(configuration);
+}
+} // namespace rb

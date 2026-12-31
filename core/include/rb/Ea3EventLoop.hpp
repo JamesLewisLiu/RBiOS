@@ -1,6 +1,7 @@
 #pragma once
 #include "rb/Ea3PrimaryClient.hpp"
 #include "rb/Ea3ServiceList.hpp"
+#include "rb/Ea3Discovery.hpp"
 #include <optional>
 
 namespace rb {
@@ -50,16 +51,19 @@ class Ea3EventLoop {
         std::optional<int32_t> admission;
         Boundary boundary = Boundary::none;
         bool entered = false, failed = false;
+        bool discovered = false, refreshing = false;
+        std::string discoverySummary;
     };
     using BeforeRegister = std::function<void()>;
     Ea3EventLoop(AvsTasks &, Ea3PrimaryClient &, Ea3Xrpc &, Ea3ServiceList &, const Routes &, Flags,
-                 Ea3PrimaryClient::Clock, const BeforeRegister & = {});
+                 Ea3PrimaryClient::Clock, const BeforeRegister & = {}, std::shared_ptr<Ea3Discovery> = {});
     ~Ea3EventLoop();
     Ea3EventLoop(const Ea3EventLoop &) = delete;
     Ea3EventLoop &operator=(const Ea3EventLoop &) = delete;
     static Routes routes();
     static Decision decide(const Ea3PrimaryClient::Notices &, Flags, uint32_t group);
     State state() const;
+    bool refreshDiscovery();
     bool waitForDispatches(uint32_t minimum, uint32_t milliseconds) const;
 
   private:

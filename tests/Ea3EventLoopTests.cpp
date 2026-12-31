@@ -59,8 +59,25 @@ Property text(std::string name, std::string value) {
     t.value.push_back(0);
     return t;
 }
+struct ServiceServer final : NetworkTransport {
+    unsigned calls = 0;
+    bool respond = true;
+    NetworkResponse send(const NetworkRequest &request, const std::atomic_bool &) override {
+        ++calls;
+        CHECK(request.endpoint == "http://10.9.0.19:18083/custom/");
+        const std::string body(request.body.begin(),request.body.end());
+        CHECK(body.find("services method=\"get\"") != body.npos && body.find("srcid") == body.npos);
+        if (!respond) return {503,{}};
+        Property entry = node("item");
+        entry.attributes["name"] = text("","local2").value;
+        entry.attributes["url"] = text("","http://10.9.0.19:18083/game/").value;
+        PropertyDocument doc;
+        doc.root = node("response",{node("services",{entry})});
+        return {200,doc.encode()};
+    }
+};
 std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = false,
-                bool cancel = false) {
+                bool cancel = false, std::shared_ptr<ServiceServer> server = {}) {
     auto cfg =
         node("ea3", {node("soft", {text("model", "MBR"), text("dest", "J"), text("spec", "A"),
                                    text("rev", "A"), text("ext", "2019121100")}),
@@ -79,6 +96,13 @@ std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = fal
         x.registerModules();
     Ea3Xrpc::ServiceListInput input{
         2048, resolved ? "http://192.0.2.1/" : "http://fixture.invalid/services/", 8, 1};
+    std::shared_ptr<Ea3Discovery> discovery;
+    if (server) {
+        discovery = std::make_shared<Ea3Discovery>();
+        discovery->transport = server;
+        discovery->cancelled = std::make_shared<std::atomic_bool>(false);
+        discovery->endpoint = input.url = "http://10.9.0.19:18083/custom/";
+    }
     Ea3ServiceList list(r.d, r.m, r.sync, r.heap, r.tasks, r.alarms, input);
     Ea3ClientSetup::Arguments args{};
     args.text[0] = "00";
@@ -94,12 +118,26 @@ std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = fal
         Loop loop(r.tasks, client, x, list, Loop::routes(), {on, pcb, true}, clock, [&] {
             if (cancel)
                 throw Error("cancelled");
-        });
+        },discovery);
         const auto s = loop.state();
         task = s.task;
         CHECK(!s.failed && s.entered && s.task && r.d.lookup(s.task));
         CHECK(r.tasks.freeCount() + 1 == count && r.heap.usage().usedBytes == bytes);
-        if (resolved) {
+        if (server) {
+            CHECK(s.boundary == Loop::Boundary::none && s.attempts == 1 && s.admission == 0);
+            CHECK(server->calls == 1 && s.discovered == server->respond);
+            const auto notices = client.notices();
+            CHECK(notices.machines[0].status == (server->respond ? 3u : 1u));
+            if (server->respond) {
+                CHECK(list.lookup("local2") && list.lookup("local2")->path == "/game/");
+                CHECK(notices.machines[size_t(Kind::tracker)].status == 1);
+            } else {
+                CHECK(!list.lookup("local2") && s.discoverySummary.find("503") != std::string::npos);
+            }
+            CHECK(loop.refreshDiscovery());
+            CHECK(loop.waitForDispatches(s.dispatches+1,3000));
+            CHECK(!loop.state().refreshing && server->calls==2);
+        } else if (resolved) {
             CHECK(!s.admission && s.boundary == Loop::Boundary::serviceRequest &&
                   client.notices().machines[0].status == 2);
         } else {
@@ -204,6 +242,12 @@ int main(int argc, char **argv) {
         r.clean();
         CHECK(run(r, false, true, false).find("-4 ") == 0);
         r.clean();
+        for (bool ok : {true,false}) {
+            auto server = std::make_shared<ServiceServer>();
+            server->respond = ok;
+            run(r,true,true,true,false,false,server);
+            r.clean();
+        }
         run(r, true, true, true, true);
         r.clean();
         bool cancelled = false;

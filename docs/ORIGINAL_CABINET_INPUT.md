@@ -17,10 +17,10 @@ when the panel closes. Replacing or suspending the surface releases keys.
 
 Service URL is a separate setting. A bare host and port use HTTP. A full
 HTTP or HTTPS address may include a path. The suggested address comes
-from the user and only becomes a preference on Save. Clear saved URL
-removes it. The setting shares remoteEndpoint with the existing server
-editor. Saving does not edit original files, change serverMode or send
-a request. Neither cabinet switch performs a network test.
+from the user and only becomes a preference on Save. The editor shares
+remoteEndpoint with the existing server editor. Saving enables anonymous
+[service discovery](EA3_CONFIGURED_DISCOVERY.md) at startup. Clearing
+returns to offline mode. Neither cabinet switch performs a network test.
 
 ## From the panel to CApp
 

@@ -19,6 +19,22 @@ struct ServiceEndpoint {
         (defaults.object(forKey: Self.key) as? String).flatMap(Self.parse)
     }
 
+    // Release builds through #250 stored an explicit URL without a mode.
+    // Preserve a deliberate Offline choice made in the component settings.
+    var discoveryURL: URL? {
+        if defaults.object(forKey: "serverMode") != nil && defaults.integer(forKey: "serverMode") != 1 {
+            return nil
+        }
+        return url
+    }
+
+    @discardableResult
+    func useForDiscovery(_ text: String) -> Bool {
+        guard save(text) else { return false }
+        defaults.set(url == nil ? 0 : 1, forKey: "serverMode")
+        return true
+    }
+
     @discardableResult
     func save(_ text: String) -> Bool {
         if text.trimmingCharacters(in: Self.padding).isEmpty {

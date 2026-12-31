@@ -3,6 +3,7 @@
 #include "rb/MusicSheet.hpp"
 #include "rb/AvsBootClock.hpp"
 #include "rb/Ea3Eacoin.hpp"
+#include "rb/Ea3EventLoop.hpp"
 #include "rb/Ea3Pos.hpp"
 #include "rb/AvsMount.hpp"
 #include "rb/AvsNativeFilesystem.hpp"
@@ -1132,7 +1133,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                                      Ea3Bookkeeping &books, Ea3Eacoin &coin, Ea3Pos &pos, const Ea3ClientSetup &facility,
                                      OriginalLauncher &launcher,
                                      const OriginalPhotoService::Context &photoService,
-                                     const OriginalCabinet::Services &cabinet,
+                                     const OriginalCabinet::Services &cabinet, Ea3EventLoop &eventLoop,
                                      const std::function<int32_t()> &gameStatus,
                                      const std::function<void(unsigned)> &resetDeadline,
                                      const BeforeFrame &before, const std::function<void()> &cancel,
@@ -1144,12 +1145,17 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     auto &app = *s.app;
     auto &frames = s.info.frames;
     const auto &text = tables.bootText;
+    const auto currentArea = [&] {
+        const auto country = facility.facilityString("location/country",3).value_or("");
+        const auto area = country == "JP" ? facility.facilityString("location/region",7).value_or("") : "";
+        return OriginalGameData::guestRegion(s.info.region,country,area);
+    };
     // Bind the parent and page without running either initializer. The
     // dispatcher admits scenes only from original transition messages.
     auto mainTest = OriginalTestMain::bind(tables, s.info.region, *app.gameData, avsClock, books,
                                            coin, launcher, s.graphics);
     if (mainTest) {
-        app.processes->bindTest({std::move(mainTest),
+        OriginalTestBindings pages{std::move(mainTest),
                                  [&] {
                                      app.gameData->resetSession(
                                          tables, [&] { return avsClock.milliseconds(1); },
@@ -1167,7 +1173,27 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                                   [&launcher](const OriginalCabinet::SoundRecord &record) {
                                       return launcher.writeTestSound(record);
                                   },
-                                  [&s] { return s.localNetwork.state().serviceState == 0; }}});
+                                  [&s] { return s.localNetwork.state().serviceState == 0; }}};
+        pages.clock.milliseconds = [&avsClock] { return avsClock.milliseconds(0); };
+        pages.clock.save = [&launcher](const auto &record) { return launcher.writeTestClock(record); };
+        pages.clock.bookkeeping = [&books](auto command,uint32_t a,uint32_t b) { books.command(command,a,b); };
+        pages.network.save = [&launcher](const auto &record) { return launcher.writeTestNetwork(record); };
+        pages.network.area = currentArea;
+        pages.network.regionSetting = s.info.regionSetting;
+        pages.network.discovery = [&eventLoop] {
+            const auto state = eventLoop.state();
+            if (state.refreshing) return std::string("Requesting services.get...");
+            if (state.discoverySummary.empty()) return std::string("Offline. Set Service URL and retry.");
+            return state.discoverySummary;
+        };
+        pages.network.refresh = [&eventLoop] { eventLoop.refreshDiscovery(); };
+        const auto &code = launcher.softwareId();
+        for (size_t i=0; i<code.size(); ++i) {
+            if (i >= 3 && i <= 6) pages.systemInfo.softIdCode.push_back(':');
+            pages.systemInfo.softIdCode.push_back(char(code[i]));
+        }
+        pages.systemInfo.avs2Version = "2.15.8 r6631";
+        app.processes->bindTest(std::move(pages));
         s.info.mainTestBound = true;
     }
     auto &clock = s.info.frameClock;
@@ -1199,11 +1225,6 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     uint32_t language;
     std::memcpy(&language, cabinetBlock.bytes + 36, 4);
     OriginalProcesses::CardEntry cardEntry{};
-    const auto currentArea = [&] {
-        const auto country = facility.facilityString("location/country",3).value_or("");
-        const auto area = country == "JP" ? facility.facilityString("location/region",7).value_or("") : "";
-        return OriginalGameData::guestRegion(s.info.region,country,area);
-    };
     bindCardEntry(cardEntry,*app.gameData,tables,cabinet,s.localNetwork,*s.sound,s.graphics,
                   files,tasks,s.info.region,title.render,currentArea);
     cardEntry.canConsume = credits.canConsume;

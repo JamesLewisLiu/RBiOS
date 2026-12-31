@@ -11,6 +11,7 @@
 #include "rb/AvsThreadLocal.hpp"
 #include "rb/AvsXmlProperty.hpp"
 #include "rb/OriginalLauncher.hpp"
+#include "rb/Ea3Discovery.hpp"
 #include "rb/MbrSecurityPlug.hpp"
 #include <algorithm>
 #include <chrono>
@@ -120,19 +121,28 @@ struct Fixture {
         for (const auto &dir : {root/"prop/defaults",root/"dev/nvram",backup/"dev/nvram",root/"prop"}) {
             for (auto name : {"clock.xml","coin.xml","ea3-config.xml","ea3-cfg.xml","eacoin.xml","testmode-v.xml",
                               "app-config.xml","ea3-ident.xml","bootstrap.xml","share-config.xml","rb_tax.xml",
-                              "rb_book.xml","rb_sound.xml"}) fs::remove(dir/name,ec);
+                              "rb_book.xml","rb_sound.xml","rb_clock.xml","rb_net.xml"}) fs::remove(dir/name,ec);
             fs::remove(dir,ec);
         }
         for (auto dir : {root/"dev/raw",root/"dev/vfs/drive_e/up",root/"dev/vfs/drive_e",root/"dev/vfs",root/"dev",backup/"dev",backup,root,base})
             fs::remove(dir,ec);
     }
 };
-void soundPersistence(const Fixture &f) {
+void testRecordPersistence(const Fixture &f) {
     using C = OriginalCabinet;
     const C::SoundRecord first{3, 0, 0, 0, 17, 0, 0, 0, 25};
     const C::SoundRecord changed{8, 0, 0, 0, 30, 0, 0, 0, 1};
-    const auto target = f.root / "dev/nvram/rb_sound.xml";
-    const auto backup = f.backup / "dev/nvram/rb_sound.xml";
+    const C::ClockRecord clock{1, 0, 0, 0, 0xb0, 0xb9, 0xff, 0xff};
+    C::NetworkRecord network{2, 0, 0, 0, 1};
+    network.back() = 0x9a;
+    const auto nvram = f.root / "dev/nvram";
+    const auto backups = f.backup / "dev/nvram";
+    const auto target = nvram / "rb_sound.xml";
+    const auto backup = backups / "rb_sound.xml";
+    const auto checkInitialRecords = [](const fs::path &dir) {
+        CHECK(readFile((dir / "rb_clock.xml").string()) == C::encodeClock({}));
+        CHECK(readFile((dir / "rb_net.xml").string()) == C::encodeNetwork({}));
+    };
     Bytes original;
     const auto book = C::encodeBook({9, 0, 0, 0});
     f.write("dev/nvram/rb_book.xml", book);
@@ -163,9 +173,13 @@ void soundPersistence(const Fixture &f) {
         OriginalLauncher readOnly(files, env, {}, {});
         OriginalLauncher overlap(files, env, {}, f.root / "backup");
         CHECK(!readOnly.writeTestSound(first));
+        CHECK(!readOnly.writeTestClock(clock) && !readOnly.writeTestNetwork(network));
         rejects([&] { overlap.writeTestSound(first); });
+        rejects([&] { overlap.writeTestClock(clock); });
+        rejects([&] { overlap.writeTestNetwork(network); });
         rejects([&] { writer.writeTestSound({11}); });
         CHECK(!fs::exists(target) && !fs::exists(f.backup));
+        CHECK(!fs::exists(nvram / "rb_clock.xml") && !fs::exists(nvram / "rb_net.xml"));
 
         CHECK(writer.writeTestSound(first));
         original = readFile(target.string());
@@ -186,6 +200,18 @@ void soundPersistence(const Fixture &f) {
         CHECK(readFile(target.string()) == original && fs::remove(backup));
         CHECK(writer.writeTestSound(changed));
         CHECK(readFile(backup.string()) == original);
+
+        // TEST clock and network records each need their own first-version backup.
+        CHECK(writer.writeTestClock({}) && writer.writeTestNetwork({}));
+        CHECK(!fs::exists(backups / "rb_clock.xml") && !fs::exists(backups / "rb_net.xml"));
+        CHECK(fs::create_directory(backups / "rb_clock.xml"));
+        CHECK(fs::create_directory(backups / "rb_net.xml"));
+        rejects([&] { writer.writeTestClock(clock); });
+        rejects([&] { writer.writeTestNetwork(network); });
+        checkInitialRecords(nvram);
+        CHECK(fs::remove(backups / "rb_clock.xml") && fs::remove(backups / "rb_net.xml"));
+        CHECK(writer.writeTestClock(clock) && writer.writeTestNetwork(network));
+        checkInitialRecords(backups);
     }
     {
         // Start with fresh mounts, launcher and cabinet memory. Read only from disk.
@@ -203,15 +229,27 @@ void soundPersistence(const Fixture &f) {
         io.reloadOptions = [] { return -15; };
         std::array<uint8_t, C::size> memory{};
         const auto state = C::initialize({memory.data(), memory.size()}, 0, io);
-        CHECK(state.loaded ==
-                  ((1u << size_t(C::Record::sound)) | (1u << size_t(C::Record::book))) &&
-              !state.invalid && memory[244] == 9);
+        constexpr auto mask = (1u << size_t(C::Record::sound)) | (1u << size_t(C::Record::book)) |
+                              (1u << size_t(C::Record::clock)) | (1u << size_t(C::Record::net));
+        CHECK(state.loaded == mask && !state.invalid && memory[244] == 9);
         CHECK(std::equal(changed.begin(), changed.end(), memory.begin() + 200));
+        CHECK(std::equal(clock.begin(), clock.end(), memory.begin() + 52));
+        CHECK(std::equal(network.begin(), network.end(), memory.begin() + 248));
         CHECK(launcher.writeTestSound({}));
+        CHECK(launcher.writeTestClock({}) && launcher.writeTestNetwork({}));
         CHECK(files.registry().unmount("/dev/nvram") == 0);
         CHECK(files.mount({"/dev/nvram", "./dev/raw", "fs", ""}) > 0);
         rejects([&] { launcher.writeTestSound(changed); });
+        rejects([&] { launcher.writeTestClock(clock); });
+        rejects([&] { launcher.writeTestNetwork(network); });
         CHECK(!fs::exists(f.root / "dev/raw/rb_sound.xml"));
+        CHECK(!fs::exists(f.root / "dev/raw/rb_clock.xml") &&
+              !fs::exists(f.root / "dev/raw/rb_net.xml"));
+    }
+    CHECK(!fs::exists(nvram / "clock.xml") && !fs::exists(backups / "clock.xml"));
+    for (const auto &dir : {nvram, backups}) {
+        checkInitialRecords(dir);
+        CHECK(fs::remove(dir / "rb_clock.xml") && fs::remove(dir / "rb_net.xml"));
     }
     CHECK(readFile(target.string()) == C::encodeSound({}));
     CHECK(readFile(backup.string()) == original);
@@ -222,7 +260,8 @@ void soundPersistence(const Fixture &f) {
 auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platform,
             const Property *config = nullptr,Runtime::BeforeStage before = {},bool interruptDelay=false,
             std::shared_ptr<rb::test::DisplayRecorder> display={},bool failAfterStart=false,
-            OriginalDeviceBoot::ReadSecuritySlots readSlots=nullptr) {
+            OriginalDeviceBoot::ReadSecuritySlots readSlots=nullptr,
+            std::shared_ptr<Ea3Discovery> discovery = {}) {
     auto image = importAvsBootConfig(config);
     if (!config) {
         image[88] = 2;
@@ -234,6 +273,7 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     }
     applyAvsProductMode(image,image[0] != 0);
     Runtime::Context context{AvsArena(0x1000000),AvsArena(0x1000000),28800,root.string(),backup.string()};
+    context.discovery = std::move(discovery);
     unsigned notifications = 0;
     std::string failure;
     context.onRuntimeFailure = [&](Stage, const std::string &message) {
@@ -674,6 +714,36 @@ void startup(const Fixture &f) {
     r=launch(f.root,{},platform());
     CHECK(!r.failed && r.stage==Stage::ea3ServiceRequest && !r.ea3BootReturned && !r.serviceAdmission);
     CHECK(!r.ea3Watchers && r.ea3Finalizers==17);
+    // A saved endpoint must reach the real AVS primary event worker, even
+    // when the original file names a different bootstrap server.
+    struct Server final : NetworkTransport {
+        unsigned requests = 0;
+        int status = 200;
+        NetworkResponse send(const NetworkRequest &request,const std::atomic_bool &) override {
+            CHECK(request.endpoint == "http://10.9.0.19:18083/");
+            const std::string body(request.body.begin(),request.body.end());
+            CHECK(body.find("<services method=") != std::string::npos);
+            ++requests;
+            auto item = node("item");
+            item.attributes["name"] = text("","local2").value;
+            item.attributes["url"] = text("","http://10.9.0.19:18083/local2/").value;
+            return {status,encode(node("response",{node("services",{item})}))};
+        }
+    };
+    auto transport = std::make_shared<Server>();
+    auto info = std::make_shared<Ea3Discovery>();
+    info->endpoint = "http://10.9.0.19:18083/";
+    info->transport = transport;
+    info->cancelled = std::make_shared<std::atomic_bool>(false);
+    for (int http : {200,503}) {
+        transport->status = http;
+        transport->requests = 0;
+        r=launch(f.root,{},platform(),nullptr,{},false,{},false,nullptr,info);
+        CHECK(!r.failed && r.ea3BootReturned && r.stage == Stage::gameWindow);
+        CHECK(transport->requests == 1 && r.serviceAdmission == 0);
+        CHECK(r.discoverySummary.find(std::to_string(http)) != std::string::npos);
+        CHECK(r.serviceListCount == (http == 200 ? 2u : 1u));
+    }
     const auto invalid = encode(node("ea3", {soft(), node("id", {text("pcbid","00")}),
         node("network", {text("services","https://private_fixture.invalid/")})}));
     f.write("prop/ea3-config.xml", invalid);
@@ -881,7 +951,7 @@ int main(int argc, char **argv) {try {
     transport();
     Fixture f(fs::absolute(argv[0]).parent_path()/"original-launcher-test");
     if (argc == 2 && std::string(argv[1]) == "--init-batch") {initBatch(f);return 0;}
-    soundPersistence(f);
+    testRecordPersistence(f);
     startup(f);
     std::cout << "PASS launcher TLS ownership, cabinet defaults, EA3 selection and game entry checks\n";
 } catch (const std::exception &e) {std::cerr << e.what() << '\n';return 1;} }

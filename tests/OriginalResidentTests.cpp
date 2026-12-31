@@ -763,6 +763,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     unsigned touchCheckGrids = 0, touchCheckMarkers = 0;
     unsigned soundPages = 0, soundQuestions = 0, soundDiscard = 0, soundWrites = 0;
     unsigned scaleSides = 0, phaseSides = 0;
+    unsigned clockFrames = 0, networkFrames = 0, systemFrames = 0, unavailableFrames = 0;
+    unsigned networkChecks = 0, extraSettingsWrites = 0;
     int32_t markerX = 0;
     OriginalEntryIdentity guestIdentity;
     guestIdentity.apply({'M','B','R','J','A','A','2','0','1','9','1','2','1','1','0','0'});
@@ -871,6 +873,18 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
             const auto tint = frame.sprites.back().vertices[0].color;
             CHECK((tint>>24)==unsigned(end.state().fadeOpacity*255));
             ++fades;
+        }
+        if (skipEnd && !commands.labels.empty()) {
+            const auto id = end.state().currentScene;
+            if (id == 48 || id == 52 || id == 65) {
+                CHECK(!frame.glyphs.empty());
+                if (id == 48) ++networkFrames;
+                if (id == 52) ++clockFrames;
+                if (id == 65) ++systemFrames;
+            }
+            for (const auto &line : commands.labels)
+                if (line.text.find("unavailable in this build.") != std::string::npos)
+                    ++unavailableFrames;
         }
         if (end.state().currentScene == 63 && !commands.labels.empty()) {
             const auto &sound = tables.test.sound;
@@ -2941,6 +2955,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 OriginalTestBindings test{};
                 test.render = post.render;
                 test.content = &tables.test;
+                test.network.regionSetting = 0;
+                test.network.discovery = [] { return std::string("Offline"); };
+                test.network.refresh = [&] { ++networkChecks; };
+                test.network.save = [&](const auto &) { ++extraSettingsWrites; return false; };
+                test.clock.milliseconds = [] { return 1798701723000ull; };
+                test.clock.save = [&](const auto &) { ++extraSettingsWrites; return false; };
+                test.systemInfo.softIdCode = "MBR:J:A:A:2019121100";
+                test.systemInfo.avs2Version = "2.15.8 r6631";
                 test.sound.audio = &audio;
                 test.sound.save = [&](const auto &) { ++soundWrites; return false; };
                 test.sound.canReport = [&] { return network.state().serviceState == 0; };
@@ -3052,13 +3074,41 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 std::cerr << "SOUND OPTIONS frames=" << soundPages << " scale=" << scaleSides
                           << " phase=" << phaseSides << " discard=" << soundDiscard
                           << " writes=" << soundWrites << '\n';
-                for (unsigned i=0; i<6; ++i) tap(0);
+                // Replay the exact failing destinations from the build 250 logs.
+                auto waitForMain = [&](unsigned id,unsigned returns) {
+                    for (unsigned n=0; n<8 && end.contains(id); ++n) parentFrame();
+                    CHECK(!end.contains(id) && end.contains(38));
+                    parentFrame();
+                    CHECK(end.state().testReturns == returns);
+                };
+                for (unsigned i=0; i<4; ++i) tap(1);
                 tap(4);
+                CHECK(end.contains(48) && networkFrames);
+                tap(1); tap(4);
+                CHECK(networkChecks == 1 && end.contains(48));
+                tap(0); tap(0); tap(4);
+                waitForMain(48,3);
+                tap(1); tap(1); tap(4);
+                CHECK(end.contains(52) && clockFrames);
+                tap(0); tap(4);
+                waitForMain(52,4);
+                tap(1); tap(1); tap(1); tap(4);
+                CHECK(end.contains(65) && systemFrames);
+                CHECK(port.set(CabinetControls::Key::service,true));
+                parentFrame();
+                CHECK(port.set(CabinetControls::Key::service,false));
+                waitForMain(65,5);
+                tap(0); tap(4); // Unavailable factory reset must not tear down the owner.
+                CHECK(end.contains(38) && !end.contains(66) && unavailableFrames && !extraSettingsWrites);
+                std::cerr << "TEST 48 -> 38 -> 52 -> 38 -> 65 -> 38 network=" << networkFrames
+                          << " clock=" << clockFrames << " info=" << systemFrames
+                          << " refresh=" << networkChecks << " writes=" << extraSettingsWrites << '\n';
+                tap(1); tap(1); tap(4);
                 for (unsigned i=0; i<8 && !end.contains(4); ++i) parentFrame();
                 CHECK(!end.contains(38) && !end.contains(3) && end.contains(4) && end.contains(2));
                 CHECK(!end.state().testActive && !runtime.shop.testing && entries.back() == 4);
                 CHECK(!bm.state().progressLayers[0] && word(post.render.data+736) == 0xffffffffu);
-                std::cerr << "TEST touch 38 -> 39 -> 42 -> 39 -> 38 -> 63 -> 38 -> 3 -> 2 -> 4 grids="
+                std::cerr << "TEST touch 38 -> 39 -> 42 -> 39 -> 38 -> 63 -> 38 -> 48 -> 38 -> 52 -> 38 -> 65 -> 38 -> 3 -> 2 -> 4 grids="
                           << touchCheckGrids << " markers=" << touchCheckMarkers << '\n';
                 end.stop();
             } else end.stop();
