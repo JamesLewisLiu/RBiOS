@@ -22,6 +22,9 @@ class OriginalCabinet {
     };
     using BookRecord = std::array<uint8_t, 4>;
     static Bytes encodeBook(const BookRecord &);
+    // GAME OPTIONS edits 48 bytes at cabinet +4 but saves only bytes 20 through 51.
+    using GameRecord = std::array<uint8_t, 32>;
+    static Bytes encodeGame(const GameRecord &);
     // Cabinet +200, three little-endian 32-bit levels for attract, main and woofer.
     using SoundRecord = std::array<uint8_t, 12>;
     static Bytes encodeSound(const SoundRecord &);

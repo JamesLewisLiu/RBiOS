@@ -97,7 +97,7 @@ OriginalTestContent OriginalTestContent::read(const Bytes &module) {
     }
     if (result.screenSprite.empty() || result.colorless.empty())
         throw Error("Missing display check data");
-    bool hasSound = false;
+    bool hasSound = false, hasGame = false;
     for (unsigned choice = 0; choice < 2; ++choice) {
         const auto count = choice ? 16u : 18u;
         Reader r(module, gameTableOffset(module, choice ? 0x3672d8 : 0x3671e8, (count + 1) * 12));
@@ -110,6 +110,8 @@ OriginalTestContent OriginalTestContent::read(const Bytes &module) {
                 throw Error("Invalid TEST menu entry");
             if (scene == 63)
                 hasSound = true;
+            if (scene == 64)
+                hasGame = true;
             menu.push_back({scene, label, flags});
         }
         if (int32_t(r.u32()) != -8 || menu[count - 2].scene != -4 || menu.back().scene != -5)
@@ -125,11 +127,27 @@ OriginalTestContent OriginalTestContent::read(const Bytes &module) {
     result.markerLeft = stringAt(0x10256234);
     result.markerRight = stringAt(0x10256238);
 
-    // The reduced boot fixture has no scene 63 or percentage table.
-    if (!hasSound)
+    // Reduced boot fixtures omit the option scenes and their file-backed tables.
+    if (!hasSound && !hasGame)
         return result;
+    // Only row 0 has a pointer in the on-disk 24-byte records. The remaining
+    // pointer RVAs are immediate operands in the respective CRT initializers.
+    const auto optionRows = [&](auto &options, const auto &pointers, size_t separator) {
+        for (size_t i = 0; i < options.rows.size(); ++i) {
+            Reader pointer(module, gameTableOffset(module, pointers[i], 4));
+            options.rows[i] = stringAt(pointer.u32());
+            if (options.rows[i].empty() != (i == separator))
+                throw Error("Invalid " + options.title + " row");
+        }
+    };
+    const auto controls = [&](auto &options, size_t group, uint32_t maskRva, uint32_t helpRva,
+                              size_t count = 4) {
+        options.masks[group] = mask(maskRva);
+        options.help[group].resize(count);
+        strings(options.help[group], helpRva, true);
+    };
+    // 100D26A0 and 100D7DF0 use the same exit prompt, controls and status text.
     auto &sound = result.sound;
-    sound.title = stringAt(0x10253f44);
     sound.saving = stringAt(0x10256098);
     sound.unchanged = stringAt(0x102560a4);
     sound.question = stringAt(0x1025606c);
@@ -137,31 +155,40 @@ OriginalTestContent OriginalTestContent::read(const Bytes &module) {
     sound.yes = stringAt(0x10256148);
     sound.no = stringAt(0x1025614c);
     sound.slash = stringAt(0x10256134);
-    // Only row 0 has a pointer in the on-disk 24-byte records. The other
-    // pointer RVAs below are immediate operands in CRT initializer 101869A0.
-    constexpr uint32_t rowPointers[] = {0x372538, 0x186a5f, 0x186a6f, 0x186a7f, 0x186a8f,
-                                        0x186a9f, 0x186ab9, 0x186ac9, 0x186ad9};
-    for (size_t i = 0; i < sound.rows.size(); ++i) {
-        Reader pointer(module, gameTableOffset(module, rowPointers[i], 4));
-        sound.rows[i] = stringAt(pointer.u32());
-        if (sound.rows[i].empty() != (i == 5))
-            throw Error("Invalid SOUND OPTIONS row");
+    controls(sound, 4, 0x367664, 0x36766c);
+    if (hasSound) {
+        sound.title = stringAt(0x10253f44);
+        // 101869A0 initializes the SOUND OPTIONS rows.
+        constexpr uint32_t rowPointers[] = {
+            0x372538, 0x186a5f, 0x186a6f, 0x186a7f, 0x186a8f,
+            0x186a9f, 0x186ab9, 0x186ac9, 0x186ad9};
+        optionRows(sound, rowPointers, 5);
+        strings(sound.percent, 0x376f64, false);
+        sound.scale = {stringAt(0x10253f58), stringAt(0x10253f60)};
+        sound.phase = {stringAt(0x10253f68), stringAt(0x10253f70)};
+        // 100D17F0 selects the first four groups.
+        controls(sound, 0, 0x36705c, 0x367074);
+        controls(sound, 1, 0x367064, 0x367088, 2);
+        controls(sound, 2, 0x36705c, 0x3670a8, 5);
+        controls(sound, 3, 0x36706c, 0x367094);
     }
-    strings(sound.percent, 0x376f64, false);
-    sound.scale = {stringAt(0x10253f58), stringAt(0x10253f60)};
-    sound.phase = {stringAt(0x10253f68), stringAt(0x10253f70)};
-    // 100D17F0 selects the first four groups. 100D26A0 installs the prompt.
-    struct Group {
-        uint32_t mask, help;
-        size_t lines;
-    };
-    constexpr Group groups[] = {{0x36705c, 0x367074, 4}, {0x367064, 0x367088, 2},
-                                {0x36705c, 0x3670a8, 5}, {0x36706c, 0x367094, 4},
-                                {0x367664, 0x36766c, 4}};
-    for (size_t i = 0; i < sound.help.size(); ++i) {
-        sound.masks[i] = mask(groups[i].mask);
-        sound.help[i].resize(groups[i].lines);
-        strings(sound.help[i], groups[i].help, true);
+    if (hasGame) {
+        auto &game = result.game;
+        game.title = stringAt(0x102554a4);
+        game.clockWarning = stringAt(0x102554b8);
+        // 10185C60 initializes the GAME OPTIONS rows.
+        constexpr uint32_t rowPointers[] = {
+            0x37231c, 0x185d49, 0x185d63, 0x185d7d, 0x185d93, 0x185dad,
+            0x185dc7, 0x185de1, 0x185e05, 0x185e25, 0x185e3f, 0x185e76};
+        optionRows(game, rowPointers, 8);
+        strings(game.rounds, 0x376eb0, false);
+        strings(game.continuations, 0x376ec4, false);
+        strings(game.onOff, 0x376ee0, false);
+        // 100D7AE7 indexes by the setting at +0xD0. 100651E0 only supplies the default.
+        strings(game.languages, 0x377d40, false);
+        // 100D7040 selects adjustment for rows 0..7 and execution for rows 9..11.
+        controls(game, 0, 0x367478, 0x367488);
+        controls(game, 1, 0x367480, 0x36749c);
     }
     return result;
 }

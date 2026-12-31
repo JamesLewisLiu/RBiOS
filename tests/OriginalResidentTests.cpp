@@ -765,6 +765,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     unsigned scaleSides = 0, phaseSides = 0;
     unsigned clockFrames = 0, networkFrames = 0, systemFrames = 0, unavailableFrames = 0;
     unsigned networkChecks = 0, extraSettingsWrites = 0;
+    unsigned gameOptionsFrames = 0, gamePrompts = 0, gameDiscards = 0, clockWarnings = 0;
+    unsigned continuationResets = 0;
     int32_t markerX = 0;
     OriginalEntryIdentity guestIdentity;
     guestIdentity.apply({'M','B','R','J','A','A','2','0','1','9','1','2','1','1','0','0'});
@@ -876,6 +878,15 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
         }
         if (skipEnd && !commands.labels.empty()) {
             const auto id = end.state().currentScene;
+            if (id == 64) {
+                CHECK(!frame.glyphs.empty() && !frame.sprites.empty());
+                for (const auto &line : commands.labels) {
+                    if (line.text == tables.test.game.title) ++gameOptionsFrames;
+                    if (line.text == tables.test.game.clockWarning) ++clockWarnings;
+                    if (line.text == tables.test.sound.question) ++gamePrompts;
+                    if (line.text == tables.test.sound.unchanged) ++gameDiscards;
+                }
+            }
             if (id == 48 || id == 52 || id == 65) {
                 CHECK(!frame.glyphs.empty());
                 if (id == 48) ++networkFrames;
@@ -2955,6 +2966,11 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 OriginalTestBindings test{};
                 test.render = post.render;
                 test.content = &tables.test;
+                test.game.save = [&](const auto &) { ++extraSettingsWrites; return false; };
+                test.game.resetContinuation = [&] {
+                    ++continuationResets;
+                    data.resetContinuation();
+                };
                 test.network.regionSetting = 0;
                 test.network.discovery = [] { return std::string("Offline"); };
                 test.network.refresh = [&] { ++networkChecks; };
@@ -3081,23 +3097,47 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     parentFrame();
                     CHECK(end.state().testReturns == returns);
                 };
-                for (unsigned i=0; i<4; ++i) tap(1);
+                // Open GAME OPTIONS through the actual main menu, change the
+                // first selector and try SHOP CLOSE before discarding edits.
+                const Bytes originalGame(cabinet.data+20,cabinet.data+52);
+                tap(1); tap(4);
+                CHECK(end.contains(64) && gameOptionsFrames);
+                tap(3);
+                tap(1); tap(1); tap(1);
+                const bool unset = !cabinet.data[52] && !word(cabinet.data+40);
+                tap(3);
+                if (unset) {
+                    for (unsigned n=0; n<121; ++n) parentFrame();
+                    CHECK(clockWarnings == 121);
+                }
+                tap(0); tap(0); tap(0); tap(0);
+                tap(4);
+                CHECK(gamePrompts && !extraSettingsWrites);
+                tap(4);
+                for (unsigned n=0; n<125 && end.contains(64); ++n) parentFrame();
+                waitForMain(64,3);
+                CHECK(gameDiscards == 121 && continuationResets == 1 && !extraSettingsWrites);
+                CHECK(std::equal(originalGame.begin(),originalGame.end(),cabinet.data+20));
+                CHECK(word(cabinet.data+16) == word(cabinet.data+48));
+                std::cerr << "GAME OPTIONS frames=" << gameOptionsFrames << " warnings=" << clockWarnings
+                          << " discard=" << gameDiscards << " resets=" << continuationResets << '\n';
+                for (unsigned i=0; i<3; ++i) tap(1);
                 tap(4);
                 CHECK(end.contains(48) && networkFrames);
                 tap(1); tap(4);
                 CHECK(networkChecks == 1 && end.contains(48));
                 tap(0); tap(0); tap(4);
-                waitForMain(48,3);
+                waitForMain(48,4);
                 tap(1); tap(1); tap(4);
                 CHECK(end.contains(52) && clockFrames);
                 tap(0); tap(4);
-                waitForMain(52,4);
+                waitForMain(52,5);
                 tap(1); tap(1); tap(1); tap(4);
                 CHECK(end.contains(65) && systemFrames);
                 CHECK(port.set(CabinetControls::Key::service,true));
                 parentFrame();
                 CHECK(port.set(CabinetControls::Key::service,false));
-                waitForMain(65,5);
+                waitForMain(65,6);
                 tap(0); tap(4); // Unavailable factory reset must not tear down the owner.
                 CHECK(end.contains(38) && !end.contains(66) && unavailableFrames && !extraSettingsWrites);
                 std::cerr << "TEST 48 -> 38 -> 52 -> 38 -> 65 -> 38 network=" << networkFrames
@@ -3108,7 +3148,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 CHECK(!end.contains(38) && !end.contains(3) && end.contains(4) && end.contains(2));
                 CHECK(!end.state().testActive && !runtime.shop.testing && entries.back() == 4);
                 CHECK(!bm.state().progressLayers[0] && word(post.render.data+736) == 0xffffffffu);
-                std::cerr << "TEST touch 38 -> 39 -> 42 -> 39 -> 38 -> 63 -> 38 -> 48 -> 38 -> 52 -> 38 -> 65 -> 38 -> 3 -> 2 -> 4 grids="
+                std::cerr << "TEST touch 38 -> 39 -> 42 -> 39 -> 38 -> 63 -> 38 -> 64 -> 38 -> 48 -> 38 -> 52 -> 38 -> 65 -> 38 -> 3 -> 2 -> 4 grids="
                           << touchCheckGrids << " markers=" << touchCheckMarkers << '\n';
                 end.stop();
             } else end.stop();

@@ -205,6 +205,30 @@ void options() {
     rejects([&] { C::Prices{}.xml(); });
     rejects([&] { C::defaults({f.memory.data(), 339}, 0); });
 }
+void game() {
+    // Preserve out-of-range rounds, hidden premium fields and a disabled closing time on disk.
+    const C::GameRecord record{0xff, 0xff, 0xff, 0xff, 3, 0, 0, 0,
+                               0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0,
+                               2, 0, 0, 0, 0, 0, 0, 0,
+                               0x43, 0x21, 0xab, 0xcd, 6, 0, 0, 0};
+    const auto encoded = C::encodeGame(record);
+    CHECK(encoded == property_wire::unhex("a04200ff000000100107a269eeceae400a04b26caafefeff"
+                                          "0000002400000020ffffffff03000000123456789abcdef0"
+                                          "02000000000000004321abcd06000000"));
+
+    Fixture f;
+    CHECK(!f.run().loaded);
+    auto expected = f.memory;
+    std::copy(record.begin(), record.end(), expected.begin() + 20);
+    // Region zero clamps both round counts, resets language and mirrors +48 at +16.
+    std::fill_n(expected.begin() + 20, 4, 0);
+    expected[24] = 2;
+    expected[36] = 0;
+    expected[16] = 6;
+    f.source.at(size_t(R::game)) = PropertyDocument::decode(encoded);
+    const auto saved = f.run();
+    CHECK(saved.loaded == (1u << size_t(R::game)) && !saved.invalid && f.memory == expected);
+}
 void sound() {
     constexpr uint32_t mask = 1u << size_t(R::sound);
     const C::SoundRecord levels{7, 0, 0, 0, 13, 0, 0, 0, 29, 0, 0, 0};
@@ -303,10 +327,11 @@ int main(int argc, char **argv) {
             return 0;
         }
         options();
+        game();
         sound();
         clockAndNetwork();
         playLog();
-        std::cout << "PASS game cabinet defaults, NVRAM bounds, sound, clock, network settings, "
+        std::cout << "PASS game cabinet defaults, NVRAM bounds, game settings, sound, clock, network settings, "
                      "bookkeeping, XML output, failure reload and memory-only log\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

@@ -10,7 +10,7 @@ After the [first ten game-data callbacks](ORIGINAL_GAME_DATA.md), `OriginalCabin
 
 | Bit | Key | Offset | Bytes | Behavior |
 | --- | --- | ---: | ---: | --- |
-| 0 | game | 20 | 32 | Reset from `10093E10`; `10093DB0` clamps two selectors to 0-2, applies the region table `10065140` and mirrors the stage field. |
+| 0 | game | 20 | 32 | [GAME OPTIONS](ORIGINAL_TEST_GAME.md) persists this range. Reset from `10093E10`; `10093DB0` clamps two selectors to 0-2, applies the region table `10065140` and mirrors the stage field. |
 | 1 | clock | 52 | 8 | EA3 `100198F0` receives commands 0 and 1 on the live bookkeeping owner. The initial clock offset is 32,400 seconds for J, zero otherwise. |
 | 2 | coin | 60 | 16 | Starting credit and ratio fields for `100930E0`. |
 | 3 | vcoin | 76 | 116 | Three 28-byte profiles and eight day selectors. `10093870` supplies defaults. |

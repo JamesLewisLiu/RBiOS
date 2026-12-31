@@ -4,6 +4,7 @@
 #include "rb/OriginalTestSound.hpp"
 #include "rb/OriginalTestNetwork.hpp"
 #include "rb/OriginalTestClock.hpp"
+#include "rb/OriginalTestGame.hpp"
 #include "rb/OriginalTestSystemInfo.hpp"
 
 namespace rb {
@@ -21,6 +22,7 @@ struct OriginalTestBindings {
     OriginalTestSound::Services sound{};
     OriginalTestNetwork::Services network{};
     OriginalTestClock::Services clock{};
+    OriginalTestGame::Services game{};
     OriginalTestSystemInfo::Services systemInfo{};
 };
 

@@ -253,7 +253,7 @@ void importLog(uint8_t *p, const Property &root) {
 }
 template <Record kind, size_t N> Bytes encodeTestSetting(const std::array<uint8_t, N> &record) {
     static_assert(kind == Record::book || kind == Record::sound || kind == Record::clock ||
-                  kind == Record::net);
+                  kind == Record::net || kind == Record::game);
     static_assert(N == entries[size_t(kind)].length);
     // 10064760 supplies a binary field, not a decimal XML string. AVS
     // selector 8 / 2056 writes the packed names and encoding byte zero.
@@ -276,6 +276,10 @@ const char *OriginalCabinet::key(Record k) {
 }
 Bytes OriginalCabinet::encodeBook(const BookRecord &record) {
     return encodeTestSetting<Record::book>(record);
+}
+Bytes OriginalCabinet::encodeGame(const GameRecord &record) {
+    // 100D8170 and 100D7DF0 pass the entire slice verbatim, including inactive fields.
+    return encodeTestSetting<Record::game>(record);
 }
 Bytes OriginalCabinet::encodeSound(const SoundRecord &record) {
     // Only publish levels selectable by 100D2290, 100D1EA0 and 100D1D70.

@@ -1,5 +1,7 @@
 # Current status
 
+[GAME OPTIONS](ORIGINAL_TEST_GAME.md) now supports round counts, maximum continuations, shop closing, region-dependent language selection, factory defaults, save, discard and return to TEST. The main TEST menu keeps unsupported entries on screen.
+
 [Configured service discovery and TEST recovery](EA3_CONFIGURED_DISCOVERY.md) connect the saved Service URL to the EA3 worker. NETWORK OPTIONS, CLOCK and SYSTEM INFORMATION now have dispatcher owners. Remaining unbound main TEST choices show an unavailable message without terminating the game.
 
 [Top bar controls](ORIGINAL_CABINET_INPUT.md#top-bar-controls) provide independent TEST and SERVICE switches on the native input lease. Without a configured URL the launcher remains offline.

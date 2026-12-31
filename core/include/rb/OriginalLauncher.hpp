@@ -43,6 +43,7 @@ public:
     std::optional<PropertyDocument> readGameRecord(OriginalCabinet::Record) const;
     bool writeGameOptions(OriginalCabinet::Prices);
     bool writeTestBook(const OriginalCabinet::BookRecord &);
+    bool writeTestGame(const OriginalCabinet::GameRecord &);
     bool writeTestSound(const OriginalCabinet::SoundRecord &);
     bool writeTestClock(const OriginalCabinet::ClockRecord &);
     bool writeTestNetwork(const OriginalCabinet::NetworkRecord &);

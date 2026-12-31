@@ -1145,6 +1145,9 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     auto &app = *s.app;
     auto &frames = s.info.frames;
     const auto &text = tables.bootText;
+    OriginalProcesses::Application application{};
+    OriginalProcesses::Title title{};
+    OriginalProcesses::CardEntry cardEntry{};
     const auto currentArea = [&] {
         const auto country = facility.facilityString("location/country",3).value_or("");
         const auto area = country == "JP" ? facility.facilityString("location/region",7).value_or("") : "";
@@ -1177,6 +1180,26 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
         pages.clock.milliseconds = [&avsClock] { return avsClock.milliseconds(0); };
         pages.clock.save = [&launcher](const auto &record) { return launcher.writeTestClock(record); };
         pages.clock.bookkeeping = [&books](auto command,uint32_t a,uint32_t b) { books.command(command,a,b); };
+        pages.game.region = s.info.region;
+        pages.game.save = [&launcher](const auto &record) { return launcher.writeTestGame(record); };
+        pages.game.resetContinuation = [&app] { app.gameData->resetContinuation(); };
+        pages.game.refreshClosing = [&] {
+            const auto *record = app.gameData->testCabinet().record.data;
+            auto field = [record](unsigned offset) {
+                uint32_t value;
+                std::memcpy(&value,record+offset,4);
+                return value;
+            };
+            application.shop.configure(uint32_t(avsClock.milliseconds(0)/1000),field(56),field(44),field(40)==1);
+            application.refreshClock();
+        };
+        pages.game.languageChanged = [&] {
+            // The next title and card package loads must observe the committed
+            // language. Neither package is active while TEST owns the screen.
+            std::memcpy(&cardEntry.language,app.gameData->testCabinet().record.data+36,4);
+            s.graphics.bindTitleGraphics(title,tables,files,cardEntry.language);
+            s.graphics.bindCardGraphics(cardEntry,tables,files,cardEntry.language);
+        };
         pages.network.save = [&launcher](const auto &record) { return launcher.writeTestNetwork(record); };
         pages.network.area = currentArea;
         pages.network.regionSetting = s.info.regionSetting;
@@ -1206,7 +1229,6 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     services.controlTable = &app.controlTable;
     OriginalProcesses::Logo logo{};
     OriginalProcesses::License license{};
-    OriginalProcesses::Title title{};
     OriginalProcesses::NetworkUpdate update{};
     services.app.logo = &logo;
     services.app.license = &license;
@@ -1224,7 +1246,6 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     if (cabinetBlock.size < 252) throw Error("Missing cabinet startup fields");
     uint32_t language;
     std::memcpy(&language, cabinetBlock.bytes + 36, 4);
-    OriginalProcesses::CardEntry cardEntry{};
     bindCardEntry(cardEntry,*app.gameData,tables,cabinet,s.localNetwork,*s.sound,s.graphics,
                   files,tasks,s.info.region,title.render,currentArea);
     cardEntry.canConsume = credits.canConsume;
@@ -1243,7 +1264,6 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
         cardEntry.displayStarted = app.ticks();
     };
     title.timing = cardEntry.timing;
-    OriginalProcesses::Application application{};
     application.bind(services.app,*app.gameData,tables,s.localNetwork,*s.sound,title.render,
         s.info.region,[&avsClock](unsigned selector) { return avsClock.milliseconds(selector); },
         app.location,resetDeadline,credits.post,cardEntry.timing);

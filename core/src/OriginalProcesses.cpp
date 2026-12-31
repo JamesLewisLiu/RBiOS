@@ -1147,6 +1147,7 @@ struct OriginalProcesses::Impl {
     std::unique_ptr<OriginalTestSound> testSound;
     std::unique_ptr<OriginalTestNetwork> testNetwork;
     std::unique_ptr<OriginalTestClock> testClock;
+    std::unique_ptr<OriginalTestGame> testGame;
     std::unique_ptr<OriginalTestSystemInfo> testSystemInfo;
     std::unique_ptr<OriginalTestDisplay> displayCheck;
     std::unique_ptr<FadeLayer> fade;
@@ -11508,6 +11509,13 @@ struct OriginalProcesses::Impl {
             scene = createScene(OriginalTestNetwork::sceneSize, OriginalTestNetwork::tag);
             testNetwork = std::make_unique<OriginalTestNetwork>(*b.content->network, testPage->controls(),
                 testPage->cabinetRecord(), b.network);
+        } else if (id == OriginalTestGame::id && level == 4 && testFlow && testPage &&
+                   !testGame && row->factory == OriginalTestGame::factory) {
+            auto &b = testFlow->bindings();
+            if (!b.content) throw Error("Missing TEST game table");
+            scene = createScene(OriginalTestGame::sceneSize, OriginalTestGame::tag);
+            testGame = std::make_unique<OriginalTestGame>(*b.content,testPage->controls(),
+                testPage->cabinetRecord(),b.game);
         } else if (id == OriginalTestClock::id && level == 4 && testFlow && testPage &&
                    !testClock && row->factory == OriginalTestClock::factory) {
             auto &b = testFlow->bindings();
@@ -11560,6 +11568,7 @@ struct OriginalProcesses::Impl {
         if (slot == 16) {
             if (id == OriginalTestNetwork::id) testNetwork.reset();
             if (id == OriginalTestClock::id) testClock.reset();
+            if (id == OriginalTestGame::id) testGame.reset();
             if (id == OriginalTestSystemInfo::id) testSystemInfo.reset();
             if (id == OriginalTestSound::id) testSound.reset();
             if (OriginalTestIo::lookup(id))
@@ -11996,6 +12005,14 @@ struct OriginalProcesses::Impl {
             testNetwork->initialize(scene,at(handler));
             break;
         }
+        case OriginalTestGame::id: {
+            const auto owner = target(find(id)+12);
+            const auto handler = create(OriginalTestGame::callbackSize);
+            link(owner,224,handler);
+            link(handler,0,owner);
+            testGame->initialize(scene,at(handler));
+            break;
+        }
         case OriginalTestClock::id: {
             const auto owner = target(find(id)+12);
             const auto handler = create(OriginalTestClock::callbackSize);
@@ -12259,10 +12276,12 @@ struct OriginalProcesses::Impl {
             testFlow->step(scene, seq, *router, argument);
             break;
         case OriginalTestNetwork::id:
+        case OriginalTestGame::id:
         case OriginalTestClock::id:
         case OriginalTestSystemInfo::id: {
             const auto request = id == OriginalTestNetwork::id ? testNetwork->update(frame,m != nullptr)
                 : id == OriginalTestClock::id ? testClock->update(frame,m != nullptr)
+                : id == OriginalTestGame::id ? testGame->update(frame,m != nullptr)
                 : testSystemInfo->update(frame,m != nullptr);
             if (id == OriginalTestSystemInfo::id && testSystemInfo->exitContact())
                 info.lastContact = *testSystemInfo->exitContact();
@@ -12301,6 +12320,7 @@ struct OriginalProcesses::Impl {
                     case OriginalTestSound::id: return true;
                     case OriginalTestNetwork::id: return text && bool(text->network);
                     case OriginalTestClock::id: return text && bool(text->clock);
+                    case OriginalTestGame::id: return text && !text->game.title.empty();
                     case OriginalTestSystemInfo::id: return text && bool(text->systemInfo);
                     default: return false;
                     }
@@ -12578,6 +12598,9 @@ struct OriginalProcesses::Impl {
             case OriginalTestNetwork::id:
                 testNetwork->draw(out);
                 break;
+            case OriginalTestGame::id:
+                testGame->draw(out);
+                break;
             case OriginalTestClock::id:
                 testClock->draw(out);
                 break;
@@ -12701,6 +12724,10 @@ struct OriginalProcesses::Impl {
             displayCheck->exit();
             displayCheck.reset();
             info.displayCheck = 0;
+        } else if (id == OriginalTestGame::id) {
+            testGame->exit();
+            testGame.reset();
+            if (word(at(owner,224))) release(target(at(owner,224)));
         } else if (id == OriginalTestClock::id) {
             testClock->exit();
             testClock.reset();
@@ -12850,6 +12877,7 @@ struct OriginalProcesses::Impl {
         displayCheck.reset();
         testNetwork.reset();
         testClock.reset();
+        testGame.reset();
         testSystemInfo.reset();
         testSound.reset();
         testPage.reset();

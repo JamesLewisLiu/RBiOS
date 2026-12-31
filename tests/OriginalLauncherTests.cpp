@@ -121,7 +121,7 @@ struct Fixture {
         for (const auto &dir : {root/"prop/defaults",root/"dev/nvram",backup/"dev/nvram",root/"prop"}) {
             for (auto name : {"clock.xml","coin.xml","ea3-config.xml","ea3-cfg.xml","eacoin.xml","testmode-v.xml",
                               "app-config.xml","ea3-ident.xml","bootstrap.xml","share-config.xml","rb_tax.xml",
-                              "rb_book.xml","rb_sound.xml","rb_clock.xml","rb_net.xml"}) fs::remove(dir/name,ec);
+                              "rb_book.xml","rb_game.xml","rb_sound.xml","rb_clock.xml","rb_net.xml"}) fs::remove(dir/name,ec);
             fs::remove(dir,ec);
         }
         for (auto dir : {root/"dev/raw",root/"dev/vfs/drive_e/up",root/"dev/vfs/drive_e",root/"dev/vfs",root/"dev",backup/"dev",backup,root,base})
@@ -130,6 +130,15 @@ struct Fixture {
 };
 void testRecordPersistence(const Fixture &f) {
     using C = OriginalCabinet;
+    const C::GameRecord game{1, 0, 0, 0, 2, 0, 0, 0,
+                             0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+                             0, 0, 0, 0, 0, 0, 0, 0,
+                             0x50, 0x05, 0, 0, 4, 0, 0, 0};
+    auto changedGame = game;
+    changedGame[4] = 0;
+    const auto gameTarget = f.root / "dev/nvram/rb_game.xml";
+    const auto gameBackup = f.backup / "dev/nvram/rb_game.xml";
+    Bytes originalGame;
     const C::SoundRecord first{3, 0, 0, 0, 17, 0, 0, 0, 25};
     const C::SoundRecord changed{8, 0, 0, 0, 30, 0, 0, 0, 1};
     const C::ClockRecord clock{1, 0, 0, 0, 0xb0, 0xb9, 0xff, 0xff};
@@ -172,13 +181,15 @@ void testRecordPersistence(const Fixture &f) {
         OriginalLauncher writer(files, env, {}, f.backup);
         OriginalLauncher readOnly(files, env, {}, {});
         OriginalLauncher overlap(files, env, {}, f.root / "backup");
+        CHECK(!readOnly.writeTestGame(game));
+        rejects([&] { overlap.writeTestGame(game); });
         CHECK(!readOnly.writeTestSound(first));
         CHECK(!readOnly.writeTestClock(clock) && !readOnly.writeTestNetwork(network));
         rejects([&] { overlap.writeTestSound(first); });
         rejects([&] { overlap.writeTestClock(clock); });
         rejects([&] { overlap.writeTestNetwork(network); });
         rejects([&] { writer.writeTestSound({11}); });
-        CHECK(!fs::exists(target) && !fs::exists(f.backup));
+        CHECK(!fs::exists(gameTarget) && !fs::exists(target) && !fs::exists(f.backup));
         CHECK(!fs::exists(nvram / "rb_clock.xml") && !fs::exists(nvram / "rb_net.xml"));
 
         CHECK(writer.writeTestSound(first));
@@ -212,6 +223,18 @@ void testRecordPersistence(const Fixture &f) {
         CHECK(fs::remove(backups / "rb_clock.xml") && fs::remove(backups / "rb_net.xml"));
         CHECK(writer.writeTestClock(clock) && writer.writeTestNetwork(network));
         checkInitialRecords(backups);
+        CHECK(writer.writeTestGame(game));
+        originalGame = readFile(gameTarget.string());
+        CHECK(originalGame == C::encodeGame(game) && !fs::exists(gameBackup));
+        originalGame.resize(originalGame.size() + 4);
+        f.write("dev/nvram/rb_game.xml", originalGame);
+        CHECK(!readOnly.writeTestGame(changedGame));
+        CHECK(fs::create_directory(gameBackup));
+        rejects([&] { writer.writeTestGame(changedGame); });
+        CHECK(readFile(gameTarget.string()) == originalGame && fs::remove(gameBackup));
+        CHECK(writer.writeTestGame(changedGame));
+        CHECK(readFile(gameTarget.string()) == C::encodeGame(changedGame));
+        CHECK(readFile(gameBackup.string()) == originalGame);
     }
     {
         // Start with fresh mounts, launcher and cabinet memory. Read only from disk.
@@ -229,16 +252,21 @@ void testRecordPersistence(const Fixture &f) {
         io.reloadOptions = [] { return -15; };
         std::array<uint8_t, C::size> memory{};
         const auto state = C::initialize({memory.data(), memory.size()}, 0, io);
-        constexpr auto mask = (1u << size_t(C::Record::sound)) | (1u << size_t(C::Record::book)) |
+        constexpr auto mask = (1u << size_t(C::Record::game)) | (1u << size_t(C::Record::sound)) | (1u << size_t(C::Record::book)) |
                               (1u << size_t(C::Record::clock)) | (1u << size_t(C::Record::net));
         CHECK(state.loaded == mask && !state.invalid && memory[244] == 9);
+        CHECK(std::equal(changedGame.begin(), changedGame.end(), memory.begin() + 20));
+        CHECK(memory[16] == 4 && memory[52] == 1);
         CHECK(std::equal(changed.begin(), changed.end(), memory.begin() + 200));
         CHECK(std::equal(clock.begin(), clock.end(), memory.begin() + 52));
         CHECK(std::equal(network.begin(), network.end(), memory.begin() + 248));
         CHECK(launcher.writeTestSound({}));
         CHECK(launcher.writeTestClock({}) && launcher.writeTestNetwork({}));
+        CHECK(launcher.writeTestGame(game));
         CHECK(files.registry().unmount("/dev/nvram") == 0);
         CHECK(files.mount({"/dev/nvram", "./dev/raw", "fs", ""}) > 0);
+        rejects([&] { launcher.writeTestGame(changedGame); });
+        CHECK(!fs::exists(f.root / "dev/raw/rb_game.xml"));
         rejects([&] { launcher.writeTestSound(changed); });
         rejects([&] { launcher.writeTestClock(clock); });
         rejects([&] { launcher.writeTestNetwork(network); });
@@ -251,9 +279,12 @@ void testRecordPersistence(const Fixture &f) {
         checkInitialRecords(dir);
         CHECK(fs::remove(dir / "rb_clock.xml") && fs::remove(dir / "rb_net.xml"));
     }
+    CHECK(readFile(gameTarget.string()) == C::encodeGame(game));
+    CHECK(readFile(gameBackup.string()) == originalGame);
     CHECK(readFile(target.string()) == C::encodeSound({}));
     CHECK(readFile(backup.string()) == original);
     CHECK(readFile((f.root / "dev/nvram/rb_book.xml").string()) == book);
+    CHECK(fs::remove(gameTarget) && fs::remove(gameBackup));
     CHECK(fs::remove(target) && fs::remove(backup) && fs::remove(f.root / "dev/nvram/rb_book.xml"));
     CHECK(fs::is_empty(target.parent_path()) && fs::is_empty(backup.parent_path()));
 }
@@ -539,6 +570,7 @@ void startup(const Fixture &f) {
         if (data.failed) throw Error(data.message);
         CHECK(data.stage==Stage::gameDeviceWait && data.game.data.initialized==33);
         CHECK(data.game.mainTestBound && !fs::exists(f.root/"dev/nvram/rb_book.xml") &&
+              !fs::exists(f.root/"dev/nvram/rb_game.xml") &&
               !fs::exists(f.root/"dev/nvram/rb_sound.xml"));
         CHECK(data.game.initializationComplete && data.game.loopEntered && !data.game.returnCode);
         CHECK(data.game.processes.tableValid && data.game.processes.admitted && data.game.processes.active==1);

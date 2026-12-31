@@ -44,6 +44,17 @@ struct OriginalTestContent {
         std::array<uint8_t, 5> masks{};
         std::string slash;
     } sound;
+    struct Game {
+        std::string title, clockWarning;
+        std::array<std::string, 12> rows;
+        std::array<std::string, 5> rounds;
+        std::array<std::string, 7> continuations;
+        std::array<std::string, 2> onOff;
+        std::array<std::string, 5> languages;
+        // Adjustment, factory/save/exit. Confirmation uses sound.help[4] and sound.masks[4].
+        std::array<std::vector<std::string>, 2> help;
+        std::array<uint8_t, 2> masks{};
+    } game;
     struct Channel {
         std::string label;
         std::array<uint8_t, 3> rgb{};

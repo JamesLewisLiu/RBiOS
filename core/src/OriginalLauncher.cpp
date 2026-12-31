@@ -266,6 +266,11 @@ bool OriginalLauncher::writeTestBook(const OriginalCabinet::BookRecord &record) 
         return false;
     return save("rb_book.xml", OriginalCabinet::encodeBook(record), false);
 }
+bool OriginalLauncher::writeTestGame(const OriginalCabinet::GameRecord &record) {
+    if (backupRoot_.empty())
+        return false;
+    return save("rb_game.xml", OriginalCabinet::encodeGame(record), false);
+}
 bool OriginalLauncher::writeTestSound(const OriginalCabinet::SoundRecord &record) {
     if (backupRoot_.empty())
         return false;
