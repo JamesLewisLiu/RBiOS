@@ -11,7 +11,14 @@ final class StartupDiagnostics {
     }()
 
     private let writer = DispatchQueue(label: "rb.startup.log", qos: .utility)
-    private(set) var snapshot = ""
+    private let logLock = NSLock()
+    private var generation = UUID()
+    private var contents = ""
+    var snapshot: String {
+        logLock.lock()
+        defer { logLock.unlock() }
+        return contents
+    }
     private var directory: URL?
     private var listener: NWListener?
     private var clients = [ObjectIdentifier: NWConnection]()
@@ -45,25 +52,47 @@ final class StartupDiagnostics {
     var sharing: Bool { listener != nil }
 
     func begin(in folder: URL) {
-        if directory != folder {
-            stop()
-            snapshot = ""
-        }
+        if directory != folder { stop() }
+        logLock.lock()
+        if directory != folder { contents = "" }
         directory = folder
+        generation = UUID()
+        logLock.unlock()
         record("Starting original startup")
     }
 
     func record(_ message: String) {
-        guard let folder = directory else { return }
+        fileStatus = directory == nil ? "Select a game directory to save logs." : "Saving RBiOS.log..."
+        append(message, for: nil)
+    }
+
+    // Construct on the main queue, then pass this closure to the exact native
+    // launch. A worker from an earlier launch cannot write to a new directory.
+    func checkpointHandler() -> (String) -> Void {
+        let launch = generation
+        return { [weak self] message in self?.append(message, for: launch) }
+    }
+
+    private func append(_ message: String, for expected: UUID?) {
+        // Keep snapshot updates and queue insertion in one order across the
+        // AVS owner, EA3 worker and main thread. Never join the main queue here.
+        logLock.lock()
+        guard let folder = directory, expected == nil || expected == generation else {
+            logLock.unlock()
+            return
+        }
+        let launch = generation
         let stamp = ISO8601DateFormatter().string(from: Date())
         let safe = Self.redact(message, folder: folder)
-        snapshot = String((snapshot + "[\(stamp)] \(Self.build)\n\(safe)\n\n").suffix(131072))
-        let data = Data(snapshot.utf8)
-        fileStatus = "Saving RBiOS.log..."
-        // A pending write may outlive the current folder selection.
+        contents = String((contents + "[\(stamp)] \(Self.build)\n\(safe)\n\n").suffix(131072))
+        let data = Data(contents.utf8)
+        let saved = expected != nil && !Thread.isMainThread ? DispatchSemaphore(value: 0) : nil
         let scoped = folder.startAccessingSecurityScopedResource()
         writer.async { [weak self] in
-            defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+            defer {
+                if scoped { folder.stopAccessingSecurityScopedResource() }
+                saved?.signal()
+            }
             let status: String
             do {
                 try data.write(to: folder.appendingPathComponent("RBiOS.log"), options: .atomic)
@@ -72,11 +101,15 @@ final class StartupDiagnostics {
                 status = "Cannot save RBiOS.log. \(error.localizedDescription)"
             }
             DispatchQueue.main.async { [weak self] in
-                guard let self = self, self.directory == folder else { return }
+                guard let self = self, self.generation == launch else { return }
                 self.fileStatus = status
                 self.onChange?()
             }
         }
+        logLock.unlock()
+        // Bound a slow file provider without holding any locks. UI entries
+        // stay asynchronous. Checkpoints normally reach disk before continuing.
+        _ = saved?.wait(timeout: .now() + .milliseconds(250))
     }
 
     static func redact(_ text: String, folder: URL) -> String {

@@ -30,6 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Archive arm64 app with iPadOS 14 minimum
+        id: archive
         run: bash tools/build_ios.sh
       - name: Simulator adapter tests through in-memory URLProtocol
         shell: bash
@@ -54,3 +55,14 @@ jobs:
             .build/minimum-os-check.txt
             .build/AdapterTests.xcresult
           if-no-files-found: warn
+      - name: Upload Release arm64 symbols and UUID manifest
+        if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rbios-release-symbols-${{ github.run_number }}
+          path: |
+            .build/RBiOS.app.dSYM.zip
+            .build/RBiOS-uuids.txt
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

@@ -29,6 +29,8 @@ typedef NS_ENUM(NSInteger, RBCabinetKey) {
 @interface RBOriginalStartup : NSObject
 @property(nonatomic, weak, nullable) RBOriginalDisplay *display;
 @property(nonatomic, copy, nullable) NSURL *serviceURL;
+// The callback may run on either native owner. It must not synchronously wait for UIKit.
+@property(nonatomic, copy, nullable) void (^onStartupCheckpoint)(NSString *message);
 @property(nonatomic, copy, nullable) void (^onRuntimeFailure)(NSString *message);
 - (void)requestStop;
 - (void)stop;

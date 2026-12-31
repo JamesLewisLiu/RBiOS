@@ -274,7 +274,9 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
     [self stop];
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     @synchronized (self) { _cancelled = cancel; }
+    void (^checkpoint)(NSString *) = self.onStartupCheckpoint;
     try {
+        if (checkpoint) checkpoint(@"Opening the selected resource directory");
         auto dll = readHostFile([root URLByAppendingPathComponent:@"modules/reflecbeat.dll"]);
         unsigned char digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(dll.data(), CC_LONG(dll.size()), digest);
         constexpr char digits[] = "0123456789abcdef"; std::string hash;
@@ -282,6 +284,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
         if (hash != rb::sourceDLLSHA256) throw rb::Error("Original DLL version does not match recovered code");
         const auto bytes = readHostFile([root URLByAppendingPathComponent:@"prop/avs-config.xml"]);
         const auto document = decodeOriginalXml([NSData dataWithBytes:bytes.data() length:bytes.size()]);
+        if (checkpoint) checkpoint(@"Module verified and AVS configuration decoded");
         // Original launcher allocates two 0x1000000 heaps for this game.
         NSTimeZone *zone = NSTimeZone.localTimeZone;
         const auto standardOffset = int32_t(zone.secondsFromGMT - zone.daylightSavingTimeOffset);
@@ -303,7 +306,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
                 auto discovery = std::make_shared<rb::Ea3Discovery>();
                 discovery->endpoint = endpoint.absoluteString.UTF8String;
                 discovery->cancelled = cancel;
-                discovery->transport = rb::appleServiceTransport();
+                discovery->transport = rb::appleServiceTransport(nil, checkpoint);
                 discovery->decodeXml = rb::decodeServiceXML;
                 context.discovery = std::move(discovery);
             }
@@ -336,8 +339,23 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             _runtime = runtime;
         }
         const auto state = runtime->start(_config,rb::AvsNativeRuntime::nativeProcessAffinityMask(),
-            std::move(context),[cancel](auto) {
+            std::move(context),[cancel, checkpoint](auto stage) {
                 if (cancel->load()) throw rb::Error("Game startup cancelled");
+                if (!checkpoint) return;
+                @autoreleasepool {
+                    using Stage = rb::AvsNativeRuntime::Stage;
+                    switch (stage) {
+                    case Stage::workers: checkpoint(@"AVS worker pool starting"); break;
+                    case Stage::ea3Boot: checkpoint(@"EA3 boot starting"); break;
+                    case Stage::ea3Start: checkpoint(@"EA3 primary event worker starting"); break;
+                    case Stage::ea3Watchers: checkpoint(@"EA3 initial service dispatch finished"); break;
+                    case Stage::gameWindow: checkpoint(@"Opening the Metal display"); break;
+                    case Stage::gameResidentFirst: checkpoint(@"Loading resident resources"); break;
+                    case Stage::gameSound: checkpoint(@"Opening system audio"); break;
+                    case Stage::gameLoop: checkpoint(@"Entering the game loop"); break;
+                    default: break;
+                    }
+                }
             });
         NSMutableArray<NSString *> *trace = [NSMutableArray arrayWithArray:@[
             @"Original DLL identity verified", @"Original AVS XML loaded",

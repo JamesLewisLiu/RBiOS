@@ -1,5 +1,7 @@
 # Current status
 
+[The build 254 iPad crash](IPAD_STARTUP_CRASH_254.md) occurred in first-use CFNetwork configuration on a small AVS worker stack. Darwin workers now reserve more native stack space and the startup log reports major phases before handoff.
+
 [GAME OPTIONS](ORIGINAL_TEST_GAME.md) now supports round counts, maximum continuations, shop closing, region-dependent language selection, factory defaults, save, discard and return to TEST. The main TEST menu keeps unsupported entries on screen.
 
 [Configured service discovery and TEST recovery](EA3_CONFIGURED_DISCOVERY.md) connect the saved Service URL to the EA3 worker. NETWORK OPTIONS, CLOCK and SYSTEM INFORMATION now have dispatcher owners. Remaining unbound main TEST choices show an unavailable message without terminating the game.

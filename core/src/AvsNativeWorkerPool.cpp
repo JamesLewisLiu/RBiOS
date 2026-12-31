@@ -174,10 +174,20 @@ struct AvsNativeWorkerPool::Impl {
         pthread_attr_t attributes;
         int error = pthread_attr_init(&attributes);
         if (error) throw std::system_error(error, std::generic_category(), "AVS worker attributes");
-        if (plan.workerStack) {
+        size_t nativeStack = plan.workerStack;
+#if defined(__APPLE__)
+        // AVS sizes are scheduling inputs for the original 32-bit tasks.
+        // On iPadOS 14.6, CFNetwork's first configuration creation exhausted
+        // a 48 KiB worker while dyld was loading a framework. Any pooled or
+        // on-demand thread can inherit that work. Increase only the native
+        // reservation, preserving the AVS metadata used for checkout.
+        if (!nativeStack) error = pthread_attr_getstacksize(&attributes, &nativeStack);
+        nativeStack = std::max<size_t>(nativeStack, 1024 * 1024);
+#endif
+        if (!error && nativeStack) {
             const long pageQuery = sysconf(_SC_PAGESIZE);
             const size_t pageSize = pageQuery > 0 ? size_t(pageQuery) : size_t(4096);
-            const size_t requested = std::max<size_t>(plan.workerStack, PTHREAD_STACK_MIN);
+            const size_t requested = std::max<size_t>(nativeStack, PTHREAD_STACK_MIN);
             const size_t allocated = (requested + pageSize - 1) / pageSize * pageSize;
             error = pthread_attr_setstacksize(&attributes, allocated);
         }

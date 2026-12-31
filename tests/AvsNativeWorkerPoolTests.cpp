@@ -6,6 +6,9 @@
 #include <vector>
 #include <string>
 #include <thread>
+#if defined(__APPLE__)
+#include <pthread.h>
+#endif
 
 namespace { void require(bool ok) { if (!ok) throw std::runtime_error("AVS native worker regression"); } }
 int main(int argc,char **argv) { try {
@@ -19,6 +22,41 @@ int main(int argc,char **argv) { try {
             else if(op=='T'){size_t slot;std::cin>>slot;auto result=pool->assign(slot,[]{return 42;});result.get();pool->waitIdle(slot);print(slot);}
         }return 0;
     }
+#if defined(__APPLE__)
+    // Physical Darwin stack size and logical AVS checkout capacity must
+    // remain independent for initial, reused, on-demand and private workers.
+    {
+        using Pool = rb::AvsNativeWorkerPool;
+        rb::AvsDescriptors descriptors(32);
+        rb::AvsMutexes mutexes(descriptors,12);
+        const auto checkStack = [](Pool &pool,size_t slot,uint32_t logical) {
+            require(pool.status(slot).stackSize == logical);
+            auto bytes = pool.assign(slot, [] {
+                return int32_t(pthread_get_stacksize_np(pthread_self()));
+            }).get();
+            require(bytes >= 1024*1024 && uint32_t(bytes) >= logical);
+            pool.waitIdle(slot);
+        };
+        rb::AvsThreadBootstrapPlan p;
+        p.threadCount=3; p.initialCount=1; p.workerStack=48*1024; p.expiryCount=4;
+        Pool pool(p,mutexes);
+        const auto first = pool.checkout(8192,2);
+        require(first.has_value());
+        checkStack(pool,*first,p.workerStack);
+        const auto reused = pool.checkout(4096,2);
+        require(reused==first);
+        checkStack(pool,*reused,p.workerStack);
+        // A request larger than the logical pool must still get its own slot.
+        const auto extra = pool.checkout(64*1024,2);
+        require(extra && extra!=first);
+        checkStack(pool,*extra,64*1024);
+        pool.stop();
+        for (uint32_t logical : {0u,8192u,48u*1024u,2u*1024u*1024u}) {
+            Pool direct(Pool::PrivateOwner{},logical,2,mutexes);
+            checkStack(direct,0,logical);
+        }
+    }
+#endif
     auto verifyCleanupFailure = [] {
         rb::AvsDescriptors descriptors(8);rb::AvsMutexes mutexes(descriptors,3);
         auto token=mutexes.create();auto mainToken=mutexes.create();

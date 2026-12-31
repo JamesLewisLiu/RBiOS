@@ -1,5 +1,6 @@
 #import "RBServiceTransport.hpp"
 #include <algorithm>
+#include <pthread.h>
 #import <dispatch/dispatch.h>
 #include <string_view>
 #include <utility>
@@ -47,6 +48,7 @@ NSURL *serviceURL(const std::string &endpoint) {
     rb::NetworkResponse response;
     NSError *error;
     BOOL invalidResponse;
+    rb::ServiceCheckpoint checkpoint;
 }
 @end
 
@@ -116,6 +118,10 @@ NSURL *serviceURL(const std::string &endpoint) {
     response.body.insert(response.body.end(), bytes, bytes + data.length);
 }
 
+- (void)URLSession:(NSURLSession *)session taskIsWaitingForConnectivity:(NSURLSessionTask *)task {
+    if (checkpoint) checkpoint(@"EA3 waiting for connectivity. Check Wi-Fi and Local Network access.");
+}
+
 - (void)URLSession:(NSURLSession *)session
                     task:(NSURLSessionTask *)task
     didCompleteWithError:(NSError *)failure {
@@ -136,15 +142,24 @@ void checkRequest(const NetworkRequest &request, const std::atomic_bool &cancell
 
 class AppleServiceTransport final : public NetworkTransport {
     NSArray<Class> *protocolClasses_;
+    ServiceCheckpoint checkpoint_;
 
     RBServiceReceiver *post(const NetworkRequest &request, const std::atomic_bool &cancelled) {
         NSURL *url = serviceURL(request.endpoint);
         if (!url)
             return nil;
 
+        if (checkpoint_) {
+            const auto bytes = pthread_get_stacksize_np(pthread_self());
+            checkpoint_([NSString stringWithFormat:@"EA3 services.get preparing CFNetwork on a %zu KiB worker stack",
+                         bytes / 1024]);
+        }
         auto *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
         if (protocolClasses_)
             config.protocolClasses = protocolClasses_;
+        // Local Network consent may be pending on the first request.
+        // The monotonic request deadline still bounds this wait.
+        config.waitsForConnectivity = YES;
         config.URLCache = nil;
         config.URLCredentialStorage = nil;
         config.HTTPCookieStorage = nil;
@@ -164,13 +179,16 @@ class AppleServiceTransport final : public NetworkTransport {
         config.timeoutIntervalForResource = message.timeoutInterval;
 
         auto *receiver = [[RBServiceReceiver alloc] init];
+        receiver->checkpoint = checkpoint_;
         // A nil delegate queue gives this one task its own serial callback queue.
         auto *session = [NSURLSession sessionWithConfiguration:config
                                                       delegate:receiver
                                                  delegateQueue:nil];
         auto *task = [session dataTaskWithRequest:message];
-        if (!cancelled.load() && Clock::now() < request.deadline)
+        if (!cancelled.load() && Clock::now() < request.deadline) {
             [task resume];
+            if (checkpoint_) checkpoint_(@"EA3 services.get task started");
+        }
         // URLSession's inactivity timeout alone cannot bound a trickling reply.
         while (!cancelled.load()) {
             const auto current = Clock::now();
@@ -191,8 +209,8 @@ class AppleServiceTransport final : public NetworkTransport {
     }
 
   public:
-    explicit AppleServiceTransport(NSURLSessionConfiguration *configuration)
-        : protocolClasses_([configuration.protocolClasses copy]) {}
+    AppleServiceTransport(NSURLSessionConfiguration *configuration, ServiceCheckpoint checkpoint)
+        : protocolClasses_([configuration.protocolClasses copy]), checkpoint_([checkpoint copy]) {}
 
     NetworkResponse send(const NetworkRequest &request,
                          const std::atomic_bool &cancelled) override {
@@ -202,6 +220,22 @@ class AppleServiceTransport final : public NetworkTransport {
         RBServiceReceiver *receiver;
         @autoreleasepool {
             receiver = post(request, cancelled);
+            if (checkpoint_ && !cancelled.load()) {
+                if (!receiver) {
+                    checkpoint_(Clock::now() >= request.deadline
+                        ? @"EA3 services.get timed out. Check Wi-Fi and Local Network access."
+                        : @"EA3 service endpoint unavailable");
+                } else if (receiver->invalidResponse) {
+                    checkpoint_(@"EA3 services.get rejected an invalid or oversized HTTP response");
+                } else if (receiver->error) {
+                    // Never include the failing URL, headers or body in shared logs.
+                    checkpoint_([NSString stringWithFormat:@"EA3 transport error %ld. Check the server and Local Network access.",
+                                 (long)receiver->error.code]);
+                } else {
+                    checkpoint_([NSString stringWithFormat:@"EA3 services.get HTTP %d, %zu bytes received",
+                                 receiver->response.status, receiver->response.body.size()]);
+                }
+            }
         }
         checkRequest(request, cancelled);
         if (!receiver)
@@ -225,7 +259,8 @@ class AppleServiceTransport final : public NetworkTransport {
 };
 } // namespace
 
-std::shared_ptr<NetworkTransport> appleServiceTransport(NSURLSessionConfiguration *configuration) {
-    return std::make_shared<AppleServiceTransport>(configuration);
+std::shared_ptr<NetworkTransport> appleServiceTransport(NSURLSessionConfiguration *configuration,
+                                                       ServiceCheckpoint checkpoint) {
+    return std::make_shared<AppleServiceTransport>(configuration,checkpoint);
 }
 } // namespace rb

@@ -1,4 +1,6 @@
 #include "rb/Ea3Discovery.hpp"
+#include "rb/AvsNativeWorkerPool.hpp"
+#include <pthread.h>
 #import "../ios/RBServiceReply.hpp"
 #import "../ios/RBServiceTransport.hpp"
 #import <XCTest/XCTest.h>
@@ -201,6 +203,59 @@ NSData *postedBytes(NSURLRequest *request) {
       }
     });
     [self waitForExpectationsWithTimeout:5 handler:nil];
+}
+
+- (void)testDiscoveryOnAnAVSWorkerWithTheBuild254StackRequest {
+    // Mirror the real event owner's 8 KiB checkout on a 48 KiB logical
+    // worker. The mock intercepts all URLs. No server or permission is needed.
+    [self onWorker:^(NetworkTransport &transport) {
+        rb::AvsDescriptors descriptors(32);
+        rb::AvsMutexes mutexes(descriptors,12);
+        rb::AvsThreadBootstrapPlan plan;
+        plan.threadCount = 2;
+        plan.initialCount = 1;
+        plan.workerStack = 48 * 1024;
+        plan.expiryCount = 4;
+        rb::AvsNativeWorkerPool pool(plan,mutexes);
+        const auto slot = pool.checkout(8192,2);
+        if (!slot) {
+            XCTFail(@"Cannot lease EA3 worker");
+            return;
+        }
+        XCTAssertEqual(pool.status(*slot).stackSize,48u*1024u);
+        rb::Ea3Discovery discovery;
+        discovery.endpoint = "http://service.invalid/services";
+        discovery.cancelled = std::make_shared<std::atomic_bool>(false);
+        discovery.decodeXml = rb::decodeServiceXML;
+        NSMutableArray<NSString *> *messages = [NSMutableArray array];
+        size_t stackBytes = 0;
+        auto result = pool.assign(*slot,[&]() -> int32_t {
+            stackBytes = pthread_get_stacksize_np(pthread_self());
+            if (stackBytes < 1024*1024 || !pool.isCurrentWorker(*slot)) return -1;
+            @autoreleasepool {
+                auto *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+                config.protocolClasses = @[RBServiceMockProtocol.class];
+                discovery.transport = rb::appleServiceTransport(config, ^(NSString *text) {
+                    @synchronized(messages) { [messages addObject:text]; }
+                });
+            }
+            const auto list = discovery.fetch();
+            if (!list.success || list.httpStatus != 200) return -2;
+            return int32_t(list.items.size());
+        });
+        const auto count = result.get();
+        pool.waitIdle(*slot);
+        XCTAssertGreaterThanOrEqual(stackBytes,size_t(1024*1024));
+        XCTAssertEqual(count,2);
+        @synchronized(messages) {
+            NSString *trace = [messages componentsJoinedByString:@" "];
+            NSString *stackText = [NSString stringWithFormat:@"%zu KiB worker stack",stackBytes/1024];
+            XCTAssertTrue([trace containsString:stackText]);
+            XCTAssertTrue([trace containsString:@"task started"]);
+            XCTAssertTrue([trace containsString:@"HTTP 200"]);
+            XCTAssertFalse([trace containsString:@"service.invalid"]);
+        }
+    }];
 }
 
 - (void)testDiscoveryThroughAppleTransportAndXMLDecoder {

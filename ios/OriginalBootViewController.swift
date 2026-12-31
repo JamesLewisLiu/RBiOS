@@ -6,6 +6,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     private let startup = RBOriginalStartup()
     private let work = DispatchQueue(label: "rb.original-startup", qos: .userInitiated)
     private var resource: URL?
+    private var pendingLaunch: URL?
     private var scoped = false
     private let display = RBOriginalDisplay(frame: .zero)
     private let output = UITextView()
@@ -219,9 +220,11 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         }
         setBarActions()
         retryButton.isEnabled = false
+        NotificationCenter.default.addObserver(self, selector: #selector(startRestoredDirectory),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
         if let bookmark = UserDefaults.standard.data(forKey: "resourceBookmark") {
             var stale = false
-            if let url = try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) { begin(url) }
+            if let url = try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) { pendingLaunch = url }
         }
     }
     deinit {
@@ -231,6 +234,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         bindBarControls()
+        startRestoredDirectory()
     }
     override func viewWillDisappear(_ animated: Bool) {
         cabinetPanel?.dismissPanel()
@@ -286,8 +290,14 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
             startup.requestStop()
         } else if let resource = resource { begin(resource) }
     }
+    @objc private func startRestoredDirectory() {
+        guard UIApplication.shared.applicationState == .active, viewIfLoaded?.window != nil,
+              presentedViewController == nil, let url = pendingLaunch else { return }
+        begin(url)
+    }
     private func begin(_ url: URL) {
         guard !running else { return }
+        pendingLaunch = nil
         cabinetPanel?.dismissPanel()
         barControls.bind(nil)
         running = true
@@ -303,6 +313,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         discoverySummary = ""
         startup.serviceURL = ServiceEndpoint().discoveryURL
         logs.begin(in: url)
+        startup.onStartupCheckpoint = logs.checkpointHandler()
         logs.record(startup.serviceURL == nil ? "Service discovery disabled. Offline startup." :
                     "Saved Service URL selected. Anonymous discovery enabled.")
         serviceButton.isEnabled = false

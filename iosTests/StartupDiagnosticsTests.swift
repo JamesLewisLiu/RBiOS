@@ -22,6 +22,37 @@ final class StartupDiagnosticsTests: XCTestCase {
         XCTAssertFalse(log.sharing)
     }
 
+    func testNativeCheckpointsAreSavedInOrderAndScopedToOneRun() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let logs = StartupDiagnostics()
+        logs.begin(in: folder)
+        let old = logs.checkpointHandler()
+        logs.begin(in: folder)
+        let current = logs.checkpointHandler()
+        let saved = expectation(description: "Worker checkpoint written before boot completes")
+        logs.onChange = {
+            guard let file = try? String(contentsOf: folder.appendingPathComponent("RBiOS.log"), encoding: .utf8),
+                  file.contains("Response received"), file == logs.snapshot else { return }
+            logs.onChange = nil
+            saved.fulfill()
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            old("Stale worker")
+            current("Preparing CFNetwork")
+            current("Response received token=private")
+        }
+        wait(for: [saved], timeout: 10)
+        let file = try String(contentsOf: folder.appendingPathComponent("RBiOS.log"), encoding: .utf8)
+        XCTAssertFalse(file.contains("Stale worker"))
+        XCTAssertFalse(file.contains("private"))
+        let first = try XCTUnwrap(file.range(of: "Preparing CFNetwork"))
+        let second = try XCTUnwrap(file.range(of: "Response received"))
+        XCTAssertTrue(first.upperBound < second.lowerBound)
+        XCTAssertEqual(logs.snapshot, file)
+    }
+
     func testHTTPListenerServesCurrentLog() throws {
         let logs = StartupDiagnostics()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
