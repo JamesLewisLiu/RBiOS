@@ -23,6 +23,7 @@ typedef NS_ENUM(NSInteger, RBCabinetKey) {
 @property(nonatomic, readonly) BOOL applicationBound;
 @property(nonatomic, copy, nullable) void (^onFirstGameFrame)(void);
 @property(nonatomic, strong, readonly, nullable) RBCabinetControls *cabinetControls;
+@property(nonatomic, copy, nullable) void (^onCabinetAttach)(RBCabinetControls *controls);
 @property(nonatomic, copy, nullable) void (^onCabinetDetach)(void);
 @end
 @interface RBOriginalStartup : NSObject
@@ -32,9 +33,6 @@ typedef NS_ENUM(NSInteger, RBCabinetKey) {
 - (void)stop;
 + (nullable NSData *)propertyDocumentDataFromXML:(NSData *)xml error:(NSError **)error
     NS_SWIFT_NAME(propertyDocumentData(xml:));
-// Offline services.get inspection returns only state, item count and numeric EA3 status.
-+ (NSDictionary<NSString *, id> *)inspectServiceReply:(NSData *)data
-    NS_SWIFT_NAME(inspectServiceReply(_:));
 + (nullable NSData *)configurationImageFromXML:(NSData *)xml error:(NSError **)error
     NS_SWIFT_NAME(configurationImage(xml:));
 - (nullable NSDictionary<NSString *, id> *)startAtRoot:(NSURL *)root error:(NSError **)error

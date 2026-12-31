@@ -266,7 +266,9 @@ using Foreground = std::shared_ptr<std::atomic<bool>>;
     if (_acceptingInput == ready) return canPresent;
     _acceptingInput = ready;
     [_cabinetControls setSurfaceActive:ready];
-    if (!ready) {
+    if (ready) {
+        if (_onCabinetAttach) _onCabinetAttach(_cabinetControls);
+    } else {
         [_cabinetControls releaseAll];
         [_contacts removeAllObjects];
         if (_onCabinetDetach) _onCabinetDetach();

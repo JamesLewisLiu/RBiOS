@@ -15,24 +15,33 @@ extension RBCabinetControls: CabinetInputSink {}
 private final class CabinetKeyButton: UIButton {
     private let key: RBCabinetKey
     private let color: UIColor
-    private let base = UIColor(white: 0.175, alpha: 1)
+    private let base: UIColor
+    private let bar: Bool
     private weak var sink: CabinetInputSink?
     // Only a drag out of an accepted press can arm a drag back in.
     private enum TouchState { case idle, held, outside }
     private var touchState = TouchState.idle
 
     init(_ key: RBCabinetKey, label: String, symbol: String? = nil,
-         color: UIColor = .white, sink: CabinetInputSink) {
+         color: UIColor = .white, sink: CabinetInputSink?, bar: Bool = false) {
+        self.bar = bar
+        base = bar ? .clear : UIColor(white: 0.175, alpha: 1)
         self.key = key
         self.color = color
         self.sink = sink
         super.init(frame: .zero)
         isExclusiveTouch = false
-        accessibilityIdentifier = "cabinet." + label.lowercased()
+        accessibilityIdentifier = (bar ? "cabinet.bar." : "cabinet.") + label.lowercased()
         accessibilityLabel = label
         layer.cornerRadius = 12
         layer.cornerCurve = .continuous
-        titleLabel?.font = .systemFont(ofSize: 14, weight: .bold)
+        titleLabel?.font = .systemFont(ofSize: bar ? 15 : 14, weight: bar ? .semibold : .bold)
+        if bar {
+            setTitleColor(.tertiaryLabel, for: .disabled)
+            accessibilityHint = "Hold to keep the cabinet key pressed."
+            widthAnchor.constraint(equalToConstant: key == .test ? 48 : 76).isActive = true
+            heightAnchor.constraint(equalToConstant: 44).isActive = true
+        }
         if let symbol = symbol {
             let config = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
             setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
@@ -50,7 +59,7 @@ private final class CabinetKeyButton: UIButton {
     private func paint() {
         let pressed = touchState == .held
         backgroundColor = pressed ? color : base
-        tintColor = pressed ? .black : color
+        tintColor = pressed ? (bar ? .white : .black) : color
         setTitleColor(tintColor, for: .normal)
         accessibilityValue = pressed ? "Held" : nil
     }
@@ -91,12 +100,49 @@ private final class CabinetKeyButton: UIButton {
     override var isEnabled: Bool {
         didSet { if !isEnabled { endTouch() } }
     }
-    func retire() {
-        isEnabled = false
-        sink = nil
+    func bind(_ port: CabinetInputSink?) {
+        // Release against the old lease before publishing a new one.
+        if sink !== port { endTouch() }
+        sink = port
+        isEnabled = port != nil
     }
+    override func willMove(toWindow newWindow: UIWindow?) {
+        if window != nil && newWindow !== window { endTouch() }
+        super.willMove(toWindow: newWindow)
+    }
+    func retire() { bind(nil) }
     override func accessibilityActivate() -> Bool {
         press() && releaseKey()
+    }
+}
+
+// Reuse the panel's down, drag, up and cancellation behavior. These items
+// belong to the navigation bar, so the original scene remains visible.
+final class CabinetBarControls {
+    private let test = CabinetKeyButton(.test, label: "TEST", color: .systemBlue, sink: nil, bar: true)
+    private let service = CabinetKeyButton(.service, label: "SERVICE", color: .systemBlue, sink: nil, bar: true)
+    let items: [UIBarButtonItem]
+
+    init() {
+        // The first right bar item appears at the trailing edge.
+        items = [service, test].map { button in
+            let item = UIBarButtonItem(customView: button)
+            item.accessibilityIdentifier = button.accessibilityIdentifier
+            return item
+        }
+        bind(nil)
+    }
+
+    func bind(_ sink: CabinetInputSink?) {
+        let enabled = sink?.active == true
+        test.bind(enabled ? sink : nil)
+        service.bind(enabled ? sink : nil)
+        for item in items { item.isEnabled = enabled }
+    }
+
+    func releaseKeys() {
+        test.cancelTracking(with: nil)
+        service.cancelTracking(with: nil)
     }
 }
 

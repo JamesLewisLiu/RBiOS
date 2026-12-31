@@ -9,18 +9,10 @@
 #include "rb/AvsDefaultFile.hpp"
 #include "rb/AvsNativeRuntime.hpp"
 #include "rb/BuildIdentity.hpp"
-#include "rb/Ea3Config.hpp"
-#include <algorithm>
-#include <charconv>
-#include <iterator>
 #include <memory>
 #include <string_view>
 
 namespace {
-constexpr size_t maxServiceReplyBytes = 256 * 1024;
-constexpr size_t maxServiceItems = 4096;
-constexpr size_t maxServiceAttributes = 16;
-
 rb::Bytes encoded(NSString *text, NSStringEncoding encoding) {
     NSData *data = [text dataUsingEncoding:encoding allowLossyConversion:NO];
     if (!data) throw rb::Error("XML text cannot be represented in its original encoding");
@@ -51,28 +43,17 @@ void reportError(NSError **error, const std::exception &e) {
     std::unique_ptr<rb::AvsXmlPropertyBuilder> builder;
     NSStringEncoding encoding;
     std::string failure;
-    bool serviceReply;
-    size_t depth, elements;
 }
 @end
 @implementation RBOriginalXmlDelegate
 - (void)parser:(NSXMLParser *)parser didStartElement:(NSString *)name namespaceURI:(NSString *)uri qualifiedName:(NSString *)qualified attributes:(NSDictionary<NSString *, NSString *> *)attributes {
     try {
-        // Bound the tree before construction. A tiny typed __count can otherwise
-        // allocate a large array when the AVS builder closes an element.
-        if (serviceReply && (++depth > 3 || ++elements > maxServiceItems + 2 ||
-                             attributes.count > maxServiceAttributes || attributes[@"__count"]))
-            throw rb::Error("Invalid service reply structure");
         std::vector<std::pair<std::string, rb::Bytes>> values;
         for (NSString *key in attributes) values.emplace_back(key.UTF8String, encoded(attributes[key], encoding));
         builder->begin(name.UTF8String, values);
     } catch (const std::exception &e) { failure = e.what(); [parser abortParsing]; }
 }
 - (void)parser:(NSXMLParser *)parser foundCharacters:(NSString *)text {
-    // Service nodes carry attributes only. Avoid accumulating indentation that
-    // the builder would scan again for every sibling.
-    if (serviceReply && ![text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length)
-        return;
     try { builder->text(encoded(text, encoding)); }
     catch (const std::exception &e) { failure = e.what(); [parser abortParsing]; }
 }
@@ -82,10 +63,8 @@ void reportError(NSError **error, const std::exception &e) {
     [self parser:parser foundCharacters:text];
 }
 - (void)parser:(NSXMLParser *)parser didEndElement:(NSString *)name namespaceURI:(NSString *)uri qualifiedName:(NSString *)qualified {
-    try {
-        builder->end(name.UTF8String);
-        if (serviceReply) --depth;
-    } catch (const std::exception &e) { failure = e.what(); [parser abortParsing]; }
+    try { builder->end(name.UTF8String); }
+    catch (const std::exception &e) { failure = e.what(); [parser abortParsing]; }
 }
 - (void)parser:(NSXMLParser *)parser foundInternalEntityDeclarationWithName:(NSString *)name value:(NSString *)value {
     failure = "Custom XML entities are not recovered"; [parser abortParsing];
@@ -175,7 +154,7 @@ NSData *xmlTokenizationInput(NSData *data, bool cp932) {
     }
     return [NSData dataWithBytes:output.data() length:output.size()];
 }
-rb::PropertyDocument decodeOriginalXml(NSData *data, bool serviceReply = false) {
+rb::PropertyDocument decodeOriginalXml(NSData *data) {
     // Foundation supplies XML tokenization only. Typed values and node behavior
     // are restored by AvsXmlPropertyBuilder, not inferred from Foundation types.
     bool utf8BOM = false;
@@ -189,72 +168,14 @@ rb::PropertyDocument decodeOriginalXml(NSData *data, bool serviceReply = false) 
     } else throw rb::Error("Unrecovered XML encoding");
     RBOriginalXmlDelegate *delegate = [RBOriginalXmlDelegate new];
     delegate->encoding = encoding;
-    delegate->serviceReply = serviceReply;
     // The launcher uses property_create(23): the duplicate-node flag is set.
     delegate->builder = std::make_unique<rb::AvsXmlPropertyBuilder>(propertyEncoding, true);
     NSXMLParser *parser = [[NSXMLParser alloc] initWithData:xmlTokenizationInput(data, propertyEncoding == 0x80)];
     parser.delegate = delegate; parser.shouldResolveExternalEntities = NO;
     parser.externalEntityResolvingPolicy = NSXMLParserResolveExternalEntitiesNever;
-    const BOOL parsed = [parser parse];
-    if (serviceReply && (!parsed || parser.parserError || !delegate->failure.empty()))
-        throw rb::Error("Malformed service reply");
-    if (!parsed) throw rb::Error(delegate->failure.empty() ?
+    if (![parser parse]) throw rb::Error(delegate->failure.empty() ?
         std::string(parser.parserError.localizedDescription.UTF8String ?: "Malformed XML") : delegate->failure);
     return delegate->builder->finish();
-}
-
-// A services.get tree has only void nodes. Every byte in the AVS value
-// section must belong to a length-prefixed, four-byte-aligned attribute.
-size_t validateServiceTree(const rb::Property &node, size_t level = 0) {
-    constexpr std::string_view names[] = {"response", "services", "item"};
-    if (level >= std::size(names) || node.name != names[level] || node.type != 1 || node.array ||
-        node.attributes.size() > maxServiceAttributes || node.children.size() > maxServiceItems ||
-        (level == 0 && node.children.size() != 1))
-        throw rb::Error("Invalid service reply structure");
-    size_t size = 0;
-    for (const auto &[key, bytes] : node.attributes) {
-        if (key.empty() || key.find('\0') != std::string::npos || bytes.empty() ||
-            std::find(bytes.begin(), bytes.end(), 0) != bytes.end() - 1)
-            throw rb::Error("Invalid service attribute");
-        size += 4 + ((bytes.size() + 3) & ~size_t(3));
-    }
-    for (const auto &child : node.children) size += validateServiceTree(child, level + 1);
-    return size;
-}
-rb::PropertyDocument decodeServiceReply(NSData *data) {
-    const auto *bytes = static_cast<const uint8_t *>(data.bytes);
-    if (bytes[0] != 0xa0) {
-        auto document = decodeOriginalXml(data, true);
-        validateServiceTree(document.root);
-        return document;
-    }
-    const rb::Bytes wire(bytes, bytes + data.length);
-    auto document = rb::PropertyDocument::decode(wire);
-    rb::Reader header(wire, 4);
-    header.skip(header.be32());
-    // The general decoder coalesces duplicate attributes. Reject any hidden
-    // values, including an earlier status overwritten by a second status.
-    if (header.be32() != validateServiceTree(document.root)) throw rb::Error("Invalid service value section");
-    return document;
-}
-std::string_view serviceAttribute(const rb::Property &node, const char *name) {
-    const auto &bytes = node.attributes.at(name);
-    if (bytes.size() < 2) throw rb::Error("Empty service attribute");
-    const std::string_view value(reinterpret_cast<const char *>(bytes.data()), bytes.size() - 1);
-    for (unsigned char c : value)
-        if (c <= ' ' || c >= 0x7f) throw rb::Error("Invalid service attribute");
-    return value;
-}
-uint32_t serviceStatus(const rb::Property &node) {
-    const auto text = serviceAttribute(node, "status");
-    uint32_t code = 0;
-    const auto end = text.data() + text.size();
-    const auto result = std::from_chars(text.data(), end, code);
-    if (result.ec != std::errc{} || result.ptr != end) throw rb::Error("Invalid service status");
-    return code;
-}
-NSDictionary<NSString *, id> *serviceResult(NSString *state, size_t count = 0, uint32_t status = 0) {
-    return @{@"state": state, @"count": @(count), @"status": @(status)};
 }
 }
 
@@ -337,30 +258,6 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
         const auto bytes = decodeOriginalXml(xml).encode();
         return [NSData dataWithBytes:bytes.data() length:bytes.size()];
     } catch (const std::exception &e) { reportError(error, e); return nil; }
-}
-+ (NSDictionary<NSString *, id> *)inspectServiceReply:(NSData *)data {
-    if (!data.length || data.length > maxServiceReplyBytes) return serviceResult(@"invalid");
-    try {
-        const auto document = decodeServiceReply(data);
-        const auto &services = document.root.children.front();
-        const auto status = serviceStatus(services);
-        if (document.root.attributes.count("status")) {
-            const auto outer = serviceStatus(document.root);
-            if (outer) return serviceResult(@"rejected", 0, outer);
-        }
-        if (status) return serviceResult(@"rejected", 0, status);
-        for (const auto &item : services.children) {
-            serviceAttribute(item, "name");
-            // Parse the advertised URL locally. Never resolve or publish it.
-            const auto url = serviceAttribute(item, "url");
-            if (url.find("://") == std::string_view::npos) return serviceResult(@"invalid");
-            rb::parseEa3ServiceUrl(url);
-        }
-        const auto count = services.children.size();
-        return serviceResult(count ? @"valid" : @"empty", count);
-    } catch (const std::exception &) {
-        return serviceResult(@"invalid");
-    }
 }
 + (NSData *)configurationImageFromXML:(NSData *)xml error:(NSError **)error {
     try {

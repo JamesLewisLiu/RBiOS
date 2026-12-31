@@ -12,26 +12,30 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     private let logs = StartupDiagnostics()
     private lazy var logsButton = UIBarButtonItem(title: "Logs", style: .plain, target: self, action: #selector(showLogs))
 
-    private lazy var serviceButton = serviceItem("Service URL", "service.settings", #selector(editService))
-    private lazy var testButton = serviceItem("Test Service", "service.test", #selector(testService))
-
-    private func serviceItem(_ title: String, _ identifier: String, _ action: Selector) -> UIBarButtonItem {
-        let item = UIBarButtonItem(title: title, style: .plain, target: self, action: action)
-        item.accessibilityIdentifier = identifier
+    private let barControls = CabinetBarControls()
+    private lazy var serviceButton: UIBarButtonItem = {
+        let item = UIBarButtonItem(title: "Service URL", style: .plain, target: self, action: #selector(editService))
+        item.accessibilityIdentifier = "service.settings"
         return item
-    }
+    }()
 
-    @objc private func editService() { showService(test: false) }
-    @objc private func testService() { showService(test: true) }
-
-    private func showService(test: Bool) {
+    @objc private func editService() {
         guard presentedViewController == nil else { return }
         cabinetPanel?.dismissPanel()
-        let panel = ServiceViewController(test: test) { [weak self] summary in
-            self?.logs.record(summary)
-        }
-        panel.popoverPresentationController?.barButtonItem = test ? testButton : serviceButton
+        barControls.releaseKeys()
+        let panel = ServiceViewController()
+        panel.popoverPresentationController?.barButtonItem = serviceButton
         present(panel, animated: true)
+    }
+
+    private func setBarActions(diagnostics: Bool = false) {
+        let actions = diagnostics ? [retryButton, diagnosticsButton] : [retryButton]
+        navigationItem.rightBarButtonItems = actions + barControls.items
+    }
+
+    private func bindBarControls() {
+        let connected = cabinetPanel == nil && !cancelling && display.applicationBound && view.window != nil
+        barControls.bind(connected ? display.cabinetControls : nil)
     }
 
     private func setHeading(_ heading: String) {
@@ -67,7 +71,10 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         logsButton.title = "Logs"
     }
 
-    @objc private func showLogs() { showLogPanel(nil) }
+    @objc private func showLogs() {
+        barControls.releaseKeys()
+        showLogPanel(nil)
+    }
 
     private func configureLogPort() {
         let panel = UIAlertController(title: "HTTP port",
@@ -143,8 +150,9 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
             return
         }
         cabinetPanel?.dismissPanel()
+        barControls.bind(nil)
         setHeading("Game stopped")
-        navigationItem.rightBarButtonItems = [retryButton, testButton]
+        setBarActions()
         output.isHidden = false
         output.text = message + "\n\n" + (output.text ?? "")
         output.setContentOffset(.zero, animated: false)
@@ -172,7 +180,11 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         display.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Cabinet controls") { [weak self] _ in
             self?.showCabinet() ?? false
         }]
-        display.onCabinetDetach = { [weak self] in self?.cabinetPanel?.dismissPanel() }
+        display.onCabinetAttach = { [weak self] _ in self?.bindBarControls() }
+        display.onCabinetDetach = { [weak self] in
+            self?.cabinetPanel?.dismissPanel()
+            self?.barControls.bind(nil)
+        }
         display.onFirstGameFrame = { [weak self] in
             guard let self = self, self.running, !self.cancelling else { return }
             self.logs.record("First game frame presented")
@@ -200,7 +212,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
             self.logsButton.title = self.logs.sharing ? "Sharing" :
                 (self.logs.fileStatus.hasPrefix("Cannot") ? "Logs !" : "Logs")
         }
-        navigationItem.rightBarButtonItems = [retryButton, testButton]
+        setBarActions()
         retryButton.isEnabled = false
         if let bookmark = UserDefaults.standard.data(forKey: "resourceBookmark") {
             var stale = false
@@ -211,8 +223,13 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         startup.stop()
         if scoped { resource?.stopAccessingSecurityScopedResource() }
     }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        bindBarControls()
+    }
     override func viewWillDisappear(_ animated: Bool) {
         cabinetPanel?.dismissPanel()
+        barControls.bind(nil)
         super.viewWillDisappear(animated)
     }
     @objc private func cabinetEdge(_ gesture: UIScreenEdgePanGestureRecognizer) {
@@ -222,11 +239,14 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     private func showCabinet() -> Bool {
         guard cabinetPanel == nil, !cancelling, output.isHidden, display.applicationBound,
               let controls = display.cabinetControls, controls.active else { return false }
+        // The sheet becomes the exclusive source until it releases its keys.
+        barControls.bind(nil)
         let panel = CabinetPanel(sink: controls)
         panel.frame = view.bounds
         panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         panel.onDismiss = { [weak self] in
             self?.cabinetPanel = nil
+            self?.bindBarControls()
             UIAccessibility.post(notification: .screenChanged, argument: self?.display)
         }
         cabinetPanel = panel
@@ -237,6 +257,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     @objc private func selectDirectory() {
         guard !running else { return }
         cabinetPanel?.dismissPanel()
+        barControls.releaseKeys()
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
         picker.delegate = self
         present(picker, animated: true)
@@ -251,6 +272,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     }
     @objc private func retry() {
         cabinetPanel?.dismissPanel()
+        barControls.bind(nil)
         if running {
             cancelling = true
             retryButton.isEnabled = false
@@ -262,12 +284,13 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
     private func begin(_ url: URL) {
         guard !running else { return }
         cabinetPanel?.dismissPanel()
+        barControls.bind(nil)
         running = true
         cancelling = false
         pendingRuntimeFailure = nil
         output.isHidden = false
         setHeading("Original startup")
-        navigationItem.rightBarButtonItems = [retryButton, testButton]
+        setBarActions()
         startup.stop()
         let accessed = url.startAccessingSecurityScopedResource()
         if scoped { resource?.stopAccessingSecurityScopedResource() }
@@ -311,7 +334,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
                     output.setContentOffset(.zero, animated: false)
                     if state["failed"] as? Bool != true, (state["gameFramesPresented"] as? NSNumber)?.intValue ?? 0 > 0 {
                         setHeading(waiting ? "Cabinet check" : "Original startup")
-                        navigationItem.rightBarButtonItems = [retryButton, diagnosticsButton, testButton]
+                        setBarActions(diagnostics: true)
                         output.isHidden = true
                         diagnosticsButton.title = "Diagnostics"
                     }

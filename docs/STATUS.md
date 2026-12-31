@@ -1,6 +1,6 @@
 # Current status
 
-[Service URL and Test Service](SERVICE_TEST.md) provide manual, anonymous service discovery from the Release navigation bar. Saving a URL keeps startup offline. A valid list is reported separately from HTTP connectivity and login.
+[Top bar controls](ORIGINAL_CABINET_INPUT.md#top-bar-controls) provide independent TEST and SERVICE switches on the native input lease. Service URL edits the existing remote server preference. Startup remains offline.
 
 [SOUND OPTIONS](ORIGINAL_TEST_SOUND.md) now runs as scene 63 with level previews, timed sound checks, confirmation, cabinet persistence and return to the main TEST selection. Real iPad output and online cabinet reporting remain unverified. The production security device stop still applies.
 

@@ -4,6 +4,24 @@ Swipe inward from the **right edge** of the game display to open Cabinet control
 
 **These are input requests.** The panel cannot make a USB device, coin mechanism, card reader or EA3 account available. The original [device checks](ORIGINAL_DEVICE_BOOT.md) reach row 1 without an input provider or row 2 with iPad input and no security service. Neither row admits TEST. No TEST view is opened over the game and no check, scene, eligibility or cabinet option is edited by UIKit.
 
+## Top bar controls
+
+The iPad startup bar shows TEST and SERVICE as two separate momentary
+switches. Each uses the same press, hold, drag, release, cancellation
+and VoiceOver activation behavior as its counterpart in the cabinet
+panel. The native port supplies the original repeat timing and retains
+short taps between polls. A switch cannot change scenes or override a
+device error. Both buttons are disabled without an active display lease.
+The cabinet panel takes over during a right-edge gesture. The bar resumes
+when the panel closes. Replacing or suspending the surface releases keys.
+
+Service URL is a separate setting. A bare host and port use HTTP. A full
+HTTP or HTTPS address may include a path. The suggested address comes
+from the user and only becomes a preference on Save. Clear saved URL
+removes it. The setting shares remoteEndpoint with the existing server
+editor. Saving does not edit original files, change serverMode or send
+a request. Neither cabinet switch performs a network test.
+
 ## From the panel to CApp
 
 `RBOriginalDisplay` binds an `RBCabinetControls` wrapper to a new `CabinetControls` port for each native display lease. Buttons submit down/up events. Repeated down notifications are idempotent. A tap that starts and ends between two game polls survives as a down and then an up. At most eight alternating changes per key are retained; excess transitions coalesce in pairs, preserving the final level. Different keys can change on the same tick. A lock covers the producer state and one complete sample, never an AVS or rendering operation.

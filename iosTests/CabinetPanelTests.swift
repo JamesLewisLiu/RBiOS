@@ -249,6 +249,89 @@ final class CabinetPanelTests: XCTestCase {
         view.removeFromSuperview()
         XCTAssertEqual(sink.releases, 1)
     }
+    func testTopBarSwitchesTrackIndependentDownAndUpEvents() throws {
+        let sink = Sink()
+        let bar = CabinetBarControls()
+        let test = try XCTUnwrap(bar.items.first { $0.accessibilityIdentifier == "cabinet.bar.test" }?.customView as? UIButton)
+        let service = try XCTUnwrap(bar.items.first { $0.accessibilityIdentifier == "cabinet.bar.service" }?.customView as? UIButton)
+        XCTAssertEqual(test.currentTitle, "TEST")
+        XCTAssertEqual(service.currentTitle, "SERVICE")
+        XCTAssertFalse(test.isEnabled || service.isEnabled)
+        XCTAssertFalse(test.accessibilityActivate())
+        bar.bind(sink)
+        XCTAssertTrue(test.isEnabled && service.isEnabled)
+        XCTAssertFalse(test.isExclusiveTouch || service.isExclusiveTouch)
+        test.sendActions(for: .touchDown)
+        test.sendActions(for: .touchDown)
+        service.sendActions(for: .touchDown)
+        XCTAssertEqual(sink.edges, 2)
+        XCTAssertEqual(sink.held, [RBCabinetKey.test.rawValue, RBCabinetKey.service.rawValue])
+        test.sendActions(for: .touchDragExit)
+        XCTAssertEqual(sink.held, [RBCabinetKey.service.rawValue])
+        test.sendActions(for: .touchDragEnter)
+        service.sendActions(for: .touchUpInside)
+        XCTAssertEqual(sink.held, [RBCabinetKey.test.rawValue])
+        test.sendActions(for: .touchCancel)
+        XCTAssertTrue(sink.held.isEmpty)
+        XCTAssertEqual(sink.edges, 6)
+        XCTAssertTrue(test.accessibilityActivate())
+        XCTAssertTrue(service.accessibilityActivate())
+        XCTAssertEqual(sink.edges, 10)
+        XCTAssertEqual(sink.releases, 0)
+        XCTAssertEqual(sink.inserts, 0)
+    }
+
+    func testTopBarReleaseAndLeaseReplacement() throws {
+        let old = Sink(), new = Sink()
+        let bar = CabinetBarControls()
+        let keys = bar.items.compactMap { $0.customView as? UIButton }
+        XCTAssertEqual(keys.count, 2)
+        bar.bind(old)
+        keys.forEach { $0.sendActions(for: .touchDown) }
+        bar.bind(new)
+        XCTAssertTrue(old.held.isEmpty && new.held.isEmpty)
+        keys.forEach { $0.sendActions(for: .touchUpInside) }
+        XCTAssertEqual(new.edges, 0)
+        keys.forEach { $0.sendActions(for: .touchDown) }
+        bar.releaseKeys()
+        XCTAssertTrue(new.held.isEmpty)
+        XCTAssertEqual(new.edges, 4)
+        keys.forEach { $0.sendActions(for: .touchDown) }
+        bar.bind(nil)
+        XCTAssertTrue(new.held.isEmpty)
+        XCTAssertTrue(keys.allSatisfy { !$0.isEnabled && !$0.accessibilityActivate() })
+        XCTAssertEqual(new.releases, 0)
+        XCTAssertEqual(new.edges, 8)
+    }
+
+    func testTopBarServiceEditorOnlyUpdatesEndpoint() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let endpoint = ServiceEndpoint(defaults: defaults)
+        let controller = ServiceViewController(store: endpoint)
+        controller.loadViewIfNeeded()
+        let field = try XCTUnwrap(find(controller.view, "service.url") as? UITextField)
+        let save = try XCTUnwrap(find(controller.view, "service.action") as? UIButton)
+        XCTAssertNil(endpoint.url)
+        XCTAssertEqual(field.text, ServiceEndpoint.suggested)
+        field.text = "invalid host"
+        field.sendActions(for: .editingChanged)
+        XCTAssertFalse(save.isEnabled)
+        field.text = "server.invalid:18083/base"
+        field.sendActions(for: .editingChanged)
+        XCTAssertTrue(save.isEnabled)
+        save.sendActions(for: .touchUpInside)
+        XCTAssertEqual(endpoint.url?.absoluteString, "http://server.invalid:18083/base")
+        let restored = ServiceViewController(store: endpoint)
+        restored.loadViewIfNeeded()
+        let clear = try XCTUnwrap(find(restored.view, "service.secondary") as? UIButton)
+        XCTAssertFalse(clear.isHidden)
+        clear.sendActions(for: .touchUpInside)
+        XCTAssertNil(endpoint.url)
+        XCTAssertNil(defaults.object(forKey: "serverMode"))
+    }
+
     func testStartupUsesHiddenRightEdgeControls() throws {
         let nav = try XCTUnwrap((UIApplication.shared.delegate as? AppDelegate)?.window?.rootViewController as? UINavigationController)
         let controller = try XCTUnwrap(nav.viewControllers.first as? OriginalBootViewController)
@@ -257,5 +340,13 @@ final class CabinetPanelTests: XCTestCase {
         XCTAssertEqual(edge.edges, .right)
         XCTAssertEqual(edge.maximumNumberOfTouches, 1)
         XCTAssertNil(find(controller.view, "cabinet.panel"))
+        let left = try XCTUnwrap(controller.navigationItem.leftBarButtonItems)
+        let right = try XCTUnwrap(controller.navigationItem.rightBarButtonItems)
+        let editor = try XCTUnwrap(left.first { $0.accessibilityIdentifier == "service.settings" })
+        XCTAssertEqual(editor.title,"Service URL")
+        XCTAssertNotNil(editor.action)
+        XCTAssertEqual(right.compactMap { ($0.customView as? UIButton)?.currentTitle },["SERVICE","TEST"])
+        XCTAssertFalse((left + right).contains { $0.title == "Test Service" })
+        XCTAssertTrue(controller.navigationItem.titleView?.accessibilityLabel?.contains(StartupDiagnostics.build) == true)
     }
 }

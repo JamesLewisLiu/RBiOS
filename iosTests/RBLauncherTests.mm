@@ -63,12 +63,17 @@
         @autoreleasepool {
             __block UIWindow *window = nil;
             __block RBOriginalDisplay *host = nil;
+            __block unsigned attachments = 0;
             dispatch_sync(dispatch_get_main_queue(), ^{
                 window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
                 window.rootViewController = [UIViewController new];
                 window.hidden = NO;
                 UIView *view = window.rootViewController.view;
                 host = [[RBOriginalDisplay alloc] initWithFrame:view.bounds];
+                host.onCabinetAttach = ^(RBCabinetControls *controls) {
+                    XCTAssertTrue(controls.active && NSThread.isMainThread);
+                    ++attachments;
+                };
                 [view addSubview:host];
                 [view layoutIfNeeded];
             });
@@ -120,6 +125,14 @@
                 }
                 dispatch_sync(dispatch_get_main_queue(), ^{
                     XCTAssertEqual(suspensions,3);
+                    XCTAssertEqual(attachments,4u);
+                    XCTAssertTrue([host.cabinetControls sendKey:RBCabinetKeyTest down:YES]);
+                    XCTAssertTrue([host.cabinetControls sendKey:RBCabinetKeyService down:YES]);
+                    XCTAssertEqual(port->sample().keys,3u);
+                    XCTAssertTrue([host.cabinetControls sendKey:RBCabinetKeyTest down:NO]);
+                    XCTAssertEqual(port->sample().keys,2u);
+                    XCTAssertTrue([host.cabinetControls sendKey:RBCabinetKeyService down:NO]);
+                    XCTAssertEqual(port->sample().keys,0u);
                     host.onCabinetDetach = ^{ cancel->store(true); };
                 });
                 status->store(State::suspended);
