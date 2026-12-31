@@ -1,3 +1,4 @@
+#include "rb/Ea3Discovery.hpp"
 #import "../ios/RBServiceReply.hpp"
 #import "../ios/RBServiceTransport.hpp"
 #import <XCTest/XCTest.h>
@@ -140,6 +141,18 @@ NSData *postedBytes(NSURLRequest *request) {
         cacheStoragePolicy:NSURLCacheStorageNotAllowed];
     if ([path isEqualToString:@"/declared"])
         return; // Reject the advertised length without waiting for any data.
+    if ([path isEqualToString:@"/services"]) {
+        NSData *body = postedBytes(request);
+        NSString *xml = [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding];
+        if ([xml containsString:@"<services method=\"get\"/>"] && ![xml containsString:@"srcid"]) {
+            NSString *list = @"<response><services expire='600' method='get' mode='0' status='0'>"
+                @"<item name='local2' url='http://10.9.0.19:18083/service/?a=1&amp;b=2'/>"
+                @"<item name='ntp' url='ntp://clock.invalid/'/></services></response>";
+            [client URLProtocol:self didLoadData:[list dataUsingEncoding:NSUTF8StringEncoding]];
+        }
+        [client URLProtocolDidFinishLoading:self];
+        return;
+    }
     if ([path isEqualToString:@"/limit"] || [path isEqualToString:@"/overflow"]) {
         NSData *half = [NSMutableData dataWithLength:limit / 2];
         [client URLProtocol:self didLoadData:half];
@@ -182,6 +195,22 @@ NSData *postedBytes(NSURLRequest *request) {
       }
     });
     [self waitForExpectationsWithTimeout:5 handler:nil];
+}
+
+- (void)testDiscoveryThroughAppleTransportAndXMLDecoder {
+    [self onWorker:^(NetworkTransport &transport) {
+        rb::Ea3Discovery discovery;
+        discovery.endpoint = "http://service.invalid/services";
+        discovery.cancelled = std::make_shared<std::atomic_bool>(false);
+        discovery.decodeXml = rb::decodeServiceXML;
+        discovery.transport = std::shared_ptr<NetworkTransport>(&transport, [](NetworkTransport *) {});
+        const auto result = discovery.fetch();
+        XCTAssertTrue(result.success, @"Discovery failed: %s",result.summary.c_str());
+        XCTAssertEqual(result.httpStatus,200);
+        XCTAssertEqual(result.items.size(),2u);
+        if (!result.items.empty())
+            XCTAssertTrue(result.items.front().second=="http://10.9.0.19:18083/service/?a=1&b=2");
+    }];
 }
 
 - (void)testRawDiscoveryPostAndReply {

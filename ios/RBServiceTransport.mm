@@ -84,13 +84,20 @@ NSURL *serviceURL(const std::string &endpoint) {
               dataTask:(NSURLSessionDataTask *)task
     didReceiveResponse:(NSURLResponse *)reply
      completionHandler:(void (^)(NSURLSessionResponseDisposition))finish {
-    if (![reply isKindOfClass:NSHTTPURLResponse.class] ||
+    NSHTTPURLResponse *http = [reply isKindOfClass:NSHTTPURLResponse.class]
+        ? (NSHTTPURLResponse *)reply : nil;
+    const auto declared = [http valueForHTTPHeaderField:@"Content-Length"].longLongValue;
+    if (!http || declared > static_cast<int64_t>(responseLimit) ||
         reply.expectedContentLength > static_cast<int64_t>(responseLimit)) {
         invalidResponse = YES;
         finish(NSURLSessionResponseCancel);
+        // A protocol handler may never deliver EOF after a rejected header.
+        // Complete on this serial delegate queue without waiting for teardown.
+        [task cancel];
+        dispatch_semaphore_signal(completed);
         return;
     }
-    response.status = static_cast<int>(((NSHTTPURLResponse *)reply).statusCode);
+    response.status = static_cast<int>(http.statusCode);
     finish(NSURLSessionResponseAllow);
 }
 
@@ -102,6 +109,7 @@ NSURL *serviceURL(const std::string &endpoint) {
     if (data.length > responseLimit - response.body.size()) {
         invalidResponse = YES;
         [task cancel];
+        dispatch_semaphore_signal(completed);
         return;
     }
     const auto *bytes = static_cast<const uint8_t *>(data.bytes);
@@ -111,6 +119,7 @@ NSURL *serviceURL(const std::string &endpoint) {
 - (void)URLSession:(NSURLSession *)session
                     task:(NSURLSessionTask *)task
     didCompleteWithError:(NSError *)failure {
+    if (invalidResponse) return;
     error = failure;
     dispatch_semaphore_signal(completed);
 }
@@ -172,7 +181,8 @@ class AppleServiceTransport final : public NetworkTransport {
             const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(slice).count();
             if (!dispatch_semaphore_wait(receiver->completed,
                                          dispatch_time(DISPATCH_TIME_NOW, ns))) {
-                [session finishTasksAndInvalidate];
+                if (receiver->invalidResponse) [session invalidateAndCancel];
+                else [session finishTasksAndInvalidate];
                 return receiver;
             }
         }
