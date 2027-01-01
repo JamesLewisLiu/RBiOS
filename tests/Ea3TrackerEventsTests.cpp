@@ -63,11 +63,14 @@ void batch() {
             uint32_t mask,option,armed,ready;
             int32_t submission;
             uint64_t now,expiry;
-            Tracker::Failure f{};
+            Tracker::Reply f{};
             CHECK(std::cin >> row >> bit >> mask >> submission >> option >> now >> expiry >>
                   armed >> ready >> f.result >> f.transport >> f.status);
             s.seed(row,mask,now,expiry,armed,ready);
-            s.tracker.receiveFailure(f);
+            if (bit == 9) {
+                CHECK(s.tracker.admit(0)==0);
+                CHECK(s.tracker.receiveReply(f)==Tracker::responseBit);
+            }
             std::array<int32_t,2> calls{};
             unsigned count=0;
             const auto step = s.engine.dispatch(bit-6,[&](Kind kind,char key) {
@@ -84,10 +87,44 @@ void batch() {
                       << (notify ? 0x40000000u : 0) << ' ' << s.at(312) << ' '
                       << unsigned(s.record[308]) << ' ' << s.at(264) << ' ' << s.at(288) << ' '
                       << (s.at(264) ? load<uint64_t>(s.record.data()+248) : 0) << '\n';
+        } else if (op=='S' || op=='W') {
+            uint32_t row=2,armed;
+            uint64_t now;
+            if (op=='S') CHECK(std::cin >> row);
+            CHECK(std::cin >> now >> armed);
+            s.seed(row,0xfc0,now,0,armed,1);
+            s.record[308]=1;
+            Tracker::Reply reply{};
+            if (op=='S') CHECK(std::cin >> reply.lifetime);
+            for (size_t i=op=='S' ? 208 : 328; i<=(op=='S' ? 220 : 336); i+=4) {
+                uint32_t word;
+                CHECK(std::cin >> word);
+                store(s.record.data()+i,word);
+            }
+            if (op=='S') {
+                CHECK(s.tracker.admit(0)==0);
+                CHECK(s.tracker.receiveReply(reply)==Tracker::responseBit);
+            }
+            const auto step = s.engine.dispatch(op=='S' ? 3 : 5,[&](Kind kind,char key) {
+                CHECK(kind==Kind::tracker);
+                return Ea3StateMachine::ActionResult{s.tracker.action(key,-1,0,now,s.timers)};
+            });
+            const bool notify=step.notify && *step.notify>0;
+            if (notify) store(s.record.data()+36,uint32_t(*step.notify));
+            s.verifyTimers();
+            const auto first=s.timers.first();
+            std::cout << step.action << ' ' << step.after << ' ' << s.at(36) << ' ' << s.mask()
+                      << ' ' << (notify ? 0x40000000u : 0) << ' ' << load<uint64_t>(s.record.data()+176)
+                      << ' ' << s.at(264) << ' ' << load<uint64_t>(s.record.data()+248)
+                      << ' ' << s.at(288) << ' ' << load<uint64_t>(s.record.data()+272)
+                      << ' ' << (first ? first->events : 0) << ' ' << s.at(300) << ' ' << s.at(304)
+                      << ' ' << unsigned(s.record[308]) << ' ' << s.at(312) << ' ' << s.at(320)
+                      << ' ' << s.at(324) << ' ' << s.at(328) << '\n';
         } else if (op=='C') {
-            Tracker::Failure f{};
+            Tracker::Reply f{};
             CHECK(std::cin >> f.result >> f.transport >> f.status >> f.auxiliary >> f.lifetime);
-            const auto signal=s.tracker.receiveFailure(f);
+            CHECK(s.tracker.admit(0)==0);
+            const auto signal=s.tracker.receiveReply(f);
             std::cout << int32_t(s.at(224)) << ' ' << s.at(228) << ' ' << s.at(232) << ' '
                       << s.at(236) << ' ' << s.at(240) << ' ' << signal << '\n';
         } else {
@@ -100,30 +137,93 @@ void batch() {
         }
     }
 }
+void clockSequence() {
+    Rig s;
+    s.seed(0,0xfc0,1999,0,0,1);
+    const auto rejects=[](auto operation) {
+        try { operation(); } catch (const Error &) { return true; }
+        return false;
+    };
+    uint64_t now=1999;
+    const auto dispatch=[&](unsigned column) {
+        return s.engine.dispatch(column,[&](Kind kind,char key) {
+            CHECK(kind==Kind::tracker);
+            return Ea3StateMachine::ActionResult{s.tracker.action(key,0,1,now,s.timers)};
+        });
+    };
+    const auto complete=[&] { return s.tracker.receiveReply({0,0,0,0,0}); };
+    CHECK(rejects(complete));
+    CHECK(dispatch(0).action=='a' && s.mask()==0x240);
+    CHECK(s.tracker.admit(0)<0);
+    CHECK(rejects([&] { dispatch(3); }));
+    CHECK(rejects([&] { s.tracker.receiveReply({1,0,0,0,0}); }));
+    CHECK(!s.timers.first() && s.at(312)==1);
+    store(s.record.data()+212,180u);
+    CHECK(complete()==Tracker::responseBit && rejects(complete));
+    auto accepted=dispatch(3);
+    CHECK(accepted.action=='d' && accepted.notify==3 && s.mask()==0xfc0);
+    CHECK(!s.at(312) && s.at(328)==1 && s.at(304)==181);
+    CHECK(load<uint64_t>(s.record.data()+176)==now+259200000);
+    CHECK(load<uint64_t>(s.record.data()+248)==now+129600000);
+    CHECK(s.timers.first()->events==Tracker::timeoutBit && s.timers.first()->deadline==181000);
+    CHECK(rejects([&] { dispatch(3); }));
+    s.verifyTimers();
+
+    now=10000;
+    CHECK(dispatch(2).action=='j' && s.mask()==0x240);
+    store(s.record.data()+212,0u);
+    CHECK(s.tracker.receiveReply({0,0,0,0,361})==Tracker::responseBit);
+    CHECK(dispatch(3).action=='k' && s.at(304)==0);
+    CHECK(s.timers.first()->deadline==181000 && load<uint64_t>(s.record.data()+248)==190500);
+    s.verifyTimers();
+    now=181000;
+    const auto due=s.timers.expire(s.mask());
+    CHECK(due.ready==Tracker::timeoutBit);
+    s.tracker.expired(due.ready);
+    CHECK(dispatch(4).action=='L' && s.at(40)==6000);
+    CHECK(!s.timers.first() && rejects(complete));
+    s.verifyTimers();
+
+    Rig w;
+    w.seed(2,0xfc0,0,0,0,1);
+    store(w.record.data()+328,100u);
+    store(w.record.data()+332,160u);
+    store(w.record.data()+336,2161u);
+    CHECK(!w.tracker.action('M',0,1,130000,w.timers));
+    CHECK(!w.timers.first());
+    store(w.record.data()+332,161u);
+    CHECK(!w.tracker.action('M',0,1,130000,w.timers));
+    CHECK(w.timers.first()->deadline==291000);
+    CHECK(load<uint64_t>(w.record.data()+176)==1291000);
+    w.verifyTimers();
+}
 void test() {
+    clockSequence();
     Rig s;
     s.seed(0,0xffffffffu,500,900000,0,1);
     CHECK(s.tracker.admit(-7)==-1 && s.mask()==0xffffffffu);
     CHECK(!s.tracker.admit(0) && s.mask()==0xfffff27fu);
-    CHECK(s.tracker.receiveFailure({-11,503,0,0,0})==0x200);
-    CHECK(s.tracker.processFailure(true,1000,s.timers)==-1);
+    CHECK(s.tracker.receiveReply({-11,503,0,0,0})==0x200);
+    CHECK(s.tracker.processReply(true,1000,s.timers)==-1);
     CHECK(s.mask()==0xffffffffu && s.at(40)==503);
     bool failed=false;
-    try { s.tracker.receiveFailure({0,0,0,0,0}); }
+    try { s.tracker.receiveReply({0,0,0,0,0}); }
     catch (const Error &) { failed=true; }
     CHECK(failed && int32_t(s.at(224))==-11);
     for (uint32_t status : {100,101,121,127,133,134,135,136,137}) {
         Rig r;
         r.seed(2,0x240,1000,901000,0x500,1);
-        r.tracker.receiveFailure({-18,0,status,0,0});
-        CHECK(r.tracker.processFailure(false,1000,r.timers)==-1);
+        CHECK(!r.tracker.admit(0));
+        r.tracker.receiveReply({-18,0,status,0,0});
+        CHECK(r.tracker.processReply(false,1000,r.timers)==-1);
         CHECK(r.at(40)==status && !r.at(312) && !r.at(264) && r.at(288)==0x400);
         r.verifyTimers();
     }
     Rig t;
     t.seed(2,0x240,1000,901000,0x500,1);
-    t.tracker.receiveFailure({-18,0,128,0,0});
-    CHECK(t.tracker.processFailure(false,1000,t.timers)==0);
+    CHECK(!t.tracker.admit(0));
+    t.tracker.receiveReply({-18,0,128,0,0});
+    CHECK(t.tracker.processReply(false,1000,t.timers)==0);
     CHECK(t.at(312)==1 && t.record[308]==1 && t.mask()==0xfc0);
     t.verifyTimers();
     CHECK(t.timers.first()->deadline==181000 && t.timers.first()->events==Tracker::retryBit);
@@ -136,11 +236,14 @@ void test() {
     CHECK(!t.timers.first() && t.at(40)==6000);
     Rig u;
     u.seed(2,0x240,1000,901000,0x500,1);
-    u.tracker.receiveFailure({-11,503,0,0,0});
-    CHECK(!u.tracker.processFailure(false,1000,u.timers));
+    CHECK(!u.tracker.admit(0));
+    u.tracker.receiveReply({-11,503,0,0,0});
+    CHECK(!u.tracker.processReply(false,1000,u.timers));
     CHECK(load<uint64_t>(u.record.data()+248)==451000);
     u.verifyTimers();
-    CHECK(u.tracker.processFailure(false,901000,u.timers)==-1 && u.at(40)==5000);
+    CHECK(!u.tracker.admit(0));
+    u.tracker.receiveReply({-11,503,0,0,0});
+    CHECK(u.tracker.processReply(false,901000,u.timers)==-1 && u.at(40)==5000);
     u.verifyTimers();
 }
 } // namespace
@@ -150,7 +253,7 @@ int main(int argc,char **argv) {
         if (argc==2 && std::string(argv[1])=="--batch") { batch(); return 0; }
         CHECK(argc==1);
         test();
-        std::cout << "PASS EA3 tracker masks, callback failures, retries and independent expiry\n";
+        std::cout << "PASS EA3 tracker masks, callback clocks, retries, cancellation and independent expiry\n";
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';
         return 1;

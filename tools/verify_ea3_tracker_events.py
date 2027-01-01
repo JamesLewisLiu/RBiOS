@@ -4,11 +4,17 @@ One independent case per line. Fields are space-separated decimal integers
 except the command and committed action letters. Times are unsigned 64-bit
 milliseconds. Admission, s0, result and fallback are signed, other words u32.
 
+S row now armed lifetime value1 seconds1 value2 seconds2
+  Deliver an isolated result callback followed by the actual bit 9 event.
+W now armed last start end
+  Deliver the original row 2 reschedule event (bit 11).
+  S and W compare the machine transition, mask, callback fields, both
+  deadlines and the event at the head of the timer queue.
 E row bit mask admission option3 now expiry armed ready s0 s1 s2
   -> result fallback action state notice error mask signals ready flag retry timeout retryAt
   Dispatch one already delivered event. Start with packed state 0x80000000
   for row 0, 0x80000001 for row 1, or 2 for row 2. Global bit indices are
-  6 (a), 8 (j), 9 (d or k), 10 (L). The machine column is bit - 6.
+  6 (a), 7 (g), 8 (j), 9 (d or k), 10 (L). The machine column is bit - 6.
   Seed primary +112 with mask. Tracker +36 starts at 2, +40 and +308 at 0,
   +312 at ready, +176 at expiry, +224/228/232 at s0/s1/s2. s0 is negative.
   Armed bits 256 and 1024 seed +264 and +288 respectively. Result is the
@@ -28,7 +34,7 @@ Run with --game-root and --dependencies for an in-memory reference run.
 Use --dump to print input and original output pairs separated by a tab.
 Add --executable for comparison and optionally --report for a fresh JSON file.
 Service data and XRPC are unavailable. Admission is a signed fixture at the
-call site. No success processing, request generation or client execution.
+call site. No request generation, account input or client execution.
 """
 
 import argparse
@@ -73,21 +79,20 @@ def reference(game_root):
         expected.append(' '.join(map(str, outputs)))
         counts[group] += 1
 
-    # Only these instruction ranges and three intercepted imports are reachable.
-    # The entire success arm at 1002ABC7 is excluded, including its timer setup.
+    # Only these instruction ranges, fixed import hooks and logging sites are reachable.
     allowed = (
         (0x98C0, 0x98CC),    # Option lookup
         (0xC7DD, 0xC81E),    # Expired timer, stop before event dispatch
         (0x25CE0, 0x25D09),  # Primary tracker notice
         (0x25F00, 0x26142),  # Machine dispatch, packing and setup
         (0x29760, 0x2981B),  # Timer remove and insert
-        (0x2A990, 0x2ABC7),  # Admission, option, initial failure
-        (0x2AD0B, 0x2AD28),  # Remaining interval on failure
-        (0x2AD38, 0x2ADD9),  # Shared retry and mask restoration
-        (0x2ADE4, 0x2AE82),  # Timer cancellation, refresh failure and timeout
+        (0x2A990, 0x2ADD9),  # Admission, option, response handling and timers
+        (0x2AE90, 0x2AFBF),  # Tracker window reschedule
+        (0x2ADE0, 0x2AE82),  # Timer cancellation, refresh failure and timeout
         (0x2AFE0, 0x2AFFB),  # Tracker event route
         (0x2B030, 0x2B08C),  # Notice forwarding and callback
         (0x3BCD0, 0x3BD38),  # Unsigned clock division
+        (0x3BD40, 0x3BD74),  # Millisecond multiplication
     )
 
     def hook(uc, address, size, unused):
@@ -100,11 +105,16 @@ def reference(game_root):
             assert (get(top + 12), get(top + 16)) == (ea + 0x2B050, primary)
             uc.reg_write(UC_X86_REG_EAX, admission & 0xFFFFFFFF)
             uc.reg_write(UC_X86_REG_EIP, ea + 0x2A9D2)
+        elif off in (0x2AF94, 0x2AFB1):
+            # Skip the two diagnostic prints. The original caller cleans its stack.
+            uc.reg_write(UC_X86_REG_EIP, address + 5)
         elif off == 0x2AA20:
-            assert uc.reg_read(UC_X86_REG_EAX) == tracker and signed(get(tracker + 224)) < 0
+            assert uc.reg_read(UC_X86_REG_EAX) == tracker and signed(get(tracker + 224)) <= 0
             visited.append('initial' if uc.reg_read(UC_X86_REG_EDX) else 'refresh')
         elif off == 0x2A9F0:
             visited.append('option')
+        elif off == 0x2ADE0:
+            visited.append('cancel')
         elif off == 0x2AE60:
             visited.append('timeout')
         elif off == 0x25F56:
@@ -175,6 +185,7 @@ def reference(game_root):
         (2, 8): ('refresh_admission', 'admission'),
         (1, 9): ('initial_failure', 'initial'),
         (2, 9): ('refresh_failure', 'refresh'),
+        (2, 7): ('cancel', 'cancel'),
         (2, 10): ('timeout', 'timeout'),
     }
 
@@ -200,7 +211,7 @@ def reference(game_root):
         call(0x2AFE0, primary, bit)
         assert get(tracker + 4) == before and len(commits) == 1
         assert returns and len(returns) == len(visited)
-        assert visited == ([first, 'option'] if returns[0] < 0 else [first])
+        assert visited == ([first, 'option'] if bit == 7 or returns[0] < 0 else [first])
         if len(returns) == 2:
             assert returns[1] == option
         assert signals in ([], [0x40000000])
@@ -256,6 +267,9 @@ def reference(game_root):
     for mask, armed in itertools.product(masks, arms):
         event(2, 10, mask, armed=armed, ready=1)
 
+    for mask, armed, option in itertools.product(masks, arms, (0, 1, 7)):
+        event(2, 7, mask, option=option, armed=armed, ready=1)
+
     # Exercise both failure wrappers and the full 100..137 jump table with
     # ordinary out-of-range controls. Never supply a successful first word.
     failures = [(-1, 11, 22), (-11, 503, 121), (-7, 1, 128)]
@@ -271,6 +285,66 @@ def reference(game_root):
         ((-11, 17, 0), (-18, 0, 128), (-18, 0, 129)),
     ):
         event(2, 9, 0x5A5A5A5A, tick=tick, expiry=tick + delta, armed=armed, ready=1, status=status)
+
+    def clock_case(op, row, tick, armed, fields):
+        nonlocal now
+        now = tick
+        reset(0x240 if op == 'S' else 0xFC0)
+        put(tracker, 0x80000001 if row == 1 else 2)
+        put(tracker + 36, 2)
+        put(tracker + 312, 1)
+        u.mem_write(tracker + 308, b'\x01')
+        if armed & 256:
+            arm(retry, now + 300000, 256)
+        if armed & 1024:
+            arm(timeout, now + 180000, 1024)
+        if op == 'S':
+            lifetime, *words = fields
+            u.mem_write(tracker + 208, struct.pack('<4I', *words))
+            assert call(0x2B050, tracker + 184, 0, 0, 0, 0, lifetime, primary) == 0
+            assert signals == [512]
+            signals.clear()
+            call(0x2AFE0, primary, 9)
+            assert visited == ['initial' if row == 1 else 'refresh']
+            assert commits == ['d' if row == 1 else 'k']
+        else:
+            u.mem_write(tracker + 328, struct.pack('<3I', *fields))
+            call(0x2AFE0, primary, 11)
+            assert commits == ['M']
+        assert returns == [0]
+        def wide(offset):
+            return struct.unpack('<Q', u.mem_read(tracker + offset, 8))[0]
+        active = {timer for timer in (retry, timeout) if get(timer + 16)}
+        first = current = get(head)
+        last = 0
+        while current:
+            assert current in active
+            active.remove(current)
+            deadline = wide(current - tracker)
+            assert deadline >= last
+            last, current = deadline, get(current + 8)
+        assert not active
+        record(
+            {'d': 'initial_clock', 'k': 'renewal_clock', 'M': 'window'}[commits[0]],
+            (op, *((row,) if op == 'S' else ()), tick, armed, *fields),
+            (commits[0], get(tracker), get(tracker+36), get(primary+112), sum(signals),
+             wide(176), get(retry+16), wide(248), get(timeout+16), wide(272),
+             get(first+16) if first else 0, get(tracker+300), get(tracker+304),
+             u.mem_read(tracker+308, 1)[0], get(tracker+312),
+             get(tracker+320), get(tracker+324), get(tracker+328)),
+        )
+
+    for row, tick, armed, lifetime, seconds in itertools.product(
+        (1, 2), (1000, 1999, 0x100000021, 0xFFFFFFF0 * 1000 + 999), arms,
+        (0, 1, 359, 360, 361, 720, 0x7FFFFFFF, 0xFFFFFFFF),
+        ((0, 0), (180, 0), (0, 60), (600, 720)),
+    ):
+        clock_case('S', row, tick, armed, (lifetime, 17, seconds[0], 23, seconds[1]))
+    for start, span, armed, delta, previous in itertools.product(
+        (5000, 0xFFFFF100), (60, 1800, 1802, 7200), arms, (-1, 0, 1), (60, 61),
+    ):
+        clock_case('W', 2, (start + delta) * 1000 + 999, armed,
+                   (start - previous, start, (start + span) & 0xFFFFFFFF))
 
     # Start at the due-node branch of 1000C770. No wait or worker is entered.
     for mask, due in itertools.product((*masks, 256, 1024), (256, 1024, 1280, 0xD80)):
@@ -328,7 +402,7 @@ def main():
             limits=(
                 'Isolated tracker event actions, notices, callback words, error branches and due timers. '
                 'Clock, signal delivery, memory fill and admission are fixtures. Service data and XRPC '
-                'are unavailable. No success branch, request, worker or game execution.'
+                'are unavailable. Callback clocks use fixture values. No request, worker or game execution.'
             ),
         )
         with args.report.open('x', encoding='utf8') as fp:

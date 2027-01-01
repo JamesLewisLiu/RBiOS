@@ -124,6 +124,7 @@ struct Ea3EventLoop::Impl {
     const Flags flags;
     Ea3PrimaryClient::Clock clock;
     Timers timers;
+    Ea3TrackerEvents tracker;
     std::mutex mutex;
     std::condition_variable changed;
     State state;
@@ -134,7 +135,7 @@ struct Ea3EventLoop::Impl {
     Impl(AvsTasks &tasks, Ea3PrimaryClient &client, Ea3Xrpc &registry, Ea3ServiceList &services,
          const Routes &table, Flags flags, Ea3PrimaryClient::Clock clock)
         : tasks(tasks), client(client), registry(registry), services(services), table(table),
-          flags(flags), clock(std::move(clock)) {}
+          flags(flags), clock(std::move(clock)), tracker(client.trackerEvents()) {}
     void start(const BeforeRegister &before) {
         if (!clock)
             throw Error("Missing primary event clock");
@@ -197,7 +198,7 @@ struct Ea3EventLoop::Impl {
                 bits = client.waitEvents(next ? next->deadline - now : 0, expired);
             if (expired) {
                 if (next && next->kind == Kind::tracker)
-                    client.trackerEvents().expired(next->events);
+                    tracker.expired(next->events);
                 const auto due = timers.expire(client.state().operationMask);
                 bits = due.ready;
                 if (due.deferred)
@@ -320,8 +321,7 @@ struct Ea3EventLoop::Impl {
                 state.trackerAdmission = admission;
                 state.trackerSubmissionUnavailable = true;
             }
-            auto events = client.trackerEvents();
-            return {events.action(key,submission,flags.trackerOption,clock(),timers)};
+            return {tracker.action(key,submission,flags.trackerOption,clock(),timers)};
         }
         if (kind != Kind::services || (key != 'a' && key != 'f'))
             throw BoundaryReached{Boundary::activeMethod};

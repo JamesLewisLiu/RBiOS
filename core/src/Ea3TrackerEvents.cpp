@@ -23,20 +23,23 @@ Ea3TrackerEvents::Ea3TrackerEvents(AvsArenaSpan primary,AvsArenaSpan tracker) {
 
 int32_t Ea3TrackerEvents::admit(int32_t submission) {
     // 1002A990 disables the other tracker events only after actual admission.
-    if (submission < 0) return -1;
+    if (submission < 0 || phase_ != Phase::idle) return -1;
+    phase_ = Phase::submitted;
     put(mask_,value<uint32_t>(mask_) & ~pendingMask);
     return 0;
 }
 
-uint32_t Ea3TrackerEvents::receiveFailure(const Failure &reply) {
+uint32_t Ea3TrackerEvents::receiveReply(const Reply &reply) {
     // 1002B050 copies five callback words relative to the +184 request block.
     // The caller signals the completion bit after the entire snapshot is stored.
-    if (reply.result >= 0) throw Error("Expected a tracker failure callback");
+    if (phase_ != Phase::submitted || reply.result > 0)
+        throw Error("Unexpected tracker callback");
     put(tracker_+224,reply.result);
     put(tracker_+228,reply.transport);
     put(tracker_+232,reply.status);
     put(tracker_+236,reply.auxiliary);
     put(tracker_+240,reply.lifetime);
+    phase_ = Phase::received;
     return responseBit;
 }
 
@@ -56,15 +59,67 @@ void Ea3TrackerEvents::expired(uint32_t bits) {
 }
 void Ea3TrackerEvents::timeout(Ea3EventLoop::Timers &timers) {
     // 1002AE60 retires both embedded nodes without changing the event mask.
+    phase_ = Phase::idle;
     removeRetry(timers);
     removeTimeout(timers);
     put(tracker_+40,6000u);
 }
 
-int32_t Ea3TrackerEvents::processFailure(bool initial,uint64_t now,Ea3EventLoop::Timers &timers) {
+void Ea3TrackerEvents::scheduleRetry(uint64_t deadline,Ea3EventLoop::Timers &timers) {
+    put(tracker_+248,deadline);
+    put(tracker_+264,retryBit);
+    timers.arm(kind,deadline,retryBit);
+}
+
+void Ea3TrackerEvents::rescheduleWindow(uint64_t now,Ea3EventLoop::Timers &timers) {
+    // 1002AE90 uses wrapping seconds for the window, then widens to milliseconds.
+    const auto last = value<uint32_t>(tracker_+328);
+    const auto start = value<uint32_t>(tracker_+332);
+    if (last+60u >= start) return;
+    const auto seconds = uint32_t(now/1000);
+    uint32_t interval = 900, next = seconds;
+    if (seconds < start) {
+        const auto end = value<uint32_t>(tracker_+336);
+        interval = std::max(900u,(end-start)/2);
+        next = start+seconds%interval;
+    }
+    put(tracker_+176,uint64_t(next+interval)*1000);
+    removeRetry(timers);
+    scheduleRetry(uint64_t(next)*1000,timers);
+}
+
+void Ea3TrackerEvents::updateClocks(uint64_t now,Ea3EventLoop::Timers &timers) {
+    // 1002ABC7 sign-extends the lifetime before multiplying it by 1000.
+    const auto lifetime = value<int32_t>(tracker_+240);
+    const auto duration = int64_t(lifetime ? lifetime : 259200)*1000;
+    put(tracker_+176,now+uint64_t(duration));
+    put(tracker_+312,0u);
+    const auto seconds = uint32_t(now/1000);
+    const auto timeoutSeconds = value<uint32_t>(tracker_+212);
+    put(tracker_+300,value<uint32_t>(tracker_+208));
+    put(tracker_+304,timeoutSeconds ? seconds+timeoutSeconds : 0u);
+    // A zero duration clears +304 but does not unlink an earlier timeout.
+    if (timeoutSeconds) {
+        removeTimeout(timers);
+        const auto deadline = uint64_t(seconds+timeoutSeconds)*1000;
+        put(tracker_+272,deadline);
+        put(tracker_+288,timeoutBit);
+        timers.arm(kind,deadline,timeoutBit,Ea3EventLoop::Timers::Slot::trackerTimeout);
+    }
+    const auto secondary = value<uint32_t>(tracker_+220);
+    put(tracker_+320,value<uint32_t>(tracker_+216));
+    put(tracker_+324,secondary ? seconds+secondary : 0u);
+    tracker_[308] = 0;
+    put(tracker_+328,seconds);
+}
+
+int32_t Ea3TrackerEvents::processReply(bool initial,uint64_t now,Ea3EventLoop::Timers &timers) {
     // 1002AA00 and 1002AE40 call 1002AA20 with distinct initial/renewal modes.
+    // A zero-filled machine, a late completion or a duplicate event cannot
+    // count as a successful response.
+    if (phase_ != Phase::received) throw Error("Missing tracker callback");
+    phase_ = Phase::idle;
     const auto result = value<int32_t>(tracker_+224);
-    if (result >= 0) throw Error("Tracker reply processing requires a verified result");
     removeRetry(timers);
     const auto status = value<uint32_t>(tracker_+232);
     const bool service = result == -18;
@@ -74,7 +129,9 @@ int32_t Ea3TrackerEvents::processFailure(bool initial,uint64_t now,Ea3EventLoop:
         put(mask_,value<uint32_t>(mask_) | pendingMask);
         return -1;
     };
-    if (initial) {
+    if (result == 0) {
+        updateClocks(now,timers);
+    } else if (initial) {
         if (service) return reject(status);
         if (result == -11) return reject(value<uint32_t>(tracker_+228));
         return reject(900u-uint32_t(result));
@@ -88,13 +145,11 @@ int32_t Ea3TrackerEvents::processFailure(bool initial,uint64_t now,Ea3EventLoop:
         }
     }
     const auto expires = value<uint64_t>(tracker_+176);
-    if (expires <= now) return reject(5000);
+    if (result != 0 && expires <= now) return reject(5000);
     constexpr uint64_t minimum = 180000;
-    const auto delay = service && status == 128 ? minimum : std::max(minimum,(expires-now)/2);
-    const auto retryAt = now+delay;
-    put(tracker_+248,retryAt);
-    put(tracker_+264,retryBit);
-    timers.arm(kind,retryAt,retryBit);
+    const auto remaining = expires > now ? expires-now : 0;
+    const auto delay = service && status == 128 ? minimum : std::max(minimum,remaining/2);
+    scheduleRetry(now+delay,timers);
     put(mask_,value<uint32_t>(mask_) | pendingMask);
     return 0;
 }
@@ -104,9 +159,10 @@ int32_t Ea3TrackerEvents::action(char key,int32_t submission,uint32_t option3,ui
     switch (key) {
     case 'a': case 'j': return admit(submission);
     case 'b': case 'e': case 'h': return int32_t(option3); // 1002A9F0 -> 100098C4
-    case 'd': case 'k': return processFailure(key=='d',now,timers);
+    case 'd': case 'k': return processReply(key=='d',now,timers);
     case 'g': removeRetry(timers); return 0;
     case 'L': timeout(timers); return 0;
+    case 'M': rescheduleWindow(now,timers); return 0;
     default: throw Error("Unsupported tracker action");
     }
 }
