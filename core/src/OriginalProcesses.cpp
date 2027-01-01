@@ -1149,6 +1149,7 @@ struct OriginalProcesses::Impl {
     std::unique_ptr<OriginalTestNetworkCheck> testNetworkCheck;
     std::unique_ptr<OriginalTestShopName> testShopName;
     std::array<char,25> shopNameEdit{};
+    std::unique_ptr<OriginalTestBookkeeping> testBookkeeping;
     std::unique_ptr<OriginalTestClock> testClock;
     std::unique_ptr<OriginalTestGame> testGame;
     std::unique_ptr<OriginalTestSystemInfo> testSystemInfo;
@@ -11539,6 +11540,13 @@ struct OriginalProcesses::Impl {
             scene = createScene(OriginalTestGame::sceneSize, OriginalTestGame::tag);
             testGame = std::make_unique<OriginalTestGame>(*b.content,testPage->controls(),
                 testPage->cabinetRecord(),b.game);
+        } else if (id == OriginalTestBookkeeping::id && level == 4 && testFlow && testPage &&
+                   !testBookkeeping && row->factory == OriginalTestBookkeeping::factory) {
+            auto &b = testFlow->bindings();
+            if (!b.content || !b.content->bookkeeping) throw Error("Missing BOOKKEEPING table");
+            scene = createScene(OriginalTestBookkeeping::sceneSize, OriginalTestBookkeeping::tag);
+            testBookkeeping = std::make_unique<OriginalTestBookkeeping>(*b.content->bookkeeping,
+                testPage->controls(),testPage->cabinetRecord(),b.bookkeeping);
         } else if (id == OriginalTestClock::id && level == 4 && testFlow && testPage &&
                    !testClock && row->factory == OriginalTestClock::factory) {
             auto &b = testFlow->bindings();
@@ -11592,6 +11600,7 @@ struct OriginalProcesses::Impl {
             if (id == OriginalTestNetwork::id) testNetwork.reset();
             if (id == OriginalTestNetworkCheck::id) testNetworkCheck.reset();
             if (id == OriginalTestShopName::id) testShopName.reset();
+            if (id == OriginalTestBookkeeping::id) testBookkeeping.reset();
             if (id == OriginalTestClock::id) testClock.reset();
             if (id == OriginalTestGame::id) testGame.reset();
             if (id == OriginalTestSystemInfo::id) testSystemInfo.reset();
@@ -12054,6 +12063,14 @@ struct OriginalProcesses::Impl {
             testGame->initialize(scene,at(handler));
             break;
         }
+        case OriginalTestBookkeeping::id: {
+            const auto owner = target(find(id)+12);
+            // 100DC970 embeds the update and draw callbacks in the owner.
+            link(owner,128,owner);
+            link(owner,200,owner);
+            testBookkeeping->initialize(scene);
+            break;
+        }
         case OriginalTestClock::id: {
             const auto owner = target(find(id)+12);
             const auto handler = create(OriginalTestClock::callbackSize);
@@ -12328,9 +12345,11 @@ struct OriginalProcesses::Impl {
         }
         case OriginalTestNetwork::id:
         case OriginalTestGame::id:
+        case OriginalTestBookkeeping::id:
         case OriginalTestClock::id:
         case OriginalTestSystemInfo::id: {
             const auto request = id == OriginalTestNetwork::id ? testNetwork->update(frame,m != nullptr)
+                : id == OriginalTestBookkeeping::id ? testBookkeeping->update(frame,m != nullptr)
                 : id == OriginalTestClock::id ? testClock->update(frame,m != nullptr)
                 : id == OriginalTestGame::id ? testGame->update(frame,m != nullptr)
                 : testSystemInfo->update(frame,m != nullptr);
@@ -12370,6 +12389,7 @@ struct OriginalProcesses::Impl {
                     case OriginalTestDisplay::color:
                     case OriginalTestSound::id: return true;
                     case OriginalTestNetwork::id: return text && bool(text->network);
+                    case OriginalTestBookkeeping::id: return text && bool(text->bookkeeping);
                     case OriginalTestClock::id: return text && bool(text->clock);
                     case OriginalTestGame::id: return text && !text->game.title.empty();
                     case OriginalTestSystemInfo::id: return text && bool(text->systemInfo);
@@ -12658,6 +12678,9 @@ struct OriginalProcesses::Impl {
             case OriginalTestGame::id:
                 testGame->draw(out);
                 break;
+            case OriginalTestBookkeeping::id:
+                testBookkeeping->draw(out);
+                break;
             case OriginalTestClock::id:
                 testClock->draw(out);
                 break;
@@ -12785,6 +12808,9 @@ struct OriginalProcesses::Impl {
             testGame->exit();
             testGame.reset();
             if (word(at(owner,224))) release(target(at(owner,224)));
+        } else if (id == OriginalTestBookkeeping::id) {
+            testBookkeeping->exit();
+            testBookkeeping.reset();
         } else if (id == OriginalTestClock::id) {
             testClock->exit();
             testClock.reset();
@@ -12943,6 +12969,7 @@ struct OriginalProcesses::Impl {
         testNetworkCheck.reset();
         testShopName.reset();
         testNetwork.reset();
+        testBookkeeping.reset();
         testClock.reset();
         testGame.reset();
         testSystemInfo.reset();

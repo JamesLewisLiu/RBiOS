@@ -1180,6 +1180,13 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                                   },
                                   [&s] { return s.localNetwork.state().serviceState == 0; }}};
         pages.clock.milliseconds = [&avsClock] { return avsClock.milliseconds(0); };
+        pages.bookkeeping.milliseconds = pages.clock.milliseconds;
+        pages.bookkeeping.activeMilliseconds = [&avsClock] { return avsClock.milliseconds(1); };
+        pages.bookkeeping.timer = &app.gameData->testCabinet().timer;
+        pages.bookkeeping.region = s.info.region;
+        pages.bookkeeping.command = [&books](auto cmd,uint32_t a,uint32_t b) {
+            return books.command(cmd,a,b);
+        };
         pages.clock.save = [&launcher](const auto &record) { return launcher.writeTestClock(record); };
         pages.clock.bookkeeping = [&books](auto command,uint32_t a,uint32_t b) { books.command(command,a,b); };
         pages.game.region = s.info.region;

@@ -765,6 +765,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     unsigned scaleSides = 0, phaseSides = 0;
     unsigned clockFrames = 0, networkFrames = 0, systemFrames = 0, unavailableFrames = 0;
     unsigned networkChecks = 0, extraSettingsWrites = 0;
+    unsigned bookPages = 0, bookFrames = 0, bookReads = 0;
     unsigned checksDrawn = 0, shopDraws = 0, shopCells = 0, netQuestions = 0, netDiscards = 0;
     unsigned gameOptionsFrames = 0, gamePrompts = 0, gameDiscards = 0, clockWarnings = 0;
     unsigned continuationResets = 0;
@@ -886,6 +887,17 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     if (line.text == tables.test.game.clockWarning) ++clockWarnings;
                     if (line.text == tables.test.sound.question) ++gamePrompts;
                     if (line.text == tables.test.sound.unchanged) ++gameDiscards;
+                }
+            }
+            if (id == 51 && end.contains(51)) {
+                ++bookFrames;
+                CHECK(!frame.glyphs.empty() && tables.test.bookkeeping);
+                const auto &titles = tables.test.bookkeeping->pages;
+                for (const auto &l : commands.labels) {
+                    CHECK(l.text.find("UNAVAILABLE") == std::string::npos);
+                    if (l.y == 34)
+                        for (unsigned i=0; i<titles.size(); ++i)
+                            if (l.text == titles[i]) bookPages |= 1u<<i;
                 }
             }
             if (id == 49 && end.contains(49)) {
@@ -2983,6 +2995,8 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 } wait;
                 Ea3BookkeepingData book;
                 book.begin(41000);
+                using BookCommand = Ea3BookkeepingData::Command;
+                book.command(BookCommand::enable,1,1,41000);
                 OriginalTestBindings test{};
                 test.render = post.render;
                 test.content = &tables.test;
@@ -3004,6 +3018,16 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 };
                 test.network.save = [&](const auto &) { ++extraSettingsWrites; return false; };
                 test.clock.milliseconds = [] { return 1798701723000ull; };
+                test.bookkeeping.milliseconds = test.clock.milliseconds;
+                test.bookkeeping.activeMilliseconds = [] { return 41000ull; };
+                test.bookkeeping.timer = &data.testCabinet().timer;
+                test.bookkeeping.command = [&](auto cmd,uint32_t a,uint32_t b) {
+                    CHECK(cmd == BookCommand::enabled || cmd == BookCommand::series ||
+                          cmd == BookCommand::summary || cmd == BookCommand::time ||
+                          cmd == BookCommand::variableSum || cmd == BookCommand::duration);
+                    ++bookReads;
+                    return book.command(cmd,a,b,41000);
+                };
                 test.clock.save = [&](const auto &) { ++extraSettingsWrites; return false; };
                 test.systemInfo.softIdCode = "MBR:J:A:A:2019121100";
                 test.systemInfo.avs2Version = "2.15.8 r6631";
@@ -3185,16 +3209,26 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 CHECK(std::equal(originalNet.begin(),originalNet.end(),cabinet.data+248));
                 std::cerr << "NETWORK OPTIONS name frames=" << shopDraws << " characters=" << shopCells
                           << " check frames=" << checksDrawn << " discarded=" << netDiscards << '\n';
-                tap(1); tap(1); tap(4);
+                tap(1); tap(4);
+                CHECK(end.contains(51) && bookFrames && bookReads);
+                for (unsigned page=0; page<4; ++page) tap(3);
+                CHECK(bookPages == 31);
+                tap(2); tap(3);
+                tap(4);
+                waitForMain(51,5);
+                CHECK(!extraSettingsWrites);
+                std::cerr << "BOOKKEEPING frames=" << bookFrames << " pages=" << bookPages
+                          << " reads=" << bookReads << " writes=0\n";
+                tap(1); tap(4);
                 CHECK(end.contains(52) && clockFrames);
                 tap(0); tap(4);
-                waitForMain(52,5);
+                waitForMain(52,6);
                 tap(1); tap(1); tap(1); tap(4);
                 CHECK(end.contains(65) && systemFrames);
                 CHECK(port.set(CabinetControls::Key::service,true));
                 parentFrame();
                 CHECK(port.set(CabinetControls::Key::service,false));
-                waitForMain(65,6);
+                waitForMain(65,7);
                 tap(0); tap(4); // Unavailable factory reset must not tear down the owner.
                 CHECK(end.contains(38) && !end.contains(66) && unavailableFrames && !extraSettingsWrites);
                 std::cerr << "TEST 48 -> 38 -> 52 -> 38 -> 65 -> 38 network=" << networkFrames
@@ -3205,7 +3239,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 CHECK(!end.contains(38) && !end.contains(3) && end.contains(4) && end.contains(2));
                 CHECK(!end.state().testActive && !runtime.shop.testing && entries.back() == 4);
                 CHECK(!bm.state().progressLayers[0] && word(post.render.data+736) == 0xffffffffu);
-                std::cerr << "TEST touch 38 -> 39 -> 42 -> 39 -> 38 -> 63 -> 38 -> 64 -> 38 -> 48 -> 50 -> 48 -> 49 -> 48 -> 49 -> 48 -> 38 -> 52 -> 38 -> 65 -> 38 -> 3 -> 2 -> 4 grids="
+                std::cerr << "TEST touch 38 -> 39 -> 42 -> 39 -> 38 -> 63 -> 38 -> 64 -> 38 -> 48 -> 50 -> 48 -> 49 -> 48 -> 49 -> 48 -> 38 -> 51 -> 38 -> 52 -> 38 -> 65 -> 38 -> 3 -> 2 -> 4 grids="
                           << touchCheckGrids << " markers=" << touchCheckMarkers << '\n';
                 end.stop();
             } else end.stop();

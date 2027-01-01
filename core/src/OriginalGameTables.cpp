@@ -2,6 +2,7 @@
 #include "rb/OriginalTestNetwork.hpp"
 #include "rb/OriginalTestNetworkCheck.hpp"
 #include "rb/OriginalTestShopName.hpp"
+#include "rb/OriginalTestBookkeeping.hpp"
 #include "rb/OriginalTestClock.hpp"
 #include "rb/OriginalTestSystemInfo.hpp"
 #include "rb/OriginalGameData.hpp"
@@ -118,6 +119,9 @@ OriginalGameTables OriginalGameTables::read(const Bytes &pe) {
         if (row.id == OriginalTestShopName::id && row.factory == OriginalTestShopName::factory)
             tables.test.shopName = std::make_shared<OriginalTestShopNameContent>(
                 OriginalTestShopName::read(pe));
+        if (row.id == OriginalTestBookkeeping::id && row.factory == OriginalTestBookkeeping::factory)
+            tables.test.bookkeeping = std::make_shared<OriginalTestBookkeepingContent>(
+                OriginalTestBookkeeping::read(pe));
         if (row.id == OriginalTestClock::id && row.factory == OriginalTestClock::factory)
             tables.test.clock = std::make_shared<OriginalTestClockContent>(OriginalTestClock::read(pe));
         if (row.id == OriginalTestSystemInfo::id && row.factory == OriginalTestSystemInfo::factory)

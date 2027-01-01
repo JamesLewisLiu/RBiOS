@@ -1,5 +1,7 @@
 # Current status
 
+[BOOKKEEPING](ORIGINAL_TEST_BOOKKEEPING.md) now runs under main TEST, including the five data views, submenu, confirmations, clock warning and return. Production counter access is read-only.
+
 [NETWORK CHECK and SHOP NAME SETTING](ORIGINAL_TEST_NETWORK.md) now run inside NETWORK OPTIONS. Configured iPads can supply the game with a local IPv4 snapshot. Diagnostics separately identify discovery, interface selection and unavailable tracker submission. The authenticated cabinet session remains unimplemented.
 
 [The build 254 iPad crash](IPAD_STARTUP_CRASH_254.md) occurred in first-use CFNetwork configuration on a small AVS worker stack. Darwin workers now reserve more native stack space and the startup log reports major phases before handoff.

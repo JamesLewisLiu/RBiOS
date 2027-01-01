@@ -5,6 +5,7 @@
 #include "rb/OriginalTestNetwork.hpp"
 #include "rb/OriginalTestNetworkCheck.hpp"
 #include "rb/OriginalTestShopName.hpp"
+#include "rb/OriginalTestBookkeeping.hpp"
 #include "rb/OriginalTestClock.hpp"
 #include "rb/OriginalTestGame.hpp"
 #include "rb/OriginalTestSystemInfo.hpp"
@@ -27,6 +28,7 @@ struct OriginalTestBindings {
     OriginalTestGame::Services game{};
     OriginalTestSystemInfo::Services systemInfo{};
     OriginalTestNetworkCheck::Services networkCheck{};
+    OriginalTestBookkeeping::Services bookkeeping{};
 };
 
 class OriginalTestFlow {
