@@ -1,5 +1,7 @@
 #import "RBServiceTransport.hpp"
 #include <algorithm>
+#include <arpa/inet.h>
+#include <cstring>
 #include <pthread.h>
 #import <dispatch/dispatch.h>
 #include <string_view>
@@ -40,12 +42,32 @@ NSURL *serviceURL(const std::string &endpoint) {
 }
 } // namespace
 
+uint32_t rb::directServicePeerIPv4(NSURL *endpoint, NSURLSessionTaskMetrics *metrics) {
+    // Only the final transaction can describe the delivered reply. Never fall
+    // back to an earlier attempt if the final load lacks a direct address.
+    NSURLSessionTaskTransactionMetrics *load = metrics.transactionMetrics.lastObject;
+    if (!endpoint || !load || metrics.redirectCount ||
+        load.resourceFetchType != NSURLSessionTaskMetricsResourceFetchTypeNetworkLoad ||
+        load.isProxyConnection ||
+        ![load.request.URL.absoluteString isEqualToString:endpoint.absoluteString] ||
+        ![load.response.URL.absoluteString isEqualToString:endpoint.absoluteString])
+        return 0;
+
+    NSString *address = load.remoteAddress;
+    const char *text = address.UTF8String;
+    in_addr peer{};
+    if (!text || std::strlen(text) != address.length || inet_pton(AF_INET, text, &peer) != 1)
+        return 0;
+    return peer.s_addr; // Keep the four octets in memory order.
+}
+
 // A session retains its delegate through invalidation. No callback borrows the
 // worker's request, cancellation flag or stack, even after an early return.
 @interface RBServiceReceiver : NSObject <NSURLSessionDataDelegate> {
   @public
     dispatch_semaphore_t completed;
     rb::NetworkResponse response;
+    uint32_t observedPeerIPv4;
     NSError *error;
     BOOL invalidResponse;
     rb::ServiceCheckpoint checkpoint;
@@ -123,10 +145,20 @@ NSURL *serviceURL(const std::string &endpoint) {
 }
 
 - (void)URLSession:(NSURLSession *)session
+                          task:(NSURLSessionTask *)task
+    didFinishCollectingMetrics:(NSURLSessionTaskMetrics *)metrics {
+    if (!invalidResponse)
+        observedPeerIPv4 = rb::directServicePeerIPv4(task.originalRequest.URL, metrics);
+}
+
+- (void)URLSession:(NSURLSession *)session
                     task:(NSURLSessionTask *)task
     didCompleteWithError:(NSError *)failure {
     if (invalidResponse) return;
     error = failure;
+    // A refused redirect can leave the metrics redirect count at zero.
+    if (!failure && (response.status < 300 || response.status >= 400))
+        response.directPeerIPv4 = observedPeerIPv4;
     dispatch_semaphore_signal(completed);
 }
 @end

@@ -1,5 +1,6 @@
 #include "rb/Ea3Discovery.hpp"
 #include "rb/Ea3Config.hpp"
+#include "rb/Ea3Response.hpp"
 #include <algorithm>
 #include <string_view>
 
@@ -54,19 +55,6 @@ bool xmlResponse(const Bytes &bytes) {
     }
 }
 
-// AVS appends one NUL to attribute values. Never truncate an embedded NUL.
-std::string_view attribute(const Bytes &value) {
-    if (value.empty())
-        return {};
-    return {reinterpret_cast<const char *>(value.data()), value.size() - (value.back() == 0)};
-}
-bool element(const Property &node, std::string_view name) {
-    return node.name == name && node.type == 1 && !node.array && node.value.empty();
-}
-bool accepted(const Property &node) {
-    const auto status = node.attributes.find("status");
-    return status == node.attributes.end() || attribute(status->second) == "0";
-}
 bool serviceName(std::string_view name) {
     const auto alnum = [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
@@ -77,19 +65,21 @@ bool serviceName(std::string_view name) {
            });
 }
 Ea3Discovery::Result services(const Property &root) {
-    if (!element(root, "response") || root.children.size() != 1 ||
-        !element(root.children.front(), "services"))
+    const auto *method = ea3response::method(root,"services");
+    if (!method)
         return {{}, "Invalid service response."};
-    const auto &list = root.children.front();
-    if (!accepted(root) || !accepted(list))
+    const auto &list = *method;
+    if (!ea3response::accepted(root) || !ea3response::accepted(list))
         return {{}, "Service discovery rejected."};
+    using ea3response::attribute;
     if (list.children.empty())
         return {{}, "Empty service list."};
 
     Ea3Discovery::Result result;
     for (const auto &item : list.children) {
         const auto name = item.attributes.find("name"), url = item.attributes.find("url");
-        if (!element(item, "item") || !item.children.empty() || !accepted(item) ||
+        if (!ea3response::element(item, "item") || !item.children.empty() ||
+            !ea3response::accepted(item) ||
             name == item.attributes.end() || url == item.attributes.end() ||
             !serviceName(attribute(name->second)))
             return {{}, "Invalid service item."};
@@ -141,6 +131,7 @@ Ea3Discovery::Result Ea3Discovery::fetch() const {
             return {{}, reason};
         auto result = services(document.root);
         result.httpStatus = response.status;
+        if (result.success) result.directPeerIPv4 = response.directPeerIPv4;
         if (const auto reason = interruption())
             return {{}, reason};
         return result;

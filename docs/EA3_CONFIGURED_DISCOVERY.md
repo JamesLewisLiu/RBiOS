@@ -32,6 +32,14 @@ services.get request failed admission locally with -7 before any HTTP work.
   cancellation and caps replies at 256 KiB. XML and AVS binary responses
   are checked before use. The XML decoder accepts escaped query separators.
   Neither the returned URLs nor private fields are copied to shared logs.
+- The Apple adapter can retain the direct IPv4 peer of the final URLSession
+  transaction. Only a validated discovery publishes the observation. Rows
+  with the same protocol, host and port can reuse that address for this
+  publication. A different host, port or protocol gets no address from it.
+  A proxy, cached response, redirect, missing metrics or IPv6-only route
+  contributes no IPv4 observation. Numeric addresses remain independent.
+  The next successful publication replaces all observations. No extra
+  queries are sent and no peer address is included in shared logs.
 - The Service URL panel reports the latest discovery. Entering
   [NETWORK CHECK](ORIGINAL_TEST_NETWORK.md) requests another list through
   the worker and refreshes the [tracker decision](EA3_TRACKER_EVENTS.md)

@@ -43,7 +43,8 @@ class Ea3ServiceList {
     State state() const;
     // Rebuild the inactive table with the bootstrap URL and decoded service
     // items. The response envelope and service mode are separate consumers.
-    void publish(const std::vector<Item> &items);
+    // A direct peer is evidence only for this publication and bootstrap origin.
+    void publish(const std::vector<Item> &items, uint32_t directPeerIPv4 = 0);
     std::optional<Endpoint> lookup(std::string_view name) const;
     bool watch(std::string_view name, Callback, void *);
     void unwatch(std::string_view name, Callback, void *);

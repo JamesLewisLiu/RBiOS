@@ -178,6 +178,31 @@ void serviceTests(Rig &r) {
         list.publish({});
         CHECK(list.waitForScan(11, 3000) && list.state().remaining == first.remaining);
     }
+    {
+        auto list = r.open({2048, "https://Cabinet.invalid:8443/entry", 2, 1});
+        const std::vector<List::Item> routes = {{"pcbtracker","https://cabinet.invalid:8443/tracker/"},
+            {"wrongport","https://cabinet.invalid:8080/"},
+            {"other","https://cabinet.invalid.other:8443/"},
+            {"plain","http://cabinet.invalid:8443/"},
+            {"numeric","https://192.0.2.3:8443/"}};
+        list.publish(routes,0x110200c0);
+        CHECK(list.waitForScan(2,3000));
+        CHECK(list.lookup("services") && list.lookup("services")->address==0x110200c0);
+        CHECK(list.lookup("pcbtracker") && list.lookup("pcbtracker")->address==0x110200c0);
+        CHECK(!list.lookup("wrongport") && !list.lookup("other") && !list.lookup("plain"));
+        CHECK(list.lookup("numeric") && list.lookup("numeric")->address==0x030200c0);
+        list.publish({routes.front()},0x120200c0);
+        CHECK(list.waitForScan(3,3000));
+        CHECK(list.lookup("pcbtracker") && list.lookup("pcbtracker")->address==0x120200c0);
+        CHECK(!list.state().retries);
+        list.publish(routes);
+        CHECK(list.waitForScan(4,3000) && !list.lookup("pcbtracker") && !list.lookup("services"));
+    }
+    {
+        auto list = r.open({2048, "http://192.0.2.2/custom/", 2, 1});
+        list.publish({{"pcbtracker","http://cabinet.invalid/"}},0x110200c0);
+        CHECK(list.lookup("services")->address==0x020200c0 && !list.lookup("pcbtracker"));
+    }
     for (auto token : {first.mutex, first.event, first.task, first.alarm, first.notifyPool})
         CHECK(!r.descriptors.lookup(token));
     r.clean();

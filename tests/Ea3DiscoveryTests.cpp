@@ -76,7 +76,7 @@ struct Rig {
     }
 };
 void rejected(const Result &result) {
-    CHECK(!result.success && result.items.empty() && !result.summary.empty());
+    CHECK(!result.success && !result.directPeerIPv4 && result.items.empty() && !result.summary.empty());
     CHECK(result.summary.find(".invalid") == std::string::npos);
     CHECK(result.summary.find("PRIVATE") == std::string::npos);
 }
@@ -119,7 +119,7 @@ void requests() {
     services.children.push_back(item("shop", "https://192.0.2.1/"));
     for (auto &attribute : services.children.front().attributes)
         attribute.second.push_back(0);
-    r.mock->response = {201, document.encode()};
+    r.mock->response = {201, document.encode(), 0x110200c0};
     unsigned xmlCalls = 0;
     r.discovery.decodeXml = [&](const Bytes &) {
         ++xmlCalls;
@@ -127,6 +127,9 @@ void requests() {
     };
     const auto second = r.fetch();
     CHECK(second.success && second.items.size() == 4 && !xmlCalls);
+    CHECK(second.directPeerIPv4==0x110200c0);
+    r.mock->response.status=503;
+    rejected(r.fetch());
     CHECK(second.items[0] == first.items[0] && second.items[1].first == "facility.c");
     CHECK(second.items[1].second == "http://options.invalid/?v=3");
     CHECK(second.items[2].second == "https://lobby.invalid" &&

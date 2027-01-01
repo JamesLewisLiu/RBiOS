@@ -1,4 +1,5 @@
 #include "rb/Ea3TrackerEvents.hpp"
+#include "PropertyWire.hpp"
 #include <cstring>
 #include <iostream>
 
@@ -54,6 +55,20 @@ struct Rig {
         CHECK(live == (at(264) | at(288)));
     }
 };
+constexpr const char *names[] = {"time","limit","ecenable","eclimit"};
+using Attributes = std::vector<std::pair<std::string,Bytes>>;
+PropertyDocument response(const Attributes &attrs) {
+    AvsXmlPropertyBuilder xml(0x80,false);
+    xml.begin("response",{});
+    xml.begin("pcbtracker",attrs);
+    xml.end("pcbtracker");
+    xml.end("response");
+    return xml.finish();
+}
+Bytes number(uint32_t value) {
+    const auto text = std::to_string(value);
+    return Bytes(text.begin(),text.end());
+}
 void batch() {
     char op;
     while (std::cin >> op) {
@@ -87,6 +102,26 @@ void batch() {
                       << (notify ? 0x40000000u : 0) << ' ' << s.at(312) << ' '
                       << unsigned(s.record[308]) << ' ' << s.at(264) << ' ' << s.at(288) << ' '
                       << (s.at(264) ? load<uint64_t>(s.record.data()+248) : 0) << '\n';
+        } else if (op=='P') {
+            Attributes attrs;
+            for (auto name : names) {
+                std::string token;
+                CHECK(std::cin >> token);
+                if (token!="-") attrs.emplace_back(name,token=="_" ? Bytes{} : property_wire::unhex(token));
+            }
+            const auto xml=response(attrs);
+            const auto binary=PropertyDocument::decode(xml.encode());
+            Rig b;
+            const auto accept=[](Rig &rig,const Property &root) {
+                CHECK(!rig.tracker.admit(0));
+                CHECK(rig.tracker.receiveReply({},&root)==Tracker::responseBit);
+            };
+            accept(s,xml.root);
+            accept(b,binary.root);
+            for (size_t i=208; i<=220; i+=4) {
+                CHECK(s.at(i)==b.at(i));
+                std::cout << s.at(i) << (i==220 ? '\n' : ' ');
+            }
         } else if (op=='S' || op=='W') {
             uint32_t row=2,armed;
             uint64_t now;
@@ -96,14 +131,22 @@ void batch() {
             s.record[308]=1;
             Tracker::Reply reply{};
             if (op=='S') CHECK(std::cin >> reply.lifetime);
-            for (size_t i=op=='S' ? 208 : 328; i<=(op=='S' ? 220 : 336); i+=4) {
-                uint32_t word;
-                CHECK(std::cin >> word);
-                store(s.record.data()+i,word);
-            }
             if (op=='S') {
+                Attributes attrs;
+                for (auto name : names) {
+                    uint32_t word;
+                    CHECK(std::cin >> word);
+                    attrs.emplace_back(name,number(word));
+                }
+                const auto document=response(attrs);
                 CHECK(s.tracker.admit(0)==0);
-                CHECK(s.tracker.receiveReply(reply)==Tracker::responseBit);
+                CHECK(s.tracker.receiveReply(reply,&document.root)==Tracker::responseBit);
+            } else {
+                for (size_t i=328; i<=336; i+=4) {
+                    uint32_t word;
+                    CHECK(std::cin >> word);
+                    store(s.record.data()+i,word);
+                }
             }
             const auto step = s.engine.dispatch(op=='S' ? 3 : 5,[&](Kind kind,char key) {
                 CHECK(kind==Kind::tracker);
@@ -151,14 +194,35 @@ void clockSequence() {
             return Ea3StateMachine::ActionResult{s.tracker.action(key,0,1,now,s.timers)};
         });
     };
-    const auto complete=[&] { return s.tracker.receiveReply({0,0,0,0,0}); };
+    const auto document=response({{"limit",number(180)}});
+    const auto complete=[&] { return s.tracker.receiveReply({},&document.root); };
     CHECK(rejects(complete));
     CHECK(dispatch(0).action=='a' && s.mask()==0x240);
     CHECK(s.tracker.admit(0)<0);
     CHECK(rejects([&] { dispatch(3); }));
     CHECK(rejects([&] { s.tracker.receiveReply({1,0,0,0,0}); }));
     CHECK(!s.timers.first() && s.at(312)==1);
-    store(s.record.data()+212,180u);
+    CHECK(rejects([&] { s.tracker.receiveReply({}); }));
+    const auto malformed=[&](Property root) {
+        CHECK(rejects([&] { s.tracker.receiveReply({},&root); }));
+        CHECK(!s.at(208) && !s.at(212) && !s.at(216) && !s.at(220));
+    };
+    auto invalid=document.root;
+    invalid.name="call";
+    malformed(invalid);
+    invalid=document.root;
+    invalid.children[0].name="services";
+    malformed(invalid);
+    invalid=document.root;
+    invalid.children.push_back(document.root.children[0]);
+    malformed(invalid);
+    invalid=document.root;
+    invalid.attributes["status"]={'1',0};
+    malformed(invalid);
+    malformed(response({{"status",number(128)}}).root);
+    invalid=response({{"time",number(1)}}).root;
+    invalid.children[0].attributes["eclimit"]={'1',0,'2',0};
+    malformed(invalid);
     CHECK(complete()==Tracker::responseBit && rejects(complete));
     auto accepted=dispatch(3);
     CHECK(accepted.action=='d' && accepted.notify==3 && s.mask()==0xfc0);
@@ -171,8 +235,9 @@ void clockSequence() {
 
     now=10000;
     CHECK(dispatch(2).action=='j' && s.mask()==0x240);
-    store(s.record.data()+212,0u);
-    CHECK(s.tracker.receiveReply({0,0,0,0,361})==Tracker::responseBit);
+    CHECK(!s.at(212));
+    const auto renewed=response({});
+    CHECK(s.tracker.receiveReply({0,0,0,0,361},&renewed.root)==Tracker::responseBit);
     CHECK(dispatch(3).action=='k' && s.at(304)==0);
     CHECK(s.timers.first()->deadline==181000 && load<uint64_t>(s.record.data()+248)==190500);
     s.verifyTimers();

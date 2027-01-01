@@ -5,6 +5,7 @@
 #import "../ios/RBServiceTransport.hpp"
 #import <XCTest/XCTest.h>
 #import <dispatch/dispatch.h>
+#include <cstring>
 #include <optional>
 #include <string_view>
 
@@ -72,6 +73,25 @@ NSData *postedBytes(NSURLRequest *request) {
     return [NSData dataWithBytes:buffer length:used];
 }
 } // namespace
+
+// NSURLProtocol does not supply socket metrics. Stand in for the read-only
+// Foundation objects with just the getters used by the peer filter.
+@interface RBServiceTransactionStub : NSObject
+@property(nonatomic, copy) NSURLRequest *request;
+@property(nonatomic, strong) NSURLResponse *response;
+@property(nonatomic) NSURLSessionTaskMetricsResourceFetchType resourceFetchType;
+@property(nonatomic, getter=isProxyConnection) BOOL proxyConnection;
+@property(nonatomic, copy) NSString *remoteAddress;
+@end
+@implementation RBServiceTransactionStub
+@end
+
+@interface RBServiceMetricsStub : NSObject
+@property(nonatomic) NSUInteger redirectCount;
+@property(nonatomic, copy) NSArray<RBServiceTransactionStub *> *transactionMetrics;
+@end
+@implementation RBServiceMetricsStub
+@end
 
 @interface RBServiceMockProtocol : NSURLProtocol
 @end
@@ -274,11 +294,68 @@ NSData *postedBytes(NSURLRequest *request) {
     }];
 }
 
+- (void)testDirectPeerRequiresAnObservedIPv4NetworkLoad {
+    NSURL *endpoint = [NSURL URLWithString:@"https://service.invalid:8443/base/discover"];
+    auto *metrics = [RBServiceMetricsStub new];
+    auto peer = [&] {
+        return rb::directServicePeerIPv4(endpoint, (NSURLSessionTaskMetrics *)metrics);
+    };
+    XCTAssertEqual(rb::directServicePeerIPv4(endpoint, nil), 0u);
+    XCTAssertEqual(peer(), 0u);
+
+    auto *load = [RBServiceTransactionStub new];
+    load.request = [NSURLRequest requestWithURL:endpoint];
+    load.response = [[NSHTTPURLResponse alloc] initWithURL:endpoint statusCode:200
+        HTTPVersion:@"HTTP/1.1" headerFields:nil];
+    load.resourceFetchType = NSURLSessionTaskMetricsResourceFetchTypeNetworkLoad;
+    metrics.transactionMetrics = @[ load ];
+    XCTAssertEqual(peer(), 0u);
+    for (NSString *invalid in @[ @"", @"2001:db8::1", @"::ffff:192.0.2.17", @"192.0.2.256",
+                                @"192.0.2.17:443", @"192.0.2.17\0extra" ]) {
+        load.remoteAddress = invalid;
+        XCTAssertEqual(peer(), 0u);
+    }
+
+    load.remoteAddress = @"192.0.2.17";
+    const uint8_t octets[] = {192, 0, 2, 17};
+    const uint32_t observed = peer();
+    XCTAssertEqual(std::memcmp(&observed, octets, sizeof(octets)), 0);
+
+    auto *retry = [RBServiceTransactionStub new];
+    retry.request = load.request;
+    retry.response = load.response;
+    retry.resourceFetchType = NSURLSessionTaskMetricsResourceFetchTypeNetworkLoad;
+    metrics.transactionMetrics = @[ load, retry ];
+    XCTAssertEqual(peer(), 0u);
+    metrics.transactionMetrics = @[ load ];
+
+    load.proxyConnection = YES;
+    XCTAssertEqual(peer(), 0u);
+    load.proxyConnection = NO;
+    metrics.redirectCount = 1;
+    XCTAssertEqual(peer(), 0u);
+    metrics.redirectCount = 0;
+    load.resourceFetchType = NSURLSessionTaskMetricsResourceFetchTypeLocalCache;
+    XCTAssertEqual(peer(), 0u);
+    load.resourceFetchType = NSURLSessionTaskMetricsResourceFetchTypeUnknown;
+    XCTAssertEqual(peer(), 0u);
+    load.resourceFetchType = NSURLSessionTaskMetricsResourceFetchTypeNetworkLoad;
+
+    NSURL *other = [NSURL URLWithString:@"https://service.invalid:8443/other"];
+    load.request = [NSURLRequest requestWithURL:other];
+    XCTAssertEqual(peer(), 0u);
+    load.request = [NSURLRequest requestWithURL:endpoint];
+    load.response = [[NSHTTPURLResponse alloc] initWithURL:other statusCode:200
+        HTTPVersion:@"HTTP/1.1" headerFields:nil];
+    XCTAssertEqual(peer(), 0u);
+}
+
 - (void)testRawDiscoveryPostAndReply {
     [self onWorker:^(NetworkTransport &transport) {
       auto request = discovery("https://service.invalid:8443/base/discover");
       auto response = transport.send(request, std::atomic_bool{false});
       XCTAssertEqual(response.status, 201);
+      XCTAssertEqual(response.directPeerIPv4, 0u);
       const rb::Bytes expected{'o', 'k', 0, 0xff};
       XCTAssertTrue(response.body == expected);
     }];
@@ -299,6 +376,7 @@ NSData *postedBytes(NSURLRequest *request) {
       auto response =
           transport.send(discovery("https://service.invalid/redirect"), std::atomic_bool{false});
       XCTAssertEqual(response.status, 307);
+      XCTAssertEqual(response.directPeerIPv4, 0u);
     }];
 }
 

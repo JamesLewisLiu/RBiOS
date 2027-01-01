@@ -19,6 +19,7 @@ struct Table {
     struct Entry {
         uint32_t name, protocol, host, path, address;
         uint16_t port;
+        bool observed = false;
     };
     AvsStringBuffer strings;
     std::array<Entry, 32> rows{};
@@ -45,6 +46,27 @@ struct Table {
         }
         const auto address = Ea3ServiceList::resolve(parsed.host, resolver);
         rows[count++] = {first, first + 1, first + 2, first + 3, address.value_or(0), parsed.port};
+    }
+    void bindDirectPeer(uint32_t address) {
+        // Only reuse the actual HTTP connection's peer for the configured
+        // scheme, host and port. Never resolve a new host from the service list.
+        if (!address || !count || rows[0].address || strings.at(rows[0].name)!="services")
+            return;
+        const auto same=[](std::string_view a,std::string_view b) {
+            const auto lower=[](char c) { return c>='A' && c<='Z' ? c+('a'-'A') : int(c); };
+            return a.size()==b.size() && std::equal(a.begin(),a.end(),b.begin(),
+                [&](char x,char y) { return lower(x)==lower(y); });
+        };
+        const auto &origin = rows[0];
+        for (size_t i=0; i<count; ++i) {
+            auto &entry = rows[i];
+            if (!entry.address && entry.port==origin.port &&
+                same(strings.at(entry.protocol),strings.at(origin.protocol)) &&
+                same(strings.at(entry.host),strings.at(origin.host))) {
+                entry.address = address;
+                entry.observed = true;
+            }
+        }
     }
     const Entry *find(std::string_view name) const {
         for (size_t i = 0; i < count; ++i)
@@ -222,7 +244,7 @@ struct Ea3ServiceList::Impl {
         while (!watchers.empty())
             erase(watchers.size() - 1);
     }
-    void publish(const std::vector<Item> &items) {
+    void publish(const std::vector<Item> &items, uint32_t peer = 0) {
         // Only one inactive bank exists. Never block a notifier holding the
         // recursive service mutex behind a writer that is about to swap.
         if (writing.test_and_set())
@@ -235,11 +257,13 @@ struct Ea3ServiceList::Impl {
         } release{writing};
         next->clear();
         next->append("services", initial, resolver);
+        const bool hasBootstrap = next->count==1;
         for (const auto &item : items) {
             if (item.first.find('\0') != std::string::npos)
                 throw Error("Invalid EA3 service name");
             next->append(item.first, item.second, resolver);
         }
+        if (hasBootstrap) next->bindDirectPeer(peer);
         std::lock_guard<AvsServiceMutex> swap(mutex);
         std::swap(current, next);
         ++revision;
@@ -276,6 +300,7 @@ struct Ea3ServiceList::Impl {
         const auto generation = revision;
         bool complete = true;
         for (size_t i = 0; i < current->count; ++i) {
+            if (current->rows[i].observed) continue;
             const std::string host(current->strings.at(current->rows[i].host));
             lock.unlock();
             auto value = Ea3ServiceList::resolve(host, resolver);
@@ -367,8 +392,8 @@ Ea3ServiceList::State Ea3ServiceList::state() const {
     }
     return info;
 }
-void Ea3ServiceList::publish(const std::vector<Item> &items) {
-    impl_->publish(items);
+void Ea3ServiceList::publish(const std::vector<Item> &items, uint32_t directPeerIPv4) {
+    impl_->publish(items,directPeerIPv4);
 }
 std::optional<Ea3ServiceList::Endpoint> Ea3ServiceList::lookup(std::string_view name) const {
     std::lock_guard<AvsServiceMutex> lock(impl_->mutex);

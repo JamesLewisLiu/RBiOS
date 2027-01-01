@@ -4,6 +4,9 @@ One independent case per line. Fields are space-separated decimal integers
 except the command and committed action letters. Times are unsigned 64-bit
 milliseconds. Admission, s0, result and fallback are signed, other words u32.
 
+P time limit ecenable eclimit
+  Attribute bytes are hex. A dash omits a field and an underscore is empty.
+  Compare the four words produced by the original AVS XML and EA3 readers.
 S row now armed lifetime value1 seconds1 value2 seconds2
   Deliver an isolated result callback followed by the actual bit 9 event.
 W now armed last start end
@@ -51,6 +54,65 @@ from verify_ea3_bootstrap import map_pair
 
 def signed(word):
     return word if word < 0x80000000 else word - 0x100000000
+
+
+def response_attributes(game_root):
+    """Read only in-memory XML fixtures through the original AVS and EA3 readers."""
+    from unicorn import UC_HOOK_CODE
+    from unicorn.x86_const import UC_X86_REG_EAX, UC_X86_REG_EIP, UC_X86_REG_ESP
+
+    u, avs, ea, _, _, arena, stack, end, _, _, _ = map_pair(game_root)
+    source, offset = b'', 0
+    read = end + 64
+    document, size = 0x9000000, 0x100000
+    u.mem_map(document, size)
+
+    def reader(uc, address, length, data):
+        nonlocal offset
+        sp = uc.reg_read(UC_X86_REG_ESP)
+        ret, _, target, count = struct.unpack('<4I', uc.mem_read(sp, 16))
+        chunk = source[offset:offset + count]
+        offset += len(chunk)
+        if chunk:
+            uc.mem_write(target, chunk)
+        uc.reg_write(UC_X86_REG_EAX, len(chunk))
+        uc.reg_write(UC_X86_REG_ESP, sp + 4)
+        uc.reg_write(UC_X86_REG_EIP, ret)
+
+    u.hook_add(UC_HOOK_CODE, reader, begin=read, end=read)
+
+    def call(address, *args):
+        sp = stack + 60000
+        u.mem_write(sp, struct.pack('<I' + 'I'*len(args), end, *args))
+        u.reg_write(UC_X86_REG_ESP, sp)
+        u.emu_start(address, end, count=1000000)
+        assert u.reg_read(UC_X86_REG_EIP) == end
+        return u.reg_read(UC_X86_REG_EAX)
+
+    node_path, work, args = arena, arena + 64, arena + 256
+    u.mem_write(node_path, b'pcbtracker\0')
+    names = ('time', 'limit', 'ecenable', 'eclimit')
+    samples = [None, '', '0', '1', '  120', '0020', '0x20', '-2', '+73', '9abc', 'foo',
+               '4294967295', '4294967296', '99999999999999', '999999999999999',
+               '9999999999999999', '99999999999999999', '9'*40]
+    cases = [tuple(value if j == i else str(10+j) for j in range(4))
+             for i, value in itertools.product(range(4), samples)]
+    cases.extend(tuple(str(70+i) if bit else None for i, bit in enumerate(bits))
+                 for bits in itertools.product((False, True), repeat=4))
+    for values in cases:
+        attrs = ''.join(f' {name}="{v}"' for name, v in zip(names, values) if v is not None)
+        source = ('<?xml version="1.0" encoding="Shift-JIS"?><pcbtracker' + attrs + '/>').encode()
+        offset = 0
+        prop = call(avs + 0xB080, 0x1017, document, size)
+        assert prop and call(avs + 0xB180, prop, 0, read, 0) < 0x80000000
+        root = call(avs + 0xCC40, prop, 0, node_path)
+        assert root
+        u.mem_write(work, b'\xA5'*40)
+        assert call(ea + 0x29C10, work, args) == 1
+        assert not any(u.mem_read(work + 24, 16))
+        assert call(ea + 0x29A00, work, root) == 1
+        tokens = ['-' if v is None else v.encode().hex() or '_' for v in values]
+        yield ('P', *tokens), struct.unpack('<4I', u.mem_read(work + 24, 16))
 
 
 def reference(game_root):
@@ -359,6 +421,8 @@ def reference(game_root):
         assert signals == ([due & ~mask] if due & ~mask else [])
         assert get(sp + 12) == due & mask
         record('masked_timer', ('M', mask, due), (get(sp + 12), sum(signals)))
+    for inputs, outputs in response_attributes(game_root):
+        record('response_attributes', inputs, outputs)
     return commands, expected, counts, hashes
 
 

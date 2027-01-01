@@ -1,4 +1,5 @@
 #include "rb/Ea3TrackerEvents.hpp"
+#include "rb/Ea3Response.hpp"
 #include <algorithm>
 #include <cstring>
 
@@ -11,6 +12,26 @@ template <class T> T value(const uint8_t *p) {
 }
 template <class T> void put(uint8_t *p,T n) { std::memcpy(p,&n,sizeof(T)); }
 constexpr auto kind = Ea3StateMachine::Kind::tracker;
+
+// 10029A00 uses a 16-byte AVS attribute buffer and ordinal 233 with base 10.
+// The x86 accumulator wraps at 32 bits and stops at the first non-digit.
+uint32_t trackerWord(const Property &method,const char *name) {
+    const auto it = method.attributes.find(name);
+    if (it==method.attributes.end()) return 0;
+    auto text = ea3response::attribute(it->second);
+    if (text.find('\0')!=text.npos) throw Error("Invalid tracker attribute");
+    if (text.size()>=16) return 0;
+    while (!text.empty() && (text.front()==' ' || (text.front()>='\t' && text.front()<='\r')))
+        text.remove_prefix(1);
+    const bool negative = !text.empty() && text.front()=='-';
+    if (negative || (!text.empty() && text.front()=='+')) text.remove_prefix(1);
+    uint32_t number = 0;
+    for (const char c : text) {
+        if (c<'0' || c>'9') break;
+        number = number*10u+uint32_t(c-'0');
+    }
+    return negative ? 0u-number : number;
+}
 } // namespace
 
 Ea3TrackerEvents::Ea3TrackerEvents(AvsArenaSpan primary,AvsArenaSpan tracker) {
@@ -24,16 +45,26 @@ Ea3TrackerEvents::Ea3TrackerEvents(AvsArenaSpan primary,AvsArenaSpan tracker) {
 int32_t Ea3TrackerEvents::admit(int32_t submission) {
     // 1002A990 disables the other tracker events only after actual admission.
     if (submission < 0 || phase_ != Phase::idle) return -1;
+    // 10029C10 clears the four response words on every submission.
+    std::memset(tracker_+208,0,16);
     phase_ = Phase::submitted;
     put(mask_,value<uint32_t>(mask_) & ~pendingMask);
     return 0;
 }
 
-uint32_t Ea3TrackerEvents::receiveReply(const Reply &reply) {
+uint32_t Ea3TrackerEvents::receiveReply(const Reply &reply,const Property *response) {
     // 1002B050 copies five callback words relative to the +184 request block.
     // The caller signals the completion bit after the entire snapshot is stored.
     if (phase_ != Phase::submitted || reply.result > 0)
         throw Error("Unexpected tracker callback");
+    if (reply.result==0) {
+        const auto *method = response ? ea3response::method(*response,"pcbtracker") : nullptr;
+        if (!method || !ea3response::accepted(*response) || !ea3response::accepted(*method))
+            throw Error("Missing or rejected tracker response");
+        const uint32_t words[] = {trackerWord(*method,"time"), trackerWord(*method,"limit"),
+                                  trackerWord(*method,"ecenable"), trackerWord(*method,"eclimit")};
+        std::memcpy(tracker_+208,words,sizeof(words));
+    }
     put(tracker_+224,reply.result);
     put(tracker_+228,reply.transport);
     put(tracker_+232,reply.status);

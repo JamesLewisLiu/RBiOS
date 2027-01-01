@@ -31,6 +31,8 @@ struct NetworkRequest {
 struct NetworkResponse {
     int status = 200;
     Bytes body;
+    // IPv4 octets in memory order. Zero if the transport did not observe a direct peer.
+    uint32_t directPeerIPv4 = 0;
 };
 class NetworkTransport {
   public:

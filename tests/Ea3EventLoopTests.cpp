@@ -63,9 +63,11 @@ struct ServiceServer final : NetworkTransport {
     unsigned calls = 0;
     bool respond = true;
     std::string trackerURL;
+    std::string endpoint = "http://10.9.0.19:18083/custom/";
+    uint32_t peer = 0;
     NetworkResponse send(const NetworkRequest &request, const std::atomic_bool &) override {
         ++calls;
-        CHECK(request.endpoint == "http://10.9.0.19:18083/custom/");
+        CHECK(request.endpoint == endpoint);
         const std::string body(request.body.begin(),request.body.end());
         CHECK(body.find("services method=\"get\"") != body.npos && body.find("srcid") == body.npos);
         if (!respond) return {503,{}};
@@ -79,7 +81,7 @@ struct ServiceServer final : NetworkTransport {
             item.attributes["name"] = text("","pcbtracker").value;
             item.attributes["url"] = text("",trackerURL).value;
         }
-        return {200,doc.encode()};
+        return {200,doc.encode(),peer};
     }
 };
 std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = false,
@@ -109,7 +111,7 @@ std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = fal
         discovery = std::make_shared<Ea3Discovery>();
         discovery->transport = server;
         discovery->cancelled = std::make_shared<std::atomic_bool>(false);
-        discovery->endpoint = input.url = "http://10.9.0.19:18083/custom/";
+        discovery->endpoint = input.url = server->endpoint;
         discovery->onRefresh = [&](const std::string &list,const std::string &tracker) {
             refreshes.emplace_back(list,tracker);
             if (refreshes.size()==1) throw Error("Diagnostic sink unavailable");
@@ -167,11 +169,17 @@ std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = fal
             CHECK(loop.refreshDiscovery() && loop.waitForRefresh(3000));
             CHECK(server->calls==5 && loop.state().trackerAdvertised && loop.state().trackerAdmission==-7);
             CHECK(refreshes.size()==4 && refreshes.back().second.find("No resolved")!=std::string::npos);
-            server->trackerURL = "http://192.0.2.21:1234/test/";
+            if (trackerOption) {
+                server->trackerURL = "http://192.0.2.21:1234/test/";
+            } else {
+                server->trackerURL = "https://unresolved.invalid/endpoint/";
+                server->peer = 0x150200c0;
+            }
             CHECK(loop.refreshDiscovery() && loop.waitForRefresh(3000));
             const auto ready = loop.state();
             CHECK(server->calls==6 && ready.trackerAdvertised && !ready.trackerAdmission);
             CHECK(ready.trackerSubmissionUnavailable && ready.trackerAttempts > 2);
+            CHECK(list.lookup("pcbtracker") && list.lookup("pcbtracker")->address==0x150200c0);
             CHECK(refreshes.size()==5 && refreshes.back().second.find("endpoint resolved")!=std::string::npos);
             CHECK(refreshes.back().second.find("192.0.2.21")==std::string::npos);
             CHECK(client.notices().machines[size_t(Kind::tracker)].status==1);
@@ -295,6 +303,7 @@ int main(int argc, char **argv) {
         for (bool ok : {true,false}) {
             auto server = std::make_shared<ServiceServer>();
             server->respond = ok;
+            if (!ok) server->endpoint = "https://unresolved.invalid/custom/";
             run(r,true,true,true,false,false,server,ok ? 1u : 0u);
             r.clean();
         }

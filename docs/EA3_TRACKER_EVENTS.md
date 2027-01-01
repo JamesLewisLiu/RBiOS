@@ -35,6 +35,7 @@ The owner serializes all machine actions on the primary worker.
 | Address | Recovered behavior |
 | --- | --- |
 | `1000DA40`, `1000D29C` | Use the XRPC workspace, option, registered binding, halt flag and service table before attempting a submission. The tracker always looks up its own published route. |
+| `10029C10`, `10029A00` | Clear +208 through +223 at submission. Read time, limit, ecenable and eclimit from the pcbtracker method node into four consecutive words. |
 | `1002A990` | Initial and renewal actions preserve the mask on rejection. An admitted operation clears mask bits `0xD80`. |
 | `1002A9F0`, `100098C4` | Read option word 3 for the b, e and h branches. Both settings are exercised without changing the production configuration. |
 | `1002B050` | Copy five result words to +224 through +240 before signaling bit `0x200`. The native owner consumes each received callback once. |
@@ -49,6 +50,19 @@ normal resume call. The worker releases the primary mutex for transport,
 publishes a valid list and dispatches bit 15 through cD or gD. The group
 then rechecks the tracker against the updated table. UI delivery runs
 asynchronously on the main queue and ignores cancelled sessions.
+
+## Property response
+
+The operation receives a decoded AVS property tree. The shared envelope
+reader checks for one expected method in a response and rejects nonzero
+root or method status. A zero callback result without a valid method
+cannot advance the machine. No transport invokes this reader yet.
+
+The original reader requests 16 bytes per attribute from AVS ordinal 158.
+A missing value or a value longer than 15 bytes leaves the cleared word
+unchanged. AVS ordinal 233 reads a decimal prefix with optional whitespace
+and sign, stops at the first non-digit and wraps at 32 bits. Malformed
+embedded NULs are rejected before publishing any of the four words.
 
 ## Callback clocks
 
@@ -81,10 +95,12 @@ It never contacts an endpoint or constructs a player identity.
 python -B tools/verify_ea3_tracker_events.py --game-root <root> --dependencies <dependencies> --executable <rbea3trackerevents> --report <new-json>
 ```
 
-The 1,996 comparisons cover four callback copies, 180 admission outcomes,
+The 2,084 comparisons cover four callback copies, 180 admission outcomes,
 24 timeouts, 72 cancellations, 90 initial failures, 378 renewal failures,
 512 initial clocks, 512 renewal clocks, 192 rescheduling windows and
-32 masked timer cases. The [primary event comparison](EA3_EVENT_LOOP.md) covers eight
+32 masked timer cases plus 88 property cases. The latter run the original
+AVS XML reader and the EA3 attribute reader, then compare the four words
+against native XML and binary property trees. The [primary event comparison](EA3_EVENT_LOOP.md) covers eight
 startup sequences, 16,384 group combinations, 80 timer sequences and
 204 share updates. The native integration test alternates HTTP 503 and
 200, changes and removes the tracker endpoint, cancels refresh and throws
@@ -94,6 +110,6 @@ discovery transport.
 A separate native sequence carries one record through initial admission,
 completion, renewal and timeout. Its clock checks include the retained
 timeout and duplicate-event rejection. No actual server payload was used.
-Wire decoding of tracker replies, live cabinet registration, card access,
+Live XRPC delivery, cabinet registration, card access,
 authenticated sessions, real-device timing and later online calls remain
 unverified.

@@ -276,7 +276,7 @@ struct Ea3EventLoop::Impl {
         auto result = discovery->fetch();
         if (result.success) {
             try {
-                services.publish(result.items);
+                services.publish(result.items,result.directPeerIPv4);
             } catch (const std::exception &) {
                 result.success = false;
                 result.summary = "Service list publication failed.";

@@ -18,6 +18,7 @@ class Ea3Discovery {
         std::string summary;
         bool success = false;
         int httpStatus = 0;
+        uint32_t directPeerIPv4 = 0;
     };
     Result fetch() const;
 };
