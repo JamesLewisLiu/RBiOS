@@ -1,25 +1,45 @@
 #include "rb/Ea3EventLoop.hpp"
 #include "rb/AvsThreadLocal.hpp"
+#include "rb/Ea3TrackerEvents.hpp"
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
 
 namespace rb {
-void Ea3EventLoop::Timers::arm(Kind kind, uint64_t deadline, uint32_t events) {
-    if (size_t(kind) >= nodes_.size() || !events)
+std::string Ea3EventLoop::State::trackerSummary() const {
+    if (!trackerSubmissionUnavailable) return {};
+    if (!trackerAdmission)
+        return "pcbtracker endpoint resolved. Cabinet registration is not implemented.";
+    switch (*trackerAdmission) {
+    case -7:
+        return trackerAdvertised ? "No resolved pcbtracker endpoint in the EA3 table."
+                                 : "The service list omitted pcbtracker.";
+    case -8: case -9: return "Invalid pcbtracker service path.";
+    case -5: return "The EA3 client halted external submissions.";
+    case -4: return "The pcbtracker.alive method is missing.";
+    case -3: return "The EA3 service option is off.";
+    case -2: return "The XRPC worker is unavailable.";
+    case -1: return "Not enough EA3 request memory.";
+    default: return "Tracker admission failed.";
+    }
+}
+
+void Ea3EventLoop::Timers::arm(Kind kind, uint64_t deadline, uint32_t events, Slot slot) {
+    if (size_t(kind) > size_t(Kind::aps) || !events ||
+        (slot != Slot::primary && !(kind == Kind::tracker && slot == Slot::trackerTimeout)))
         throw Error("Invalid EA3 timer");
-    cancel(kind);
+    cancel(kind,slot);
     size_t i = count_++;
     while (i && nodes_[i - 1].deadline >= deadline) {
         nodes_[i] = nodes_[i - 1];
         --i;
     }
-    nodes_[i] = {kind, deadline, events};
+    nodes_[i] = {kind, deadline, events, slot};
 }
-bool Ea3EventLoop::Timers::cancel(Kind kind) {
+bool Ea3EventLoop::Timers::cancel(Kind kind, Slot slot) {
     for (size_t i = 0; i < count_; ++i)
-        if (nodes_[i].kind == kind) {
+        if (nodes_[i].kind == kind && nodes_[i].slot == slot) {
             for (size_t j = i + 1; j < count_; ++j)
                 nodes_[j - 1] = nodes_[j];
             --count_;
@@ -36,7 +56,7 @@ Ea3EventLoop::Timers::Due Ea3EventLoop::Timers::expire(uint32_t mask) {
     if (!count_)
         throw Error("EA3 timer wait ended without a timer");
     const auto next = nodes_.front();
-    cancel(next.kind);
+    cancel(next.kind,next.slot);
     return {next.events & mask, next.events & ~mask};
 }
 namespace {
@@ -108,7 +128,7 @@ struct Ea3EventLoop::Impl {
     std::condition_variable changed;
     State state;
     bool bound = false, abandoned = false;
-    bool settled = false, queued = false;
+    bool settled = false, queued = false, refreshStarted = false;
     std::shared_ptr<Ea3Discovery> discovery;
     std::atomic_bool requested{false};
     Impl(AvsTasks &tasks, Ea3PrimaryClient &client, Ea3Xrpc &registry, Ea3ServiceList &services,
@@ -176,6 +196,8 @@ struct Ea3EventLoop::Impl {
             if (!expired)
                 bits = client.waitEvents(next ? next->deadline - now : 0, expired);
             if (expired) {
+                if (next && next->kind == Kind::tracker)
+                    client.trackerEvents().expired(next->events);
                 const auto due = timers.expire(client.state().operationMask);
                 bits = due.ready;
                 if (due.deferred)
@@ -190,13 +212,29 @@ struct Ea3EventLoop::Impl {
                 if (!route)
                     throw Error("Unbound EA3 event bit");
                 if (route->special) {
-                    if (index == 29 && requested.exchange(false))
-                        fetchList();
-                    else if (index == 28 || index == 30)
+                    if (index == 29 && requested.exchange(false)) {
+                        // A manual refresh goes through the same machine and
+                        // reply event as startup. Never publish a detached list
+                        // while leaving a previous failure notice in force.
+                        const auto view = client.notices();
+                        const auto status = view.machines[size_t(Kind::services)].status;
+                        if (status == 3) {
+                            if (!client.signalEvents(1u<<14))
+                                throw Error("Cannot request a service refresh");
+                        } else if (status != 2) {
+                            client.resumeServices();
+                        }
+                    } else if (index == 28 || index == 30)
                         group();
                 } else {
                     client.dispatch(lookup(route->ownerOffset), route->index,
                                     [&](Kind kind, char key) { return action(kind, key); });
+                    if (index == 15 && discovery) {
+                        const auto view = client.notices();
+                        if (view.machines[size_t(Kind::services)].status == 3 &&
+                            view.machines[size_t(Kind::tracker)].status == 1)
+                            client.resumeServices();
+                    }
                     // Dispatch holds the primary core mutex. Perform I/O only
                     // after leaving it. Event 15 is the services cD result.
                     if (queued) {
@@ -208,12 +246,27 @@ struct Ea3EventLoop::Impl {
                 }
                 const bool trackerStopped = index == 30 && discovery &&
                     client.notices().machines[size_t(Kind::tracker)].status == 1;
-                std::lock_guard<std::mutex> guard(mutex);
+                std::unique_lock<std::mutex> guard(mutex);
                 if (state.dispatches < state.firstEvents.size())
                     state.firstEvents[state.dispatches] = 1u << index;
                 ++state.dispatches;
-                if (route->special && state.attempts && (state.group == 1 || trackerStopped))
+                const bool renewalRefused = index == 14 && state.admission && *state.admission < 0;
+                if (renewalRefused || (index == 30 && state.attempts && (state.group == 1 || trackerStopped))) {
                     settled = true;
+                    if (state.refreshing && !requested.load() && refreshStarted) {
+                        if (discovery && discovery->onRefresh) {
+                            const auto snapshot = state;
+                            guard.unlock();
+                            try {
+                                discovery->onRefresh(snapshot.discoverySummary,snapshot.trackerSummary());
+                            } catch (...) {
+                                // Diagnostics never control the EA3 worker.
+                            }
+                            guard.lock();
+                        }
+                        state.refreshing = refreshStarted = false;
+                    }
+                }
                 changed.notify_all();
             }
         }
@@ -232,7 +285,12 @@ struct Ea3EventLoop::Impl {
         state.discoverySummary = result.httpStatus ?
             "HTTP " + std::to_string(result.httpStatus) + " / " + result.summary : std::move(result.summary);
         state.discovered = result.success;
-        state.refreshing = false;
+        state.trackerAdmission.reset();
+        state.trackerSubmissionUnavailable = false;
+        state.trackerAdvertised = result.success &&
+            std::any_of(result.items.begin(),result.items.end(),[](const auto &item) {
+                return item.first == "pcbtracker";
+            });
     }
     void group() {
         const auto decision = decide(client.notices(), flags, state.group);
@@ -241,16 +299,29 @@ struct Ea3EventLoop::Impl {
         state.group = decision.group;
     }
     Ea3StateMachine::ActionResult action(Kind kind, char key) {
-        if (discovery && kind == Kind::services && key == 'c') {
+        if (discovery && kind == Kind::services && key == 'R') {
+            // A rejected renewal preserves the current list. The previous
+            // successful notice will not signal a new group evaluation.
+            return {0};
+        }
+        if (discovery && kind == Kind::services && (key == 'c' || key == 'g')) {
             std::lock_guard<std::mutex> guard(mutex);
             return {state.discovered ? 0 : -1};
         }
-        // Discovery alone cannot register a cabinet. Refuse the unbound
-        // tracker submission locally and let its failure program run.
-        if (discovery && kind == Kind::tracker && (key == 'a' || key == 'b')) {
-            std::lock_guard<std::mutex> guard(mutex);
-            state.trackerSubmissionUnavailable = true;
-            return {key == 'a' ? -1 : 0};
+        if (discovery && kind == Kind::tracker) {
+            int32_t submission = -1;
+            if (key == 'a' || key == 'j') {
+                const auto admission = client.prepareTracker(registry,services,flags.service);
+                // Reaching a usable endpoint is distinct from a submitted,
+                // authorized cabinet transaction. No live sender is bound.
+                submission = admission.value_or(-1);
+                std::lock_guard<std::mutex> guard(mutex);
+                ++state.trackerAttempts;
+                state.trackerAdmission = admission;
+                state.trackerSubmissionUnavailable = true;
+            }
+            auto events = client.trackerEvents();
+            return {events.action(key,submission,flags.trackerOption,clock(),timers)};
         }
         if (kind != Kind::services || (key != 'a' && key != 'f'))
             throw BoundaryReached{Boundary::activeMethod};
@@ -265,6 +336,15 @@ struct Ea3EventLoop::Impl {
             std::lock_guard<std::mutex> guard(mutex);
             ++state.attempts;
             state.admission = admission;
+            if (state.refreshing && !requested.load()) {
+                refreshStarted = true;
+                if (admission && *admission < 0) {
+                    state.discoverySummary = "Service request declined locally (" +
+                        std::to_string(*admission) + ").";
+                    state.trackerAdmission.reset();
+                    state.trackerSubmissionUnavailable = state.trackerAdvertised = false;
+                }
+            }
         }
         if (!admission)
             throw BoundaryReached{Boundary::serviceRequest};
@@ -307,7 +387,8 @@ Ea3EventLoop::State Ea3EventLoop::state() const {
 }
 bool Ea3EventLoop::refreshDiscovery() {
     auto &s = *impl_;
-    if (!s.discovery) return false;
+    if (!s.discovery || !s.flags.service || !s.discovery->transport || !s.discovery->cancelled ||
+        s.discovery->cancelled->load()) return false;
     {
         std::lock_guard<std::mutex> guard(s.mutex);
         if (s.state.refreshing) return true;
@@ -320,6 +401,13 @@ bool Ea3EventLoop::refreshDiscovery() {
     std::lock_guard<std::mutex> guard(s.mutex);
     s.state.refreshing = false;
     return false;
+}
+bool Ea3EventLoop::waitForRefresh(uint32_t ms) const {
+    std::unique_lock<std::mutex> lock(impl_->mutex);
+    return impl_->changed.wait_for(lock, std::chrono::milliseconds(ms), [&] {
+        return !impl_->state.refreshing || impl_->state.failed ||
+               impl_->state.boundary != Boundary::none;
+    }) && !impl_->state.refreshing && !impl_->state.failed && impl_->state.boundary == Boundary::none;
 }
 bool Ea3EventLoop::waitForDispatches(uint32_t count, uint32_t ms) const {
     std::unique_lock<std::mutex> lock(impl_->mutex);

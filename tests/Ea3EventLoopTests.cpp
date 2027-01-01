@@ -62,6 +62,7 @@ Property text(std::string name, std::string value) {
 struct ServiceServer final : NetworkTransport {
     unsigned calls = 0;
     bool respond = true;
+    std::string trackerURL;
     NetworkResponse send(const NetworkRequest &request, const std::atomic_bool &) override {
         ++calls;
         CHECK(request.endpoint == "http://10.9.0.19:18083/custom/");
@@ -73,11 +74,17 @@ struct ServiceServer final : NetworkTransport {
         entry.attributes["url"] = text("","http://10.9.0.19:18083/game/").value;
         PropertyDocument doc;
         doc.root = node("response",{node("services",{entry})});
+        if (!trackerURL.empty()) {
+            auto &item = doc.root.children.front().children.emplace_back(node("item"));
+            item.attributes["name"] = text("","pcbtracker").value;
+            item.attributes["url"] = text("",trackerURL).value;
+        }
         return {200,doc.encode()};
     }
 };
 std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = false,
-                bool cancel = false, std::shared_ptr<ServiceServer> server = {}) {
+                bool cancel = false, std::shared_ptr<ServiceServer> server = {},
+                uint32_t trackerOption = 1) {
     auto cfg =
         node("ea3", {node("soft", {text("model", "MBR"), text("dest", "J"), text("spec", "A"),
                                    text("rev", "A"), text("ext", "2019121100")}),
@@ -97,11 +104,16 @@ std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = fal
     Ea3Xrpc::ServiceListInput input{
         2048, resolved ? "http://192.0.2.1/" : "http://fixture.invalid/services/", 8, 1};
     std::shared_ptr<Ea3Discovery> discovery;
+    std::vector<std::pair<std::string,std::string>> refreshes;
     if (server) {
         discovery = std::make_shared<Ea3Discovery>();
         discovery->transport = server;
         discovery->cancelled = std::make_shared<std::atomic_bool>(false);
         discovery->endpoint = input.url = "http://10.9.0.19:18083/custom/";
+        discovery->onRefresh = [&](const std::string &list,const std::string &tracker) {
+            refreshes.emplace_back(list,tracker);
+            if (refreshes.size()==1) throw Error("Diagnostic sink unavailable");
+        };
     }
     Ea3ServiceList list(r.d, r.m, r.sync, r.heap, r.tasks, r.alarms, input);
     Ea3ClientSetup::Arguments args{};
@@ -115,7 +127,7 @@ std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = fal
     std::ostringstream row;
     uint32_t task = 0;
     {
-        Loop loop(r.tasks, client, x, list, Loop::routes(), {on, pcb, true}, clock, [&] {
+        Loop loop(r.tasks, client, x, list, Loop::routes(), {on, pcb, true, trackerOption}, clock, [&] {
             if (cancel)
                 throw Error("cancelled");
         },discovery);
@@ -127,6 +139,8 @@ std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = fal
             CHECK(s.boundary == Loop::Boundary::none && s.attempts == 1 && s.admission == 0);
             CHECK(server->calls == 1 && s.discovered == server->respond);
             CHECK(s.trackerSubmissionUnavailable == server->respond);
+            CHECK(s.trackerAttempts == unsigned(server->respond) && !s.trackerAdvertised);
+            if (server->respond) CHECK(s.trackerAdmission == -7);
             const auto notices = client.notices();
             CHECK(notices.machines[0].status == (server->respond ? 3u : 1u));
             if (server->respond) {
@@ -136,8 +150,43 @@ std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = fal
                 CHECK(!list.lookup("local2") && s.discoverySummary.find("503") != std::string::npos);
             }
             CHECK(loop.refreshDiscovery());
-            CHECK(loop.waitForDispatches(s.dispatches+1,3000));
+            CHECK(loop.waitForRefresh(3000));
             CHECK(!loop.state().refreshing && server->calls==2);
+            CHECK(loop.state().attempts == 2 && loop.state().trackerAttempts == 2 * unsigned(server->respond));
+            server->respond = !server->respond;
+            CHECK(loop.refreshDiscovery() && loop.waitForRefresh(3000));
+            CHECK(loop.state().discovered == server->respond && server->calls == 3);
+            CHECK(client.notices().machines[0].status == (server->respond ? 3u : 1u));
+            CHECK(loop.state().trackerSubmissionUnavailable == server->respond);
+            server->respond = true;
+            CHECK(loop.refreshDiscovery() && loop.waitForRefresh(3000));
+            CHECK(server->calls == 4 && loop.state().attempts == 4 && loop.state().discovered);
+            CHECK(loop.state().trackerAdmission == -7);
+            CHECK(refreshes.size()==3 && refreshes.back().second.find("omitted")!=std::string::npos);
+            server->trackerURL = "https://unresolved.invalid/endpoint/";
+            CHECK(loop.refreshDiscovery() && loop.waitForRefresh(3000));
+            CHECK(server->calls==5 && loop.state().trackerAdvertised && loop.state().trackerAdmission==-7);
+            CHECK(refreshes.size()==4 && refreshes.back().second.find("No resolved")!=std::string::npos);
+            server->trackerURL = "http://192.0.2.21:1234/test/";
+            CHECK(loop.refreshDiscovery() && loop.waitForRefresh(3000));
+            const auto ready = loop.state();
+            CHECK(server->calls==6 && ready.trackerAdvertised && !ready.trackerAdmission);
+            CHECK(ready.trackerSubmissionUnavailable && ready.trackerAttempts > 2);
+            CHECK(refreshes.size()==5 && refreshes.back().second.find("endpoint resolved")!=std::string::npos);
+            CHECK(refreshes.back().second.find("192.0.2.21")==std::string::npos);
+            CHECK(client.notices().machines[size_t(Kind::tracker)].status==1);
+            CHECK(bool(client.machine(Kind::tracker)->state() & 0x80000000u)==bool(trackerOption));
+            server->trackerURL.clear();
+            CHECK(loop.refreshDiscovery() && loop.waitForRefresh(3000));
+            CHECK(server->calls==7 && !list.lookup("pcbtracker"));
+            CHECK(loop.state().trackerAdmission == -7 && !loop.state().trackerAdvertised);
+            CHECK(refreshes.size()==6 && refreshes.back().second.find("omitted")!=std::string::npos);
+            server->respond = false;
+            CHECK(loop.refreshDiscovery() && loop.waitForRefresh(3000));
+            CHECK(server->calls==8 && !loop.state().discovered && !loop.state().trackerAdmission);
+            CHECK(refreshes.size()==7 && refreshes.back().second.empty());
+            discovery->cancelled->store(true);
+            CHECK(!loop.refreshDiscovery() && server->calls==8);
         } else if (resolved) {
             CHECK(!s.admission && s.boundary == Loop::Boundary::serviceRequest &&
                   client.notices().machines[0].status == 2);
@@ -246,7 +295,7 @@ int main(int argc, char **argv) {
         for (bool ok : {true,false}) {
             auto server = std::make_shared<ServiceServer>();
             server->respond = ok;
-            run(r,true,true,true,false,false,server);
+            run(r,true,true,true,false,false,server,ok ? 1u : 0u);
             r.clean();
         }
         run(r, true, true, true, true);

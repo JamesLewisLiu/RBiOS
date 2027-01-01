@@ -11,6 +11,8 @@ class Ea3Discovery {
     std::shared_ptr<NetworkTransport> transport;
     std::shared_ptr<std::atomic_bool> cancelled;
     std::function<PropertyDocument(const Bytes &)> decodeXml;
+    // Fixed diagnostic text only, delivered after the manual event sequence.
+    std::function<void(const std::string &,const std::string &)> onRefresh = {};
     struct Result {
         std::vector<std::pair<std::string, std::string>> items;
         std::string summary;

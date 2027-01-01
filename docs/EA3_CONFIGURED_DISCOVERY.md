@@ -32,9 +32,10 @@ services.get request failed admission locally with -7 before any HTTP work.
   cancellation and caps replies at 256 KiB. XML and AVS binary responses
   are checked before use. The XML decoder accepts escaped query separators.
   Neither the returned URLs nor private fields are copied to shared logs.
-- The Service URL panel reports the last launch result. Entering
+- The Service URL panel reports the latest discovery. Entering
   [NETWORK CHECK](ORIGINAL_TEST_NETWORK.md) requests another list through
-  the worker. The original keepalive counters, EA3 participation and the
+  the worker and refreshes the [tracker decision](EA3_TRACKER_EVENTS.md)
+  in the panel and log. The original keepalive counters, EA3 participation and the
   local discovery result remain independent. The shop-name child returns
   edits to its parent for confirmation.
 

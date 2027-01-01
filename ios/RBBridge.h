@@ -32,6 +32,7 @@ typedef NS_ENUM(NSInteger, RBCabinetKey) {
 // The callback may run on either native owner. It must not synchronously wait for UIKit.
 @property(nonatomic, copy, nullable) void (^onStartupCheckpoint)(NSString *message);
 @property(nonatomic, copy, nullable) void (^onRuntimeFailure)(NSString *message);
+@property(nonatomic, copy, nullable) void (^onServiceRefresh)(NSString *summary, NSString *tracker);
 - (void)requestStop;
 - (void)stop;
 + (nullable NSData *)propertyDocumentDataFromXML:(NSData *)xml error:(NSError **)error

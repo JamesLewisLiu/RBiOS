@@ -17,26 +17,29 @@ class Ea3EventLoop {
     using Routes = std::array<std::optional<Route>, 32>;
     struct Flags {
         bool service, events, aps;
+        uint32_t trackerOption = 1;
     };
-    // 100297A0/10029760 use one embedded node per machine. A newly
+    // 100297A0/10029760 use embedded nodes. The tracker has two. A newly
     // inserted deadline precedes earlier nodes with equal timestamps.
     class Timers {
       public:
+        enum class Slot { primary, trackerTimeout };
         struct Node {
             Kind kind;
             uint64_t deadline;
             uint32_t events;
+            Slot slot;
         };
         struct Due {
             uint32_t ready, deferred;
         };
-        void arm(Kind, uint64_t deadline, uint32_t events);
-        bool cancel(Kind);
+        void arm(Kind, uint64_t deadline, uint32_t events, Slot = Slot::primary);
+        bool cancel(Kind, Slot = Slot::primary);
         std::optional<Node> first() const;
         Due expire(uint32_t mask);
 
       private:
-        std::array<Node, 6> nodes_{};
+        std::array<Node, 7> nodes_{};
         size_t count_ = 0;
     };
     struct Decision {
@@ -53,7 +56,11 @@ class Ea3EventLoop {
         bool entered = false, failed = false;
         bool discovered = false, refreshing = false;
         bool trackerSubmissionUnavailable = false;
+        uint32_t trackerAttempts = 0;
+        std::optional<int32_t> trackerAdmission;
+        bool trackerAdvertised = false;
         std::string discoverySummary;
+        std::string trackerSummary() const;
     };
     using BeforeRegister = std::function<void()>;
     Ea3EventLoop(AvsTasks &, Ea3PrimaryClient &, Ea3Xrpc &, Ea3ServiceList &, const Routes &, Flags,
@@ -65,6 +72,7 @@ class Ea3EventLoop {
     static Decision decide(const Ea3PrimaryClient::Notices &, Flags, uint32_t group);
     State state() const;
     bool refreshDiscovery();
+    bool waitForRefresh(uint32_t milliseconds) const;
     bool waitForDispatches(uint32_t minimum, uint32_t milliseconds) const;
 
   private:

@@ -326,6 +326,15 @@ final class CabinetPanelTests: XCTestCase {
         XCTAssertEqual(defaults.integer(forKey: "serverMode"), 1)
         let restored = ServiceViewController(store: endpoint)
         restored.loadViewIfNeeded()
+        let detail = try XCTUnwrap(find(restored.view, "service.result") as? UILabel)
+        let input = try XCTUnwrap(find(restored.view, "service.url") as? UITextField)
+        restored.lastDiscovery = "HTTP 200 / 22 services received."
+        XCTAssertEqual(detail.text, restored.lastDiscovery)
+        input.text = "invalid host"
+        input.sendActions(for: .editingChanged)
+        let validation = detail.text
+        restored.lastDiscovery = "Service request failed (HTTP 503)."
+        XCTAssertEqual(detail.text, validation)
         let clear = try XCTUnwrap(find(restored.view, "service.secondary") as? UIButton)
         XCTAssertFalse(clear.isHidden)
         clear.sendActions(for: .touchUpInside)

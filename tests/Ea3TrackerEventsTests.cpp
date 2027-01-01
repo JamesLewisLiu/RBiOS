@@ -1,0 +1,158 @@
+#include "rb/Ea3TrackerEvents.hpp"
+#include <cstring>
+#include <iostream>
+
+namespace {
+using namespace rb;
+using Kind = Ea3StateMachine::Kind;
+using Timers = Ea3EventLoop::Timers;
+using Tracker = Ea3TrackerEvents;
+#define CHECK(x) do { if (!(x)) throw Error("Tracker test " + std::to_string(__LINE__)); } while (false)
+template <class T> void store(uint8_t *p,T n) { std::memcpy(p,&n,sizeof(T)); }
+template <class T=uint32_t> T load(const uint8_t *p) {
+    T n;
+    std::memcpy(&n,p,sizeof(T));
+    return n;
+}
+struct Rig {
+    std::array<uint8_t,156> primary{};
+    std::array<uint8_t,344> record{};
+    Ea3StateMachine engine{Kind::tracker,{record.data(),record.size()}};
+    Tracker tracker{{primary.data(),primary.size()},{record.data(),record.size()}};
+    Timers timers;
+    void seed(unsigned row,uint32_t mask,uint64_t now,uint64_t expiry,uint32_t armed,uint32_t ready) {
+        CHECK(row<=2);
+        engine.update(row,0,0,row==2 ? 0 : 32,63);
+        store(primary.data()+112,mask);
+        store(record.data()+36,2u);
+        store(record.data()+176,expiry);
+        store(record.data()+312,ready);
+        if (armed & Tracker::retryBit) {
+            store(record.data()+248,now+300000);
+            store(record.data()+264,Tracker::retryBit);
+            timers.arm(Kind::tracker,now+300000,Tracker::retryBit);
+        }
+        if (armed & Tracker::timeoutBit) {
+            store(record.data()+272,now+180000);
+            store(record.data()+288,Tracker::timeoutBit);
+            timers.arm(Kind::tracker,now+180000,Tracker::timeoutBit,Timers::Slot::trackerTimeout);
+        }
+    }
+    uint32_t at(size_t offset) const { return load(record.data()+offset); }
+    uint32_t mask() const { return load(primary.data()+112); }
+    void verifyTimers() const {
+        auto q = timers;
+        uint32_t live = 0;
+        while (const auto timer = q.first()) {
+            CHECK(!(live & timer->events));
+            live |= timer->events;
+            const auto offset = timer->slot == Timers::Slot::primary ? 248 : 272;
+            CHECK(timer->deadline == load<uint64_t>(record.data()+offset));
+            CHECK(timer->events == at(offset+16));
+            q.expire(UINT32_MAX);
+        }
+        CHECK(live == (at(264) | at(288)));
+    }
+};
+void batch() {
+    char op;
+    while (std::cin >> op) {
+        Rig s;
+        if (op == 'E') {
+            unsigned row,bit;
+            uint32_t mask,option,armed,ready;
+            int32_t submission;
+            uint64_t now,expiry;
+            Tracker::Failure f{};
+            CHECK(std::cin >> row >> bit >> mask >> submission >> option >> now >> expiry >>
+                  armed >> ready >> f.result >> f.transport >> f.status);
+            s.seed(row,mask,now,expiry,armed,ready);
+            s.tracker.receiveFailure(f);
+            std::array<int32_t,2> calls{};
+            unsigned count=0;
+            const auto step = s.engine.dispatch(bit-6,[&](Kind kind,char key) {
+                CHECK(kind == Kind::tracker && count < calls.size());
+                const auto code=s.tracker.action(key,submission,option,now,s.timers);
+                calls[count++]=code;
+                return Ea3StateMachine::ActionResult{code};
+            });
+            const bool notify=step.notify && *step.notify>0;
+            if (notify) store(s.record.data()+36,uint32_t(*step.notify));
+            s.verifyTimers();
+            std::cout << calls[0] << ' ' << calls[1] << ' ' << step.action << ' ' << s.engine.state()
+                      << ' ' << s.at(36) << ' ' << s.at(40) << ' ' << s.mask() << ' '
+                      << (notify ? 0x40000000u : 0) << ' ' << s.at(312) << ' '
+                      << unsigned(s.record[308]) << ' ' << s.at(264) << ' ' << s.at(288) << ' '
+                      << (s.at(264) ? load<uint64_t>(s.record.data()+248) : 0) << '\n';
+        } else if (op=='C') {
+            Tracker::Failure f{};
+            CHECK(std::cin >> f.result >> f.transport >> f.status >> f.auxiliary >> f.lifetime);
+            const auto signal=s.tracker.receiveFailure(f);
+            std::cout << int32_t(s.at(224)) << ' ' << s.at(228) << ' ' << s.at(232) << ' '
+                      << s.at(236) << ' ' << s.at(240) << ' ' << signal << '\n';
+        } else {
+            uint32_t mask,bits;
+            CHECK(op=='M');
+            CHECK(std::cin >> mask >> bits);
+            s.timers.arm(Kind::tracker,1000,bits);
+            const auto due=s.timers.expire(mask);
+            std::cout << due.ready << ' ' << due.deferred << '\n';
+        }
+    }
+}
+void test() {
+    Rig s;
+    s.seed(0,0xffffffffu,500,900000,0,1);
+    CHECK(s.tracker.admit(-7)==-1 && s.mask()==0xffffffffu);
+    CHECK(!s.tracker.admit(0) && s.mask()==0xfffff27fu);
+    CHECK(s.tracker.receiveFailure({-11,503,0,0,0})==0x200);
+    CHECK(s.tracker.processFailure(true,1000,s.timers)==-1);
+    CHECK(s.mask()==0xffffffffu && s.at(40)==503);
+    bool failed=false;
+    try { s.tracker.receiveFailure({0,0,0,0,0}); }
+    catch (const Error &) { failed=true; }
+    CHECK(failed && int32_t(s.at(224))==-11);
+    for (uint32_t status : {100,101,121,127,133,134,135,136,137}) {
+        Rig r;
+        r.seed(2,0x240,1000,901000,0x500,1);
+        r.tracker.receiveFailure({-18,0,status,0,0});
+        CHECK(r.tracker.processFailure(false,1000,r.timers)==-1);
+        CHECK(r.at(40)==status && !r.at(312) && !r.at(264) && r.at(288)==0x400);
+        r.verifyTimers();
+    }
+    Rig t;
+    t.seed(2,0x240,1000,901000,0x500,1);
+    t.tracker.receiveFailure({-18,0,128,0,0});
+    CHECK(t.tracker.processFailure(false,1000,t.timers)==0);
+    CHECK(t.at(312)==1 && t.record[308]==1 && t.mask()==0xfc0);
+    t.verifyTimers();
+    CHECK(t.timers.first()->deadline==181000 && t.timers.first()->events==Tracker::retryBit);
+    auto due=t.timers.expire(0x240);
+    CHECK(!due.ready && due.deferred==Tracker::retryBit);
+    t.tracker.expired(due.deferred);
+    t.verifyTimers();
+    t.tracker.timeout(t.timers);
+    t.verifyTimers();
+    CHECK(!t.timers.first() && t.at(40)==6000);
+    Rig u;
+    u.seed(2,0x240,1000,901000,0x500,1);
+    u.tracker.receiveFailure({-11,503,0,0,0});
+    CHECK(!u.tracker.processFailure(false,1000,u.timers));
+    CHECK(load<uint64_t>(u.record.data()+248)==451000);
+    u.verifyTimers();
+    CHECK(u.tracker.processFailure(false,901000,u.timers)==-1 && u.at(40)==5000);
+    u.verifyTimers();
+}
+} // namespace
+
+int main(int argc,char **argv) {
+    try {
+        if (argc==2 && std::string(argv[1])=="--batch") { batch(); return 0; }
+        CHECK(argc==1);
+        test();
+        std::cout << "PASS EA3 tracker masks, callback failures, retries and independent expiry\n";
+    } catch (const std::exception &e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

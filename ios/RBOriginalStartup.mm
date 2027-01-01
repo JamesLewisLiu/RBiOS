@@ -312,6 +312,18 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
                     @autoreleasepool { return rb::appleGameInterface(endpoint); }
                 };
                 discovery->decodeXml = rb::decodeServiceXML;
+                __weak RBOriginalStartup *weakSession = self;
+                discovery->onRefresh = [weakSession, cancel](const std::string &summary, const std::string &tracker) {
+                    @autoreleasepool {
+                        NSString *result = @(summary.c_str());
+                        NSString *outcome = @(tracker.c_str());
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            RBOriginalStartup *session = weakSession;
+                            if (!cancel->load() && session.onServiceRefresh)
+                                session.onServiceRefresh(result,outcome);
+                        });
+                    }
+                };
                 context.discovery = std::move(discovery);
             }
             auto audio = std::make_shared<std::atomic<rb::AppleAudioState>>(rb::AppleAudioState::ready);
@@ -428,6 +440,7 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"diagnosticsWaiting": @(state.diagnosticsWaiting), @"statusPending": @(state.statusPending),
             @"serviceBootPhase": @(state.serviceBootPhase), @"serviceBootCode": @(state.serviceBootCode),
             @"discoverySummary": @(state.discoverySummary.c_str()),
+            @"trackerSummary": @(state.trackerSummary.c_str()),
             @"trackerSubmissionUnavailable": @(state.trackerSubmissionUnavailable),
             @"gameInterfaceChecked": @(state.game.network.attempted),
             @"packageWaiting": @(state.packageWaiting), @"packageUnavailableWorkers": @(state.packageUnavailableWorkers),

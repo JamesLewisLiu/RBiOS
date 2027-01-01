@@ -33,4 +33,10 @@ Run `python -B tools/verify_ea3_event_loop.py --game-root <root> --dependencies 
 - 16,384 group combinations compare notice updates, group state and next event. Eighty 32-operation timer sequences check insertion/removal and expiry masks. The expiry mask split is calculated in the fixture; it does not measure wall-clock precision.
 - 204 synthetic share updates compare the resulting 216-byte image, incremental callback updates, product limits and discard requests. The selected launch receives neither notifier payload.
 
-The native launcher waits for the initial local decision before publishing diagnostics; the original worker can overlap later boot calls. The supported path is the offline, unresolved-service branch. Positive XRPC requests, live replies, post-discovery operations, an attached secondary unit, remote diagnostics, the full game loop and the original scenes remain unverified or unimplemented. The checks do not constitute a Windows process replay or a physical iPad test.
+The native launcher waits for the initial local decision before publishing
+diagnostics. The original worker can overlap later boot calls. For a saved
+Service URL, [configured discovery](EA3_CONFIGURED_DISCOVERY.md) handles
+the anonymous request and [tracker routing](EA3_TRACKER_EVENTS.md) handles
+the next local decision. The comparisons above cover the offline branch.
+Live registration, an attached secondary unit and remote diagnostics remain
+unverified.

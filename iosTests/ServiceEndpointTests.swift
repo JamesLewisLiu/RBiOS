@@ -17,6 +17,12 @@ final class ServiceEndpointTests: XCTestCase {
         let attached = ServiceViewController.startupSummary(report)
         XCTAssertTrue(attached.contains("Local IPv4 · available"))
         XCTAssertTrue(attached.contains("No pcbtracker request was sent"))
+        report["trackerSummary"] = "The service list omitted pcbtracker."
+        let missing = ServiceViewController.startupSummary(report)
+        XCTAssertTrue(missing.contains("omitted pcbtracker"))
+        XCTAssertFalse(missing.contains("registration is not implemented"))
+        report["trackerSummary"] = "No resolved pcbtracker endpoint in the EA3 table."
+        XCTAssertTrue(ServiceViewController.startupSummary(report).contains("No resolved pcbtracker"))
         report["trackerSubmissionUnavailable"] = false
         XCTAssertFalse(ServiceViewController.startupSummary(report).contains("No pcbtracker"))
         report["discoverySummary"] = "Service request failed (HTTP 503)."

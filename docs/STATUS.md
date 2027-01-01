@@ -1,5 +1,7 @@
 # Current status
 
+[EA3 tracker diagnostics](EA3_TRACKER_EVENTS.md) distinguish an omitted tracker, an unresolved address and a resolved endpoint without a registration sender. NETWORK CHECK refreshes the published list, reevaluates the tracker and reports the result in the log and Service URL panel. Negative callback and retry behavior has offline instruction coverage. The client still sends only anonymous discovery.
+
 [BOOKKEEPING](ORIGINAL_TEST_BOOKKEEPING.md) now runs under main TEST, including the five data views, submenu, confirmations, clock warning and return. Production counter access is read-only.
 
 [NETWORK CHECK and SHOP NAME SETTING](ORIGINAL_TEST_NETWORK.md) now run inside NETWORK OPTIONS. Configured iPads can supply the game with a local IPv4 snapshot. Diagnostics separately identify discovery, interface selection and unavailable tracker submission. The authenticated cabinet session remains unimplemented.

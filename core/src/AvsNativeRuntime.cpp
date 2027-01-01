@@ -729,6 +729,7 @@ struct AvsNativeRuntime::Impl {
                                 checkCancellation();
                                 report.discoverySummary = active.discoverySummary;
                                 report.trackerSubmissionUnavailable = active.trackerSubmissionUnavailable;
+                                report.trackerSummary = active.trackerSummary();
                                 if (!active.discoverySummary.empty())
                                     report.trace.push_back("Configured services.get: " + active.discoverySummary);
                                 if (active.discovered) {
@@ -737,7 +738,8 @@ struct AvsNativeRuntime::Impl {
                                         std::to_string(report.serviceListCount));
                                 }
                                 if (active.trackerSubmissionUnavailable)
-                                    report.trace.push_back("EA3 pcbtracker.alive unavailable in this build. No cabinet registration sent.");
+                                    report.trace.push_back("EA3 pcbtracker.alive: " + report.trackerSummary +
+                                                           " No cabinet registration sent.");
                             }
                             if (active.boundary != Ea3EventLoop::Boundary::none) {
                                 enter(Stage::ea3ServiceRequest);

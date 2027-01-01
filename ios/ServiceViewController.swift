@@ -14,7 +14,8 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
         let code = (report["serviceBootCode"] as? NSNumber)?.intValue ?? 0
         if report["trackerSubmissionUnavailable"] as? Bool == true {
             let label = code > 0 ? "EA3 \(code)" : "EA3"
-            lines.append(label + " · Cabinet registration is not implemented. No pcbtracker request was sent.")
+            let reason = (report["trackerSummary"] as? String) ?? "Cabinet registration is not implemented."
+            lines.append(label + " · " + reason + " No pcbtracker request was sent.")
         } else if code > 0 {
             lines.append("EA3 · status \(code)")
         }
@@ -23,7 +24,14 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
 
     private let store: ServiceEndpoint
     var restart: (() -> Void)?
-    var lastDiscovery = ""
+    var lastDiscovery = "" {
+        didSet {
+            if isViewLoaded && !field.isEditing && !lastDiscovery.isEmpty &&
+                field.text == (store.url?.absoluteString ?? ServiceEndpoint.suggested) {
+                detail.text = lastDiscovery
+            }
+        }
+    }
     private let field = UITextField()
     private let detail = UILabel()
     private let action = UIButton(type: .system)
@@ -33,7 +41,7 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
         self.store = store
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .popover
-        preferredContentSize = CGSize(width: 416, height: 390)
+        preferredContentSize = CGSize(width: 416, height: 416)
     }
     required init?(coder: NSCoder) { fatalError("Programmatic service panel") }
 

@@ -175,6 +175,19 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         view.addSubview(display)
         startup.display = display
         startup.onRuntimeFailure = { [weak self] message in self?.runtimeFailed(message) }
+        startup.onServiceRefresh = { [weak self] summary, tracker in
+            guard let self = self, !self.cancelling else { return }
+            let report: [String: Any] = ["discoverySummary": summary, "trackerSummary": tracker,
+                                         "trackerSubmissionUnavailable": !tracker.isEmpty]
+            self.discoverySummary = ServiceViewController.startupSummary(report)
+            let entry = "NETWORK CHECK\n" + self.discoverySummary
+            self.logs.record(entry)
+            self.output.text = String((entry + "\n\n" + (self.output.text ?? "")).prefix(131072))
+            self.output.setContentOffset(.zero, animated: false)
+            if let panel = self.presentedViewController as? ServiceViewController {
+                panel.lastDiscovery = self.discoverySummary
+            }
+        }
         let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(cabinetEdge(_:)))
         edge.edges = .right
         edge.delaysTouchesBegan = true

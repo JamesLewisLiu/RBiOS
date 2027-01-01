@@ -18,6 +18,8 @@ returned 2 and the service notice at 100C66B0 continued waiting. A
 successful HTTP result cannot establish an authenticated cabinet session
 or a successful keepalive. The native status display checks the actual
 worker flag instead of attributing every 2003 to the same cause.
+[Tracker diagnostics](EA3_TRACKER_EVENTS.md) now repeat the local checks
+after each successful discovery and report the latest result to UIKit.
 
 ## Adapter and local sockets
 

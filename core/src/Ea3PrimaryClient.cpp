@@ -1,4 +1,5 @@
 #include "rb/Ea3PrimaryClient.hpp"
+#include "rb/Ea3TrackerEvents.hpp"
 #include "rb/Ea3ServiceList.hpp"
 #include "rb/AvsThreadLocal.hpp"
 #include <algorithm>
@@ -80,8 +81,8 @@ class RpcWorker {
         mutex_.reset();
         wake_.reset();
     }
-    std::optional<int32_t> submitServices(Ea3Xrpc &registry,Ea3ServiceList &services,
-                                          AvsBlockHeap &heap,bool enabled,bool halted,bool external) {
+    std::optional<int32_t> prepare(Ea3Xrpc &registry,Ea3ServiceList &services, AvsBlockHeap &heap,
+                                   bool enabled,bool halted,bool external,Ea3Xrpc::Binding binding) {
         // 1000DA40 -> 1000D29C. The temporary work is released on every
         // rejected request, including a lookup without a resolved address.
         if (!mutex_ || !mutex_->token()) return -2;
@@ -90,9 +91,11 @@ class RpcWorker {
         std::lock_guard<AvsServiceMutex> lock(*mutex_);
         if (work_.get()[60]) return -2;
         if (!enabled) return -3;
-        const auto *method=registry.lookup("services","get");
-        if (!method || method->binding!=Ea3Xrpc::Binding::servicesGet) return -4;
-        const auto &module=registry.module(0);
+        const bool tracker = binding == Ea3Xrpc::Binding::pcbtrackerAlive;
+        const auto *method = tracker ? registry.lookup("pcbtracker","alive") :
+                                      registry.lookup("services","get");
+        if (!method || method->binding != binding) return -4;
+        const auto &module=registry.module(tracker ? 1 : 0);
         if (halted && !module.internal) return -5;
         if (module.name.empty()) return -6;
         // A configured transport resolves its own exact URL. Keep the
@@ -385,7 +388,18 @@ void Ea3PrimaryClient::updateGroup(uint32_t group,std::optional<Kind> owner,uint
 }
 std::optional<int32_t> Ea3PrimaryClient::submitServices(Ea3Xrpc &registry,Ea3ServiceList &services,bool enabled,bool external) {
     // Called from dispatch with the original core lock held.
-    return impl_->rpc->submitServices(registry,services,impl_->heap,enabled,impl_->work.get()[128]!=0,external);
+    return impl_->rpc->prepare(registry,services,impl_->heap,enabled,impl_->work.get()[128]!=0,
+                               external,Ea3Xrpc::Binding::servicesGet);
+}
+std::optional<int32_t> Ea3PrimaryClient::prepareTracker(Ea3Xrpc &registry,Ea3ServiceList &services,
+                                                        bool enabled) {
+    return impl_->rpc->prepare(registry,services,impl_->heap,enabled,impl_->work.get()[128]!=0,
+                               false,Ea3Xrpc::Binding::pcbtrackerAlive);
+}
+Ea3TrackerEvents Ea3PrimaryClient::trackerEvents() {
+    const auto kind = Kind::tracker;
+    auto &machine = impl_->machines.at(size_t(kind));
+    return {{impl_->work.get(),156}, {machine.record.get(),Ea3StateMachine::layout(kind).recordBytes}};
 }
 void Ea3PrimaryClient::haltServices() {
     std::lock_guard<AvsServiceMutex> guard(*impl_->core);

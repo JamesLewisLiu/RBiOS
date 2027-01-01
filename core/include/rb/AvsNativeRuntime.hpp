@@ -148,7 +148,7 @@ public:
         bool ea3BootReturned = false;
         uint32_t ea3Watchers = 0, primaryDispatches = 0, primaryGroup = 0;
         std::optional<int32_t> serviceAdmission;
-        std::string discoverySummary;
+        std::string discoverySummary, trackerSummary;
         bool trackerSubmissionUnavailable = false;
         bool diagnosticsWaiting = false;
         int32_t statusPending = -1;

@@ -6,6 +6,7 @@
 #include <functional>
 
 namespace rb {
+class Ea3TrackerEvents;
 class Ea3EventLoop;
 class Ea3ServiceList;
 class Ea3Xrpc;
@@ -62,6 +63,8 @@ class Ea3PrimaryClient {
     bool signalEvents(uint32_t mask);
     void updateGroup(uint32_t group,std::optional<Kind> owner,uint32_t mask);
     std::optional<int32_t> submitServices(Ea3Xrpc &,Ea3ServiceList &,bool enabled,bool external);
+    std::optional<int32_t> prepareTracker(Ea3Xrpc &,Ea3ServiceList &,bool enabled);
+    Ea3TrackerEvents trackerEvents();
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

@@ -776,6 +776,8 @@ void startup(const Fixture &f) {
         CHECK(r.discoverySummary.find(std::to_string(http)) != std::string::npos);
         CHECK(r.serviceListCount == (http == 200 ? 2u : 1u));
         CHECK(r.trackerSubmissionUnavailable == (http == 200));
+        if (http == 200) CHECK(r.trackerSummary.find("omitted pcbtracker") != std::string::npos);
+        else CHECK(r.trackerSummary.empty());
     }
     const auto invalid = encode(node("ea3", {soft(), node("id", {text("pcbid","00")}),
         node("network", {text("services","https://private_fixture.invalid/")})}));
