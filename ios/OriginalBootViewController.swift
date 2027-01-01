@@ -344,7 +344,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
                 if let bookmark = bookmark { UserDefaults.standard.set(bookmark, forKey: "resourceBookmark") }
                 switch result {
                 case .success(let state):
-                    discoverySummary = state["discoverySummary"] as? String ?? ""
+                    discoverySummary = ServiceViewController.startupSummary(state)
                     let trace = (state["trace"] as? [String] ?? []).joined(separator: "\n")
                     let address = state["blockedAddress"] as? String ?? "Unknown dependency"
                     let reason = state["message"] as? String ?? "Startup has not completed."
@@ -354,7 +354,8 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
                     let ready = state["gameDeviceReady"] as? Bool == true
                     let status = ready ? "Device checks complete" : waiting ? "Boot error handler" : state["failed"] as? Bool == true ? "Startup failed" :
                         (ea3Returned ? "Game entry stopped" : (avsReady ? "Launcher stopped" : "AVS startup stopped"))
-                    showStatus("\(status) at \(address)\n\n\(reason)\n\n\(trace)")
+                    showStatus(["\(status) at \(address)", reason, discoverySummary, trace]
+                        .filter { !$0.isEmpty }.joined(separator: "\n\n"))
                     output.setContentOffset(.zero, animated: false)
                     if state["failed"] as? Bool != true, (state["gameFramesPresented"] as? NSNumber)?.intValue ?? 0 > 0 {
                         setHeading(waiting ? "Cabinet check" : "Original startup")

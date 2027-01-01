@@ -24,8 +24,8 @@ struct Fixture {
     Fixture(unsigned count, unsigned mode) {
         interfaces.count = count;
         for (unsigned i = 0; i < count; ++i) {
-            const uint8_t address[] = {192, 0, 2,  uint8_t(i + 10), 255, 255, 255, 0, 192,
-                                       0,   2, 255};
+            const uint8_t address[] = {192, 0, 2, uint8_t(i + 10), 192, 0, 2, 255,
+                                       255, 255, 255, 0};
             std::copy_n(address, 12, interfaces.records[i].begin() + 8);
             if ((mode == 1 && !i) || mode == 3)
                 std::fill_n(interfaces.records[i].begin() + 8, 4, 0);
@@ -209,7 +209,7 @@ std::string run(unsigned number, unsigned mode, unsigned facility, int fail, uns
           !net.binding(Net::Kind::datagram, 0x0852424d));
     sparse(out, net.record());
     sparse(out, net.publication());
-    sparse(out, net.broadcast());
+    sparse(out, net.subnetMask());
     for (unsigned i = 0; i < state.connectionSlots; ++i)
         sparse(out, net.connection(i));
     if (state.endpointAllocated)
@@ -253,6 +253,15 @@ void local() {
         if (n) {
             CHECK(thread.descriptors.lookup(state.udp) && thread.descriptors.lookup(state.tcp));
             CHECK(state.pairReady && state.connectionSlots == 16 && state.allocations == 69);
+            CHECK((net.subnetMask() == std::array<uint8_t,4>{255,255,255,0}));
+            const auto &record = net.record();
+            CHECK(record[13294]==192 && record[13296]==2 && record[13297]==255);
+            const auto queries = f.inputs();
+            for (unsigned j=0; j<120; ++j) net.pollOffline(queries);
+            const auto polling = net.state();
+            CHECK(polling.pairReady && polling.offlineTicks == 120 && polling.serviceState == 5);
+            CHECK(polling.heartbeatWithheld && !polling.heartbeatAttempts && !net.matchingAvailable());
+            CHECK(network.sockets()->statistics().active == 2);
         } else
             CHECK(!state.udp && !state.tcp && state.allocations == 67);
         net.stop();

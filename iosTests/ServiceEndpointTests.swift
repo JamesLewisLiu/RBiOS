@@ -2,6 +2,29 @@ import XCTest
 @testable import RBiOS
 
 final class ServiceEndpointTests: XCTestCase {
+    func testDiscoveryAndCabinetParticipationHaveSeparateResults() {
+        var report: [String: Any] = [
+            "discoverySummary": "HTTP 200 / 22 services received.",
+            "serviceBootCode": 2003, "gameInterfaceChecked": true,
+            "gameNetworkReturned": false, "trackerSubmissionUnavailable": true
+        ]
+        let prior = ServiceViewController.startupSummary(report)
+        XCTAssertTrue(prior.contains("HTTP 200 / 22 services"))
+        XCTAssertTrue(prior.contains("Local IPv4 · unavailable"))
+        XCTAssertTrue(prior.contains("EA3 2003"))
+        XCTAssertTrue(prior.contains("No pcbtracker request was sent"))
+        report["gameNetworkReturned"] = true
+        let attached = ServiceViewController.startupSummary(report)
+        XCTAssertTrue(attached.contains("Local IPv4 · available"))
+        XCTAssertTrue(attached.contains("No pcbtracker request was sent"))
+        report["trackerSubmissionUnavailable"] = false
+        XCTAssertFalse(ServiceViewController.startupSummary(report).contains("No pcbtracker"))
+        report["discoverySummary"] = "Service request failed (HTTP 503)."
+        report["serviceBootCode"] = 2002
+        XCTAssertTrue(ServiceViewController.startupSummary(report).contains("HTTP 503"))
+        XCTAssertEqual(ServiceViewController.startupSummary([:]), "")
+    }
+
     func testSavedReleaseAddressReachesDiscoveryAndExplicitOfflineWins() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

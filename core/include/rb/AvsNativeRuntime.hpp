@@ -71,6 +71,9 @@ public:
         std::optional<LauncherPlatform> launcher = {};
         OriginalGameMain::Input game{};
         AvsInterfaceTable gameInterfaces{};
+        // Only the game and local TEST display use this snapshot. It is not a
+        // source for cabinet identity, discovery payloads or remote listeners.
+        std::function<AvsInterfaceTable()> readGameInterface = {};
         // Read the verified module only once the application binds its allocator.
         std::function<OriginalGameTables()> gameTables = {};
         std::shared_ptr<OriginalSoundOutput> sound = {};
@@ -146,6 +149,7 @@ public:
         uint32_t ea3Watchers = 0, primaryDispatches = 0, primaryGroup = 0;
         std::optional<int32_t> serviceAdmission;
         std::string discoverySummary;
+        bool trackerSubmissionUnavailable = false;
         bool diagnosticsWaiting = false;
         int32_t statusPending = -1;
         uint32_t serviceBootPhase = 0, serviceBootCode = 0;

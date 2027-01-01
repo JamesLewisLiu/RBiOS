@@ -3,6 +3,8 @@
 #include "rb/OriginalTestMain.hpp"
 #include "rb/OriginalTestSound.hpp"
 #include "rb/OriginalTestNetwork.hpp"
+#include "rb/OriginalTestNetworkCheck.hpp"
+#include "rb/OriginalTestShopName.hpp"
 #include "rb/OriginalTestClock.hpp"
 #include "rb/OriginalTestGame.hpp"
 #include "rb/OriginalTestSystemInfo.hpp"
@@ -24,6 +26,7 @@ struct OriginalTestBindings {
     OriginalTestClock::Services clock{};
     OriginalTestGame::Services game{};
     OriginalTestSystemInfo::Services systemInfo{};
+    OriginalTestNetworkCheck::Services networkCheck{};
 };
 
 class OriginalTestFlow {

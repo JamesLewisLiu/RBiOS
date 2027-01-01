@@ -34,7 +34,7 @@ class OriginalGameNetwork {
         tcpBind,
         tcpListen,
         localAddress,
-        broadcastAddress
+        subnetMask
     };
     struct Driver {
         virtual ~Driver() = default;
@@ -72,6 +72,7 @@ class OriginalGameNetwork {
         uint32_t offlineTicks = 0, heartbeatAttempts = 0, serviceState = 0;
         MusicSearch musicSearch{};
         int32_t heartbeatResult = 0;
+        bool heartbeatWithheld = false;
         std::array<uint8_t, 10> heartbeat{};
     };
     static constexpr uint16_t port = 5700;
@@ -116,7 +117,7 @@ class OriginalGameNetwork {
     const Bytes &publication() const;
     const Bytes &endpoint() const;
     const std::array<uint8_t, 1064> &connection(size_t) const;
-    std::array<uint8_t, 4> broadcast() const;
+    std::array<uint8_t, 4> subnetMask() const;
 
   private:
     struct Impl;

@@ -126,6 +126,7 @@ std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = fal
         if (server) {
             CHECK(s.boundary == Loop::Boundary::none && s.attempts == 1 && s.admission == 0);
             CHECK(server->calls == 1 && s.discovered == server->respond);
+            CHECK(s.trackerSubmissionUnavailable == server->respond);
             const auto notices = client.notices();
             CHECK(notices.machines[0].status == (server->respond ? 3u : 1u));
             if (server->respond) {

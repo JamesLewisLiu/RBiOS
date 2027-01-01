@@ -775,6 +775,7 @@ void startup(const Fixture &f) {
         CHECK(transport->requests == 1 && r.serviceAdmission == 0);
         CHECK(r.discoverySummary.find(std::to_string(http)) != std::string::npos);
         CHECK(r.serviceListCount == (http == 200 ? 2u : 1u));
+        CHECK(r.trackerSubmissionUnavailable == (http == 200));
     }
     const auto invalid = encode(node("ea3", {soft(), node("id", {text("pcbid","00")}),
         node("network", {text("services","https://private_fixture.invalid/")})}));

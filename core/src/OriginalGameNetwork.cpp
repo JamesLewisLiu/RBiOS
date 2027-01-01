@@ -118,7 +118,7 @@ struct OriginalGameNetwork::Impl {
     std::array<Dispatch, 2> callbacks;
     std::array<std::unique_ptr<Receive>, 4> receives;
     std::array<std::array<uint8_t, 1064>, 16> connections{};
-    std::array<uint8_t, 4> broadcastAddress{};
+    std::array<uint8_t, 4> subnetMask{};
     std::unique_ptr<Driver> driver;
     uint32_t global = 0, main = 0, manager = 0, forward = 0, forwardProxy = 0;
     Facility facility;
@@ -255,8 +255,8 @@ struct OriginalGameNetwork::Impl {
             return Failure::localAddress;
         std::copy_n(temp.data(), 4, data(main) + 13288);
         if (query(in, 3, {temp.data(), temp.size()}) < 4)
-            return Failure::broadcastAddress;
-        std::copy_n(temp.data(), 4, broadcastAddress.begin());
+            return Failure::subnetMask;
+        std::copy_n(temp.data(), 4, subnetMask.begin());
         half(data(main) + 13292, port);
         return Failure::none;
     }
@@ -333,11 +333,14 @@ struct OriginalGameNetwork::Impl {
         info.forwardingReady = true;
     }
     void pollOffline(const Inputs &in) {
-        if (closed || !main || !in.interfaces || !in.facility || !in.ticks || info.udp ||
-            info.tcp || word(data(peers.head)) != peers.head ||
+        // Local descriptors can be bound before the service session exists.
+        // Keep both-or-neither ownership and reject actual peer traffic.
+        const bool pair = info.pairReady ? info.udp > 0 && info.tcp > 0 : !info.udp && !info.tcp;
+        if (closed || !main || !in.interfaces || !in.facility || !in.ticks || !pair ||
+            word(data(peers.head)) != peers.head ||
             word(data(lists[1].head)) != lists[1].head ||
             word(data(lists[2].head)) != lists[2].head)
-            throw Error("Game network tick requires the inactive offline socket pair");
+            throw Error("Game network tick requires consistent local sockets and no active peers");
         // 100A1FA0: the game has not enabled its online service flag. Do not
         // turn this state into a positive reply from the EA3 status service.
         auto *publication = data(global);
@@ -359,8 +362,14 @@ struct OriginalGameNetwork::Impl {
             const auto crc = avsCrc16(0, packet.data(), packet.size());
             packet[6] = uint8_t(crc >> 8);
             packet[7] = uint8_t(crc);
-            ++info.heartbeatAttempts;
-            info.heartbeatResult = int32_t(0x80080009u);
+            if (info.pairReady) {
+                // The loopback driver has no broadcast or peer-send method.
+                // No descriptor error or transmission is claimed here.
+                info.heartbeatWithheld = true;
+            } else {
+                ++info.heartbeatAttempts;
+                info.heartbeatResult = int32_t(0x80080009u);
+            }
             remaining = 36000;
         }
         put(p + 13356, remaining);
@@ -400,11 +409,13 @@ struct OriginalGameNetwork::Impl {
         registerMethods(Kind::datagram, datagramMethods);
         if (before)
             before(Part::publish);
-        std::array<uint8_t, 16> masks{};
-        if (query(in, 2, {masks.data(), masks.size()}) < 4)
+        // AVS 100261B3 computes selector 2 as IP | ~mask. Selector 3
+        // at 1003AC37 reads the actual subnet mask from offset 16.
+        std::array<uint8_t, 16> broadcasts{};
+        if (query(in, 2, {broadcasts.data(), broadcasts.size()}) < 4)
             return false;
         auto *p = data(main);
-        std::copy_n(masks.data(), 4, p + 13294);
+        std::copy_n(broadcasts.data(), 4, p + 13294);
         std::copy_n(p + 13292, 2, p + 13298);
         auto *published = data(global);
         std::copy_n(p + 13288, 4, published + 2761);
@@ -440,7 +451,7 @@ struct OriginalGameNetwork::Impl {
         blocks.clear();
         playerStart = {};
         playerId = 0;
-        broadcastAddress = {};
+        subnetMask = {};
         info = {};
         main = global = forward = 0;
     }
@@ -742,7 +753,7 @@ const std::array<uint8_t, 1064> &OriginalGameNetwork::connection(size_t i) const
         throw Error("No connection slot");
     return impl_->connections.at(i);
 }
-std::array<uint8_t, 4> OriginalGameNetwork::broadcast() const {
-    return impl_->broadcastAddress;
+std::array<uint8_t, 4> OriginalGameNetwork::subnetMask() const {
+    return impl_->subnetMask;
 }
 } // namespace rb

@@ -32,10 +32,11 @@ services.get request failed admission locally with -7 before any HTTP work.
   cancellation and caps replies at 256 KiB. XML and AVS binary responses
   are checked before use. The XML decoder accepts escaped query separators.
   Neither the returned URLs nor private fields are copied to shared logs.
-- The Service URL panel reports the last launch result. The NETWORK CHECK
-  action on page 48 can request another list through the worker. The new
-  list and the status stay separate from cabinet authorization. Full
-  physical NETWORK CHECK and shop-name entry are still unavailable.
+- The Service URL panel reports the last launch result. Entering
+  [NETWORK CHECK](ORIGINAL_TEST_NETWORK.md) requests another list through
+  the worker. The original keepalive counters, EA3 participation and the
+  local discovery result remain independent. The shop-name child returns
+  edits to its parent for confirmation.
 
 The requested independent service on port 18083 returned HTTP 200 and
 22 service items to anonymous discovery from the Windows host. The response

@@ -1146,6 +1146,9 @@ struct OriginalProcesses::Impl {
     std::unique_ptr<OriginalTestMain> testPage;
     std::unique_ptr<OriginalTestSound> testSound;
     std::unique_ptr<OriginalTestNetwork> testNetwork;
+    std::unique_ptr<OriginalTestNetworkCheck> testNetworkCheck;
+    std::unique_ptr<OriginalTestShopName> testShopName;
+    std::array<char,25> shopNameEdit{};
     std::unique_ptr<OriginalTestClock> testClock;
     std::unique_ptr<OriginalTestGame> testGame;
     std::unique_ptr<OriginalTestSystemInfo> testSystemInfo;
@@ -11506,9 +11509,29 @@ struct OriginalProcesses::Impl {
                    !testNetwork && row->factory == OriginalTestNetwork::factory) {
             auto &b = testFlow->bindings();
             if (!b.content || !b.content->network) throw Error("Missing TEST Network table");
+            // The editable name is borrowed by scene 50. Only scene 48's
+            // confirmed save can publish changes to cabinet storage.
+            b.network.shopName = b.content->shopName ? &shopNameEdit : nullptr;
+            b.network.networkCheck = bool(b.content->networkCheck);
+            b.networkCheck.regionSetting = b.network.regionSetting;
+            b.networkCheck.refresh = b.network.refresh;
             scene = createScene(OriginalTestNetwork::sceneSize, OriginalTestNetwork::tag);
             testNetwork = std::make_unique<OriginalTestNetwork>(*b.content->network, testPage->controls(),
                 testPage->cabinetRecord(), b.network);
+        } else if (id == OriginalTestNetworkCheck::id && level == 4 && testNetwork &&
+                   !testNetworkCheck && row->factory == OriginalTestNetworkCheck::factory) {
+            auto &b = testFlow->bindings();
+            if (!b.content->networkCheck) throw Error("Missing NETWORK CHECK table");
+            scene = createScene(OriginalTestNetworkCheck::sceneSize, OriginalTestNetworkCheck::tag);
+            testNetworkCheck = std::make_unique<OriginalTestNetworkCheck>(*b.content->networkCheck,
+                                                                           b.networkCheck);
+        } else if (id == OriginalTestShopName::id && level == 4 && testNetwork &&
+                   !testShopName && row->factory == OriginalTestShopName::factory) {
+            auto &b = testFlow->bindings();
+            if (!b.content->shopName || !b.network.shopName) throw Error("Missing SHOP NAME table");
+            scene = createScene(OriginalTestShopName::sceneSize, OriginalTestShopName::tag);
+            testShopName = std::make_unique<OriginalTestShopName>(*b.content->shopName,
+                                                               testPage->controls(),shopNameEdit);
         } else if (id == OriginalTestGame::id && level == 4 && testFlow && testPage &&
                    !testGame && row->factory == OriginalTestGame::factory) {
             auto &b = testFlow->bindings();
@@ -11567,6 +11590,8 @@ struct OriginalProcesses::Impl {
             ++slot;
         if (slot == 16) {
             if (id == OriginalTestNetwork::id) testNetwork.reset();
+            if (id == OriginalTestNetworkCheck::id) testNetworkCheck.reset();
+            if (id == OriginalTestShopName::id) testShopName.reset();
             if (id == OriginalTestClock::id) testClock.reset();
             if (id == OriginalTestGame::id) testGame.reset();
             if (id == OriginalTestSystemInfo::id) testSystemInfo.reset();
@@ -11997,6 +12022,22 @@ struct OriginalProcesses::Impl {
         case OriginalTestSystemInfo::id:
             testSystemInfo->initialize(scene,nullptr);
             break;
+        case OriginalTestNetworkCheck::id: {
+            const auto owner = target(find(id)+12);
+            const auto handler = create(OriginalTestNetworkCheck::callbackSize);
+            link(owner,544,handler);
+            link(handler,0,owner);
+            testNetworkCheck->initialize(scene,at(handler));
+            break;
+        }
+        case OriginalTestShopName::id: {
+            const auto owner = target(find(id)+12);
+            const auto handler = create(OriginalTestShopName::callbackSize);
+            link(owner,996,handler);
+            link(handler,0,owner);
+            testShopName->initialize(scene,at(handler));
+            break;
+        }
         case OriginalTestNetwork::id: {
             const auto owner = target(find(id)+12);
             const auto handler = create(OriginalTestNetwork::callbackSize);
@@ -12275,6 +12316,16 @@ struct OriginalProcesses::Impl {
         case OriginalTestFlow::id:
             testFlow->step(scene, seq, *router, argument);
             break;
+        case OriginalTestNetworkCheck::id:
+        case OriginalTestShopName::id: {
+            const bool checking = id == OriginalTestNetworkCheck::id;
+            const auto request = checking ? testNetworkCheck->update(frame)
+                                          : testShopName->update(frame,m != nullptr);
+            if (checking && testNetworkCheck->exitContact())
+                info.lastContact = *testNetworkCheck->exitContact();
+            if (request.action == OriginalTestAction::exit) router->pop(id,seq,0);
+            break;
+        }
         case OriginalTestNetwork::id:
         case OriginalTestGame::id:
         case OriginalTestClock::id:
@@ -12595,6 +12646,12 @@ struct OriginalProcesses::Impl {
                 if (word(row) == OriginalTestDisplay::color)
                     put(scene + 176, uint32_t(out.geometry.lines.size() / 2));
                 break;
+            case OriginalTestNetworkCheck::id:
+                testNetworkCheck->draw(out);
+                break;
+            case OriginalTestShopName::id:
+                testShopName->draw(out);
+                break;
             case OriginalTestNetwork::id:
                 testNetwork->draw(out);
                 break;
@@ -12732,6 +12789,14 @@ struct OriginalProcesses::Impl {
             testClock->exit();
             testClock.reset();
             if (word(at(owner,128))) release(target(at(owner,128)));
+        } else if (id == OriginalTestNetworkCheck::id) {
+            testNetworkCheck->exit();
+            testNetworkCheck.reset();
+            if (word(at(owner,544))) release(target(at(owner,544)));
+        } else if (id == OriginalTestShopName::id) {
+            testShopName->exit();
+            testShopName.reset();
+            if (word(at(owner,996))) release(target(at(owner,996)));
         } else if (id == OriginalTestNetwork::id) {
             testNetwork->exit();
             testNetwork.reset();
@@ -12875,6 +12940,8 @@ struct OriginalProcesses::Impl {
         io = {};
         fade.reset();
         displayCheck.reset();
+        testNetworkCheck.reset();
+        testShopName.reset();
         testNetwork.reset();
         testClock.reset();
         testGame.reset();

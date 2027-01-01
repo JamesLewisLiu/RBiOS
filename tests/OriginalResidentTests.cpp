@@ -765,6 +765,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
     unsigned scaleSides = 0, phaseSides = 0;
     unsigned clockFrames = 0, networkFrames = 0, systemFrames = 0, unavailableFrames = 0;
     unsigned networkChecks = 0, extraSettingsWrites = 0;
+    unsigned checksDrawn = 0, shopDraws = 0, shopCells = 0, netQuestions = 0, netDiscards = 0;
     unsigned gameOptionsFrames = 0, gamePrompts = 0, gameDiscards = 0, clockWarnings = 0;
     unsigned continuationResets = 0;
     int32_t markerX = 0;
@@ -885,6 +886,25 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                     if (line.text == tables.test.game.clockWarning) ++clockWarnings;
                     if (line.text == tables.test.sound.question) ++gamePrompts;
                     if (line.text == tables.test.sound.unchanged) ++gameDiscards;
+                }
+            }
+            if (id == 49 && end.contains(49)) {
+                ++checksDrawn;
+                CHECK(!frame.glyphs.empty() && commands.labels.size() == 43 && commands.sprites.empty());
+                CHECK(commands.labels[4].style == 7 && commands.labels[14].text == "UNKNOWN");
+                CHECK(commands.labels.back().text == "NOT AVAILABLE");
+                CHECK(commands.labels[23].text == "192.0.2.18" && commands.labels[25].text == "255.255.255.0");
+            }
+            if (id == 50 && end.contains(50)) {
+                ++shopDraws;
+                CHECK(!frame.glyphs.empty() && commands.sprites.size() == 5);
+                for (const auto &l : commands.labels)
+                    if (l.x >= 177 && l.y>=130 && l.y<440 && !l.text.empty()) ++shopCells;
+            }
+            if (end.contains(48) && !end.contains(49) && !end.contains(50)) {
+                for (const auto &l : commands.labels) {
+                    if (l.text == tables.test.network->question) ++netQuestions;
+                    if (l.text == tables.test.network->unchanged) ++netDiscards;
                 }
             }
             if (id == 48 || id == 52 || id == 65) {
@@ -2974,6 +2994,14 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 test.network.regionSetting = 0;
                 test.network.discovery = [] { return std::string("Offline"); };
                 test.network.refresh = [&] { ++networkChecks; };
+                test.networkCheck.seconds = [&] { return uint32_t(sessionTime()/1000); };
+                test.networkCheck.participation = [] { return 2; };
+                test.networkCheck.adapter = [] {
+                    OriginalTestNetworkCheck::Adapter adapter;
+                    adapter.addresses[0] = 0x120200c0;
+                    adapter.addresses[1] = 0x00ffffff;
+                    return adapter;
+                };
                 test.network.save = [&](const auto &) { ++extraSettingsWrites; return false; };
                 test.clock.milliseconds = [] { return 1798701723000ull; };
                 test.clock.save = [&](const auto &) { ++extraSettingsWrites; return false; };
@@ -3124,10 +3152,39 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 for (unsigned i=0; i<3; ++i) tap(1);
                 tap(4);
                 CHECK(end.contains(48) && networkFrames);
+                const Bytes originalNet(cabinet.data+248,cabinet.data+280);
+                tap(4);
+                CHECK(end.contains(50) && shopDraws && shopCells);
+                tap(4); tap(4); // Choose the first character on the first page.
+                tap(0); tap(4);
+                CHECK(!end.contains(50) && end.contains(48));
                 tap(1); tap(4);
-                CHECK(networkChecks == 1 && end.contains(48));
+                CHECK(networkChecks == 1 && end.contains(49) && checksDrawn);
+                CHECK(port.set(CabinetControls::Key::service,true));
+                parentFrame();
+                CHECK(end.contains(49));
+                CHECK(port.set(CabinetControls::Key::service,false));
+                parentFrame();
+                CHECK(!end.contains(49) && end.contains(48));
+                parentFrame();
+                tap(4);
+                CHECK(networkChecks == 2 && end.contains(49));
+                CHECK(port.beginContact(++tapId,384,680));
+                parentFrame();
+                CHECK(end.contains(49));
+                CHECK(port.endContact(tapId));
+                parentFrame();
+                CHECK(!end.contains(49) && end.contains(48));
+                parentFrame();
                 tap(0); tap(0); tap(4);
+                CHECK(netQuestions && !extraSettingsWrites);
+                tap(4); // Decline the edit and verify the original 32 bytes.
+                for (unsigned n=0;n<125 && end.contains(48);++n) parentFrame();
                 waitForMain(48,4);
+                CHECK(netDiscards == 121 && !extraSettingsWrites);
+                CHECK(std::equal(originalNet.begin(),originalNet.end(),cabinet.data+248));
+                std::cerr << "NETWORK OPTIONS name frames=" << shopDraws << " characters=" << shopCells
+                          << " check frames=" << checksDrawn << " discarded=" << netDiscards << '\n';
                 tap(1); tap(1); tap(4);
                 CHECK(end.contains(52) && clockFrames);
                 tap(0); tap(4);
@@ -3148,7 +3205,7 @@ void tutorialRun(Thread &thread,OriginalBm2d &bm,AvsNativeFilesystem &files,AvsT
                 CHECK(!end.contains(38) && !end.contains(3) && end.contains(4) && end.contains(2));
                 CHECK(!end.state().testActive && !runtime.shop.testing && entries.back() == 4);
                 CHECK(!bm.state().progressLayers[0] && word(post.render.data+736) == 0xffffffffu);
-                std::cerr << "TEST touch 38 -> 39 -> 42 -> 39 -> 38 -> 63 -> 38 -> 64 -> 38 -> 48 -> 38 -> 52 -> 38 -> 65 -> 38 -> 3 -> 2 -> 4 grids="
+                std::cerr << "TEST touch 38 -> 39 -> 42 -> 39 -> 38 -> 63 -> 38 -> 64 -> 38 -> 48 -> 50 -> 48 -> 49 -> 48 -> 49 -> 48 -> 38 -> 52 -> 38 -> 65 -> 38 -> 3 -> 2 -> 4 grids="
                           << touchCheckGrids << " markers=" << touchCheckMarkers << '\n';
                 end.stop();
             } else end.stop();

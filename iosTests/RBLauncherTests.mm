@@ -448,6 +448,16 @@
             rb::AvsNativeRuntime::Context context{rb::AvsArena(0x1000000),rb::AvsArena(0x1000000),0,
                                                   root.fileSystemRepresentation, backup.fileSystemRepresentation};
             context.launcher = platform;
+            if (i) {
+                // The configured game pair is still loopback-only. Exercise
+                // the real socket lifetime with an independent AVS snapshot.
+                context.readGameInterface = [] {
+                    rb::AvsInterfaceTable table;
+                    table.count = 1;
+                    table.records[0] = {1,0,0,0,0,0,0,0,192,0,2,17,192,0,2,255,255,255,255,0};
+                    return table;
+                };
+            }
             dispatch_sync(dispatch_get_main_queue(), ^{ display.displayFraction = i ? 0.5 : 1.0; });
             std::atomic<unsigned> inspected{0}, panels{0};
             __block unsigned firstFrames=0;
@@ -632,16 +642,26 @@
             XCTAssertEqual(result.game.data.auxiliaries,4u);
             XCTAssertTrue(result.game.networkAllocated && result.game.data.shopBound);
             const auto &gameNet=result.game.network;
-            XCTAssertTrue(gameNet.attempted && !gameNet.initialized && !gameNet.pairReady);
-            XCTAssertFalse(gameNet.udp || gameNet.tcp || gameNet.forwardingReady);
-            XCTAssertTrue(gameNet.endpointAllocated);
-            XCTAssertEqual(gameNet.heartbeatAttempts,1u);
-            XCTAssertEqual(gameNet.heartbeatResult,int32_t(0x80080009u));
+            XCTAssertTrue(gameNet.attempted && gameNet.endpointAllocated);
+            XCTAssertFalse(gameNet.forwardingReady);
+            XCTAssertEqual(gameNet.serviceState,5u);
+            if (i) {
+                XCTAssertTrue(gameNet.initialized && gameNet.pairReady);
+                XCTAssertGreaterThan(gameNet.udp,0);
+                XCTAssertGreaterThan(gameNet.tcp,0);
+                XCTAssertTrue(gameNet.pairFailure==rb::OriginalGameNetwork::Failure::none);
+                XCTAssertTrue(gameNet.heartbeatWithheld);
+                XCTAssertEqual(gameNet.heartbeatAttempts,0u);
+            } else {
+                XCTAssertFalse(gameNet.initialized || gameNet.pairReady || gameNet.udp || gameNet.tcp);
+                XCTAssertTrue(gameNet.pairFailure==rb::OriginalGameNetwork::Failure::localAddress);
+                XCTAssertEqual(gameNet.heartbeatAttempts,1u);
+                XCTAssertEqual(gameNet.heartbeatResult,int32_t(0x80080009u));
+            }
             XCTAssertEqual(gameNet.offlineTicks,frames.presented);
             XCTAssertEqual(gameNet.receiveLists,4u);
             XCTAssertEqual(gameNet.streamBindings,12u);
             XCTAssertEqual(gameNet.datagramBindings,8u);
-            XCTAssertTrue(gameNet.pairFailure==rb::OriginalGameNetwork::Failure::localAddress);
             XCTAssertEqual(gameNet.connectionSlots,16u);
             XCTAssertEqual(gameNet.allocations,69u);
             XCTAssertEqual(gameNet.bytes,21624u);

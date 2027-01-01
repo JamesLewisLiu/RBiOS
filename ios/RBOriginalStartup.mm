@@ -1,4 +1,5 @@
 #include "RBServiceTransport.hpp"
+#include "RBGameInterface.hpp"
 #include "RBServiceReply.hpp"
 #include "rb/Ea3Discovery.hpp"
 #import "RBBridge.h"
@@ -307,6 +308,9 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
                 discovery->endpoint = endpoint.absoluteString.UTF8String;
                 discovery->cancelled = cancel;
                 discovery->transport = rb::appleServiceTransport(nil, checkpoint);
+                context.readGameInterface = [endpoint] {
+                    @autoreleasepool { return rb::appleGameInterface(endpoint); }
+                };
                 discovery->decodeXml = rb::decodeServiceXML;
                 context.discovery = std::move(discovery);
             }
@@ -424,6 +428,8 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
             @"diagnosticsWaiting": @(state.diagnosticsWaiting), @"statusPending": @(state.statusPending),
             @"serviceBootPhase": @(state.serviceBootPhase), @"serviceBootCode": @(state.serviceBootCode),
             @"discoverySummary": @(state.discoverySummary.c_str()),
+            @"trackerSubmissionUnavailable": @(state.trackerSubmissionUnavailable),
+            @"gameInterfaceChecked": @(state.game.network.attempted),
             @"packageWaiting": @(state.packageWaiting), @"packageUnavailableWorkers": @(state.packageUnavailableWorkers),
             @"eacoinEnabled": @(state.eacoinEnabled), @"eacoinOptions": @(state.eacoinOptions),
             @"eacoinTracking": @(state.eacoinTracking), @"eacoinWaiting": @(state.eacoinWaiting),

@@ -8,10 +8,14 @@
 namespace rb {
 struct OriginalTestEntry { int32_t scene; std::string label; uint32_t flags = 0; };
 struct OriginalTestNetworkContent;
+struct OriginalTestNetworkCheckContent;
+struct OriginalTestShopNameContent;
 struct OriginalTestClockContent;
 struct OriginalTestSystemInfoContent;
 struct OriginalTestContent {
     std::shared_ptr<const OriginalTestNetworkContent> network = {};
+    std::shared_ptr<const OriginalTestNetworkCheckContent> networkCheck = {};
+    std::shared_ptr<const OriginalTestShopNameContent> shopName = {};
     std::shared_ptr<const OriginalTestClockContent> clock = {};
     std::shared_ptr<const OriginalTestSystemInfoContent> systemInfo = {};
     struct Io {

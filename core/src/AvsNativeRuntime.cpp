@@ -728,14 +728,16 @@ struct AvsNativeRuntime::Impl {
                             if (context.discovery) {
                                 checkCancellation();
                                 report.discoverySummary = active.discoverySummary;
+                                report.trackerSubmissionUnavailable = active.trackerSubmissionUnavailable;
                                 if (!active.discoverySummary.empty())
                                     report.trace.push_back("Configured services.get: " + active.discoverySummary);
                                 if (active.discovered) {
                                     report.serviceListCount = uint32_t(services.state().records.size());
-                                    report.trace.push_back("EA3 services published locally: " +
-                                        std::to_string(report.serviceListCount) +
-                                        "; pcbtracker registration unavailable, no login attempted");
+                                    report.trace.push_back("EA3 service table entries including bootstrap: " +
+                                        std::to_string(report.serviceListCount));
                                 }
+                                if (active.trackerSubmissionUnavailable)
+                                    report.trace.push_back("EA3 pcbtracker.alive unavailable in this build. No cabinet registration sent.");
                             }
                             if (active.boundary != Ea3EventLoop::Boundary::none) {
                                 enter(Stage::ea3ServiceRequest);
@@ -890,7 +892,14 @@ struct AvsNativeRuntime::Impl {
                                     report.trace.push_back("Game drive mounted at /e_drive");
                                     OriginalGameNetwork::Inputs gameInputs;
                                     gameInputs.driver=OriginalGameNetwork::loopback(descriptors,network,*systemNetwork,heap);
+                                    if (context.readGameInterface)
+                                        context.gameInterfaces = context.readGameInterface();
                                     gameInputs.interfaces=[&](unsigned selector,AvsArenaSpan span){
+                                        if (selector == 10) {
+                                            if (context.readGameInterface)
+                                                context.gameInterfaces = context.readGameInterface();
+                                            return int32_t(context.gameInterfaces.count);
+                                        }
                                         return context.gameInterfaces.read(selector,span);
                                     };
                                     gameInputs.facility=[&](unsigned selector,const char *path){
@@ -914,11 +923,13 @@ struct AvsNativeRuntime::Impl {
                                     if(!gameNet.pairReady){
                                         static constexpr const char *failures[]={"none","UDP creation","UDP bind",
                                             "UDP option","TCP creation","TCP option","TCP bind","TCP listen",
-                                            "local interface query","broadcast interface query"};
-                                        static_assert(std::size(failures)==size_t(OriginalGameNetwork::Failure::broadcastAddress)+1);
+                                            "local interface query","subnet mask query"};
+                                        static_assert(std::size(failures)==size_t(OriginalGameNetwork::Failure::subnetMask)+1);
                                         report.trace.push_back(std::string("Game socket pair stopped at ")+
                                             failures[size_t(gameNet.pairFailure)]+"; sockets released");
                                     }
+                                    if (gameNet.pairReady)
+                                        report.trace.push_back("Game IPv4 address and subnet mask available; local socket pair retained");
                                     report.trace.push_back(gameNet.initialized ? "Game interface selected; no session established" :
                                         "No game interface available; network initializer returned false");
                                     report.trace.push_back("[03]Boot/NetworkSystem");
@@ -1059,7 +1070,7 @@ struct AvsNativeRuntime::Impl {
                                         [&] { return services.lookup("uploader").has_value(); }
                                     };
                                     game->runBootFrames(tables,*backend,tasks,packages,clock,books,coin,pos,ea3->clientSetup(),*launcher,
-                                        photoService,cabinet,eventLoop,
+                                        photoService,cabinet,eventLoop,keepalive,
                                         [&]{ return ea3->gameStatus(); },
                                         [&](unsigned n){ea3->clearGameDeadline(n);},[&](OriginalGameMain::FramePart part){
                                             static constexpr Stage stages[]={Stage::gameFrameErrors,Stage::gameFrameNetwork,

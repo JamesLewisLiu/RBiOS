@@ -2,6 +2,25 @@ import UIKit
 
 // Service discovery is opt-in. No original file is modified by the URL editor.
 final class ServiceViewController: UIViewController, UITextFieldDelegate {
+    // Use the actual event-worker boundary, not HTTP status alone. Error
+    // 2003 can also follow a failed tracker exchange on other clients.
+    static func startupSummary(_ report: [String: Any]) -> String {
+        guard let summary = report["discoverySummary"] as? String, !summary.isEmpty else { return "" }
+        var lines = ["Discovery · " + summary]
+        if report["gameInterfaceChecked"] as? Bool == true {
+            let available = report["gameNetworkReturned"] as? Bool == true
+            lines.append(available ? "Local IPv4 · available" : "Local IPv4 · unavailable")
+        }
+        let code = (report["serviceBootCode"] as? NSNumber)?.intValue ?? 0
+        if report["trackerSubmissionUnavailable"] as? Bool == true {
+            let label = code > 0 ? "EA3 \(code)" : "EA3"
+            lines.append(label + " · Cabinet registration is not implemented. No pcbtracker request was sent.")
+        } else if code > 0 {
+            lines.append("EA3 · status \(code)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     private let store: ServiceEndpoint
     var restart: (() -> Void)?
     var lastDiscovery = ""
@@ -14,7 +33,7 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
         self.store = store
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .popover
-        preferredContentSize = CGSize(width: 416, height: 362)
+        preferredContentSize = CGSize(width: 416, height: 390)
     }
     required init?(coder: NSCoder) { fatalError("Programmatic service panel") }
 
@@ -83,7 +102,7 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
         secondary.setTitle(restart == nil ? "Clear saved URL" : "Clear and restart offline", for: .normal)
         validateAddress()
         if !lastDiscovery.isEmpty {
-            detail.text = "Last startup · " + lastDiscovery + "\nService discovery does not log in a cabinet."
+            detail.text = lastDiscovery
         }
     }
 

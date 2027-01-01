@@ -254,7 +254,7 @@ def main():
         for i in range(number):
             row = avs + 0x7CF00 + i * 28
             u.mem_write(row, bytes(28))
-            u.mem_write(row + 8, bytes([192, 0, 2, i + 10, 255, 255, 255, 0, 192, 0, 2, 255]))
+            u.mem_write(row + 8, bytes([192, 0, 2, i + 10, 192, 0, 2, 255, 255, 255, 255, 0]))
             if (mode == 1 and not i) or mode == 3:
                 u.mem_write(row + 8, bytes(4))
             if (mode == 2 and not i) or (mode == 4 and i):

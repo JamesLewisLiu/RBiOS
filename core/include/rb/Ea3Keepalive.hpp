@@ -18,6 +18,8 @@ class Ea3Keepalive {
         std::string name;
         uint32_t address = 0, shortInterval = 0, longInterval = 0;
         uint64_t started = 0;
+        // Ordinal 29 snapshot. Without a probe transport these remain zero.
+        uint32_t status = 0, sent = 0, received = 0;
     };
     struct State {
         uint32_t mutex, event;

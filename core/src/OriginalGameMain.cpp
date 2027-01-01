@@ -4,6 +4,7 @@
 #include "rb/AvsBootClock.hpp"
 #include "rb/Ea3Eacoin.hpp"
 #include "rb/Ea3EventLoop.hpp"
+#include "rb/Ea3Keepalive.hpp"
 #include "rb/Ea3Pos.hpp"
 #include "rb/AvsMount.hpp"
 #include "rb/AvsNativeFilesystem.hpp"
@@ -1134,6 +1135,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
                                      OriginalLauncher &launcher,
                                      const OriginalPhotoService::Context &photoService,
                                      const OriginalCabinet::Services &cabinet, Ea3EventLoop &eventLoop,
+                                     Ea3Keepalive &keepalive,
                                      const std::function<int32_t()> &gameStatus,
                                      const std::function<void(unsigned)> &resetDeadline,
                                      const BeforeFrame &before, const std::function<void()> &cancel,
@@ -1210,6 +1212,38 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             return state.discoverySummary;
         };
         pages.network.refresh = [&eventLoop] { eventLoop.refreshDiscovery(); };
+        using Check = OriginalTestNetworkCheck;
+        pages.networkCheck.participation = gameStatus;
+        pages.networkCheck.seconds = [&avsClock] { return uint32_t(avsClock.milliseconds(0)/1000); };
+        pages.networkCheck.peers = [&keepalive] {
+            Check::Peers result;
+            const auto state = keepalive.state();
+            for (const auto &p : state.peers) {
+                const unsigned slot = p.name == "router" ? 0 : p.name == "center" ? 1 : 2;
+                if (slot == 2 && p.name != "server") continue;
+                if (p.token) result[slot] = Check::Peer{p.status,p.sent,p.received};
+            }
+            return result;
+        };
+        pages.networkCheck.adapter = [&s,&avsClock,last=std::optional<uint64_t>{}]() mutable {
+            Check::Adapter out;
+            if (!s.queries.interfaces) return out;
+            const auto second = avsClock.milliseconds(0)/1000;
+            if (last != second) {
+                uint32_t ignored = 0;
+                s.queries.interfaces(10,{reinterpret_cast<uint8_t *>(&ignored),4});
+                last = second;
+            }
+            // No hardware ID, DNS lookup or host domain is requested. A
+            // missing address retains the original 0.0.0.0 display.
+            constexpr unsigned selectors[] = {0,3,4,5,8,9};
+            for (unsigned i=0; i<out.addresses.size(); ++i) {
+                std::array<uint8_t,16> data{};
+                if (s.queries.interfaces(selectors[i],{data.data(),data.size()}) >= 4)
+                    std::memcpy(&out.addresses[i],data.data(),4);
+            }
+            return out;
+        };
         const auto &code = launcher.softwareId();
         for (size_t i=0; i<code.size(); ++i) {
             if (i >= 3 && i <= 6) pages.systemInfo.softIdCode.push_back(':');

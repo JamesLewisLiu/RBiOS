@@ -1,5 +1,7 @@
 # Current status
 
+[NETWORK CHECK and SHOP NAME SETTING](ORIGINAL_TEST_NETWORK.md) now run inside NETWORK OPTIONS. Configured iPads can supply the game with a local IPv4 snapshot. Diagnostics separately identify discovery, interface selection and unavailable tracker submission. The authenticated cabinet session remains unimplemented.
+
 [The build 254 iPad crash](IPAD_STARTUP_CRASH_254.md) occurred in first-use CFNetwork configuration on a small AVS worker stack. Darwin workers now reserve more native stack space and the startup log reports major phases before handoff.
 
 [GAME OPTIONS](ORIGINAL_TEST_GAME.md) now supports round counts, maximum continuations, shop closing, region-dependent language selection, factory defaults, save, discard and return to TEST. The main TEST menu keeps unsupported entries on screen.

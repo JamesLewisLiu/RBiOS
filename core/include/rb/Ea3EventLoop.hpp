@@ -52,6 +52,7 @@ class Ea3EventLoop {
         Boundary boundary = Boundary::none;
         bool entered = false, failed = false;
         bool discovered = false, refreshing = false;
+        bool trackerSubmissionUnavailable = false;
         std::string discoverySummary;
     };
     using BeforeRegister = std::function<void()>;

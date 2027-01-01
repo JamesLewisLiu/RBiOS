@@ -247,8 +247,11 @@ struct Ea3EventLoop::Impl {
         }
         // Discovery alone cannot register a cabinet. Refuse the unbound
         // tracker submission locally and let its failure program run.
-        if (discovery && kind == Kind::tracker && (key == 'a' || key == 'b'))
+        if (discovery && kind == Kind::tracker && (key == 'a' || key == 'b')) {
+            std::lock_guard<std::mutex> guard(mutex);
+            state.trackerSubmissionUnavailable = true;
             return {key == 'a' ? -1 : 0};
+        }
         if (kind != Kind::services || (key != 'a' && key != 'f'))
             throw BoundaryReached{Boundary::activeMethod};
         // 10016200 returns -1 for a rejected submission. The engine must
