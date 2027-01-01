@@ -327,6 +327,61 @@ void offline(bool output = false) {
     CHECK(net.record() == prior && f.calls == calls && net.state().offlineTicks == 36001);
     CHECK(f.owned.empty() && net.state().allocations == 69);
 }
+struct PollCase {
+    uint32_t enabled=1,blocked=0,started=1,code=0,detail=0,latched=0;
+    Net::ServiceReply boot{},live{};
+    std::string run() const {
+        std::array<uint32_t,168> image{};
+        auto *p=reinterpret_cast<uint8_t *>(image.data());
+        p[1]=uint8_t(enabled);
+        p[3]=uint8_t(blocked);
+        image[4]=code;
+        image[5]=detail;
+        image[167]=latched;
+        unsigned bootCalls=0,liveCalls=0;
+        Net::pollService({p,sizeof(image)}, {bool(started),[&](unsigned ordinal) {
+            if (ordinal==11) {
+                CHECK(!bootCalls && !liveCalls);
+                ++bootCalls;
+                return boot;
+            }
+            CHECK(ordinal==12 && bootCalls==1 && !liveCalls);
+            ++liveCalls;
+            return live;
+        }});
+        std::ostringstream out;
+        out << image[1] << ' ' << image[3] << ' ' << image[4] << ' ' << image[5]
+            << ' ' << image[167] << ' ' << bootCalls << ' ' << liveCalls;
+        return out.str();
+    }
+};
+void servicePolls(bool batch) {
+    PollCase row;
+    if (batch) {
+        while (std::cin>>row.enabled>>row.blocked>>row.started>>row.code>>row.detail>>row.latched>>
+                row.boot.phase>>row.boot.code>>row.boot.detail>>row.live.phase>>row.live.code>>row.live.detail)
+            std::cout << row.run() << '\n';
+        return;
+    }
+    row.boot={1,2003,11};
+    row.live={1,0,0};
+    CHECK(row.run()=="2 0 2003 11 0 1 1");
+    row.live={2,2005,9};
+    CHECK(row.run()=="3 0 2005 9 0 1 1");
+    row.boot.code=2012;
+    CHECK(row.run()=="6 7 2012 11 0 1 0");
+    row.boot.phase=0;
+    row.live={3,0,0};
+    CHECK(row.run()=="0 0 0 0 1 1 1");
+    row.live={0,2012,0};
+    CHECK(row.run()=="6 7 0 0 0 1 1");
+    row.started=0;
+    CHECK(row.run()=="1 0 0 0 0 0 0");
+    row.blocked=1;
+    CHECK(row.run()=="3 0 0 0 0 0 0");
+    row.enabled=0;
+    CHECK(row.run()=="5 0 0 0 0 0 0");
+}
 void controls() {
     AvsInterfaceTable table;
     table.count = 2;
@@ -371,6 +426,10 @@ void controls() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--poll-batch") {
+            servicePolls(true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--offline") {
             offline(true);
             return 0;
@@ -431,6 +490,7 @@ int main(int argc, char **argv) {
         for (unsigned m = 0; m < 5; ++m)
             for (unsigned flags = 0; flags < 8; ++flags)
                 run(2, m, flags, 0, 0);
+        servicePolls(false);
         controls();
         offline();
         local();

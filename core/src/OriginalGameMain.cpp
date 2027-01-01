@@ -928,6 +928,7 @@ OriginalGameMain::startNetwork(OriginalGameNetwork::Inputs inputs,
             inputs.ticks = d.app->ticks;
         d.queries.interfaces = inputs.interfaces;
         d.queries.facility = inputs.facility;
+        d.queries.service = inputs.service;
         d.queries.ticks = inputs.ticks;
         d.localNetwork.start(std::move(inputs), before);
         d.info.network = d.localNetwork.state();
@@ -1441,6 +1442,10 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             if (first)
                 enter(FramePart::network);
             s.localNetwork.pollOffline(s.queries);
+            const auto network = s.localNetwork.state();
+            app.selection.ownerState = network.serviceState;
+            app.selection.ownerCode = network.serviceCode;
+            app.selection.ownerDetail = int32_t(network.serviceDetail);
             // 10169D00: read one coherent input sample in the original
             // device-update slot. The panel cannot set hardware readiness,
             // submit a payment, alter a check or choose a scene.

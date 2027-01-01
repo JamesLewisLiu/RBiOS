@@ -1,5 +1,7 @@
 # Current status
 
+[Game service polling](ORIGINAL_GAME_NETWORK.md#game-service-publication) now projects the game record into scene selection before dispatch. The scene 20 log reports state changes and EA3 retries. The active cabinet service initializer and authenticated requests remain outstanding.
+
 [Service discovery](EA3_CONFIGURED_DISCOVERY.md) now reuses an observed direct IPv4 peer for matching service origins. The [tracker response](EA3_TRACKER_EVENTS.md) reads all four callback attributes from XML and binary properties in offline tests. Live cabinet registration remains unbound.
 
 [EA3 tracker diagnostics](EA3_TRACKER_EVENTS.md) distinguish an omitted tracker, an unresolved address and a resolved endpoint without a registration sender. NETWORK CHECK refreshes the published list, reevaluates the tracker and reports the result in the log and Service URL panel. Offline instruction tests now cover initial and renewal callbacks, retry and timeout clocks, rescheduling and cancellation. The client still sends only anonymous discovery.

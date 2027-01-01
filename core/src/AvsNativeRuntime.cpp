@@ -907,6 +907,19 @@ struct AvsNativeRuntime::Impl {
                                     gameInputs.facility=[&](unsigned selector,const char *path){
                                         return ea3->clientSetup().facilityNumber(selector,path);
                                     };
+                                    // Do not set the game service enable or start flags from
+                                    // the HTTP result. Those belong to 1005C390 and 100A2270.
+                                    gameInputs.service.read=[&](unsigned ordinal) {
+                                        const auto snapshot=ea3->statusSnapshot();
+                                        uint32_t peerStatus=0;
+                                        if (ordinal==12 && snapshot.boot.phase>1 && !snapshot.boot.code) {
+                                            for (const auto &peer : keepalive.state().peers)
+                                                if (peer.token && peer.token==snapshot.server)
+                                                    peerStatus=peer.status;
+                                        }
+                                        const auto reply=Ea3ServiceStatus::gamePoll(ordinal,snapshot,peerStatus);
+                                        return OriginalGameNetwork::ServiceReply{reply.phase,reply.code,reply.detail};
+                                    };
                                     const auto networkResult=game->startNetwork(std::move(gameInputs),[&](OriginalGameNetwork::Part part){
                                         static constexpr Stage stages[]={Stage::gameNetworkConstruct,Stage::gameNetworkReset,
                                             Stage::gameReceive,Stage::gameDatagram,Stage::gameStream,Stage::gameLocalAddress,
@@ -1071,6 +1084,7 @@ struct AvsNativeRuntime::Impl {
                                         [&] { xrpc.registerUploader(); },
                                         [&] { return services.lookup("uploader").has_value(); }
                                     };
+                                    Ea3ServiceStatus::NoticeLog noticeLog;
                                     game->runBootFrames(tables,*backend,tasks,packages,clock,books,coin,pos,ea3->clientSetup(),*launcher,
                                         photoService,cabinet,eventLoop,keepalive,
                                         [&]{ return ea3->gameStatus(); },
@@ -1087,6 +1101,14 @@ struct AvsNativeRuntime::Impl {
                                             // Publish the boot handoff or error wait without parking the game thread.
                                             // The original callback, mailbox and Metal passes continue on the owner.
                                             const auto status=ea3->statusSnapshot();
+                                            if (context.onServiceNotice) {
+                                                const auto line=noticeLog.update(running.processes.currentScene==20,
+                                                    running.network.serviceState,status);
+                                                if (!line.empty()) {
+                                                    try { context.onServiceNotice(line); }
+                                                    catch (...) { /* Logging cannot stop game frames. */ }
+                                                }
+                                            }
                                             if(!published){
                                                 report.game=running;
                                                 const auto &frames=running.frames;

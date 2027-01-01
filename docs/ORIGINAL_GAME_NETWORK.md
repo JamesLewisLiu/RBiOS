@@ -39,3 +39,37 @@ The [boot loop](ORIGINAL_BOOT_FRAMES.md) reaches `100A1FA0` with the online flag
 ## Local session reset
 
 The [TEST controller](ORIGINAL_TEST_FLOW.md) reuses `1007C100`. It sets +12864/+12865, clears +12868/+12869, six bytes at +12892, byte +12898 and the word at +12900. The offline poll comparison includes this call on the fourth tick. A pending owner at +12888 needs `10059B70`; the native code explicitly declines this case rather than discarding a live connection.
+
+## Game service publication
+
+The game service record at 12477E60 and the EA3 service worker are
+independent. A saved Service URL can yield HTTP 200 and a valid list
+while the Japanese network notice still waits. EA3 ordinal 15 returns
+2 on boot code 2003. The original 100EB740 route selects scene 20
+before consulting credits. The 100C66B0 callback requires a real status
+change to 3 to pop the notice. There is no guest timeout on this path.
+
+The frame owner calls 100A1FA0 before scene dispatch and copies the state,
+code and detail into AppSelection. A change on scene 20 also records the
+game state, EA3 boot phase, code, detail, worker phase and resume count in
+the current log. It suppresses identical frames and resets on scene exit.
+
+| Source | Publication behavior |
+| --- | --- |
+| 1005C5E0 case 22, 1005C390, 100A2270 | The cabinet worker owns the service enable byte at +1, blocked byte at +3 and started word at 1249841C. Earlier checks still limit production reachability. Neither HTTP discovery nor the local interface changes those flags. |
+| 100A1FA0 | Disabled, blocked and not started publish states 5, 3 and 1 respectively. No EA3 calls are made on these branches. The frame writes state at +4 and reason at +12. |
+| EA3 ordinal 11 at 1000AC10 | A nonzero boot phase publishes code and detail at +16 and +20. Code 2012 sets state 6 and reason 7 without querying ordinal 12. |
+| EA3 ordinal 12 at 1000AA40 | The primary path observes pending, retry, failure and server keepalive. The native adapter has no active maintenance window or override owner. The game handles the complete return range using isolated inputs. |
+| 100A1FA0 live switch | Live 2012 also selects state 6 and reason 7. Phase 2 replaces code and detail. Phase 3 sets the one-time latch at +668. A stored error survives a poll that does not write a replacement. |
+
+The original-instruction comparison runs with controlled EA3 publications
+and no server or game process. It compares five record offsets, both call
+counts and the original write sequence. It passed 2,716 cases with 2,688
+boot calls and 2,128 live calls. In 790 cases the final code was 2003.
+The separate game network comparison passed 472 startup cases, 400
+interface projections and six offline ticks. These checks do not verify
+physical cabinet initialization or a connected iPad session.
+
+```text
+python -B tools/verify_original_service_poll.py --game-root <root> --dependencies <dependencies> --executable <rboriginalgamenetwork> --report <new-json>
+```

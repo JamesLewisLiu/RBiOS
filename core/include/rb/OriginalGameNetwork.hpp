@@ -50,11 +50,20 @@ class OriginalGameNetwork {
     using Facility = std::function<std::optional<uint32_t>(unsigned, const char *)>;
     using Clock = std::function<uint32_t()>;
     using Before = std::function<void(Part)>;
+    struct ServiceReply {
+        uint32_t phase = 0, code = 0, detail = 0;
+    };
+    struct ServicePoll {
+        bool started = false; // 1249841C, set by the cabinet service initializer
+        std::function<ServiceReply(unsigned ordinal)> read = {};
+    };
+    static void pollService(AvsArenaSpan publication, const ServicePoll &);
     struct Inputs {
         std::unique_ptr<Driver> driver;
         Query interfaces;
         Facility facility;
         Clock ticks;
+        ServicePoll service = {};
     };
     struct MusicSearch {
         uint32_t state = 0, elapsed = 0, attempts = 0;
@@ -70,6 +79,7 @@ class OriginalGameNetwork {
         // Return from 1007DC80; not evidence of any connection or login.
         bool attempted = false, initialized = false;
         uint32_t offlineTicks = 0, heartbeatAttempts = 0, serviceState = 0;
+        uint32_t serviceReason = 0, serviceCode = 0, serviceDetail = 0;
         MusicSearch musicSearch{};
         int32_t heartbeatResult = 0;
         bool heartbeatWithheld = false;

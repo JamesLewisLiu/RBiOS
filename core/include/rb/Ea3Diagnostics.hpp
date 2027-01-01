@@ -2,6 +2,9 @@
 #include "rb/AvsOfflineDatagram.hpp"
 #include "rb/Ea3Packages.hpp"
 #include "rb/Ea3PrimaryClient.hpp"
+#include <array>
+#include <optional>
+#include <string>
 
 namespace rb {
 // Offline ownership of the two diagnostic endpoints and service wait only.
@@ -52,6 +55,14 @@ class Ea3ServiceStatus {
         bool entered = false, failed = false;
     };
     static int32_t gameStatus(const State &,const Snapshot &);
+    // Ordinals 11 and 12 on the primary path without a maintenance window.
+    static Published gamePoll(unsigned ordinal,const State &,uint32_t keepalive);
+    class NoticeLog {
+      public:
+        std::string update(bool waiting,uint32_t gameState,const State &);
+      private:
+        std::optional<std::array<uint32_t,6>> previous_;
+    };
     static Result evaluate(const Snapshot &, Options, int from = 0);
     // Pure worker decisions can be compared with the original instruction
     // stream independently of host scheduling. Each tick is 500 ms.

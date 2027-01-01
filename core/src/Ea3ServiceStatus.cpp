@@ -241,6 +241,42 @@ int32_t Ea3ServiceStatus::gameStatus(const State &s,const Snapshot &machines) {
         return int32_t(s.live.phase);
     return machines.eventFlag344 || machines.eventFlag345 ? 2 : 3;
 }
+Ea3ServiceStatus::Published Ea3ServiceStatus::gamePoll(unsigned ordinal,const State &s,
+                                                        uint32_t keepalive) {
+    // 1000AC10 returns the boot triple. 1000AA40 reads that same triple
+    // again and only consults the server peer after a successful boot.
+    if (ordinal==11) return s.boot;
+    if (ordinal!=12) throw Error("Unknown EA3 publication selector");
+    if (s.boot.phase<=1) return {s.boot.phase,0,0};
+    if (s.boot.code) return {2,s.boot.code,s.boot.detail};
+    return {keepalive ? 3u : 1u,0,0};
+}
+
+std::string Ea3ServiceStatus::NoticeLog::update(bool waiting,uint32_t gameState,const State &s) {
+    if (!waiting) {
+        previous_.reset();
+        return {};
+    }
+    const std::array<uint32_t,6> key{gameState,s.boot.phase,s.boot.code,s.boot.detail,
+                                     s.resumes,uint32_t(s.phase)};
+    if (previous_ && *previous_==key) return {};
+    previous_=key;
+    const char *phase="checking";
+    switch (s.phase) {
+    case Phase::checking: break;
+    case Phase::trackerWait: phase="waiting for tracker"; break;
+    case Phase::retry: phase="retry scheduled"; break;
+    case Phase::suspended: phase="suspended"; break;
+    case Phase::monitoring: phase="monitoring"; break;
+    case Phase::terminal: phase="stopped"; break;
+    }
+    return "Network notice (scene 20). Game service state " + std::to_string(gameState) +
+           (gameState==5 ? " (inactive)" : "") + ". EA3 boot phase " +
+           std::to_string(s.boot.phase) + ", code " + std::to_string(s.boot.code) +
+           ", detail " + std::to_string(s.boot.detail) + ", " + phase +
+           ", resumes " + std::to_string(s.resumes) + ".";
+}
+
 Ea3ServiceStatus::State Ea3ServiceStatus::state() const {
     std::lock_guard<AvsServiceMutex> guard(impl_->mutex);
     return impl_->info;

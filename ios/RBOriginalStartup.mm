@@ -301,6 +301,13 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
         rb::AvsNativeRuntime::Context context{rb::AvsArena(0x1000000), rb::AvsArena(0x1000000), standardOffset,
                                               path, backups.fileSystemRepresentation};
         context.launcher = rb::appleLauncherPlatform();
+        if (checkpoint) {
+            context.onServiceNotice = [checkpoint, cancel](const std::string &line) {
+                @autoreleasepool {
+                    if (!cancel->load()) checkpoint(@(line.c_str()));
+                }
+            };
+        }
         if (RBOriginalDisplay *display = self.display) {
             if (NSThread.isMainThread) throw rb::Error("Game display startup requires the launcher queue");
             if (NSURL *endpoint = self.serviceURL) {

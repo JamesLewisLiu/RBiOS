@@ -96,6 +96,42 @@ constexpr uint32_t datagramMethods[] = {0x1007bba0, 0x1007ba80, 0x1007c900, 0x10
 constexpr uint32_t model = uint32_t('M') | (uint32_t('B') << 8) | (uint32_t('R') << 16);
 } // namespace
 
+// 100A1FA0 consumes two independent EA3 publications. The prior error
+// survives ticks where neither ordinal replaces it.
+void OriginalGameNetwork::pollService(AvsArenaSpan publication,const ServicePoll &poll) {
+    if (!publication.data || publication.size<672) throw Error("Short game service record");
+    auto *p=publication.data;
+    const auto finish=[&](uint32_t state,uint32_t reason=0) {
+        put(p+12,reason);
+        put(p+4,state);
+    };
+    if (!p[1]) return finish(5);
+    if (p[3]) return finish(3);
+    if (!poll.started) return finish(1);
+    if (!poll.read) throw Error("Missing EA3 publication reader");
+    const auto boot=poll.read(11);
+    if (boot.phase) {
+        put(p+16,boot.code);
+        put(p+20,boot.detail);
+        if (boot.code==2012) return finish(6,7);
+    }
+    const auto live=poll.read(12);
+    if (live.code==2012) return finish(6,7);
+    switch (live.phase) {
+    case 0: return finish(1);
+    case 1: return finish(2);
+    case 2:
+        put(p+16,live.code);
+        put(p+20,live.detail);
+        return finish(3);
+    case 3:
+        if (!word(p+668)) put(p+668,1);
+        return finish(0);
+    case 4: return finish(4);
+    default: return finish(0);
+    }
+}
+
 struct OriginalGameNetwork::Impl {
     // A block ID is one-based. The first twelve bytes of a list/tree node
     // contain local links, never truncated native or module addresses.
@@ -341,14 +377,12 @@ struct OriginalGameNetwork::Impl {
             word(data(lists[1].head)) != lists[1].head ||
             word(data(lists[2].head)) != lists[2].head)
             throw Error("Game network tick requires consistent local sockets and no active peers");
-        // 100A1FA0: the game has not enabled its online service flag. Do not
-        // turn this state into a positive reply from the EA3 status service.
         auto *publication = data(global);
-        if (publication[1] && !publication[3])
-            throw Error("Online service poll is not bound");
-        info.serviceState = publication[1] ? 3 : 5;
-        put(publication + 12, 0);
-        put(publication + 4, info.serviceState);
+        pollService({publication,block(global).size()},in.service);
+        info.serviceState = word(publication+4);
+        info.serviceReason = word(publication+12);
+        info.serviceCode = word(publication+16);
+        info.serviceDetail = word(publication+20);
         auto *p = data(main);
         uint32_t remaining = word(p + 13356) - 1;
         if (!remaining || remaining > INT32_MAX) {

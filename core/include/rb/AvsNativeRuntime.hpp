@@ -82,6 +82,7 @@ public:
         // running report. Dispatch UI work asynchronously and never join here.
         std::function<void(Stage, const std::string &)> onRuntimeFailure = {};
         std::shared_ptr<Ea3Discovery> discovery = {};
+        std::function<void(const std::string &)> onServiceNotice = {};
     };
     struct ServiceHandles {
         uint32_t filesystemMutex = 0;

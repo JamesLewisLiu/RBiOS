@@ -257,6 +257,30 @@ int main(int argc, char **argv) {
             r.clean();
         }
         transitions();
+        Status::State status{};
+        Status::NoticeLog notices;
+        CHECK(Status::gamePoll(12,status,1).phase==0);
+        status.boot={1,2003,19};
+        status.phase=Status::Phase::retry;
+        CHECK(Status::gamePoll(11,status,0).code==2003);
+        CHECK(Status::gamePoll(12,status,1).phase==1 && !Status::gamePoll(12,status,1).code);
+        CHECK(notices.update(false,5,status).empty());
+        const auto line=notices.update(true,5,status);
+        CHECK(line.find("2003")!=line.npos && line.find("inactive")!=line.npos &&
+              line.find("retry scheduled")!=line.npos);
+        for (int i=0;i<3600;++i) {
+            ++status.polls;
+            CHECK(notices.update(true,5,status).empty());
+        }
+        ++status.resumes;
+        CHECK(!notices.update(true,5,status).empty());
+        status.boot={2,2014,31};
+        CHECK(!notices.update(true,5,status).empty());
+        CHECK(Status::gamePoll(12,status,0).detail==31 && Status::gamePoll(12,status,0).phase==2);
+        CHECK(notices.update(false,5,status).empty());
+        CHECK(!notices.update(true,5,status).empty());
+        status.boot={2,0,0};
+        CHECK(Status::gamePoll(12,status,0).phase==1 && Status::gamePoll(12,status,1).phase==3);
         client(r);
         r.clean();
         std::cout << "PASS EA3 diagnostic resources, unavailable services, boot codes, notices, "
