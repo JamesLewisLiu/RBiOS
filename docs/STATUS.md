@@ -1,5 +1,7 @@
 # Current status
 
+[Primary XRPC dispatch](EA3_EVENT_LOOP.md#primary-xrpc-queue-and-replies) now queues service discovery on its dedicated worker. Reply validation rejects faulted HTTP 200 envelopes. The message reader publishes complete responses to the inactive bank and retains the prior bank on a read failure.
+
 [Game XRPC](ORIGINAL_GAME_XRPC.md) now starts the standalone worker, creates seven game modules and registers 34 methods locally. The mounted boot test reaches the network error, enters TEST, previews lamp commands and returns through GAME MODE to the waiting notice. No live game operation is enabled by local registration.
 
 [Cabinet startup](ORIGINAL_DEVICE_BOOT.md#remaining-boot-checks) now loads the small jackets and portrait atlas, scans chart totals and runs the game service initializer. Mounted offline and in-memory discovery runs reach the network error panel, then TEST through an input edge. [Lamp check](ORIGINAL_TEST_LAMP.md#ipad-panel-preview) now drives a read-only iPad preview. A connected session still requires a live registration path.

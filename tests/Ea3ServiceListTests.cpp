@@ -1,3 +1,4 @@
+#include "PropertyWire.hpp"
 #include "rb/AvsConfigImport.hpp"
 #include "rb/AvsEvent.hpp"
 #include "rb/AvsStringBuffer.hpp"
@@ -335,6 +336,114 @@ void messageTests(Rig &r) {
     auto pressure = r.heap.reservePrivate(int32_t(r.heap.geometry().payloadBytes));
     CHECK(!r.messages());
 }
+void messageResponseTests(Rig &r) {
+    auto m = r.messages();
+    CHECK(m);
+    const auto bytes = [](std::string_view text) { return Bytes(text.begin(), text.end()); };
+    AvsXmlPropertyBuilder xml(0x80, true);
+    xml.begin("message", {});
+    xml.begin("item", {{"name", bytes("n")},
+                       {"start", bytes(" \t-3s")},
+                       {"end", bytes("+012")},
+                       {"data", {0x82, 0xa0}}});
+    xml.end("item");
+    xml.begin("other", {});
+    xml.end("other");
+    xml.begin("item",
+              {{"name", bytes("n")}, {"start", bytes("4294967297")}, {"end", bytes("0x20")}});
+    xml.begin("data", {});
+    xml.text({'x'});
+    xml.end("data");
+    xml.end("item");
+    xml.end("message");
+    auto method = xml.finish().root;
+    CHECK(m->publishResponse(method));
+    auto items = m->snapshot();
+    CHECK(items.size() == 2 && items[0].end - items[0].start == 15 &&
+          items[1].start - items[0].start == 4);
+    Property unrelated;
+    unrelated.name = "message";
+    unrelated.children.push_back(method.children[1]);
+    CHECK(m->publishResponse(unrelated, 0) && m->state().active == 0 && m->snapshot().empty());
+
+    CHECK(m->publishResponse(method, (uint64_t(UINT32_MAX) + 3) * 1000 + 999));
+    items = m->snapshot();
+    CHECK(items.size() == 2 && items[0].name == "n" && items[0].data == "\x82\xa0");
+    CHECK(items[0].start == UINT32_MAX && items[0].end == 14);
+    CHECK(items[1].name == "n" && items[1].data.empty() && items[1].start == 3 &&
+          items[1].end == 2);
+    CHECK(m->state().active == 1 && m->state().front[1] == 40 && m->state().back[1] == 4072);
+
+    // A failure after the first allocation aborts the entire update.
+    for (const auto *key : {"name", "start", "end"}) {
+        auto bad = method;
+        auto &attrs = bad.children.back().attributes;
+        attrs.erase(key);
+        CHECK(!m->publishResponse(bad, 0));
+        attrs[key] = Bytes(32, '1');
+        CHECK(!m->publishResponse(bad, 0));
+        CHECK(m->state().front[0] == 20 && m->state().back[0] == 4075);
+    }
+    for (const auto *key : {"name", "start", "end", "data"}) {
+        auto bad = method;
+        bad.children.back().attributes[key] = {'a', 0, 'b', 0};
+        CHECK(!m->publishResponse(bad, 0));
+    }
+    CHECK(m->state().active == 1 && !m->state().writers[0] && m->snapshot().at(0).end == 14);
+    CHECK(m->begin() && !m->publishResponse(method, 0) && m->state().writers[0] == 1);
+    m->finish(false);
+
+    method.children.resize(1);
+    auto &attrs = method.children.front().attributes;
+    attrs["name"] = {};
+    attrs["start"] = {0};
+    attrs["end"] = Bytes(31, '0');
+    attrs["data"] = Bytes(4058, 'z');
+    CHECK(m->publishResponse(method, 1999));
+    items = m->snapshot();
+    CHECK(items.size() == 1 && items[0].name.empty() && items[0].data == std::string(4058, 'z'));
+    CHECK(items[0].start == 1 && items[0].end == 1 && m->state().active == 0);
+    attrs["data"].push_back('z');
+    CHECK(!m->publishResponse(method, 0) && m->state().active == 0);
+    CHECK(m->state().front[1] == 20 && m->state().back[1] == 4079);
+    method.children.clear();
+    CHECK(m->publishResponse(method) && m->state().active == 1 && m->snapshot().empty());
+    CHECK(m->state().front[1] == 0 && m->state().back[1] == 4080);
+}
+void messageBatch(Rig &r, std::istream &input) {
+    auto m = r.messages();
+    CHECK(m);
+    uint64_t now;
+    unsigned count;
+    while (input >> now >> count) {
+        AvsXmlPropertyBuilder xml(0x80, true);
+        xml.begin("message", {});
+        for (unsigned i = 0; i < count; ++i) {
+            std::string tag, token;
+            CHECK(input >> tag);
+            std::vector<std::pair<std::string, Bytes>> attrs;
+            for (const auto *key : {"name", "start", "end", "data"}) {
+                CHECK(input >> token);
+                if (token != "-")
+                    attrs.emplace_back(key, token == "_" ? Bytes{} : property_wire::unhex(token));
+            }
+            xml.begin(tag, attrs);
+            xml.end(tag);
+        }
+        xml.end("message");
+        const bool ok = m->publishResponse(xml.finish().root, now);
+        const auto state = m->state();
+        std::cout << '[' << ok << ',' << state.active;
+        for (unsigned i = 0; i < 2; ++i) {
+            CHECK(!state.readers[i] && !state.writers[i]);
+            std::cout << ',' << state.front[i] << ',' << state.back[i];
+        }
+        std::cout << ']';
+        for (const auto &item : m->snapshot())
+            std::cout << property_wire::hex(item.name) << ',' << property_wire::hex(item.data)
+                      << ',' << item.start << ',' << item.end << ';';
+    }
+}
 std::string routeCase(Rig &r, unsigned count, bool allowBuffer) {
     const auto prop = [](const char *name, std::string_view text) {
         Property p;
@@ -446,6 +555,8 @@ void batch(Rig &r) {
                     CHECK(r.alarms.poll() == 1);
                 }
             }
+        } else if (op == 'P') {
+            messageBatch(r, input);
         } else if (op == 'M') {
             auto m = r.messages();
             CHECK(m);
@@ -489,6 +600,8 @@ int main(int argc, char **argv) {
         deferredExpiry(r);
         r.clean();
         messageTests(r);
+        r.clean();
+        messageResponseTests(r);
         r.clean();
         CHECK(routeCase(r, 8, true).find("2 1 1 140:0:0 ") == 0);
         CHECK(routeCase(r, 8, false).find("2 0 1 140:0:0 ") == 0);

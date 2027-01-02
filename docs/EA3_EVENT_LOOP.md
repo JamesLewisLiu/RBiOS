@@ -40,3 +40,41 @@ the anonymous request and [tracker routing](EA3_TRACKER_EVENTS.md) handles
 the next local decision. The comparisons above cover the offline branch.
 Live registration, an attached secondary unit and remote diagnostics remain
 unverified.
+
+## Primary XRPC queue and replies
+
+The primary client submits admitted operations to the existing XRPC
+worker. EA3 1000D29C reserves 440 bytes per call. The native FIFO replaces
+the queue links at +24 and +380 used by 1000D910. Event 1 wakes 1000E640
+to detach a batch. The transport and completion callbacks execute outside
+the AVS service mutex. The event owner waits for bit 15 instead of doing
+a synchronous HTTP operation. Shutdown stops the producer and drains the
+outstanding calls before releasing its captured state.
+
+The in-memory transport checks its actual AVS task descriptor. The host
+also stalls an admitted operation, checks the live private heap lease,
+coalesces a second refresh, cancels and checks cleanup. This sequence
+passed 40 consecutive event-loop runs.
+
+The common response reader checks fault at the envelope and method
+levels before method status and expiry. A nonzero fault returns -17,
+a rejected method returns -18, and an unusable envelope returns -10.
+This prevents a faulted HTTP 200 response from replacing a valid list.
+The isolated comparison against 1000ECC0, 1000EA00 and 1000E920 covers
+177 XML fixtures with two binary encodings. Of the 354 comparisons, 228
+follow the original values. The other 126 verify deliberate bounds and
+structure checks. The native path requires one expected method, rejects
+nonzero root status, embedded NULs and malformed or overflowing numeric
+fields. The original can accept some of those inputs.
+
+The message reader at 10029E90 visits direct items in order. It reads
+name, start and end into 32-byte fields and preserves the optional data
+bytes. Relative times use the original wrapping second count. A failed
+read leaves the active message bank unchanged. The isolated AVS and EA3
+comparison exercised 32 sequences, 89 updates, 73 publications and 16
+aborts. The reader alone does not initiate a message request.
+
+```text
+python -B tools/verify_ea3_response.py --game-root <root> --dependencies <dependencies> --executable <rbea3response> --report <new-json>
+python -B tools/verify_ea3_message_reader.py --game-root <root> --dependencies <dependencies> --executable <rbea3servicelist>
+```

@@ -220,6 +220,10 @@ void clockSequence() {
     invalid.attributes["status"]={'1',0};
     malformed(invalid);
     malformed(response({{"status",number(128)}}).root);
+    malformed(response({{"fault",number(23)}}).root);
+    invalid=document.root;
+    invalid.attributes["fault"]={'1',0};
+    malformed(invalid);
     invalid=response({{"time",number(1)}}).root;
     invalid.children[0].attributes["eclimit"]={'1',0,'2',0};
     malformed(invalid);

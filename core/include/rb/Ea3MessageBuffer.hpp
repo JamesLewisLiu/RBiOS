@@ -6,6 +6,8 @@
 #include <vector>
 
 namespace rb {
+struct Property;
+
 // EA3 msgbuf. The two arenas store offsets for original four-byte links.
 class Ea3MessageBuffer {
   public:
@@ -26,6 +28,10 @@ class Ea3MessageBuffer {
     bool begin();
     bool append(std::string_view name, uint32_t start, uint32_t end, std::string_view data);
     void finish(bool publish);
+    // Pass the accepted message method directly. The timed overload takes AVS
+    // clock 0 at receipt, in milliseconds. The standalone reader uses wall time.
+    bool publishResponse(const Property &method);
+    bool publishResponse(const Property &method, uint64_t milliseconds);
     std::vector<Item> snapshot() const;
     State state() const;
 

@@ -23,4 +23,14 @@ inline const Property *method(const Property &root, std::string_view name) {
         return nullptr;
     return &root.children.front();
 }
+
+// Completion arguments at 1000E920, request offsets +400 through +416.
+struct Result {
+    int32_t result;
+    uint32_t transport, status, auxiliary, lifetime;
+};
+
+// Inspect an already decoded reply. The caller supplies the expected child name
+// and owns transport errors, property read failure (-16) and payload validation.
+Result inspect(const Property &root, std::string_view expected);
 } // namespace rb::ea3response

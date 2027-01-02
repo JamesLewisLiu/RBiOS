@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
+#include <list>
 #include <stdexcept>
 
 namespace rb {
@@ -82,7 +83,8 @@ class RpcWorker {
         wake_.reset();
     }
     std::optional<int32_t> prepare(Ea3Xrpc &registry,Ea3ServiceList &services, AvsBlockHeap &heap,
-                                   bool enabled,bool halted,bool external,Ea3Xrpc::Binding binding) {
+                                   bool enabled,bool halted,bool external,Ea3Xrpc::Binding binding,
+                                   Ea3PrimaryClient::Work job = {}) {
         // 1000DA40 -> 1000D29C. The temporary work is released on every
         // rejected request, including a lookup without a resolved address.
         if (!mutex_ || !mutex_->token()) return -2;
@@ -100,14 +102,33 @@ class RpcWorker {
         if (module.name.empty()) return -6;
         // A configured transport resolves its own exact URL. Keep the
         // registry, service option and halt checks above for both routes.
-        if (external) return std::nullopt;
-        const auto endpoint=services.lookup(module.serviceName());
-        if (!endpoint) return -7;
-        if (endpoint->path.empty()) return -8;
-        if (endpoint->path.back()=='+' && module.name.size()>=177-endpoint->path.size()) return -9;
-        // A numeric, resolved endpoint reaches the request encoder. There
-        // is no fabricated queue admission or response at that boundary.
-        return std::nullopt;
+        if (!external) {
+            const auto endpoint=services.lookup(module.serviceName());
+            if (!endpoint) return -7;
+            if (endpoint->path.empty()) return -8;
+            if (endpoint->path.back()=='+' && module.name.size()>=177-endpoint->path.size()) return -9;
+        }
+        if (!job.perform || !job.complete) return std::nullopt;
+        // 1000D910 links a 440-byte call at the tail. The list owns the
+        // original allocation until the worker has finished its operation.
+        put(call.get()+400,uint32_t(-15));
+        std::unique_lock<std::mutex> guard(lifecycle_);
+        if (!entered_ || failed_) return -2;
+        try {
+            queue_.push_back({std::move(call),std::move(job)});
+        } catch (const std::bad_alloc &) {
+            return -1;
+        }
+        if (!wake_->signal(1)) {
+            queue_.pop_back();
+            return -2;
+        }
+        ++pending_;
+        return 0;
+    }
+    void drain() {
+        std::unique_lock<std::mutex> lock(lifecycle_);
+        progress_.wait(lock,[&] { return pending_==0 || failed_; });
     }
     void describe(Ea3PrimaryClient::State &s) const {
         s.worker = task_;
@@ -137,15 +158,27 @@ class RpcWorker {
                 uint32_t bits = 0;
                 if (self.wake_->wait(UINT32_MAX, AvsEvent::any, &bits) != 0)
                     throw Error("XRPC wait failed");
-                if (bits & 2)
-                    self.wake_->signal(2);
-                std::lock_guard<AvsServiceMutex> lock(*self.mutex_);
-                // 1000E640 checks stop and queue under the same lock. No
-                // requests are admitted before the transaction layer exists.
-                if (get(self.work_.get() + 24))
-                    throw Error("XRPC transaction queue is not supported");
-                if (self.work_.get()[60])
-                    return 0;
+                // 1000E640 detaches the entire FIFO under the lock. Network
+                // and completion calls never run under the client mutex.
+                std::list<Call> batch;
+                bool stopping;
+                {
+                    std::lock_guard<AvsServiceMutex> lock(*self.mutex_);
+                    stopping=self.work_.get()[60]!=0;
+                    batch.splice(batch.end(),self.queue_);
+                }
+                for (auto &call : batch) {
+                    bool ok=true;
+                    try { call.job.perform(); }
+                    catch (...) { ok=false; }
+                    call.storage.reset();
+                    call.job.complete(ok);
+                    call.job={};
+                    std::lock_guard<std::mutex> guard(self.lifecycle_);
+                    --self.pending_;
+                    self.progress_.notify_all();
+                }
+                if (stopping) return 0;
             }
         } catch (...) {
             std::lock_guard<std::mutex> lock(self.lifecycle_);
@@ -154,6 +187,12 @@ class RpcWorker {
             return -1;
         }
     }
+    struct Call {
+        AvsBlockHeap::Lease storage;
+        Ea3PrimaryClient::Work job;
+    };
+    std::list<Call> queue_;
+    size_t pending_ = 0;
     AvsTasks &tasks_;
     uint32_t capacity_;
     AvsBlockHeap::Lease work_;
@@ -386,10 +425,14 @@ void Ea3PrimaryClient::updateGroup(uint32_t group,std::optional<Kind> owner,uint
     }
     impl_->group=group;
 }
-std::optional<int32_t> Ea3PrimaryClient::submitServices(Ea3Xrpc &registry,Ea3ServiceList &services,bool enabled,bool external) {
-    // Called from dispatch with the original core lock held.
+std::optional<int32_t> Ea3PrimaryClient::submitServices(Ea3Xrpc &registry,Ea3ServiceList &services,
+                                                        bool enabled,Work job) {
+    const bool external=bool(job.perform);
     return impl_->rpc->prepare(registry,services,impl_->heap,enabled,impl_->work.get()[128]!=0,
-                               external,Ea3Xrpc::Binding::servicesGet);
+                               external,Ea3Xrpc::Binding::servicesGet,std::move(job));
+}
+void Ea3PrimaryClient::drainRequests() {
+    impl_->rpc->drain();
 }
 std::optional<int32_t> Ea3PrimaryClient::prepareTracker(Ea3Xrpc &registry,Ea3ServiceList &services,
                                                         bool enabled) {

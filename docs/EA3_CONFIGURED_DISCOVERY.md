@@ -20,7 +20,7 @@ services.get request failed admission locally with -7 before any HTTP work.
   checks. The platform resolves the configured endpoint only for an
   admitted request. The offline and unconfigured admission paths remain
   available for comparison.
-- The primary event worker releases its core mutex before the HTTP POST.
+- The event owner queues the HTTP POST on the standalone XRPC worker of the primary client.
   A six-second deadline bounds the request. A validated list is published
   before the services result event (bit 15) executes cD. The original
   notice advances to the tracker on success. Unavailable tracker submission

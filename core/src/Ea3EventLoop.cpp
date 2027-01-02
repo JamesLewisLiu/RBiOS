@@ -129,7 +129,8 @@ struct Ea3EventLoop::Impl {
     std::condition_variable changed;
     State state;
     bool bound = false, abandoned = false;
-    bool settled = false, queued = false, refreshStarted = false;
+    bool settled = false, refreshStarted = false, listPending = false;
+    std::atomic_bool closing{false};
     std::shared_ptr<Ea3Discovery> discovery;
     std::atomic_bool requested{false};
     Impl(AvsTasks &tasks, Ea3PrimaryClient &client, Ea3Xrpc &registry, Ea3ServiceList &services,
@@ -219,7 +220,10 @@ struct Ea3EventLoop::Impl {
                         // while leaving a previous failure notice in force.
                         const auto view = client.notices();
                         const auto status = view.machines[size_t(Kind::services)].status;
-                        if (status == 3) {
+                        if (listPending) {
+                            // The pending result will pass through bit 15.
+                            refreshStarted=true;
+                        } else if (status == 3) {
                             if (!client.signalEvents(1u<<14))
                                 throw Error("Cannot request a service refresh");
                         } else if (status != 2) {
@@ -231,18 +235,11 @@ struct Ea3EventLoop::Impl {
                     client.dispatch(lookup(route->ownerOffset), route->index,
                                     [&](Kind kind, char key) { return action(kind, key); });
                     if (index == 15 && discovery) {
+                        listPending=false;
                         const auto view = client.notices();
                         if (view.machines[size_t(Kind::services)].status == 3 &&
                             view.machines[size_t(Kind::tracker)].status == 1)
                             client.resumeServices();
-                    }
-                    // Dispatch holds the primary core mutex. Perform I/O only
-                    // after leaving it. Event 15 is the services cD result.
-                    if (queued) {
-                        queued = false;
-                        fetchList();
-                        if (!client.signalEvents(1u<<15))
-                            throw Error("Cannot signal service discovery completion");
                     }
                 }
                 const bool trackerStopped = index == 30 && discovery &&
@@ -254,7 +251,7 @@ struct Ea3EventLoop::Impl {
                 const bool renewalRefused = index == 14 && state.admission && *state.admission < 0;
                 if (renewalRefused || (index == 30 && state.attempts && (state.group == 1 || trackerStopped))) {
                     settled = true;
-                    if (state.refreshing && !requested.load() && refreshStarted) {
+                    if (state.refreshing && !requested.load() && refreshStarted && !listPending) {
                         if (discovery && discovery->onRefresh) {
                             const auto snapshot = state;
                             guard.unlock();
@@ -271,6 +268,13 @@ struct Ea3EventLoop::Impl {
                 changed.notify_all();
             }
         }
+    }
+    void complete(bool ok,uint32_t events) {
+        if (closing.load()) return;
+        if (ok && client.signalEvents(events)) return;
+        std::lock_guard<std::mutex> lock(mutex);
+        state.failed=true;
+        changed.notify_all();
     }
     void fetchList() {
         auto result = discovery->fetch();
@@ -327,11 +331,13 @@ struct Ea3EventLoop::Impl {
             throw BoundaryReached{Boundary::activeMethod};
         // 10016200 returns -1 for a rejected submission. The engine must
         // execute B/R itself; neither the notice nor its detail is invented.
-        auto admission = client.submitServices(registry, services, flags.service, bool(discovery));
-        if (!admission && discovery) {
-            queued = true;
-            admission = 0;
+        Ea3PrimaryClient::Work job;
+        if (discovery) {
+            job.perform=[this] { fetchList(); };
+            job.complete=[this](bool ok) { complete(ok,1u<<15); };
         }
+        const auto admission=client.submitServices(registry,services,flags.service,std::move(job));
+        listPending=admission && *admission==0;
         {
             std::lock_guard<std::mutex> guard(mutex);
             ++state.attempts;
@@ -353,6 +359,7 @@ struct Ea3EventLoop::Impl {
     ~Impl() {
         if (!state.task)
             return;
+        closing.store(true);
         if (bound)
             client.signalEvents(0x80000000u);
         else {
@@ -368,8 +375,12 @@ struct Ea3EventLoop::Impl {
             tasks.destroy(state.task);
         } catch (...) { /* Continue unwinding the primary. */
         }
-        if (bound)
+        if (bound) {
+            // No more producers. Callbacks borrowing this object have to
+            // finish before the primary or the service table can retire.
+            client.drainRequests();
             client.bindEventTask(0);
+        }
     }
 };
 Ea3EventLoop::Ea3EventLoop(AvsTasks &tasks, Ea3PrimaryClient &client, Ea3Xrpc &registry,

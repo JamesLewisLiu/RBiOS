@@ -1,4 +1,6 @@
 #include "rb/Ea3MessageBuffer.hpp"
+#include "rb/Ea3Response.hpp"
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
@@ -41,6 +43,48 @@ uint32_t copy(uint8_t *page, std::string_view text) {
         std::memcpy(page + at, text.data(), text.size());
     page[at + text.size()] = 0;
     return at;
+}
+// AVS ordinal 233 at 10010770, base 10. Both accumulation and addition
+// to the response timestamp wrap at 32 bits.
+uint32_t offsetSeconds(std::string_view text) {
+    while (!text.empty() && (text.front() == ' ' || (text.front() >= '\t' && text.front() <= '\r')))
+        text.remove_prefix(1);
+    const bool negative = !text.empty() && text.front() == '-';
+    if (negative || (!text.empty() && text.front() == '+'))
+        text.remove_prefix(1);
+    uint32_t value = 0;
+    for (char c : text) {
+        if (c < '0' || c > '9')
+            break;
+        value = value * 10u + uint32_t(c - '0');
+    }
+    return negative ? 0u - value : value;
+}
+// 10029E90 reads name@, start@ and end@ through 32-byte AVS buffers.
+// data@ is a direct string reference and defaults to the empty string.
+bool field(const Property &item, const char *key, std::string_view &out) {
+    const auto it = item.attributes.find(key);
+    if (it == item.attributes.end())
+        return false;
+    out = ea3response::attribute(it->second);
+    return out.size() < 32 && out.find('\0') == out.npos;
+}
+bool readItems(Ea3MessageBuffer &buffer, const Property &method, uint32_t seconds) {
+    // AVS traversal mode 7 visits only siblings with the same name.
+    for (const auto &item : method.children) {
+        if (item.name != "item")
+            continue;
+        std::string_view name, start, end, data;
+        if (!field(item, "name", name) || !field(item, "start", start) || !field(item, "end", end))
+            return false;
+        const auto it = item.attributes.find("data");
+        if (it != item.attributes.end())
+            data = ea3response::attribute(it->second);
+        if (!buffer.append(name, seconds + offsetSeconds(start), seconds + offsetSeconds(end),
+                           data))
+            return false;
+    }
+    return true;
 }
 } // namespace
 std::unique_ptr<Ea3MessageBuffer> Ea3MessageBuffer::create(AvsDescriptors &d, AvsMutexes &m,
@@ -123,6 +167,25 @@ void Ea3MessageBuffer::finish(bool publish) {
     }
     set(info + 12, 0);
     writing_ = -1;
+}
+bool Ea3MessageBuffer::publishResponse(const Property &method) {
+    using namespace std::chrono;
+    const auto now = duration_cast<milliseconds>(system_clock::now().time_since_epoch());
+    return publishResponse(method, uint64_t(now.count()));
+}
+bool Ea3MessageBuffer::publishResponse(const Property &method, uint64_t milliseconds) {
+    if (method.name != "message" || !begin())
+        return false;
+    bool success;
+    try {
+        success = readItems(*this, method, uint32_t(milliseconds / 1000));
+    } catch (...) {
+        finish(false);
+        throw;
+    }
+    // 1002B291 commits on success even if no item was found.
+    finish(success);
+    return success;
 }
 std::vector<Ea3MessageBuffer::Item> Ea3MessageBuffer::snapshot() const {
     // Hold a reader count while copying the published page. An update can

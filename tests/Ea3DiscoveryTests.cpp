@@ -250,6 +250,12 @@ void malformedLists() {
         rejected(r.fetch());
     };
     auto d = list();
+    d.root.attributes["fault"]=bytes("1");
+    reject(d);
+    d=list();
+    d.root.children.front().attributes["fault"]=bytes("500");
+    reject(d);
+    d=list();
     d.root.name = "html";
     reject(d);
     d = list();

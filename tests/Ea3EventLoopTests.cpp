@@ -3,6 +3,8 @@
 #include "rb/Ea3Bootstrap.hpp"
 #include <algorithm>
 #include <iostream>
+#include <future>
+#include <thread>
 #include <sstream>
 
 namespace {
@@ -61,13 +63,17 @@ Property text(std::string name, std::string value) {
 }
 struct ServiceServer final : NetworkTransport {
     unsigned calls = 0;
+    uint32_t worker = 0;
+    std::function<void(const std::atomic_bool &)> hold;
     bool respond = true;
     std::string trackerURL;
     std::string endpoint = "http://10.9.0.19:18083/custom/";
     uint32_t peer = 0;
-    NetworkResponse send(const NetworkRequest &request, const std::atomic_bool &) override {
+    NetworkResponse send(const NetworkRequest &request, const std::atomic_bool &cancelled) override {
         ++calls;
+        CHECK(worker && worker==AvsThreadLocal::currentDescriptor());
         CHECK(request.endpoint == endpoint);
+        if (hold) hold(cancelled);
         const std::string body(request.body.begin(),request.body.end());
         CHECK(body.find("services method=\"get\"") != body.npos && body.find("srcid") == body.npos);
         if (!respond) return {503,{}};
@@ -124,6 +130,7 @@ std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = fal
     args.words[5] = 256;
     args.words[12] = 102400;
     Ea3PrimaryClient client(r.d, r.m, r.sync.event(), r.tasks, r.heap, args, pcb, clock);
+    if (server) server->worker=client.state().worker;
     const auto count = r.tasks.freeCount();
     const auto bytes = r.heap.usage().usedBytes;
     std::ostringstream row;
@@ -193,8 +200,24 @@ std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = fal
             CHECK(loop.refreshDiscovery() && loop.waitForRefresh(3000));
             CHECK(server->calls==8 && !loop.state().discovered && !loop.state().trackerAdmission);
             CHECK(refreshes.size()==7 && refreshes.back().second.empty());
+            CHECK(s.task!=server->worker);
+            std::promise<void> entered;
+            auto inFlight=entered.get_future();
+            server->hold=[&](const std::atomic_bool &cancelled) {
+                entered.set_value();
+                const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+                while (!cancelled.load() && std::chrono::steady_clock::now()<until)
+                    std::this_thread::yield();
+            };
+            CHECK(loop.refreshDiscovery());
+            CHECK(inFlight.wait_for(std::chrono::seconds(2))==std::future_status::ready);
+            CHECK(r.heap.usage().usedBytes>bytes && loop.state().refreshing);
+            CHECK(loop.refreshDiscovery() && !loop.waitForRefresh(1));
             discovery->cancelled->store(true);
-            CHECK(!loop.refreshDiscovery() && server->calls==8);
+            CHECK(loop.waitForRefresh(3000));
+            CHECK(!loop.refreshDiscovery() && server->calls==9);
+            CHECK(!loop.state().discovered && loop.state().discoverySummary.find("cancelled")!=std::string::npos);
+            server->hold={};
         } else if (resolved) {
             CHECK(!s.admission && s.boundary == Loop::Boundary::serviceRequest &&
                   client.notices().machines[0].status == 2);

@@ -59,7 +59,7 @@ uint32_t Ea3TrackerEvents::receiveReply(const Reply &reply,const Property *respo
         throw Error("Unexpected tracker callback");
     if (reply.result==0) {
         const auto *method = response ? ea3response::method(*response,"pcbtracker") : nullptr;
-        if (!method || !ea3response::accepted(*response) || !ea3response::accepted(*method))
+        if (!method || ea3response::inspect(*response,"pcbtracker").result!=0)
             throw Error("Missing or rejected tracker response");
         const uint32_t words[] = {trackerWord(*method,"time"), trackerWord(*method,"limit"),
                                   trackerWord(*method,"ecenable"), trackerWord(*method,"eclimit")};

@@ -27,6 +27,10 @@ class Ea3PrimaryClient {
         bool trackerReady = false, halted = false;
         bool eventFlag344 = false, eventFlag345 = false;
     };
+    struct Work {
+        std::function<void()> perform;
+        std::function<void(bool)> complete;
+    };
     struct State {
         uint32_t event, worker, wake, completion, rpcMutex, coreMutex, eventMutex;
         uint32_t bufferCapacity, format, timeout, operationMask, machineCount;
@@ -62,7 +66,8 @@ class Ea3PrimaryClient {
     uint32_t waitEvents(uint64_t timeout, bool &expired);
     bool signalEvents(uint32_t mask);
     void updateGroup(uint32_t group,std::optional<Kind> owner,uint32_t mask);
-    std::optional<int32_t> submitServices(Ea3Xrpc &,Ea3ServiceList &,bool enabled,bool external);
+    std::optional<int32_t> submitServices(Ea3Xrpc &,Ea3ServiceList &,bool enabled,Work);
+    void drainRequests();
     std::optional<int32_t> prepareTracker(Ea3Xrpc &,Ea3ServiceList &,bool enabled);
     Ea3TrackerEvents trackerEvents();
     struct Impl;

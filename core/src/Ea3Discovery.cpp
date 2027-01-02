@@ -69,7 +69,7 @@ Ea3Discovery::Result services(const Property &root) {
     if (!method)
         return {{}, "Invalid service response."};
     const auto &list = *method;
-    if (!ea3response::accepted(root) || !ea3response::accepted(list))
+    if (ea3response::inspect(root,"services").result!=0)
         return {{}, "Service discovery rejected."};
     using ea3response::attribute;
     if (list.children.empty())
