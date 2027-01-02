@@ -2,6 +2,7 @@
 #include "rb/CPU.hpp"
 #include "rb/AvsThreadLocal.hpp"
 #include "rb/OriginalGameNetwork.hpp"
+#include "rb/OriginalGameXrpc.hpp"
 #include <algorithm>
 #include <cstring>
 #include <iostream>
@@ -327,6 +328,41 @@ void offline(bool output = false) {
     CHECK(net.record() == prior && f.calls == calls && net.state().offlineTicks == 36001);
     CHECK(f.owned.empty() && net.state().allocations == 69);
 }
+void gameModules(bool dump) {
+    size_t total=0,registered=0;
+    unsigned i=0;
+    for (const auto &t:OriginalGameXrpc::tables()) {
+        const auto &m=t.route;
+        CHECK(t.entries.size()==m.count+1 && m.methods==t.entries.data());
+        CHECK(t.entries.back().name.empty() && !t.entries.back().type);
+        if (dump) std::cout << "module " << i << " 0 " << m.name << ' ' << m.serviceName()
+                            << ' ' << OriginalGameXrpc::moduleBytes << ' ' << t.methods.size()
+                            << ' ' << t.entries.size() << ' ' << bool(m.count) << '\n';
+        for (size_t j=0;j<t.methods.size();++j) {
+            const auto &v=t.methods[j];
+            CHECK(v.bytes>=520 && !v.name.empty());
+            if (dump) std::cout << "method " << i << ' ' << j << ' ' << v.name << ' ' << v.bytes
+                                << ' ' << v.field16 << ' ' << unsigned(v.field21) << ' '
+                                << unsigned(v.field22) << ' ' << v.excluded << ' ' << v.excluded << '\n';
+        }
+        for (size_t j=0;j<t.entries.size();++j) {
+            const auto &v=t.entries[j];
+            int method=-1;
+            if (j<m.count) {
+                for (size_t k=0;k<t.methods.size();++k)
+                    if (v.name==t.methods[k].name && !t.methods[k].excluded) method=int(k);
+                CHECK(method>=0 && v.binding==Ea3Xrpc::Binding::game);
+            }
+            if (dump) std::cout << "entry " << i << ' ' << j << ' ' << method << ' ' << v.field16
+                                << ' ' << unsigned(v.type) << ' ' << unsigned(v.field21) << ' '
+                                << unsigned(v.field22) << ' ' << unsigned(v.field23) << '\n';
+        }
+        total+=t.methods.size();
+        registered+=m.count;
+        ++i;
+    }
+    CHECK(i==7 && total==40 && registered==34);
+}
 void serviceInit(bool batch) {
     const auto run=[](unsigned enabled,uint32_t address,unsigned available,unsigned pending,
                       uint32_t phase,uint32_t code,uint32_t detail,unsigned bound) {
@@ -465,6 +501,10 @@ void controls() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--rpc-batch") {
+            gameModules(true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--init-batch") {
             serviceInit(true);
             return 0;
@@ -533,6 +573,7 @@ int main(int argc, char **argv) {
         for (unsigned m = 0; m < 5; ++m)
             for (unsigned flags = 0; flags < 8; ++flags)
                 run(2, m, flags, 0, 0);
+        gameModules(false);
         serviceInit(false);
         servicePolls(false);
         controls();

@@ -6,6 +6,7 @@
 
 namespace rb {
 struct OriginalRandom;
+class OriginalGameXrpc;
 // Local startup of the game's own network system, distinct from the EA3
 // service client. The offline driver has no transfer or peer-accept API.
 class OriginalGameNetwork {
@@ -71,6 +72,7 @@ class OriginalGameNetwork {
         Facility facility;
         Clock ticks;
         ServicePoll service = {};
+        std::function<std::unique_ptr<OriginalGameXrpc>()> createRpc = {};
     };
     struct MusicSearch {
         uint32_t state = 0, elapsed = 0, attempts = 0;
@@ -87,6 +89,8 @@ class OriginalGameNetwork {
         bool attempted = false, initialized = false;
         uint32_t offlineTicks = 0, heartbeatAttempts = 0, serviceState = 0;
         uint32_t serviceReason = 0, serviceCode = 0, serviceDetail = 0;
+        uint32_t rpcTask = 0, rpcCapacity = 0, rpcFormat = 0;
+        unsigned rpcModules = 0, rpcMethods = 0, rpcPublished = 0;
         MusicSearch musicSearch{};
         int32_t heartbeatResult = 0;
         bool heartbeatWithheld = false;

@@ -101,7 +101,7 @@ class RpcWorker {
         // A configured transport resolves its own exact URL. Keep the
         // registry, service option and halt checks above for both routes.
         if (external) return std::nullopt;
-        const auto endpoint=services.lookup(module.name);
+        const auto endpoint=services.lookup(module.serviceName());
         if (!endpoint) return -7;
         if (endpoint->path.empty()) return -8;
         if (endpoint->path.back()=='+' && module.name.size()>=177-endpoint->path.size()) return -9;

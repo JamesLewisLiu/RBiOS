@@ -312,6 +312,8 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
         std::copy_n(sample,sizeof(sample),record.begin()+8);
     }
     context.discovery = std::move(discovery);
+    std::vector<std::string> notices;
+    context.onServiceNotice = [&](const std::string &line) { notices.push_back(line); };
     unsigned notifications = 0;
     std::string failure;
     context.onRuntimeFailure = [&](Stage, const std::string &message) {
@@ -378,6 +380,9 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
         CHECK(device.networkStatus==3 && device.networkCode==(observedInterface ? 2003u : 2000u));
         CHECK(result.game.processes.errorNumber==(observedInterface ? 9u : 7u));
         CHECK(result.game.graphics.smallJacketPackages==15 && result.game.graphics.smallPortraitPackages==1);
+        const auto &rpc=result.game.network;
+        CHECK(rpc.rpcTask && rpc.rpcCapacity==0x400000 && rpc.rpcFormat==Ea3PrimaryClient::format("SHIFT_JIS"));
+        CHECK(rpc.rpcModules==7 && rpc.rpcMethods==40 && rpc.rpcPublished==34);
         if (config) {
             const auto port=display->controls();
             display->followScenes=true;
@@ -421,6 +426,19 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
                 CHECK(runtime.report().game.processes.ioPage==39);
                 CHECK(port->lampPreview()==CabinetControls::LampPreview{});
                 std::cout << "Mounted TEST lamp commands reached 18 poles and four groups, then cleared.\n";
+                press(Key::up);
+                press(Key::up);
+                press(Key::enter);
+                CHECK(runtime.report().game.processes.testReturns==1);
+                press(Key::up);
+                press(Key::enter);
+                waitFrames(16);
+                auto returned=runtime.report();
+                if (returned.game.processes.currentScene!=20)
+                    throw Error("Unexpected GAME MODE scene "+std::to_string(returned.game.processes.currentScene));
+                CHECK(!returned.game.processes.testActive && returned.game.network.rpcTask==rpc.rpcTask);
+                CHECK(returned.game.network.serviceCode==2003 && returned.game.network.serviceState==2);
+                std::cout << "Returned from TEST through GAME MODE to network notice 20.\n";
             }
             std::cout << "Network check to main TEST via cabinet input. Scene 38 reached.\n";
         }
@@ -449,6 +467,11 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     runtime.stop();
+    if (observedInterface && config) {
+        CHECK(!notices.empty() && notices.front().find("2003")!=std::string::npos);
+        std::cout << notices.front() << '\n';
+        CHECK(!runtime.report().game.network.rpcTask && display->postBootSprites);
+    }
     CHECK(notifications == unsigned(failAfterStart));
     if (failAfterStart) {
         CHECK(failure == (readSlots ? "Game window closed during startup" : "Boot display failed"));

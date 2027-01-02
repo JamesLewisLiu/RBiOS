@@ -1,4 +1,5 @@
 #include "rb/OriginalGameNetwork.hpp"
+#include "rb/OriginalGameXrpc.hpp"
 #include "rb/CPU.hpp"
 #include "rb/AvsChecksum.hpp"
 #include "rb/AvsOfflineDatagram.hpp"
@@ -201,7 +202,11 @@ struct OriginalGameNetwork::Impl {
     Facility facility;
     Auxiliary auxiliary;
     // 10177A7E constructs player method 3 once, outside the card scene.
-    XrpcCallbackState playerStart;
+    std::unique_ptr<OriginalGameXrpc> rpc;
+    XrpcCallbackState offlinePlayerStart;
+    XrpcCallbackState &playerStart() {
+        return rpc ? rpc->playerStart() : offlinePlayerStart;
+    }
     uint32_t playerId = 0; // +596, initialized by the 56-byte clear at 10177AAC
     uint32_t modeChoice = 0; // 12477E80 +0
     bool closed = false;
@@ -524,7 +529,8 @@ struct OriginalGameNetwork::Impl {
         for (auto &c : callbacks)
             c.byKey.clear();
         blocks.clear();
-        playerStart = {};
+        rpc.reset();
+        offlinePlayerStart = {};
         playerId = 0;
         subnetMask = {};
         info = {};
@@ -558,7 +564,22 @@ bool OriginalGameNetwork::startService(Inputs &in,bool enabled,const ServiceInit
     auto &s=*impl_;
     if (!s.global || s.closed) throw Error("Missing game service owner");
     auto &storage=s.block(s.global);
-    const bool ready=initializeService({storage.data(),storage.size()},enabled,in.interfaces,in.service,init);
+    auto bindings=init;
+    if (in.createRpc) {
+        bindings.bindRequests=[&] {
+            if (!s.rpc) s.rpc=in.createRpc();
+            if (!s.rpc) return false;
+            const auto &state=s.rpc->state();
+            s.info.rpcTask=state.task;
+            s.info.rpcCapacity=state.bufferCapacity;
+            s.info.rpcFormat=state.format;
+            s.info.rpcModules=state.modules;
+            s.info.rpcMethods=state.methods;
+            s.info.rpcPublished=state.published;
+            return true;
+        };
+    }
+    const bool ready=initializeService({storage.data(),storage.size()},enabled,in.interfaces,in.service,bindings);
     if (!ready) {
         // 1005C5E0 state 22 polls again on failure before choosing the exit.
         pollService({storage.data(),storage.size()},in.service);
@@ -606,12 +627,12 @@ bool OriginalGameNetwork::beginGuest() {
     if (!s.global || s.closed) throw Error("Missing guest network owner");
     // 100B1610 -> 1009BB30. Rejection at +32 precedes endpoint lookup,
     // request storage and every EA3 call. The caller still polls 100B15A0.
-    if (!s.playerStart.prepare(word(s.data(s.global)+4))) return false;
+    if (!s.playerStart().prepare(word(s.data(s.global)+4))) return false;
     throw Error("Online player start submission 1009EAF0 unavailable");
 }
 int32_t OriginalGameNetwork::guestStatus() const {
     if (!impl_->global || impl_->closed) throw Error("Missing guest network owner");
-    return impl_->playerStart.originalStatus();
+    return impl_->playerStart().originalStatus();
 }
 uint32_t OriginalGameNetwork::guestResult() const {
     if (!impl_->global || impl_->closed) throw Error("Missing guest network owner");

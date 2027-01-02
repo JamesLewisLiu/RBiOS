@@ -323,6 +323,19 @@ void xrpc(Host &host) {
             CHECK(x.lookup("uploader","declareUpload")->binding == Ea3Xrpc::Binding::declareUpload);
             CHECK(x.lookup("uploader","commitUpload")->binding == Ea3Xrpc::Binding::commitUpload);
             CHECK(!x.lookup("uploader","upload"));
+            {
+                const auto free=host.heap.geometry().payloadBytes-host.heap.usage().usedBytes;
+                auto pressure=host.heap.reservePrivate(int32_t(free-64));
+                CHECK(rejects([&]{ x.registerGameModules(); }));
+                CHECK(x.moduleCount()==8 && !x.lookup("info","rb6_info_read"));
+            }
+            x.registerGameModules();
+            x.registerGameModules();
+            CHECK(x.moduleCount()==13 && x.module(8).name=="info");
+            CHECK(x.module(9).serviceName()=="local2" && x.module(10).serviceName()=="lobby2");
+            CHECK(x.lookup("player","rb6_player_start")->binding==Ea3Xrpc::Binding::game);
+            CHECK(x.lookup("pcb","rb6_pcb_boot")->field16==0);
+            CHECK(!x.lookup("cardmng","inquire") && !x.lookup("services","rb4get"));
         }
         boot.shutdown();
         boot.shutdown();

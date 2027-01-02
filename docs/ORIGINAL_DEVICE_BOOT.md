@@ -35,7 +35,7 @@ value. Only the frame owner touches the graphics and game service data.
 | 23, 25, 26 | Preserve separate normal exit and worker error. The current boot has no pending locker operation. The active locker wait at 24 is not covered. |
 | 100EAC50 | Select the first failed check, including the backup, card, tower and network rows. Use the original error action table to admit TEST. The region restriction on SERVICE remains. |
 
-A JS or UIKit action cannot mark the check successful. Missing graphics
+Only the service initializer publishes the network check result. Missing graphics
 fail explicitly. The worker and frame owner rendezvous for the two
 owner-only calls and shutdown wakes a waiting worker. No device identity
 or player data is generated. The physical board, card and lamp hardware,
@@ -50,7 +50,8 @@ With an eligible IPv4 interface and a local fixture delivering 22 items
 over HTTP 200 the unregistered tracker yields row 9 for 2003. In each case
 a fresh TEST edge reaches the original main TEST scene 38. The second
 case navigates to I/O and lamp check, verifies all 22 preview elements
-and returns to the I/O menu with all outputs cleared. All 24 cabinet files
+and returns to the I/O menu with all outputs cleared. GAME MODE then
+reaches scene 20 while retaining the [game worker](ORIGINAL_GAME_XRPC.md). All 24 cabinet files
 remain unchanged. The startup scan found 2,155 eligible chart slots in
 the 945-row catalog and no missing totals. This is a different filter
 from the 2,309 charts in gameplay regression.

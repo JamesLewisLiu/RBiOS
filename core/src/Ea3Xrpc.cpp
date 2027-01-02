@@ -1,4 +1,5 @@
 #include "rb/Ea3Xrpc.hpp"
+#include "rb/OriginalGameXrpc.hpp"
 #include "rb/Assets.hpp"
 #include "rb/Ea3Bootstrap.hpp"
 #include <algorithm>
@@ -126,9 +127,12 @@ bool Ea3Xrpc::match(size_t list, std::string_view value) const {
 }
 void Ea3Xrpc::addModule(const Module &spec,bool reuse) {
     std::lock_guard<AvsServiceMutex> guard(*mutex_);
+    addModuleLocked(spec,reuse);
+}
+void Ea3Xrpc::addModuleLocked(const Module &spec,bool reuse) {
     if (reuse && std::any_of(modules_.begin(),modules_.end(),
                               [&](const auto &entry) { return entry.module == &spec; })) return;
-    if (!protocol_ || !validName(spec.name) || !spec.methods || spec.count >= 64 ||
+    if (!protocol_ || !validName(spec.name) || !validName(spec.serviceName()) || !spec.methods || spec.count >= 64 ||
         std::any_of(modules_.begin(), modules_.end(),
                     [&](const auto &v) { return v.module->name == spec.name; }))
         throw Error("Invalid or duplicate XRPC module");
@@ -210,6 +214,19 @@ void Ea3Xrpc::registerUploader() {
     static constexpr Module uploader{"uploader",false,methods,std::size(methods)};
     // A later application lifetime can reuse the same EA3 registry.
     addModule(uploader,true);
+}
+void Ea3Xrpc::registerGameModules() {
+    // Game method tables live for the process lifetime. Publish them in
+    // original order without exposing half a batch to another AVS worker.
+    std::lock_guard<AvsServiceMutex> guard(*mutex_);
+    const auto previous=modules_.size();
+    try {
+        for (const auto &table : OriginalGameXrpc::tables())
+            if (table.route.count) addModuleLocked(table.route,true);
+    } catch (...) {
+        while (modules_.size()>previous) modules_.pop_back();
+        throw;
+    }
 }
 size_t Ea3Xrpc::moduleCount() const {
     std::lock_guard<AvsServiceMutex> guard(*mutex_);

@@ -930,6 +930,7 @@ OriginalGameMain::startNetwork(OriginalGameNetwork::Inputs inputs,
         d.queries.interfaces = inputs.interfaces;
         d.queries.facility = inputs.facility;
         d.queries.service = inputs.service;
+        d.queries.createRpc = std::move(inputs.createRpc);
         d.queries.ticks = inputs.ticks;
         d.localNetwork.start(std::move(inputs), before);
         d.info.network = d.localNetwork.state();

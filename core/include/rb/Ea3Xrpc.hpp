@@ -59,7 +59,8 @@ class Ea3Xrpc {
         coinGetLog,
         diagnosticsSend,
         declareUpload,
-        commitUpload
+        commitUpload,
+        game
     };
     struct Method {
         std::string_view name;
@@ -74,6 +75,9 @@ class Ea3Xrpc {
         const Method *methods;
         size_t count;
         bool secondInternal = false;
+        // Ordinal 17 can route a game module through a different service.
+        std::string_view service = {};
+        std::string_view serviceName() const { return service.empty() ? name : service; }
     };
     struct ServiceListInput {
         uint32_t bufferSize;
@@ -93,6 +97,7 @@ class Ea3Xrpc {
     void registerEacoin();
     void registerDiagnostics();
     void registerUploader();
+    void registerGameModules();
     uint32_t mutexToken() const {
         return mutex_->token();
     }
@@ -124,6 +129,7 @@ class Ea3Xrpc {
         AvsBlockHeap::Lease work;
     };
     void addModule(const Module &,bool reuse = false);
+    void addModuleLocked(const Module &,bool reuse);
     bool match(size_t, std::string_view) const;
     AvsBlockHeap &heap_;
     const Ea3Bootstrap &owner_;

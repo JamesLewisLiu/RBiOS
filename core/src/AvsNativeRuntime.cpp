@@ -1,4 +1,5 @@
 #include "rb/AvsNativeRuntime.hpp"
+#include "rb/OriginalGameXrpc.hpp"
 #include "rb/Ea3Bootstrap.hpp"
 #include "rb/AvsBootClock.hpp"
 #include "rb/AvsBootLogger.hpp"
@@ -909,6 +910,10 @@ struct AvsNativeRuntime::Impl {
                                     };
                                     // Do not set the game service enable or start flags from
                                     // the HTTP result. Those belong to 1005C390 and 100A2270.
+                                    gameInputs.createRpc=[&] {
+                                        return std::make_unique<OriginalGameXrpc>(OriginalGameXrpc::Context{
+                                            descriptors,mutexes,synchronization.event(),tasks,heap,xrpc});
+                                    };
                                     gameInputs.service.read=[&](unsigned ordinal) {
                                         const auto snapshot=ea3->statusSnapshot();
                                         uint32_t peerStatus=0;
@@ -1138,6 +1143,10 @@ struct AvsNativeRuntime::Impl {
                                                     if (device.backupResetUnavailable)
                                                         report.trace.push_back("Backup reset unavailable. No data changed.");
                                                 }
+                                                if (running.network.rpcTask)
+                                                    report.trace.push_back("Game XRPC: " + std::to_string(running.network.rpcModules) +
+                                                        " modules, " + std::to_string(running.network.rpcMethods) + " methods, " +
+                                                        std::to_string(running.network.rpcPublished) + " locally registered. No game requests sent.");
                                                 if (device.networkStatus)
                                                     report.trace.push_back("Cabinet network check: game state " + std::to_string(device.networkState) +
                                                         ", code " + std::to_string(device.networkCode) + ", detail " + std::to_string(device.networkDetail));
