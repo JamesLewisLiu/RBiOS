@@ -96,6 +96,47 @@ constexpr uint32_t datagramMethods[] = {0x1007bba0, 0x1007ba80, 0x1007c900, 0x10
 constexpr uint32_t model = uint32_t('M') | (uint32_t('B') << 8) | (uint32_t('R') << 16);
 } // namespace
 
+// 1005C390 supplies the existing EA3 owner to 100A2270. Only the
+// interface projection and game-service state belong to this adapter.
+bool OriginalGameNetwork::initializeService(AvsArenaSpan publication,bool enabled,const Query &query,
+                                             ServicePoll &poll,const ServiceInit &init) {
+    if (!publication.data || publication.size<680 || !query || !poll.read || poll.started)
+        throw Error("Invalid game service initialization");
+    auto *p=publication.data;
+    p[0]=1;
+    p[1]=uint8_t(enabled);
+    p[2]=0;
+    std::array<uint8_t,112> interfaces{};
+    const auto length=query(7,{interfaces.data(),interfaces.size()});
+    if (length < 28) interfaces.fill(0);
+    std::copy_n(interfaces.data(),28,p+540);
+    query(8,{p+568,4});
+    const auto address=word(p+548);
+    if (enabled && (!address || (address & 0xffffu)==0xfea9u)) {
+        put(p+16,2000);
+        p[3]=1;
+    }
+    // 100A1B10 waits even if service is disabled or the interface failed.
+    auto boot=poll.read(11);
+    while (!boot.phase) {
+        if (!init.wait) throw Error("Missing EA3 startup wait");
+        init.wait();
+        boot=poll.read(11);
+    }
+    if (enabled && boot.code) {
+        if (!p[3]) {
+            put(p+16,boot.code);
+            put(p+20,boot.detail);
+        }
+    } else {
+        put(p+16,0);
+        put(p+20,0);
+    }
+    const bool bound=init.bindRequests && init.bindRequests();
+    poll.started=true;
+    return bound && !p[3] && !(enabled && boot.code);
+}
+
 // 100A1FA0 consumes two independent EA3 publications. The prior error
 // survives ticks where neither ordinal replaces it.
 void OriginalGameNetwork::pollService(AvsArenaSpan publication,const ServicePoll &poll) {
@@ -512,6 +553,21 @@ bool OriginalGameNetwork::start(Inputs in, const Before &before) {
         impl_->stop();
         throw;
     }
+}
+bool OriginalGameNetwork::startService(Inputs &in,bool enabled,const ServiceInit &init) {
+    auto &s=*impl_;
+    if (!s.global || s.closed) throw Error("Missing game service owner");
+    auto &storage=s.block(s.global);
+    const bool ready=initializeService({storage.data(),storage.size()},enabled,in.interfaces,in.service,init);
+    if (!ready) {
+        // 1005C5E0 state 22 polls again on failure before choosing the exit.
+        pollService({storage.data(),storage.size()},in.service);
+        s.info.serviceState=word(storage.data()+4);
+        s.info.serviceReason=word(storage.data()+12);
+        s.info.serviceCode=word(storage.data()+16);
+        s.info.serviceDetail=word(storage.data()+20);
+    }
+    return ready;
 }
 void OriginalGameNetwork::pollOffline(const Inputs &in) {
     impl_->pollOffline(in);

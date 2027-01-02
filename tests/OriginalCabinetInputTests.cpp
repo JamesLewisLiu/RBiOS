@@ -109,6 +109,104 @@ void events() {
     CabinetControls fresh;
     CHECK(fresh.active() && !fresh.cardRequested() && !fresh.sample().cardChanged);
 }
+void panelDevices() {
+    using Color = CabinetControls::LampColor;
+    const CabinetControls::LampPreview dark{};
+    const Color red{127, 0, 0}, green{0, 127, 0}, blue{0, 0, 127}, mixed{1, 63, 127};
+    CabinetControls port;
+    auto checkBindings = [&](bool bound) {
+        const auto state = port.nativeState();
+        CHECK(state.cardInputBound == bound && state.lampPreviewBound == bound);
+    };
+    checkBindings(false);
+    port.enableNativeInput();
+    port.setSurfaceActive(true);
+    checkBindings(false);
+    port.previewLamp(1, 0, red);
+    CHECK(port.lampPreview() == dark);
+    port.setSurfaceActive(false);
+    port.bindPanelDevices();
+    checkBindings(false);
+    port.previewLamp(0, 0x3ffff, red);
+    port.setSurfaceActive(true);
+    checkBindings(true);
+    CHECK(port.lampPreview() == dark);
+
+    port.previewLamp(0, 0x3ffff, red);
+    port.previewLamp(2, 0, green);
+    port.previewLamp(1, 0, blue);
+    port.previewLamp(3, 0, red);
+    port.previewLamp(4, 0, {1, 63, 255});
+    const auto all = port.lampPreview();
+    CHECK(all.size() == 22 &&
+          std::all_of(all.begin(), all.begin() + 18, [&](auto c) { return c == red; }));
+    CHECK(all[18] == blue && all[19] == green && all[20] == red && all[21] == mixed);
+    port.previewLamp(5, 0x3ffff, {});
+    port.previewLamp(UINT32_MAX, 1, red);
+    CHECK(port.lampPreview() == all);
+
+    // Each scrolling request replaces the whole pole mask, independently of groups 1..4.
+    port.previewLamp(0, (1u << 17) | 1, green);
+    auto expected = all;
+    std::fill_n(expected.begin(), 18, Color{});
+    expected[0] = expected[17] = green;
+    CHECK(port.lampPreview() == expected);
+    port.previewLamp(0, 2, blue);
+    port.previewLamp(0, 2, blue);
+    port.previewLamp(2, 0, {});
+    expected[0] = expected[17] = expected[19] = Color{};
+    expected[1] = blue;
+    CHECK(port.lampPreview() == expected);
+    port.previewLamp(0, 1u << 18, green);
+    expected[1] = Color{};
+    CHECK(port.lampPreview() == expected);
+    CHECK(!port.nativeState().samples && !port.cardRequested());
+    port.clearLampPreview();
+    CHECK(port.lampPreview() == dark);
+    checkBindings(true);
+
+    port.previewLamp(0, 1, blue);
+    port.previewLamp(4, 0, green);
+    port.setSurfaceActive(false);
+    checkBindings(false);
+    CHECK(port.lampPreview() == dark);
+    port.previewLamp(4, 0, red);
+    port.setSurfaceActive(true);
+    checkBindings(true);
+    CHECK(port.lampPreview() == dark);
+    port.previewLamp(1, 0, red);
+    CHECK(port.lampPreview()[18] == red);
+    port.retire();
+    port.bindPanelDevices();
+    port.enableNativeInput();
+    port.setSurfaceActive(true);
+    port.previewLamp(0, 1, red);
+    checkBindings(false);
+    CHECK(!port.active() && port.lampPreview() == dark);
+}
+void lampSnapshots() {
+    CabinetControls port;
+    port.enableNativeInput();
+    port.bindPanelDevices();
+    port.setSurfaceActive(true);
+    const CabinetControls::LampPreview dark{};
+    auto lit = dark;
+    std::fill_n(lit.begin(), 18, CabinetControls::LampColor{127, 64, 1});
+    std::thread writer([&] {
+        for (unsigned i = 0; i < 2000; ++i) {
+            port.previewLamp(0, 0x3ffff, lit[0]);
+            port.clearLampPreview();
+        }
+    });
+    bool whole = true;
+    for (unsigned i = 0; i < 2000; ++i) {
+        const auto colors = port.lampPreview();
+        if (colors != dark && colors != lit) whole = false;
+    }
+    port.retire();
+    writer.join();
+    CHECK(whole && port.lampPreview() == dark);
+}
 void decisions() {
     OriginalControlTable table;
     table.mainMenuEnabled = 19;
@@ -385,6 +483,8 @@ int main(int argc, char **argv) {
         CHECK(!continuous.moveContact(701, 1, 1));
         switches();
         events();
+        panelDevices();
+        lampSnapshots();
         decisions();
         race();
         std::cout << "PASS cabinet edges, repeat clocks, input capture, session release and "

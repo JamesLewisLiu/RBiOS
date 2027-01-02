@@ -79,7 +79,7 @@ OriginalBootText OriginalBootText::read(const Bytes &module) {
     if (digits == std::string::npos || code.substr(digits) != "%04d" || number(0x272d9c) ||
         number(0x272da0) || number(0x272da4))
         throw Error("Unsupported USB error layout");
-    // The second argument to 100F4CF0 is zero for this error only.
+    // 100F4E90 passes zero as the second argument to 100F4CF0.
     usb.number = code.substr(0, digits) + "0000";
     usb.sprite = text(0x10272d5c);
     if (usb.sprite.empty())
@@ -105,14 +105,17 @@ OriginalBootText OriginalBootText::read(const Bytes &module) {
             throw Error("Unsupported security error layout");
         security.number = pattern.substr(0,marker)+"0000";
     }
-    if (number(0x273088)) {
+    const auto readDialogs = [&](auto &dialogs, unsigned first) {
         const auto message = [&](uint32_t address) {
             if (address < 0x10000000) throw Error("Invalid service text address");
             return cstring(module,gameTableOffset(module,address-0x10000000,512),512);
         };
-        for (unsigned row = 7; row <= 25; ++row) {
+        for (unsigned index = 0; index < dialogs.size(); ++index) {
+            const auto row = first+index;
             const auto rva = 0x272d68+32*row;
-            auto &item = out.service[row-7];
+            // Small boot fixtures can omit any of the three device rows.
+            if (row < 7 && !number(rva)) continue;
+            auto &item = dialogs[index];
             const auto layout = number(rva+20);
             if (layout != unsigned(row == 25)) throw Error("Invalid service notice layout");
             const auto position = 0x273128+80*layout;
@@ -122,7 +125,7 @@ OriginalBootText OriginalBootText::read(const Bytes &module) {
                 item.base.description[lang] = message(number(rva+12+4*lang));
                 for (unsigned j = 0; j < 2; ++j) {
                     const auto id = number(rva+24+4*j);
-                    if (id > 3) throw Error("Invalid notice footer index");
+                    if (id > 3 || (row < 7 && id)) throw Error("Invalid notice footer index");
                     if (id) item.footer[j][lang] = message(number(0x3677e4+16*lang+4*id));
                 }
             }
@@ -136,11 +139,13 @@ OriginalBootText OriginalBootText::read(const Bytes &module) {
                 const auto pattern = text(number(rva+8));
                 const auto marker = pattern.find('%');
                 if (marker == std::string::npos || pattern.substr(marker) != "%04d")
-                    throw Error("Invalid network error format");
+                    throw Error(row < 7 ? "Invalid device error format" : "Invalid network error format");
                 item.base.number = pattern.substr(0,marker);
             }
         }
-    }
+    };
+    readDialogs(out.device,4);
+    if (number(0x273088)) readDialogs(out.service,7);
     out.volumeIds = {number(0x2aedfc), number(0x2aee00), number(0x2aee04), number(0x2aedf0)};
     if (number(0x272da8)) {
         constexpr unsigned messages[] = {0x10286380,0x1028638c,0x10286398,0x102863a8};
@@ -976,18 +981,35 @@ BootPanel OriginalErrorStatus::draw(const OriginalBootText::Dialog &dialog,
     }
     return {dialog.sprite, x, y, word(base + 16) + 1};
 }
-BootPanel OriginalErrorStatus::servicePanel(const OriginalBootText &text,uint32_t code,int32_t detail,
-        bool waiting,bool alternate,bool mode3,float alpha,const Decode &decode,std::vector<BootLabel> &lines) {
-    // 100F4EA0 selects a numbered row. 100C6770 selects row 25 directly.
+namespace {
+uint32_t serviceErrorRow(uint32_t code) {
+    // 100F4EA0 leaves gaps at 2001, 2010 and 2011.
     constexpr uint32_t codes[] = {2000,2002,2003,2004,2005,2006,2007,2008,2009,
                                   2012,2013,2014,2015,2016,2017,2018,2019,2020};
     const auto it = std::find(std::begin(codes),std::end(codes),code);
+    return it == std::end(codes) ? 0u : 7u+unsigned(it-std::begin(codes));
+}
+} // namespace
+BootPanel OriginalErrorStatus::devicePanel(const OriginalBootText &text,uint32_t row,bool alternate,
+        const Decode &decode,std::vector<BootLabel> &lines) {
+    if (row < 4 || row > 6) throw Error("Invalid boot device dialog");
+    // 100F4E60/50/40 all pass zero to the numbered text formatter.
+    return drawPanel(text.device[row-4],row,0,alternate,false,1.f,decode,lines);
+}
+BootPanel OriginalErrorStatus::servicePanel(const OriginalBootText &text,uint32_t code,int32_t detail,
+        bool waiting,bool alternate,bool mode3,float alpha,const Decode &decode,std::vector<BootLabel> &lines) {
+    // 100C6770 selects row 25 directly and retains the last notice for an unmapped code.
+    const auto selected = waiting ? 25u : serviceErrorRow(code);
+    const auto row = selected ? selected : word(bytes_.data()+24);
+    if (row < 7 || row > 25) return {};
+    return drawPanel(text.service[row-7],row,detail,alternate,mode3,alpha,decode,lines);
+}
+BootPanel OriginalErrorStatus::drawPanel(const OriginalBootText::ServiceDialog &item,uint32_t row,
+        int32_t detail,bool alternate,bool mode3,float alpha,const Decode &decode,std::vector<BootLabel> &lines) {
+    if (!bytes_[12]) return {};
     const auto previous = word(bytes_.data()+24);
-    const auto row = waiting ? 25u : it == std::end(codes) ? previous :
-                     7u+unsigned(it-std::begin(codes));
-    if (!bytes_[12] || row < 7 || row > 25) return {};
-    const auto &item = text.service[row-7];
-    if (item.base.sprite.empty() || !decode) throw Error("Missing service dialog");
+    if (item.base.sprite.empty() || !decode)
+        throw Error(row < 7 ? "Missing boot device dialog" : "Missing service dialog");
     if (row != previous) {
         std::string number;
         if (row != 25) {
@@ -1140,6 +1162,10 @@ struct OriginalProcesses::Impl {
     OriginalProcessTable table;
     OriginalErrorStatus errors;
     std::array<BootCheck, 7> checks{};
+    struct {
+        OriginalErrorStatus::Decode decode;
+        bool alternate = false, mode3 = false;
+    } bootError;
     BootPanel panel;
     std::unique_ptr<OriginalProcessMail> router;
     std::unique_ptr<OriginalTestFlow> testFlow;
@@ -11752,13 +11778,41 @@ struct OriginalProcesses::Impl {
                 checks[0].detail = info.device.detail;
                 checks[1].status = info.device.securityStatus;
                 checks[1].detail = info.device.securityDetail;
+                checks[2].status = info.device.backupStatus;
+                checks[2].detail = info.device.backupDetail;
+                checks[3].status = info.device.gameDataStatus;
+                checks[3].detail = info.device.gameDataDetail;
+                checks[4].status = info.device.cardStatus;
+                checks[4].detail = info.device.cardDetail;
+                checks[5].status = info.device.lampStatus;
+                checks[5].detail = info.device.lampDetail;
+                checks[6].status = info.device.networkStatus;
+                checks[6].detail = info.device.networkDetail;
             }
         } else if (word(cb + 8) == 0x100eac50) {
             info.errorHandler = true;
+            bootError.mode3 = services.regionSetting == 3;
             if (!info.step) {
                 auto row = std::find_if(checks.begin(), checks.end(),
                                         [](const auto &r) { return r.status == 3; });
-                if (row != checks.end()) {
+                if (row != checks.end() && row->id >= 2) {
+                    // 100EAC50 selects the first failed check. GAME DATA INITIALIZE
+                    // (id 3) has no dialog and does not fall through to later checks.
+                    switch (row->id) {
+                    case 2: info.errorNumber = 4; break;
+                    case 4: info.errorNumber = 5; break;
+                    case 5: info.errorNumber = 6; break;
+                    case 6:
+                        info.errorNumber = serviceErrorRow(info.device.networkCode);
+                        if (info.device.networkCode == 2014) progress[12] = 1; // 100EADE7
+                        break;
+                    default: info.errorNumber = 0; break;
+                    }
+                    if (info.errorNumber) {
+                        bootError.decode = services.bootErrorDecode;
+                        bootError.alternate = services.bootErrorAlternate;
+                    }
+                } else if (row != checks.end()) {
                     if (row->id == 0 && services.showUsbError) services.showUsbError(errors);
                     else if (row->id == 1 && services.showSecurityError) services.showSecurityError(errors);
                     else throw Error("Unsupported boot check error");
@@ -11819,8 +11873,11 @@ struct OriginalProcesses::Impl {
             auto label = text.status[status];
             if (row.status == 2)
                 label += text.animation[(word(at(boot, 48)) / 16) % 6];
-            const bool native = row.id == 0 && info.device.nativeInput;
-            lines.push_back({56, y, 0xffffffff, native ? "iPad I/O" : text.captions[std::clamp(row.id, 0, 6)]});
+            auto caption = text.captions[std::clamp(row.id, 0, 6)];
+            if (row.id == 0 && info.device.nativeInput) caption = "iPad I/O";
+            if (row.id == 4 && info.device.cardPanel) caption = "iPad CARD INPUT";
+            if (row.id == 5 && info.device.lampPreview) caption = "iPad LAMP PREVIEW";
+            lines.push_back({56, y, 0xffffffff, std::move(caption)});
             lines.push_back({269, y, 0xffffffff, text.separator});
             lines.push_back({276, y, colors[status], std::move(label)});
             auto end = std::find(row.message.begin(), row.message.end(), '\0');
@@ -11830,13 +11887,20 @@ struct OriginalProcesses::Impl {
         put(at(boot, 48), ++info.sceneDraws);
         panel = {};
         if (info.errorHandler) {
-            panel = errors.draw(info.errorNumber == 2 ? text.security : text.usb, lines);
+            if (info.errorNumber >= 7)
+                panel = errors.servicePanel(text,info.device.networkCode,info.device.networkDetail,false,
+                                            bootError.alternate,bootError.mode3,1.f,bootError.decode,lines);
+            else if (info.errorNumber >= 4)
+                panel = errors.devicePanel(text,info.errorNumber,bootError.alternate,bootError.decode,lines);
+            else if (info.errorNumber)
+                panel = errors.draw(info.errorNumber == 2 ? text.security : text.usb, lines);
             if (!panel.image.empty())
                 ++info.dialogDraws;
         }
-        // 10136FD0 publishes the empty primitive spans even when hidden.
+        // 10136FD0 also publishes empty spans when 2014 shows the component
+        // but there is no download owner at 12477E64 to supply progress.
         auto *progress = at(boot, 684);
-        if (progress[12])
+        if (progress[12] && info.device.networkCode != 2014)
             throw Error("Update progress rendering not bound");
         for (unsigned offset : {28, 60})
             std::memcpy(progress + offset + 24, progress + offset + 16, 8);
@@ -12713,6 +12777,7 @@ struct OriginalProcesses::Impl {
             if (callback)
                 release(callback);
             callback = 0;
+            bootError = {};
             info.admitted = info.callbackBound = info.waitingForInput = false;
             info.bootFlags = 0;
         } else if ((id == 7 || id == 8) && battleServices) {
@@ -12983,6 +13048,7 @@ struct OriginalProcesses::Impl {
         table = {};
         errors = OriginalErrorStatus{};
         checks = {};
+        bootError = {};
         panel = {};
         pass = Pass::update;
         callback = 0;

@@ -69,6 +69,35 @@ struct OriginalDeviceBoot::Impl {
     mutable std::mutex gate;
     std::condition_variable wake;
     State info;
+    Services services;
+    uint32_t ownerRequest = 0;
+    DataResult charts{};
+    NetworkResult network{};
+    // Called by the worker without gate held. Publishing the request and
+    // entering the wait are atomic with respect to collect() and stop().
+    bool request(const State &s) {
+        std::unique_lock<std::mutex> lock(gate);
+        info = s;
+        ownerRequest = s.phase;
+        wake.wait(lock,[&] { return !ownerRequest || closing; });
+        return !closing;
+    }
+    void serve() {
+        std::unique_lock<std::mutex> lock(gate);
+        if (!ownerRequest || closing) return;
+        const auto phase = ownerRequest;
+        lock.unlock();
+        if (phase == 12) {
+            if (!services.loadData) throw Error("Missing boot data owner");
+            charts = services.loadData();
+        } else if (phase == 22) {
+            if (!services.startNetwork) throw Error("Missing boot service owner");
+            network = services.startNetwork();
+        }
+        lock.lock();
+        ownerRequest = 0;
+        wake.notify_all();
+    }
     bool closing = false, entered = false;
     Impl(AvsNativeFilesystem &f, AvsTasks &t) : files(f), tasks(t) {}
 
@@ -135,17 +164,110 @@ struct OriginalDeviceBoot::Impl {
                         s.securityResult = 50;
                         s.securityStatus = s.securityDetail = 3;
                     }
-                    s.phase = 6;
+                    s.phase = s.securityStatus == 1 ? 5 : 6;
+                    break;
+                case 5:
+                    s.phase = 7;
                     break;
                 case 6:
                     s.phase = 26;
+                    break;
+                case 7:
+                    s.backupStatus = 2;
+                    s.phase = (owner.controls->nativeState().held & 1) ? 8 : 10;
+                    break;
+                case 8:
+                    s.backupStatus = 5;
+                    s.phase = 9;
+                    break;
+                case 9:
+                    // Keep the release gate. A destructive backup reset has
+                    // no native owner. Never signal that a reset was saved.
+                    if (owner.controls->nativeState().held & 1) {
+                        s.backupResetUnavailable = true;
+                        break;
+                    }
+                    s.backupStatus = 7;
+                    s.phase = 12;
+                    break;
+                case 10:
+                    s.backupStatus = 1;
+                    s.phase = 12;
+                    break;
+                case 12:
+                    s.gameDataStatus = 2;
+                    if (!owner.request(s)) { lock.lock(); continue; }
+                    s.charts = owner.charts;
+                    s.phase = 13;
+                    break;
+                case 13:
+                    s.gameDataStatus = 1;
+                    s.phase = 15;
+                    break;
+                case 15:
+                    if (s.factoryMarker) {
+                        s.cardStatus = 4;
+                        s.phase = 18;
+                    } else {
+                        s.cardStatus = 2;
+                        s.cardPanel = owner.controls->nativeState().cardInputBound;
+                        s.phase = s.cardPanel ? 16 : 17;
+                    }
+                    break;
+                case 16:
+                    s.cardStatus = 1;
+                    s.phase = 18;
+                    break;
+                case 17:
+                    s.cardStatus = s.cardDetail = 3;
+                    s.phase = 26;
+                    break;
+                case 18:
+                    if (s.factoryMarker) {
+                        s.lampStatus = 4;
+                        s.phase = 22;
+                    } else {
+                        s.lampStatus = 2;
+                        s.lampPreview = owner.controls->nativeState().lampPreviewBound;
+                        s.phase = s.lampPreview ? 19 : 21;
+                    }
+                    break;
+                case 19:
+                    s.phase = owner.controls->nativeState().lampPreviewBound ? 20 : 21;
+                    break;
+                case 20:
+                    s.lampStatus = 1;
+                    s.phase = 22;
+                    break;
+                case 21:
+                    s.lampStatus = s.lampDetail = 3;
+                    s.phase = 26;
+                    break;
+                case 22:
+                    s.networkStatus = 2;
+                    if (!owner.request(s)) { lock.lock(); continue; }
+                    s.networkCode = owner.network.code;
+                    s.networkDetail = owner.network.detail;
+                    s.networkState = owner.network.state;
+                    if (owner.network.ready) {
+                        s.networkStatus = 1;
+                        s.phase = 23;
+                    } else {
+                        s.networkStatus = 3;
+                        s.phase = s.factoryMarker || s.networkState == 6 ? 25 : 26;
+                    }
+                    break;
+                case 23:
+                    // No locker request is present on the unregistered path.
+                    s.phase = 25;
                     break;
                 case 3:
                     s.status = s.detail = 3;
                     s.phase = 26;
                     break;
+                case 25:
                 case 26:
-                    s.workerError = s.status != 1 || s.securityStatus != 1;
+                    s.workerError = s.phase == 26;
                     s.running = false;
                     lock.lock();
                     owner.info = s;
@@ -193,9 +315,11 @@ struct OriginalDeviceBoot::Impl {
     }
 };
 OriginalDeviceBoot::OriginalDeviceBoot(AvsNativeFilesystem &files, AvsTasks &tasks, OpenPort open,
-                                       std::shared_ptr<CabinetControls> controls, ReadSecuritySlots readSlots)
+                                       std::shared_ptr<CabinetControls> controls, ReadSecuritySlots readSlots,
+                                       Services services)
     : impl_(std::make_unique<Impl>(files, tasks)) {
     impl_->board.provider = std::move(open);
+    impl_->services = std::move(services);
     if (!impl_->board.provider && controls && controls->nativeState().enabled) {
         impl_->info.nativeInput = true;
         impl_->controls = std::move(controls);
@@ -228,6 +352,7 @@ OriginalDeviceBoot::State OriginalDeviceBoot::state() const {
 }
 OriginalDeviceBoot::State OriginalDeviceBoot::collect() {
     std::lock_guard<std::mutex> lifetime(impl_->lifecycle);
+    impl_->serve();
     const auto snapshot = state();
     if (!snapshot.task || snapshot.running)
         return snapshot;

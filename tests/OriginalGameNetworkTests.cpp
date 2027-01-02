@@ -327,6 +327,45 @@ void offline(bool output = false) {
     CHECK(net.record() == prior && f.calls == calls && net.state().offlineTicks == 36001);
     CHECK(f.owned.empty() && net.state().allocations == 69);
 }
+void serviceInit(bool batch) {
+    const auto run=[](unsigned enabled,uint32_t address,unsigned available,unsigned pending,
+                      uint32_t phase,uint32_t code,uint32_t detail,unsigned bound) {
+        std::array<uint32_t,692> image{};
+        auto *p=reinterpret_cast<uint8_t *>(image.data());
+        unsigned polls=0,waits=0,bindings=0;
+        Net::ServicePoll poll{};
+        poll.read=[&](unsigned ordinal) {
+            CHECK(ordinal==11);
+            return Net::ServiceReply{polls++<pending ? 0u : phase,code,detail};
+        };
+        const auto query=[&](unsigned selector,AvsArenaSpan out) -> int32_t {
+            if (selector==8) { CHECK(out.size==4); return -1; }
+            CHECK(selector==7 && out.size==112);
+            if (!available) return -1;
+            std::memcpy(out.data+8,&address,4);
+            return 28;
+        };
+        const auto result=Net::initializeService({p,sizeof(image)},enabled,query,poll,
+            {[&]{ CHECK(waits<pending); ++waits; },[&]{ ++bindings; return bool(bound); }});
+        CHECK(bindings==1);
+        std::ostringstream out;
+        out << result << ' ' << poll.started << ' ' << unsigned(p[0]) << ' ' << unsigned(p[1])
+            << ' ' << unsigned(p[2]) << ' ' << unsigned(p[3]) << ' ' << image[4] << ' ' << image[5]
+            << ' ' << image[137] << ' ' << polls << ' ' << waits;
+        return out.str();
+    };
+    if (batch) {
+        unsigned enabled,address,available,pending,phase,code,detail,bound;
+        while (std::cin>>enabled>>address>>available>>pending>>phase>>code>>detail>>bound)
+            std::cout << run(enabled,address,available,pending,phase,code,detail,bound) << '\n';
+        return;
+    }
+    CHECK(run(1,11,1,3,1,2003,2,1)=="0 1 1 1 0 0 2003 2 11 4 3");
+    CHECK(run(1,11,0,0,1,2003,2,1)=="0 1 1 1 0 1 2000 0 0 1 0");
+    CHECK(run(1,0xfea9,1,0,1,2002,0,1)=="0 1 1 1 0 1 2000 0 65193 1 0");
+    CHECK(run(0,0,0,0,1,2003,2,1)=="1 1 1 0 0 0 0 0 0 1 0");
+    CHECK(run(1,11,1,0,2,0,0,0)=="0 1 1 1 0 0 0 0 11 1 0");
+}
 struct PollCase {
     uint32_t enabled=1,blocked=0,started=1,code=0,detail=0,latched=0;
     Net::ServiceReply boot{},live{};
@@ -426,6 +465,10 @@ void controls() {
 } // namespace
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--init-batch") {
+            serviceInit(true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--poll-batch") {
             servicePolls(true);
             return 0;
@@ -490,6 +533,7 @@ int main(int argc, char **argv) {
         for (unsigned m = 0; m < 5; ++m)
             for (unsigned flags = 0; flags < 8; ++flags)
                 run(2, m, flags, 0, 0);
+        serviceInit(false);
         servicePolls(false);
         controls();
         offline();

@@ -1127,11 +1127,28 @@ struct AvsNativeRuntime::Impl {
                                                         std::to_string(device.securityResult));
                                                 } else if(device.joined)report.trace.push_back("Device task joined; USB I/O status "+
                                                     std::to_string(device.status)+", detail "+std::to_string(device.detail));
+                                                if (device.gameDataStatus==1) {
+                                                    report.trace.push_back("Game data checked " + std::to_string(device.charts.eligible) +
+                                                        " eligible charts, repaired " + std::to_string(device.charts.repaired));
+                                                    report.trace.push_back("Small packages loaded: " +
+                                                        std::to_string(running.graphics.smallJacketPackages) + " jackets, " +
+                                                        std::to_string(running.graphics.smallPortraitPackages) + " portraits");
+                                                    if (device.cardPanel && device.lampPreview)
+                                                        report.trace.push_back("Session card input and lamp preview bound. Physical reader and tower unavailable.");
+                                                    if (device.backupResetUnavailable)
+                                                        report.trace.push_back("Backup reset unavailable. No data changed.");
+                                                }
+                                                if (device.networkStatus)
+                                                    report.trace.push_back("Cabinet network check: game state " + std::to_string(device.networkState) +
+                                                        ", code " + std::to_string(device.networkCode) + ", detail " + std::to_string(device.networkDetail));
                                                 report.trace.push_back("Boot scene: "+std::to_string(frames.presented)+" frames presented, "+
                                                     std::to_string(frames.labels)+" labels and "+std::to_string(frames.vertices)+" glyph vertices on last frame");
                                                 report.message=report.stage == Stage::gameDeviceReady ?
                                                     "Native input and simulated MBR Security Plug ready. Boot handed off to scene 2." :
                                                     device.securityStatus == 3 ? "Security device service unavailable. Native input is active." :
+                                                    device.networkStatus == 3 ? "Cabinet network check failed. See the game panel and Service URL diagnostics." :
+                                                    device.lampStatus == 3 ? "Lamp preview unavailable. No physical tower is attached." :
+                                                    device.cardStatus == 3 ? "Session card input unavailable. No physical reader is attached." :
                                                     device.nativeInput ? "Native cabinet input is unavailable." :
                                                     device.joined?"Original USB I/O error: cabinet hardware unavailable. The scene is waiting for input.":
                                                     "Device task admission failed. The boot error handler is waiting for input.";

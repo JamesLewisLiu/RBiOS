@@ -32,6 +32,7 @@ public:
     void rebuildNvram();
     // Returns false for an unported write branch, never for successful init.
     bool checkApsManager();
+    bool cabinetServiceEnabled(uint32_t regionSetting) const;
     // Refresh the MBR software fields after entry_init. Cabinet defaults are
     // confined to this offline session, never a remote or player identity.
     Property &prepareOfflineEa3();

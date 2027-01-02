@@ -27,7 +27,10 @@
 }
 - (instancetype)initWithPort:(std::shared_ptr<rb::CabinetControls>)port {
     self=[super init];
-    if (self) _port=std::move(port);
+    if (self) {
+        _port=std::move(port);
+        _port->bindPanelDevices();
+    }
     return self;
 }
 - (void)setSurfaceActive:(BOOL)active { _port->setSurfaceActive(active); }
@@ -36,6 +39,11 @@
     return _port->active() && (!state.enabled || state.attached);
 }
 - (BOOL)cardRequested { return _port->cardRequested(); }
+- (NSData *)lampPreview {
+    const auto colors = _port->lampPreview();
+    static_assert(sizeof(colors) == 22 * 3);
+    return [NSData dataWithBytes:colors.data() length:sizeof(colors)];
+}
 - (NSString *)inputSummary {
     const auto state = _port->nativeState();
     if (!state.enabled || !_port->active()) return @"Input disconnected";

@@ -1,6 +1,7 @@
 #include "rb/OriginalGameMain.hpp"
 #include "rb/OriginalLauncher.hpp"
 #include "rb/MusicSheet.hpp"
+#include "rb/Assets.hpp"
 #include "rb/AvsBootClock.hpp"
 #include "rb/Ea3Eacoin.hpp"
 #include "rb/Ea3EventLoop.hpp"
@@ -1392,11 +1393,47 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
         enter(FramePart::progress);
         return s.graphics.createProgressLayers();
     };
+    services.bootErrorDecode = [&](std::string_view value) { return s.graphics.fonts().decode932(value); };
+    uint32_t errorLanguage=0;
+    std::memcpy(&errorLanguage,cabinetBlock.bytes+12,4);
+    services.bootErrorAlternate = errorLanguage!=0;
     services.startDevice = [&] {
         enter(FramePart::deviceTask);
+        OriginalDeviceBoot::Services devices;
+        devices.loadData = [&] {
+            if (cancel) cancel();
+            s.graphics.loadSmallJackets(files);
+            if (cancel) cancel();
+            s.graphics.loadSmallPortraits(files);
+            const auto repair=app.gameData->repairCharts(tables,[&](unsigned song,unsigned difficulty) {
+                if (cancel) cancel();
+                Song source{};
+                source.chartPrefix=tables.unlockSongs.at(song).chartStem;
+                OriginalProcesses::PostCaution::StageRequest request{};
+                request.song=song;
+                request.difficulty=difficulty;
+                request.chartPath="/"+source.chartPath(difficulty);
+                return OriginalProcesses::PostCaution::readStageSheet(files.registry(),request)->counts;
+            });
+            if (!repair.uncovered.empty()) throw Error("Boot chart statistics are incomplete");
+            return OriginalDeviceBoot::DataResult{repair.eligible,repair.repaired};
+        };
+        devices.startNetwork = [&] {
+            const bool enabled=launcher.cabinetServiceEnabled(s.info.regionSetting);
+            OriginalGameNetwork::ServiceInit init{};
+            init.wait=[&] {
+                if (cancel) cancel();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            };
+            // A live request owner must bind all game modules before success.
+            const bool ready=s.localNetwork.startService(s.queries,enabled,init);
+            const auto network=s.localNetwork.state();
+            return OriginalDeviceBoot::NetworkResult{ready,network.serviceState,network.serviceCode,
+                                                      int32_t(network.serviceDetail)};
+        };
         s.deviceBoot =
             std::make_unique<OriginalDeviceBoot>(files, tasks, std::move(app.cabinetPort),
-                                                 controls, app.readSecuritySlots);
+                                                 controls, app.readSecuritySlots, std::move(devices));
         return s.deviceBoot->start();
     };
     services.collectDevice = [&] {
@@ -1422,6 +1459,7 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
     };
     services.showUsbError = [&](OriginalErrorStatus &errors) { showDeviceError(errors,1); };
     services.showSecurityError = [&](OriginalErrorStatus &errors) { showDeviceError(errors,2); };
+    bool previewActive=false;
     try {
         for (;;) {
             if (cancel)
@@ -1472,6 +1510,8 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             if (first)
                 enter(FramePart::labels);
             const auto &process = app.processes->state();
+            if (process.errorHandler && process.errorNumber>=4 && !process.dialogDraws)
+                enter(FramePart::deviceError);
             if (process.errorNumber && !process.dialogDraws)
                 enter(FramePart::devicePanel);
             const auto commands = app.processes->draw(text, app.identity);
@@ -1482,6 +1522,16 @@ void OriginalGameMain::runBootFrames(const OriginalGameTables &tables, AvsNative
             frame.advanceTransition(title.render);
             s.display->retainFrameSheets(frame);
             app.processes->finishFrame();
+            // 100D68F0 appends the all-off sequence while retiring the
+            // page. Capture the complete command batch after retirement.
+            if (controls && (process.lampRequestCount || previewActive)) {
+                for (size_t i=0; i<process.lampRequestCount; ++i) {
+                    const auto &item=process.lampRequests.at(i);
+                    controls->previewLamp(item.group,item.poleMask,item.rgb);
+                }
+                previewActive=process.ioPage==41;
+                if (!previewActive) controls->clearLampPreview();
+            }
             // 10169670: signed, wrapping timeGetTime delta; allow two ms
             // for presentation and never sleep more than ten ms here.
             const auto left = int32_t(clock.deadline - app.ticks());

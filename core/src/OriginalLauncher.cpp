@@ -191,6 +191,21 @@ void OriginalLauncher::rebuildNvram() {
     const bool coin = repair("eacoin.xml","opt","eacoin/game/nstart");
     results_.rebuildSucceeded = ea3 && coin;
 }
+bool OriginalLauncher::cabinetServiceEnabled(uint32_t regionSetting) const {
+    // 1005C390 defaults to enabled and reads one typed byte only in mode 3.
+    if (regionSetting!=3) return true;
+    try {
+        const auto bytes=read("/dev/nvram/ea3-config.xml");
+        if (!bytes) return true;
+        const auto doc=parse(*bytes);
+        const auto *flag=referAvsProperty(doc.root,"option/service").node;
+        if (doc.root.name=="ea3" && flag && flag->type==3 && !flag->array && flag->value.size()==1)
+            return flag->value.front()!=0;
+    } catch (const Error &) {
+        // A failed optional read leaves the original default unchanged.
+    }
+    return true;
+}
 bool OriginalLauncher::checkApsManager() {
     const auto data = read("/dev/nvram/ea3-config.xml");
     if (!data) return false;

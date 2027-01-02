@@ -18,13 +18,54 @@ of the input surface. The launcher publishes `security_code` and
 `secplug_b_security_code` alongside `soft_id_code` in the session profile.
 No physical plug, online authentication or player identity is provided.
 
-The native adapter accepts the MBR pair in order (0x100, 0x101). State 6
-queues 26 and the existing task owner joins. After the boot delay the
-dispatcher replaces boot with application scene 2. Diagnostics report
-this handoff, not completion of later scenes or the other cabinet checks.
-An absent or mismatched pair retains the missing-service result 50,
-status and detail 3, and SECURITY ERROR 5-1502-0000. This is an offline
-device model, not an instruction comparison of the physical success path.
+The existing input and security results retain their separate failure
+paths. A failed security check still goes through states 6 and 26 and
+the original 5-1502-0000 dialog. A successful provider now goes to state
+5, then the rest of 1005C5E0. The worker publishes its snapshots by
+value. Only the frame owner touches the graphics and game service data.
+
+## Remaining boot checks
+
+| Worker states | Recovered behavior and platform boundary |
+| --- | --- |
+| 5, 7 through 10 | Sample the held TEST bit in 1005C310. An ordinary boot reports the original backup check. Holding TEST enters the release gate. Backup erasure is unavailable and release records the cancellation, with no reset or writes. |
+| 12, 13 | Load all fifteen small jacket archives (100B2880) and the portrait atlas (100B27A0), then call the 100B34C0 eligibility and chart statistics scan. The same package instances are retained for later menu and game use. An unavailable package reports its name. |
+| 15 through 21 | Check availability of the panel input lease and the live lamp preview. The captions identify the iPad adapters. No physical reader or tower result is asserted. Without an adapter the original failure dialogs remain available. |
+| 22 | 1005C390 reads the service byte in region setting 3, otherwise defaults to enabled. 100A2270 copies the AVS interface record, checks zero or link-local IP and calls the 100A1B10 boot poll. A failed call runs 100A1FA0 again. The worker publishes the game code and detail separately from the EA3 worker. |
+| 23, 25, 26 | Preserve separate normal exit and worker error. The current boot has no pending locker operation. The active locker wait at 24 is not covered. |
+| 100EAC50 | Select the first failed check, including the backup, card, tower and network rows. Use the original error action table to admit TEST. The region restriction on SERVICE remains. |
+
+A JS or UIKit action cannot mark the check successful. Missing graphics
+fail explicitly. The worker and frame owner rendezvous for the two
+owner-only calls and shutdown wakes a waiting worker. No device identity
+or player data is generated. The physical board, card and lamp hardware,
+destructive backup reset, live registration and server play remain
+unverified or unavailable.
+
+## Mounted service check
+
+The read-only launcher now tests both a missing interface and a configured
+discovery fixture. With no interface the game shows row 7 for error 2000.
+With an eligible IPv4 interface and a local fixture delivering 22 items
+over HTTP 200 the unregistered tracker yields row 9 for 2003. In each case
+a fresh TEST edge reaches the original main TEST scene 38. The second
+case navigates to I/O and lamp check, verifies all 22 preview elements
+and returns to the I/O menu with all outputs cleared. All 24 cabinet files
+remain unchanged. The startup scan found 2,155 eligible chart slots in
+the 945-row catalog and no missing totals. This is a different filter
+from the 2,309 charts in gameplay regression.
+
+The isolated service initializer comparison covers 2,880 inputs to
+100A2270 and 100A1B10, including pending polls, unavailable addresses,
+the link-local range, workspace rejection and error precedence. AVS
+interfaces, EA3 replies, timers and workspace results are test inputs.
+The comparison omits machine identifiers, host configuration and external
+calls. Use a fresh report outside the resource tree.
+
+```text
+python -B tools/verify_original_service_init.py --game-root <root> --dependencies <dependencies> --executable <rboriginalgamenetwork> --report <new-json>
+```
+
 
 The mounted launcher comparison uses --native-input and --record-display
 separately. The former supplies an attached input surface to the host

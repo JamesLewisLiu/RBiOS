@@ -57,7 +57,14 @@ class OriginalGameNetwork {
         bool started = false; // 1249841C, set by the cabinet service initializer
         std::function<ServiceReply(unsigned ordinal)> read = {};
     };
+    struct ServiceInit {
+        // The original boot poll waits one millisecond between pending observations.
+        std::function<void()> wait;
+        std::function<bool()> bindRequests;
+    };
     static void pollService(AvsArenaSpan publication, const ServicePoll &);
+    static bool initializeService(AvsArenaSpan, bool enabled, const Query &, ServicePoll &,
+                                  const ServiceInit &);
     struct Inputs {
         std::unique_ptr<Driver> driver;
         Query interfaces;
@@ -91,6 +98,7 @@ class OriginalGameNetwork {
     OriginalGameNetwork(const OriginalGameNetwork &) = delete;
     OriginalGameNetwork &operator=(const OriginalGameNetwork &) = delete;
     bool start(Inputs, const Before & = {});
+    bool startService(Inputs &, bool enabled, const ServiceInit &);
     void pollOffline(const Inputs &);
     // 12477E7C keeps two idle callbacks and three independent lists.
     // The native lists replace the x86 sentinel addresses at +208, +236, +264.

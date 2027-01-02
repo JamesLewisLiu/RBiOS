@@ -52,7 +52,7 @@ def main():
     if dll != 'ed0ce52a403b57be4c33ee1d87f8dca6c4c4dc71d8d2ad0107216bc8866c0fa8':
         raise ValueError('Wrong game revision')
     names = ('prop/avs-config.xml', 'prop/ea3-config.xml', 'prop/app-config.xml', 'prop/share-config.xml',
-             'prop/ea3-cfg.xml', 'prop/eamuse-config.xml', 'prop/ea3-ident.xml', 'prop/bootstrap.xml',
+             'prop/ea3-cfg.xml', 'prop/eamuse-config.xml', 'prop/ea3-ident.xml', 'prop/bootstrap.xml', 'prop/uploader.xml',
              'dev/nvram/ea3-config.xml', 'dev/nvram/eacoin.xml', 'dev/nvram/keepalive.xml', 'dev/nvram/coin.xml')
     names += tuple('dev/nvram/rb_' + key + '.xml' for key in ('game','clock','coin','vcoin','tax','sound','net','eco','book','clog'))
     def snapshot():
@@ -81,13 +81,16 @@ def main():
     headless = launch('--read-cabinet')
     recorded = launch('--record-display')
     native = launch('--native-input')
+    service = launch('--service-check')
+    discovery = launch('--discovery-check')
+    print('Extended service check:', service[-1])
     print('Native input display:', native[-1])
     print('\n'.join(headless))
     print('Test-only recording display:', recorded[-1])
     report = {'status':'passed', 'dll_sha256':dll, 'unchanged_cabinet_files':len(before),
-              'trace':headless, 'recording_display_trace':recorded, 'native_input_trace':native,
+              'trace':headless, 'recording_display_trace':recorded, 'native_input_trace':native, 'service_check_trace':service, 'discovery_check_trace':discovery,
               'limits':'Platform XML tokens from ElementTree, TLS provider fixture that rejects all peer use. '
-                       'Original NVRAM and game configuration read via native mounts. Offline EA3 returned with a service error. Separate headless and recording-display launches. No native window, live server, handshake or gameplay.'}
+                       'Original NVRAM and configuration read via native mounts. Separate offline and in-memory discovery checks through the network error and TEST. No native window, live server, handshake or gameplay.'}
     args.report.write_text(json.dumps(report,indent=2)+'\n',encoding='utf8')
 
 

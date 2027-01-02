@@ -1,6 +1,7 @@
 #pragma once
 #include "rb/Binary.hpp"
 #include "rb/CPU.hpp"
+#include "rb/MusicSheet.hpp"
 #include "rb/Score.hpp"
 #include "rb/StageSession.hpp"
 #include "rb/OriginalAfpMoviePool.hpp"
@@ -245,6 +246,17 @@ class OriginalGameData {
     // application's stream, not an independently seeded chart RNG, advances.
     void finish(const OriginalGameTables &, OriginalRandom &, const Before & = {},
                 const BeforeAuxiliary & = {});
+    // 100B31C0, in Chart::numbers order, before narrowing to table widths.
+    static std::array<int32_t,9> chartStatistics(const SheetCounts &);
+    // Boot state 12 calls 100B34C0. Supply counts after MusicSheet::prepare()
+    // for the catalog position and difficulty, or nullopt for an unavailable sheet.
+    using ChartStats = std::function<std::optional<SheetCounts>(unsigned song, unsigned difficulty)>;
+    struct ChartRepairResult {
+        unsigned eligible = 0, repaired = 0;
+        struct Request { unsigned song, difficulty; };
+        std::vector<Request> uncovered;
+    };
+    [[nodiscard]] ChartRepairResult repairCharts(const OriginalGameTables &, const ChartStats & = {});
     // 10090650: dispatch +40, not the cold +0 table. No cabinet or log reload.
     void resetSession(const OriginalGameTables &, const Clock &, const Location &,
                       const Before & = {});

@@ -271,7 +271,15 @@ struct OriginalBm2d::Impl {
     std::map<std::string,UnlockImage> unlockImages;
     std::vector<BootLabel> unlockLabels;
     std::unique_ptr<AfpPackage> largeJacket;
-    std::array<std::unique_ptr<AfpPackage>,15> smallJackets{};
+    // 100B2880 bank order determines the package IDs used by panel and event sprites.
+    static constexpr std::array smallJacketFiles{
+        "mj_k00s.ifs", "mj_k01s.ifs", "mj_k90s.ifs",
+        "mj_l00s.ifs", "mj_l01s.ifs", "mj_l90s.ifs",
+        "mj_t00s.ifs", "mj_t01s.ifs", "mj_t90s.ifs",
+        "mj_m00s.ifs", "mj_m01s.ifs", "mj_m90s.ifs",
+        "mj_z00s.ifs", "mj_z01s.ifs", "mj_z90s.ifs"
+    };
+    std::array<std::unique_ptr<AfpPackage>,smallJacketFiles.size()> smallJackets{};
     std::string jacketKey;
     void hideUnlock() {
         for (auto &layer : unlockLayers) layer.visible = false;
@@ -1553,6 +1561,7 @@ struct OriginalBm2d::Impl {
         commonMovies = {};
         gradeMovies = {};
         cardPackages.clear();
+        smallCharacterPackage.reset();
         releaseTitle();
         releaseLogo();
         rippleFrames.clear();
@@ -1603,6 +1612,27 @@ void OriginalBm2d::startResidents(const OriginalGameTables &tables, AvsNativeFil
 const OriginalResident &OriginalBm2d::residents() const {
     if (!impl_->residents) throw Error("BM2D resident files are not bound");
     return *impl_->residents;
+}
+void OriginalBm2d::loadSmallJackets(AvsNativeFilesystem &files) {
+    auto &s = *impl_;
+    if (!s.info.reset) throw Error("BM2D initial reset is incomplete");
+    // Keep each successful bank so a retry resumes at the first missing package.
+    while (s.info.smallJacketPackages < s.smallJackets.size()) {
+        const auto i = s.info.smallJacketPackages;
+        const std::string file = Impl::smallJacketFiles[i];
+        s.smallJackets[i] = s.readTitle(files,105+i,file);
+        if (!s.smallJackets[i]) throw Error("Missing small jacket package: "+file);
+        ++s.info.smallJacketPackages;
+    }
+}
+void OriginalBm2d::loadSmallPortraits(AvsNativeFilesystem &files) {
+    // 100B27A0 owns a single atlas outside the 103 resident rows.
+    auto &s = *impl_;
+    if (!s.info.reset) throw Error("BM2D initial reset is incomplete");
+    if (s.smallCharacterPackage) return;
+    s.smallCharacterPackage = s.readTitle(files,103,"characard_s_00.ifs");
+    if (!s.smallCharacterPackage) throw Error("Missing small portrait package: characard_s_00.ifs");
+    s.info.smallPortraitPackages = 1;
 }
 void OriginalBm2d::startFonts(const OriginalFontTables &tables, AvsMountRegistry &files,
                               std::shared_ptr<OriginalFontDevice> device,
@@ -1842,9 +1872,7 @@ void OriginalBm2d::bindCardGraphics(OriginalProcesses::CardEntry &card, const Or
         auto &s = *impl_;
         auto &layers = s.commonMovies;
         if (data.gauge >= layers[21].frames) throw Error("Invalid card progress frame");
-        if (!s.smallCharacterPackage)
-            s.smallCharacterPackage = s.readTitle(files,103,"characard_s_00.ifs");
-        if (!s.smallCharacterPackage) throw Error("Missing entry portrait atlas");
+        loadSmallPortraits(files);
         const auto portrait = data.portraitKey();
         (void)s.smallCharacterPackage->texture(portrait);
         if (layers[18].portrait.empty())
@@ -2038,21 +2066,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         s.postPackages.emplace(row,std::move(package));
         return true;
     };
-    services.loadSmallJackets = [this,&files] {
-        // 100B2880 retains fifteen small jacket banks across visits.
-        if (impl_->smallJackets.back()) return;
-        decltype(impl_->smallJackets) pending{};
-        unsigned i = 0;
-        for (char prefix : std::string("kltmz")) {
-            for (auto suffix : {"00s","01s","90s"}) {
-                const auto file = std::string("mj_")+prefix+suffix+".ifs";
-                pending[i] = impl_->readTitle(files,105+i,file);
-                if (!pending[i]) throw Error("Missing small jacket package: "+file);
-                ++i;
-            }
-        }
-        impl_->smallJackets = std::move(pending);
-    };
+    services.loadSmallJackets = [this,&files] { loadSmallJackets(files); };
     services.loadCharacter = [this,&files](unsigned id) {
         if (id >= 86) return false;
         const auto name = "characard_b_"+std::to_string(1000+id).substr(1);
@@ -2473,9 +2487,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         s.placePostLayer(first,first+4,"newrecord");
         layers[first+4].playing = player.record;
         s.resultRecords[player.index] = player.record;
-        if (!s.smallCharacterPackage)
-            s.smallCharacterPackage = s.readTitle(files,103,"characard_s_00.ifs");
-        if (!s.smallCharacterPackage) throw Error("Missing result portrait atlas");
+        loadSmallPortraits(files);
         (void)s.smallCharacterPackage->texture(player.portrait);
         auto &main = layers[first];
         main.portrait = player.portrait;
@@ -2648,9 +2660,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         const auto &song = tables.catalog.at(setup.song);
         result.jacket = music.jacket.at(setup.difficulty);
         s.loadLargeJacket(files,result.jacket);
-        if (!s.smallCharacterPackage)
-            s.smallCharacterPackage = s.readTitle(files,103,"characard_s_00.ifs");
-        if (!s.smallCharacterPackage) throw Error("Missing VS character atlas");
+        loadSmallPortraits(files);
         const auto *space = fonts().lookup(14,u' ');
         if (!space) throw Error("VS caption font unavailable");
         result.captionSpace = float(space->advance);
@@ -3069,9 +3079,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         Post::FriendLayout layout{int32_t(marker->matrix.tx),int32_t(marker->matrix.ty),
                                   int32_t(marker->bounds[3]-marker->bounds[2])};
         music.options.hiddenObjects.insert("friend_card");
-        if (!s.smallCharacterPackage)
-            s.smallCharacterPackage = s.readTitle(files,103,"characard_s_00.ifs");
-        if (!s.smallCharacterPackage) throw Error("Friend portrait atlas unavailable");
+        loadSmallPortraits(files);
         (void)s.smallCharacterPackage->texture("characard_s_999");
         auto card = s.makeMusicLayer({42,"friend_card",71,true,false});
         s.friendScoreOrigin = Impl::musicOrigin(card,"friend_card_score");
@@ -3612,10 +3620,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
             out.insert(out.end(),s.tutorialLabels.begin(),s.tutorialLabels.end());
     };
     services.bindTutorialFrame = [this,appendTutorial,requireTexture,&files](const TutorialController &stage) {
-        // 100B27A0 loads the small card atlas separately from the 103 resident rows.
-        if (!impl_->smallCharacterPackage)
-            impl_->smallCharacterPackage = impl_->readTitle(files,103,"characard_s_00.ifs");
-        if (!impl_->smallCharacterPackage) throw Error("Tutorial card atlas unavailable");
+        loadSmallPortraits(files);
         const std::array<Post::TutorialLayer,3> frame{{
             {stage.framePackage,"gmframe",22,true},{34,"danger",77,false},{34,"danger_eff",78,false}
         }};
@@ -4357,8 +4362,7 @@ void OriginalBm2d::bindPostCautionGraphics(OriginalProcesses::PostCaution &servi
         }
         case 1:
         case 2:
-            if (!s.smallCharacterPackage)
-                s.smallCharacterPackage = s.readTitle(files,103,"characard_s_00.ifs");
+            loadSmallPortraits(files);
             image(main,"characard_s","characard_s_"+std::to_string(1000+row.id).substr(1),103);
             image(main,frame.movie == 1 ? "card_element" : "reflesia_card_element",
                   "card_element_"+digits(tables.playerPanel.properties.at(row.id)));

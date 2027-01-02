@@ -18,6 +18,15 @@ The [I/O menu](ORIGINAL_TEST_IO.md) admits `CIOLampCheckTestMenuScene` (41) from
 
 `1005B230` uses an 18-bit pole mask. `1005AF60` converts each color component to an integer intensity from 0 to 127. The native state holds a bounded, ordered per-tick list of desired outputs. The 12-entry capacity covers a seven-command transition followed by five shutdown commands. The visible matrix reports requested values, **not** measured light output. The device is marked unavailable. No P4IO function is invoked, no hardware result is acknowledged, and no command is saved or replayed later.
 
+## iPad panel preview
+
+The display lease exposes the 18 pole colors and four independent group
+colors as a locked 66-byte RGB snapshot. The game transfers the ordered
+commands after finishFrame to include the last five all-off requests.
+The panel refreshes every 100 ms. Leaving the scene, detaching or retiring
+the input surface clears the preview. The TEST matrix and preview describe
+the same requested values. Physical output remains unavailable.
+
 ## Evidence
 
 `tools/verify_original_test_flow.py` executes the original controller under an isolated dispatcher. It records pole commands at `1005B230` and the converted cabinet channels at the `1005AD30` boundary before hardware access. Four regional lifetimes cover 8,116 lamp draws and 5,648 output requests. Comparisons include each command in order, every mode and indicator, full AUTO and scrolling cycles, title/label/sprite batches, mailbox contents and normal exit. The portable test independently checks both complete counter cycles and first-bit duplication. Only the isolated harness admits TEST directly.

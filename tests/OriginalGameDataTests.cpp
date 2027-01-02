@@ -102,6 +102,8 @@ void compare(const char *module, uint32_t region, uint64_t start) {
         emit(n);
     data.finish(tables, stream);
     CHECK(samples == 14);
+    const auto repair = data.repairCharts(tables);
+    CHECK(repair.eligible == 2155 && !repair.repaired && repair.uncovered.empty());
     snapshot(data);
     for (unsigned i = 0; i < 4; ++i)
         emit(uint32_t(data.auxiliary(Data::Auxiliary(i))));
@@ -142,6 +144,87 @@ OriginalGameTables inputs() {
     t.aliases = {{944, 945}, {945, 8}, {944, 8}};
     t.charts = {{945, 0, {}, {}}, {0, 4, {}, {}}, {944, 3, {-3, 1, 2}, {'X'}}};
     return t;
+}
+void chartRepair() {
+    SheetCounts counts;
+    counts.total = {207,221};
+    counts.longTicks = {7,20};
+    counts.extra = {55,77};
+    counts.speedAverage = 230;
+    counts.speedMinimum = 194;
+    counts.speedMaximum = 243;
+    CHECK(Data::chartStatistics(counts) ==
+          (std::array<int32_t,9>{207,221,7,20,10,8,230,194,243}));
+    counts.total = {407,421};
+    const auto boundary = Data::chartStatistics(counts);
+    CHECK(boundary[4] == 16 && boundary[5] == 12);
+    counts.afterJustReflec = {3,450};
+    const auto reduced = Data::chartStatistics(counts);
+    CHECK(reduced[4] == 15 && reduced[5] == -1);
+
+    auto t = inputs();
+    t.catalog[42] = {42,2,{1,0xff,15,8},false};
+    t.catalog[43] = {43,0,{1,0,16,9},true};
+    t.catalog[45] = {70,1,{1,2,0,0},false};
+    t.catalog[944] = {944,1,{0,0,0,1},false};
+    t.charts = {{42,0,{-3,1},{}}, {42,2,{17,0},{}}, {42,3,{0,18},{}},
+                {70,0,{1,1},{}}, {45,1,{2,2},{}}};
+    std::vector<uint8_t *> blocks;
+    Data data([&](size_t n) {
+        auto block = alloc(n);
+        blocks.push_back(block.get());
+        return block;
+    });
+    auto clock = [] { return 0ull; };
+    data.construct(t,0,clock);
+    rejects([&] { (void)data.repairCharts(t); });
+    data.initialize(t,clock,[] { return std::nullopt; });
+    const auto view = data.block(data.owner(Kind::musicInfo));
+    auto *music = blocks.at(data.owner(Kind::musicInfo));
+    auto store = [](uint8_t *p,unsigned song,unsigned offset,uint32_t value) {
+        std::memcpy(p+0x1ebe18+144*song+offset,&value,4);
+    };
+    store(music,42,28+4,7); // Signed negative catalog level still disqualifies.
+    store(music,42,44+8,0);
+    store(music,43,24,2);
+    store(music,43,44,99); // One override covers both missing sides.
+    store(music,43,28+4,14);
+    store(music,43,28+12,15);
+    store(music,44,24,0);
+    Bytes expected(view.bytes,view.bytes+view.size);
+    const auto scan = data.repairCharts(t);
+    CHECK(scan.eligible == 8 && !scan.repaired && scan.uncovered.size() == 5);
+    CHECK(std::equal(expected.begin(),expected.end(),view.bytes));
+
+    unsigned calls = 0;
+    const auto result = data.repairCharts(t,[&](unsigned song,unsigned diff) -> std::optional<SheetCounts> {
+        constexpr unsigned order[][2] = {{42,2},{42,3},{43,1},{45,1},{944,3}};
+        CHECK(calls < 5 && song == order[calls][0] && diff == order[calls][1]);
+        ++calls;
+        if (song == 43) return std::nullopt;
+        return counts;
+    });
+    CHECK(calls == 5 && result.eligible == 8 && result.repaired == 4);
+    CHECK(result.uncovered.size() == 1 && result.uncovered[0].song == 43 &&
+          result.uncovered[0].difficulty == 1);
+    // Check the entire owner, including the untouched chart rows and ID 70.
+    constexpr unsigned repaired[][2] = {{42,2},{42,3},{45,1},{944,3}};
+    for (const auto &slot : repaired) {
+        unsigned offset = 44+4*slot[1];
+        for (unsigned value : {407u,15u,7u,230u,194u,243u}) {
+            store(expected.data(),slot[0],offset,value);
+            offset += 16;
+        }
+    }
+    CHECK(std::equal(expected.begin(),expected.end(),view.bytes));
+    t.catalog[46] = {UINT32_MAX,1,{1,0,0,0},false};
+    const auto again = data.repairCharts(t,[](unsigned song,unsigned) {
+        CHECK(song != 46);
+        return SheetCounts{};
+    });
+    CHECK(!again.repaired && again.uncovered.size() == 3 && again.uncovered[0].song == 43 &&
+          again.uncovered[1].song == 45 && again.uncovered[2].song == 46);
+    CHECK(std::equal(expected.begin(),expected.end(),view.bytes));
 }
 void regionDefaults(uint32_t region) {
     auto t = inputs();
@@ -2096,6 +2179,7 @@ int main(int argc, char **argv) {
         }
         for (uint32_t i = 0; i < 4; ++i)
             regionDefaults(i);
+        chartRepair();
         tableBounds();
         guestSession(false);
         modeUnlocks();

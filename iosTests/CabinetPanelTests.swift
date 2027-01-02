@@ -9,6 +9,7 @@ final class CabinetPanelTests: XCTestCase {
         var active = true
         var acceptsInput = true
         var cardRequested = false
+        var lampPreview = Data(repeating: 0, count: 22 * 3)
         var held = Set<Int>()
         var attempts = 0
         var edges = 0
@@ -142,11 +143,73 @@ final class CabinetPanelTests: XCTestCase {
         XCTAssertEqual(sink.edges, 3)
         XCTAssertTrue(sink.held.isEmpty)
     }
+    func testLampPreviewOrderIntensityAndAccessibility() throws {
+        let sink = Sink()
+        sink.lampPreview[0] = 127
+        sink.lampPreview[17 * 3 + 1] = 127
+        sink.lampPreview[18 * 3 + 2] = 127
+        sink.lampPreview[21 * 3] = 63
+        let view = panel(sink)
+        defer { view.dismissPanel() }
+        let poles = try (1...18).map { try XCTUnwrap(find(view, "cabinet.pole.\($0)")) }
+        let row = try XCTUnwrap(poles[0].superview as? UIStackView)
+        XCTAssertEqual(row.axis, .horizontal)
+        XCTAssertEqual(row.arrangedSubviews, poles)
+        for (index, pole) in poles.enumerated() {
+            XCTAssertTrue(pole.isAccessibilityElement)
+            XCTAssertEqual(pole.accessibilityLabel, "Pole \(index + 1)")
+            XCTAssertGreaterThan(pole.bounds.width, 0)
+            XCTAssertTrue(view.bounds.contains(pole.convert(pole.bounds, to: view)))
+        }
+        XCTAssertEqual(poles[0].accessibilityValue, "Red")
+        XCTAssertEqual(poles[17].accessibilityValue, "Green")
+        XCTAssertTrue(poles[1..<17].allSatisfy { $0.accessibilityValue == "Off" })
+        let lamps = try (1...4).map { try XCTUnwrap(find(view, "cabinet.lamp.\($0)")) }
+        XCTAssertEqual(lamps.compactMap { $0.accessibilityLabel },
+                       ["Woofer lamp", "Escutcheon lamp", "Title lamp", "Title up lamp"])
+        XCTAssertTrue(lamps.allSatisfy { $0.isAccessibilityElement })
+        XCTAssertEqual(lamps[0].accessibilityValue, "Blue")
+        XCTAssertEqual(lamps[3].accessibilityValue, "Red 63, green 0, blue 0")
+        var red: CGFloat = 0
+        let color = try XCTUnwrap(lamps[3].backgroundColor)
+        XCTAssertTrue(color.getRed(&red, green: nil, blue: nil, alpha: nil))
+        XCTAssertEqual(red, 63.0 / 127.0, accuracy: 0.001)
+        XCTAssertEqual((find(view, "cabinet.lamp.note") as? UILabel)?.text, "Physical LEDs unavailable")
+        sink.lampPreview = Data(repeating: 127, count: 66)
+        view.refreshIndicators()
+        XCTAssertTrue((poles + lamps).allSatisfy { $0.accessibilityValue == "White" })
+        XCTAssertEqual(sink.attempts, 0)
+        XCTAssertEqual(sink.inserts, 0)
+    }
+    func testLampPreviewClearsOnMissingDataAndDismissal() throws {
+        let sink = Sink()
+        sink.lampPreview[0] = 127
+        let view = panel(sink)
+        let pole = try XCTUnwrap(find(view, "cabinet.pole.1"))
+        XCTAssertEqual(pole.accessibilityValue, "Red")
+        sink.lampPreview = Data([127, 0, 0])
+        view.refreshIndicators()
+        XCTAssertEqual(pole.accessibilityValue, "Off")
+        sink.lampPreview = Data(repeating: 127, count: 66)
+        sink.active = false
+        view.refreshIndicators()
+        XCTAssertEqual(pole.accessibilityValue, "Off")
+        sink.active = true
+        view.refreshIndicators()
+        XCTAssertEqual(pole.accessibilityValue, "White")
+        notifications.post(name: UIApplication.willResignActiveNotification, object: nil)
+        XCTAssertEqual(pole.accessibilityValue, "Off")
+        view.refreshIndicators()
+        XCTAssertEqual(pole.accessibilityValue, "Off")
+    }
     func testPrivateEntryAndBackgroundRelease() throws {
         let sink = Sink()
         let view = panel(sink)
         let entry = try XCTUnwrap(find(view, "cabinet.identifier") as? UITextField)
         let action = try XCTUnwrap(find(view, "cabinet.card") as? UIButton)
+        let note = try XCTUnwrap(find(view, "cabinet.card.note") as? UILabel)
+        XCTAssertTrue(note.text?.contains("Physical reader unavailable") == true)
+        XCTAssertTrue(note.text?.contains("session only") == true)
         XCTAssertTrue(entry.isSecureTextEntry)
         XCTAssertEqual(sink.inserts, 0)
         entry.text = "invalid"
@@ -157,6 +220,7 @@ final class CabinetPanelTests: XCTestCase {
         entry.text = String(repeating: "x", count: 16)
         action.sendActions(for: .touchUpInside)
         XCTAssertTrue(sink.cardRequested)
+        XCTAssertTrue(note.text?.contains("Physical reader unavailable") == true)
         XCTAssertFalse(entry.isEnabled)
         XCTAssertEqual(action.title(for: .normal), "Eject")
         XCTAssertTrue((entry.text ?? "").isEmpty)

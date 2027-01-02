@@ -1,8 +1,13 @@
+#include "ResidentFixture.hpp"
+#include "rb/AvsConfigImport.hpp"
+#include "rb/AvsNativeFilesystem.hpp"
 #include "rb/AvsThreadLocal.hpp"
 #include "rb/Binary.hpp"
 #include "rb/OriginalBm2d.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #ifdef _WIN32
 #include <fcntl.h>
@@ -132,6 +137,61 @@ void run(bool writes, bool dump) {
     CHECK(!rig.d.lookup(state.allocatorMutex) && !rig.d.lookup(state.resourceMutex));
     rejects([&] { bm.stream(0); });
 }
+void smallPackageTests() {
+    namespace fs = std::filesystem;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("rb-bm2d-" + std::to_string(stamp));
+    CHECK(fs::create_directory(root));
+    struct Cleanup {
+        fs::path root;
+        ~Cleanup() {
+            std::error_code ec;
+            fs::remove_all(root, ec);
+        }
+    } cleanup{root};
+    test::ResidentFixture::install(root);
+    const auto dir = root / "data/graphics_rb6";
+    for (char prefix : std::string("kltmz"))
+        for (auto suffix : {"00s", "01s", "90s"})
+            CHECK(fs::copy_file(dir / "tail.ifs", dir / (std::string("mj_") + prefix + suffix + ".ifs")));
+    CHECK(fs::remove(dir / "mj_l00s.ifs"));
+
+    Rig rig(24);
+    auto image = importAvsBootConfig();
+    std::copy_n("posix=0", 8, image.begin() + 412);
+    image[686] = image[1217] = 0;
+    AvsArena arena(0x300000);
+    AvsFilesystemResources resources(rig.d, rig.m, image, arena);
+    AvsBlockHeap heap(rig.d, rig.m, arena.tail(), AvsBlockHeap::Kind::privateHeap);
+    AvsAlarms alarms(rig.d, 2, 2);
+    AvsNativeFilesystem files(resources, rig.d, rig.m, alarms, heap, root);
+    CHECK(runAvsFilesystemBoot(image, files) == 0);
+    Device gpu;
+    BM bm;
+    bm.start(rig.d, rig.m, gpu, {});
+    rejects([&] { bm.loadSmallJackets(files); });
+    rejects([&] { bm.loadSmallPortraits(files); });
+    CHECK(bm.state().smallJacketPackages == 3 && !bm.state().smallPortraitPackages);
+    CHECK(files.registry().mountedCount() == 1);
+
+    // The menu must resume at bank three even if the first bank is no longer on disk.
+    CHECK(fs::remove(dir / "mj_k00s.ifs"));
+    CHECK(fs::copy_file(dir / "tail.ifs", dir / "mj_l00s.ifs"));
+    CHECK(fs::copy_file(dir / "tail.ifs", dir / "characard_s_00.ifs"));
+    OriginalGameTables tables;
+    OriginalProcesses::PostCaution menu{};
+    bm.bindPostCautionGraphics(menu, tables, files);
+    menu.loadSmallJackets();
+    bm.loadSmallPortraits(files);
+    menu.release(25);
+    CHECK(fs::remove(dir / "characard_s_00.ifs"));
+    bm.loadSmallJackets(files);
+    bm.loadSmallPortraits(files);
+    CHECK(bm.state().smallJacketPackages == 15 && bm.state().smallPortraitPackages == 1);
+    CHECK(files.registry().mountedCount() == 1);
+    bm.stop();
+    CHECK(!bm.state().smallJacketPackages && !bm.state().smallPortraitPackages);
+}
 void heapTests() {
     for (auto mode : {AfpHeap::Fill::afp, AfpHeap::Fill::utilities}) {
         AfpHeap h(0x1000, mode);
@@ -206,6 +266,7 @@ int main(int argc, char **argv) {
         heapTests();
         run(true, false);
         run(false, false);
+        smallPackageTests();
         failureTests();
         std::cout << "PASS BM2D/AFP heap extents, render parameters, stream and layer owners, "
                      "cancellation and cleanup\n";

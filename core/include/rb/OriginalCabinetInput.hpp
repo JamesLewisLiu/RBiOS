@@ -49,6 +49,7 @@ class CabinetControls {
     bool active() const;
     // A native application adapter is distinct from a physical board.
     void enableNativeInput();
+    void bindPanelDevices();
     void setSurfaceActive(bool available);
     struct NativeState {
         bool enabled = false, attached = false;
@@ -57,11 +58,21 @@ class CabinetControls {
         unsigned contacts = 0;
         uint32_t lastPressSample = 0;
         uint8_t lastPressed = 0;
+        // Session input and on-screen preview capabilities only.
+        bool cardInputBound = false, lampPreviewBound = false;
     };
     NativeState nativeState() const;
+    // Requested RGB intensities (0..127), pole bits 0..17 followed by groups 1..4.
+    static constexpr size_t poleCount = 18, lampGroupCount = 4;
+    using LampColor = std::array<uint8_t, 3>;
+    using LampPreview = std::array<LampColor, poleCount + lampGroupCount>;
+    void previewLamp(uint32_t group, uint32_t poleMask, const LampColor &rgb);
+    void clearLampPreview();
+    LampPreview lampPreview() const;
 
   private:
     bool finishContact(uint32_t id, bool keepTap);
+    bool panelActiveLocked() const;
     mutable std::mutex mutex_;
     std::array<uint8_t, size_t(Key::count)> changes_{};
     uint8_t desired_ = 0, held_ = 0;
@@ -69,6 +80,8 @@ class CabinetControls {
     Uid uid_{};
     Contacts contacts_{};
     NativeState native_{};
+    bool panelDevicesBound_ = false;
+    LampPreview lampPreview_{};
 };
 
 // 10367614: five signed offsets and image keys. Position is in the game's

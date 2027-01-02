@@ -1,10 +1,10 @@
 import UIKit
 
-// Input only. There is deliberately no navigation, credit or login operation
-// on this interface. A retired display lease cannot affect its successor.
+// Input and a read-only preview of TEST requests for this display lease.
 protocol CabinetInputSink: AnyObject {
     var active: Bool { get }
     var cardRequested: Bool { get }
+    var lampPreview: Data { get }
     func send(_ key: RBCabinetKey, down: Bool) -> Bool
     func releaseAll()
     func insertCard(_ identifier: String) -> Bool
@@ -156,6 +156,9 @@ final class CabinetPanel: UIView {
     private let entry = UITextField()
     private let cardAction = UIButton(type: .system)
     private let cardNote = UILabel()
+    private var inputSummary: UILabel?
+    private var lamps: [UIView] = []
+    private var displayedLamps = Data()
     private var keys: [CabinetKeyButton] = []
     private var dismissed = false
     private let mint = UIColor(red: 0.44, green: 0.93, blue: 0.82, alpha: 1)
@@ -226,14 +229,11 @@ final class CabinetPanel: UIView {
         let top = row([header, closeButton], height: 44, equal: false)
         contents.addArrangedSubview(top)
         contents.setCustomSpacing(0, after: top)
-        if let native = sink as? RBCabinetControls {
-            let summary = text(native.inputSummary, size: 13, weight: .semibold, color: mint)
+        if sink is RBCabinetControls {
+            let summary = text("", size: 13, weight: .semibold, color: mint)
             summary.accessibilityIdentifier = "cabinet.io"
+            inputSummary = summary
             contents.addArrangedSubview(summary)
-            inputTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak summary, weak native] timer in
-                guard let summary = summary, let native = native else { timer.invalidate(); return }
-                summary.text = native.inputSummary
-            }
         }
         contents.addArrangedSubview(text("Physical USB I/O unavailable", size: 14, weight: .semibold, color: amber))
         let note = text("Buttons send input only. They cannot authorize a device, add credit or sign in.")
@@ -252,6 +252,8 @@ final class CabinetPanel: UIView {
         pad.axis = .vertical
         pad.spacing = 8
         contents.addArrangedSubview(pad)
+        separator()
+        addLampPreview()
         separator()
         contents.addArrangedSubview(text("Session card", size: 15, weight: .semibold, color: .white))
         entry.accessibilityIdentifier = "cabinet.identifier"
@@ -275,10 +277,16 @@ final class CabinetPanel: UIView {
         cardAction.addTarget(self, action: #selector(changeCard), for: .touchUpInside)
         cardAction.widthAnchor.constraint(equalToConstant: 74).isActive = true
         contents.addArrangedSubview(row([entry, cardAction], height: 46, equal: false))
+        cardNote.accessibilityIdentifier = "cabinet.card.note"
         cardNote.numberOfLines = 0
         cardNote.font = .systemFont(ofSize: 13)
         contents.addArrangedSubview(cardNote)
         refreshCard()
+        refreshIndicators()
+        inputTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
+            guard let self = self else { timer.invalidate(); return }
+            self.refreshIndicators()
+        }
         // A panel that missed suspension must not carry a touch into the next activation.
         for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
                      UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification] {
@@ -310,6 +318,74 @@ final class CabinetPanel: UIView {
         line.heightAnchor.constraint(equalToConstant: 1).isActive = true
         contents.addArrangedSubview(line)
     }
+    private func addLampPreview() {
+        func swatch(_ id: String, _ name: String) -> UIView {
+            let view = UIView()
+            view.layer.cornerRadius = 4
+            view.layer.borderWidth = 1
+            view.layer.borderColor = UIColor(white: 0.5, alpha: 1).cgColor
+            view.isAccessibilityElement = true
+            view.accessibilityTraits = .image
+            view.accessibilityIdentifier = id
+            view.accessibilityLabel = name
+            lamps.append(view)
+            return view
+        }
+        let title = text("TEST lamp preview", size: 15, weight: .semibold, color: .white)
+        title.accessibilityTraits = .header
+        title.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        let range = text("Poles 1–18", size: 13)
+        range.textAlignment = .right
+        let heading = UIStackView(arrangedSubviews: [title, range])
+        heading.alignment = .firstBaseline
+        let poles = row((1...18).map { swatch("cabinet.pole.\($0)", "Pole \($0)") }, height: 20)
+        poles.spacing = 3
+        // Group order in the request differs from the menu's row order.
+        let names = ["Woofer", "Escutcheon", "Title", "Title up"]
+        let labels = names.map { name -> UILabel in
+            let label = text(name, size: 13, weight: .medium)
+            label.textAlignment = .center
+            label.numberOfLines = 1
+            label.adjustsFontSizeToFitWidth = true
+            label.isAccessibilityElement = false
+            return label
+        }
+        let groups = row(names.enumerated().map { index, name in
+            swatch("cabinet.lamp.\(index + 1)", "\(name) lamp")
+        }, height: 18)
+        let note = text("Physical LEDs unavailable", size: 13, color: amber)
+        note.accessibilityIdentifier = "cabinet.lamp.note"
+        let preview = UIStackView(arrangedSubviews: [heading, poles, row(labels, height: 17), groups, note])
+        preview.axis = .vertical
+        preview.spacing = 6
+        preview.semanticContentAttribute = .forceLeftToRight
+        contents.addArrangedSubview(preview)
+    }
+    func refreshIndicators() {
+        guard !dismissed else { return }
+        inputSummary?.text = (sink as? RBCabinetControls)?.inputSummary
+        showLamps(sink.active ? sink.lampPreview : Data())
+    }
+    private func showLamps(_ data: Data) {
+        let count = lamps.count * 3
+        let colors = data.count == count ? data : Data(repeating: 0, count: count)
+        guard colors != displayedLamps else { return }
+        displayedLamps = colors
+        for (index, lamp) in lamps.enumerated() {
+            let offset = colors.startIndex + index * 3
+            let r = colors[offset], g = colors[offset + 1], b = colors[offset + 2]
+            lamp.backgroundColor = UIColor(red: CGFloat(r) / 127, green: CGFloat(g) / 127,
+                                           blue: CGFloat(b) / 127, alpha: 1)
+            switch (r, g, b) {
+            case (0, 0, 0): lamp.accessibilityValue = "Off"
+            case (127, 0, 0): lamp.accessibilityValue = "Red"
+            case (0, 127, 0): lamp.accessibilityValue = "Green"
+            case (0, 0, 127): lamp.accessibilityValue = "Blue"
+            case (127, 127, 127): lamp.accessibilityValue = "White"
+            default: lamp.accessibilityValue = "Red \(r), green \(g), blue \(b)"
+            }
+        }
+    }
     private func key(_ key: RBCabinetKey, _ label: String, symbol: String? = nil,
                      color: UIColor = .white) -> UIButton {
         let button = CabinetKeyButton(key, label: label, symbol: symbol, color: color, sink: sink)
@@ -331,8 +407,8 @@ final class CabinetPanel: UIView {
         entry.placeholder = present ? "Held in memory" : "16 hex digits"
         cardAction.setTitle(present ? "Eject" : "Insert", for: .normal)
         cardNote.textColor = secondary
-        cardNote.text = present ? "Insert requested. The reader is unavailable. Eject or restart to clear the ID." :
-            "Reader unavailable. Only enter an authorized test ID. It stays in memory for this run."
+        cardNote.text = present ? "Physical reader unavailable. Eject or restart to clear the session card." :
+            "Physical reader unavailable. Use an authorized test ID for this session only."
     }
     @objc private func changeCard() {
         guard !dismissed, sink.active else { dismissPanel(); return }
@@ -341,7 +417,7 @@ final class CabinetPanel: UIView {
         endEntry()
         refreshCard()
         if !accepted {
-            cardNote.text = "Enter 16 hexadecimal digits, not all zero."
+            cardNote.text = "Physical reader unavailable. Enter 16 hex digits with at least one nonzero digit."
             cardNote.textColor = amber
         }
     }
@@ -352,6 +428,7 @@ final class CabinetPanel: UIView {
         notifications.removeObserver(self)
         inputTimer?.invalidate()
         inputTimer = nil
+        showLamps(Data())
         for button in keys { button.retire() }
         sink.releaseAll()
         endEntry()

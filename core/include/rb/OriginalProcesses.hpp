@@ -37,10 +37,11 @@ struct OriginalBootText {
         std::array<std::array<int32_t, 2>, 3> offsets{};
     } usb, security;
     struct ServiceDialog {
-        Dialog base;
+        Dialog base; // number is the prefix before the signed %04d detail.
         std::array<std::array<std::string,2>,2> footer{};
         std::array<std::array<int32_t,2>,2> footerOffsets{};
     };
+    std::array<ServiceDialog,3> device{}; // CErrorStatus rows 4 through 6
     std::array<ServiceDialog,19> service{}; // CErrorStatus rows 7 through 25
     std::string title, separator;
     std::array<std::string, 7> captions;
@@ -100,6 +101,8 @@ class OriginalErrorStatus {
     using Decode = std::function<std::u16string(std::string_view)>;
     void usbError(const OriginalBootText::Dialog &, bool alternate, const Decode &, unsigned code = 1);
     BootPanel draw(const OriginalBootText::Dialog &, std::vector<BootLabel> &);
+    BootPanel devicePanel(const OriginalBootText &,uint32_t row,bool alternate,
+                          const Decode &,std::vector<BootLabel> &);
     BootPanel servicePanel(const OriginalBootText &,uint32_t code,int32_t detail,bool waiting,
                            bool alternate,bool mode3,float alpha,const Decode &,std::vector<BootLabel> &);
     const Image &image() const {
@@ -107,6 +110,8 @@ class OriginalErrorStatus {
     }
 
   private:
+    BootPanel drawPanel(const OriginalBootText::ServiceDialog &,uint32_t row,int32_t detail,
+                        bool alternate,bool mode3,float alpha,const Decode &,std::vector<BootLabel> &);
     Image bytes_{};
     std::array<std::string, 3> text_;
     std::array<std::string, 2> footer_;
@@ -1213,6 +1218,8 @@ class OriginalProcesses {
         uint32_t regionSetting = 0, pressed = 0;
         std::function<std::unique_ptr<FadeLayer>()> createFade = {};
         AppServices app = {};
+        OriginalErrorStatus::Decode bootErrorDecode = {};
+        bool bootErrorAlternate = false;
     };
     enum class Part { errors, show, dispatcher, access, mail, validate, admit, bootScene, bind };
     using Before = std::function<void(Part)>;

@@ -304,6 +304,13 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
     }
     applyAvsProductMode(image,image[0] != 0);
     Runtime::Context context{AvsArena(0x1000000),AvsArena(0x1000000),28800,root.string(),backup.string()};
+    const bool observedInterface=bool(discovery && readSlots);
+    if (observedInterface) {
+        context.gameInterfaces.count=1;
+        auto &record=context.gameInterfaces.records.front();
+        const uint8_t sample[]={192,0,2,61,192,0,2,255,255,255,255,0};
+        std::copy_n(sample,sizeof(sample),record.begin()+8);
+    }
     context.discovery = std::move(discovery);
     unsigned notifications = 0;
     std::string failure;
@@ -328,6 +335,8 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
             tables.wordRemovals=rb::test::WordFilterFixture::removals();
             tables.fonts=rb::test::FontFixture::table();
             tables.bootText=rb::test::FontFixture::labels();
+            for (auto &item : tables.bootText.service) item.base=tables.bootText.usb;
+            for (auto &item : tables.bootText.device) item.base=tables.bootText.usb;
             rb::test::TestMainRig::populate(tables);
             if (readSlots) tables.processes.rows.push_back({2,4,0x10001380});
             return tables;
@@ -361,7 +370,61 @@ auto launch(const fs::path &root,const fs::path &backup,LauncherPlatform platfor
         CHECK(state.serviceBootPhase==1 && state.serviceBootCode==2002 && state.statusPending==-1);
         CHECK(state.ea3BootReturned && state.stage==(display?Stage::gameDeviceWait:Stage::gameWindow));
     }
-    if(display && !result.failed && result.stage==Stage::gameDeviceWait){
+    if (display && readSlots && !result.failed && result.stage==Stage::gameDeviceWait) {
+        const auto &device=result.game.processes.device;
+        CHECK(device.joined && device.workerError && device.phase==26);
+        CHECK(device.backupStatus==1 && device.gameDataStatus==1);
+        CHECK(device.cardPanel && device.cardStatus==1 && device.lampPreview && device.lampStatus==1);
+        CHECK(device.networkStatus==3 && device.networkCode==(observedInterface ? 2003u : 2000u));
+        CHECK(result.game.processes.errorNumber==(observedInterface ? 9u : 7u));
+        CHECK(result.game.graphics.smallJacketPackages==15 && result.game.graphics.smallPortraitPackages==1);
+        if (config) {
+            const auto port=display->controls();
+            display->followScenes=true;
+            CHECK(port->set(CabinetControls::Key::test,true));
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(6);
+            while (std::chrono::steady_clock::now()<deadline) {
+                const auto frame=runtime.report();
+                if (frame.failed) throw Error("Scene "+std::to_string(frame.game.processes.currentScene)+" "+frame.message);
+                if (frame.game.processes.currentScene==38) break;
+                if (frame.game.frames.presented>result.game.frames.presented+2) port->releaseAll();
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            port->releaseAll();
+            const auto next=runtime.report();
+            CHECK(next.game.processes.currentScene==38);
+            if (observedInterface) {
+                using Key=CabinetControls::Key;
+                const auto waitFrames=[&](unsigned n) {
+                    const auto target=runtime.report().game.frames.presented+n;
+                    while (std::chrono::steady_clock::now()<deadline) {
+                        const auto snap=runtime.report();
+                        if (snap.failed) throw Error(snap.message);
+                        if (snap.game.frames.presented>=target) return;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+                    }
+                    throw Error("TEST lamp sequence timed out");
+                };
+                const auto press=[&](Key key) {
+                    CHECK(port->set(key,true) && port->set(key,false));
+                    waitFrames(6);
+                };
+                waitFrames(6);
+                press(Key::enter);
+                CHECK(runtime.report().game.processes.ioPage==39);
+                press(Key::down);
+                press(Key::enter);
+                CHECK(runtime.report().game.processes.ioPage==41);
+                const CabinetControls::LampColor white{127,127,127};
+                for (const auto &color : port->lampPreview()) CHECK(color==white);
+                press(Key::service);
+                CHECK(runtime.report().game.processes.ioPage==39);
+                CHECK(port->lampPreview()==CabinetControls::LampPreview{});
+                std::cout << "Mounted TEST lamp commands reached 18 poles and four groups, then cleared.\n";
+            }
+            std::cout << "Network check to main TEST via cabinet input. Scene 38 reached.\n";
+        }
+    } else if(display && !result.failed && result.stage==Stage::gameDeviceWait){
         const auto port=display->controls();
         using Key=CabinetControls::Key;
         CHECK(port->active() && result.game.frames.input.ticks==result.game.frames.presented);
@@ -653,19 +716,24 @@ void startup(const Fixture &f) {
         auto display = std::make_shared<rb::test::DisplayRecorder>(3);
         display->controls()->enableNativeInput();
         display->controls()->setSurfaceActive(true);
-        // Close at the next poll after the real dispatcher retires boot. The
-        // fixture only supplies resources for the boot display, not gameplay.
-        const auto result = launch(f.root,f.backup,writable,nullptr,[&](Stage stage) {
-            if (stage == Stage::gameDeviceReady) display->closeAtPoll = true;
-        },false,display,true,MbrSecurityPlug::update);
+        display->controls()->bindPanelDevices();
+        const auto dir=f.root/"data/graphics_rb6";
+        std::vector<fs::path> packages{dir/"characard_s_00.ifs"};
+        for (char prefix : std::string("kltmz"))
+            for (auto suffix : {"00s","01s","90s"})
+                packages.push_back(dir/(std::string("mj_")+prefix+suffix+".ifs"));
+        for (const auto &name : packages) CHECK(fs::copy_file(dir/"tail.ifs",name));
+        const auto result = launch(f.root,f.backup,writable,nullptr,{},false,display,false,MbrSecurityPlug::update);
+        for (const auto &name : packages) CHECK(fs::remove(name));
+        if (result.failed) throw Error("Extended boot failed: "+result.message);
         const auto &p = result.game.processes;
-        CHECK(!result.failed && result.stage == Stage::gameDeviceReady && result.ea3BootReturned);
-        CHECK(p.device.joined && p.device.nativeReady && !p.device.workerError && !p.device.openAttempts);
+        CHECK(result.stage == Stage::gameDeviceWait && result.ea3BootReturned);
+        CHECK(p.device.joined && p.device.nativeReady && p.device.workerError && !p.device.openAttempts);
         CHECK(p.device.securitySlots == MbrSecurityPlug::update());
         CHECK(p.device.securityStatus == 1 && !p.device.securityDetail && !p.device.securityResult);
-        CHECK(!p.waitingForInput && !p.errorHandler && !p.errorNumber && !p.dialogDraws);
-        CHECK(!p.callbackBound && p.routed == 3 && p.active == 1 && !p.testRequested);
-        CHECK(result.game.frames.labels == 30 && !display->panels);
+        CHECK(p.waitingForInput && p.errorHandler && p.errorNumber==7 && p.dialogDraws);
+        CHECK(p.callbackBound && p.active == 1 && !p.testRequested);
+        CHECK(result.game.frames.labels == 33 && display->panels);
     }
     {
         auto recorder = std::make_shared<rb::test::DisplayRecorder>(3);
@@ -880,7 +948,24 @@ void initBatch(const Fixture &f) {
                   << ' ' << result.rebuiltFiles << ' ' << result.apsMatched << '\n';
     }
 }
-void original(const fs::path &root,bool record,bool native = false) {
+struct DiscoveryFixture final : NetworkTransport {
+    unsigned calls=0;
+    NetworkResponse send(const NetworkRequest &request,const std::atomic_bool &) override {
+        ++calls;
+        const std::string body(request.body.begin(),request.body.end());
+        CHECK(body.find("<services method=")!=body.npos && body.find("srcid")==body.npos);
+        auto services=node("services");
+        for (int n=0;n<22;++n) {
+            auto service=node("item");
+            const auto name=n==0 ? std::string("pcbtracker") : "item"+std::to_string(n);
+            service.attributes["name"]=text("",name).value;
+            service.attributes["url"]=text("","http://192.0.2.7:18083/"+name+"/").value;
+            services.children.push_back(std::move(service));
+        }
+        return {200,encode(node("response",{std::move(services)}))};
+    }
+};
+void original(const fs::path &root,bool record,bool native = false,bool extended = false,bool observed = false) {
     // XML tokenization is a platform adapter. Bind each fixture tree to the
     // exact raw input; file selection and access still use the native VFS.
     std::map<Bytes,PropertyDocument> docs;
@@ -905,18 +990,41 @@ void original(const fs::path &root,bool record,bool native = false) {
         docs.emplace(unhex(raw),builder.finish());
     }
     auto host = platform();
-    host.decodeXml = [&](const Bytes &data) {return docs.at(data);};
+    host.decodeXml = [&](const Bytes &data) {
+        const auto match=docs.find(data);
+        if (match==docs.end()) throw Error("Unmapped XML input of "+std::to_string(data.size())+" bytes");
+        return match->second;
+    };
     const auto avs = host.decodeXml(readFile((root/"prop/avs-config.xml").string()));
     auto display=record ? std::make_shared<rb::test::DisplayRecorder>(3) : nullptr;
     if (native) {
         display->controls()->enableNativeInput();
         display->controls()->setSurfaceActive(true);
     }
-    const auto r = launch(root,{},std::move(host),&avs.root,{},false,display);
+    if (extended) display->controls()->bindPanelDevices();
+    std::shared_ptr<Ea3Discovery> discovery;
+    auto transport=std::make_shared<DiscoveryFixture>();
+    if (observed) {
+        discovery=std::make_shared<Ea3Discovery>();
+        discovery->endpoint="http://192.0.2.7:18083/";
+        discovery->transport=transport;
+        discovery->cancelled=std::make_shared<std::atomic_bool>(false);
+    }
+    const auto r = launch(root,{},std::move(host),&avs.root,{},false,display,false,
+                          extended ? MbrSecurityPlug::update : nullptr,discovery);
     for (const auto &line : r.trace) std::cout << line << '\n';
     std::cout << Runtime::address(r.stage) << ": " << r.message << '\n';
     CHECK(r.bootComplete() && r.gameInitRan && r.ea3ConfigReady && r.ea3TimeReady);
-    if (record) {
+    if (extended) {
+        const auto &d=r.game.processes.device;
+        CHECK(!r.failed && r.stage==Stage::gameDeviceWait && r.game.processes.errorNumber==(observed ? 9u : 7u));
+        if (observed) {
+            CHECK(transport->calls==1 && r.serviceBootCode==2003 && r.trackerSubmissionUnavailable);
+            CHECK(r.discoverySummary.find("22 services")!=std::string::npos);
+            CHECK(r.game.network.serviceState==2 && r.game.network.serviceCode==2003);
+        }
+        CHECK(r.game.mainTestBound && d.charts.eligible==2155 && !d.charts.repaired);
+    } else if (record) {
         CHECK(r.stage==Stage::gameDeviceWait && r.game.data.owners==33 && r.game.data.initialized==33);
         CHECK(r.game.mainTestBound);
         const auto &processes=r.game.processes;
@@ -976,10 +1084,13 @@ void original(const fs::path &root,bool record,bool native = false) {
         CHECK(r.game.initializationComplete && !r.game.data.locationRead && r.game.data.availableCharts==273);
     } else CHECK(r.stage==Stage::gameWindow && !r.game.data.owners);
     CHECK(!r.launcher.installedDefaults && !r.launcher.rebuiltFiles && !r.clockCreated);
-    CHECK(r.ea3BootReturned && r.primaryDispatches==3 && r.primaryGroup==1 && r.serviceAdmission== -7);
+    if (observed) CHECK(r.ea3BootReturned && r.primaryGroup==4 && r.serviceAdmission==0);
+    else CHECK(r.ea3BootReturned && r.primaryDispatches==3 && r.primaryGroup==1 && r.serviceAdmission== -7);
 }
 } // namespace
 int main(int argc, char **argv) {try {
+    if (argc == 3 && std::string(argv[1]) == "--discovery-check") {original(fs::absolute(argv[2]),true,true,true,true);return 0;}
+    if (argc == 3 && std::string(argv[1]) == "--service-check") {original(fs::absolute(argv[2]),true,true,true);return 0;}
     if (argc == 3 && std::string(argv[1]) == "--native-input") {original(fs::absolute(argv[2]),true,true);return 0;}
     if (argc == 3 && std::string(argv[1]) == "--read-cabinet") {original(fs::absolute(argv[2]),false);return 0;}
     if (argc == 3 && std::string(argv[1]) == "--record-display") {original(fs::absolute(argv[2]),true);return 0;}

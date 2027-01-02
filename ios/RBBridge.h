@@ -4,12 +4,14 @@ typedef NS_ENUM(NSInteger, RBCabinetKey) {
     RBCabinetKeyTest, RBCabinetKeyService, RBCabinetKeyCoin, RBCabinetKeyUp,
     RBCabinetKeyDown, RBCabinetKeyLeft, RBCabinetKeyRight, RBCabinetKeyEnter
 };
-// An input lease, not a device driver, credit counter or account interface.
+// A display lease for panel input and requested lamp colors.
 @interface RBCabinetControls : NSObject
 - (instancetype)init NS_UNAVAILABLE;
 @property(nonatomic, readonly) BOOL active;
 @property(nonatomic, readonly) BOOL cardRequested;
 @property(nonatomic, readonly) NSString *inputSummary;
+// A copy of 22 RGB triplets (0..127), low pole bit first, then groups 1..4.
+@property(nonatomic, readonly) NSData *lampPreview;
 - (BOOL)sendKey:(RBCabinetKey)key down:(BOOL)down NS_SWIFT_NAME(send(_:down:));
 - (void)releaseAll;
 - (BOOL)insertCard:(NSString *)identifier NS_SWIFT_NAME(insertCard(_:));

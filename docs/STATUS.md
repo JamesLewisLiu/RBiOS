@@ -1,6 +1,8 @@
 # Current status
 
-[Game service polling](ORIGINAL_GAME_NETWORK.md#game-service-publication) now projects the game record into scene selection before dispatch. The scene 20 log reports state changes and EA3 retries. The active cabinet service initializer and authenticated requests remain outstanding.
+[Cabinet startup](ORIGINAL_DEVICE_BOOT.md#remaining-boot-checks) now loads the small jackets and portrait atlas, scans chart totals and runs the game service initializer. Mounted offline and in-memory discovery runs reach the network error panel, then TEST through an input edge. [Lamp check](ORIGINAL_TEST_LAMP.md#ipad-panel-preview) now drives a read-only iPad preview. A connected session still requires a live registration path.
+
+[Game service polling](ORIGINAL_GAME_NETWORK.md#game-service-publication) now projects the game record into scene selection before dispatch. The scene 20 log reports state changes and EA3 retries. Authenticated requests remain outstanding.
 
 [Service discovery](EA3_CONFIGURED_DISCOVERY.md) now reuses an observed direct IPv4 peer for matching service origins. The [tracker response](EA3_TRACKER_EVENTS.md) reads all four callback attributes from XML and binary properties in offline tests. Live cabinet registration remains unbound.
 

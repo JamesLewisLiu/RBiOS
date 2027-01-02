@@ -56,7 +56,7 @@ the current log. It suppresses identical frames and resets on scene exit.
 
 | Source | Publication behavior |
 | --- | --- |
-| 1005C5E0 case 22, 1005C390, 100A2270 | The cabinet worker owns the service enable byte at +1, blocked byte at +3 and started word at 1249841C. Earlier checks still limit production reachability. Neither HTTP discovery nor the local interface changes those flags. |
+| 1005C5E0 case 22, 1005C390, 100A2270 | The cabinet worker owns the service enable byte at +1, blocked byte at +3 and started word at 1249841C. The [device worker](ORIGINAL_DEVICE_BOOT.md#remaining-boot-checks) now runs the initializer after the input and data checks. Discovery alone cannot grant participation. |
 | 100A1FA0 | Disabled, blocked and not started publish states 5, 3 and 1 respectively. No EA3 calls are made on these branches. The frame writes state at +4 and reason at +12. |
 | EA3 ordinal 11 at 1000AC10 | A nonzero boot phase publishes code and detail at +16 and +20. Code 2012 sets state 6 and reason 7 without querying ordinal 12. |
 | EA3 ordinal 12 at 1000AA40 | The primary path observes pending, retry, failure and server keepalive. The native adapter has no active maintenance window or override owner. The game handles the complete return range using isolated inputs. |

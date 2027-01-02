@@ -3984,6 +3984,130 @@ void deviceFrames(const Table &table, const OriginalBootText &text, bool output,
     d.stop();
     CHECK(!d.state().deviceTaskRequested && !d.checks()[0].status && d.panel().image.empty());
 }
+OriginalBootText bootErrorFixture() {
+    OriginalBootText text{};
+    text.captions[4] = "IC CARD";
+    text.captions[5] = "TOWER LED";
+    text.status[3] = "ERROR";
+    auto dialog = [](OriginalBootText::ServiceDialog &item, const char *prefix) {
+        item.base.sprite = "error_line1";
+        item.base.title = {"Title", "Alternate title"};
+        item.base.description = {"Description", "Alternate description"};
+        item.base.number = prefix;
+        item.base.offsets = {{{81,6}, {81,34}, {9,61}}};
+        item.footerOffsets = {{{0,188}, {0,188}}};
+    };
+    dialog(text.device[0], "5-1504-");
+    dialog(text.device[1], "5-1505-");
+    dialog(text.device[2], "5-1506-");
+    dialog(text.service[0], "5-2000-");
+    text.service[0].footer[0] = {"Test", "Alternate test"};
+    text.service[0].footer[1] = {"Service", "Alternate service"};
+    dialog(text.service[11], "5-2014-");
+    text.service[11].footer[0] = text.service[0].footer[0];
+    return text;
+}
+void bootErrors(const Table &table, const OriginalBootText &text) {
+    using Route = OriginalControlTable::Route;
+    struct Case {
+        unsigned id, row, code;
+        const char *number;
+        bool alternate;
+        unsigned region, pressed;
+        Route route;
+    };
+    constexpr Case cases[] = {
+        {2, 4, 2014, "5-1504-0000", false, 3, 0xc000, Route::none},
+        {3, 0, 2000, "", false, 3, 0xc000, Route::none},
+        {4, 5, 2000, "5-1505-0000", true, 3, 0xc000, Route::none},
+        {5, 6, 2000, "5-1506-0000", true, 3, 0xc000, Route::none},
+        {6, 0, 0, "", false, 3, 0xc000, Route::none},
+        {6, 0, 2001, "", true, 3, 0xc000, Route::none},
+        {6, 7, 2000, "5-2000--007", false, 0, 0x8000, Route::none},
+        {6, 7, 2000, "5-2000--007", true, 3, 0x8000, Route::service},
+        {6, 7, 2000, "5-2000--007", true, 3, 0xc000, Route::test},
+        {6, 18, 2014, "5-2014--007", true, 3, 0x8000, Route::none},
+    };
+    OriginalControlTable controls{};
+    controls.errors[7] = {1,2};
+    controls.errors[18] = {1,0};
+    for (const auto &c : cases) {
+        Dispatch d;
+        d.start(table, memory);
+        Dispatch::AppSelection selection;
+        Dispatch::BootServices services{[] {}, [](unsigned) {},
+                                        [] { return std::array<uint32_t,2>{1,2}; }};
+        services.startDevice = [] { return true; };
+        services.controlTable = &controls;
+        services.app.selection = &selection;
+        services.regionSetting = c.region;
+        services.bootErrorAlternate = c.alternate;
+        unsigned tick = 0, decoded = 0;
+        services.bootErrorDecode = [&](std::string_view value) {
+            ++decoded;
+            return std::u16string(value.begin(),value.end());
+        };
+        services.collectDevice = [&] {
+            OriginalDeviceBoot::State s{};
+            s.joined = s.workerError = tick >= 7;
+            s.backupStatus = c.id == 2 ? 3 : 1;
+            s.gameDataStatus = c.id == 3 ? 3 : 6;
+            s.cardStatus = c.id == 4 ? 3 : 4;
+            s.lampStatus = c.id == 5 ? 3 : 2;
+            s.networkStatus = 3; // Earlier failed checks take precedence.
+            s.backupDetail = -22;
+            s.gameDataDetail = 33;
+            s.cardDetail = -44;
+            s.lampDetail = 55;
+            s.networkDetail = -7;
+            s.networkCode = c.code;
+            s.cardPanel = c.id == 4;
+            s.lampPreview = c.id == 5;
+            return s;
+        };
+        for (tick = 1; tick <= 73; ++tick) {
+            services.pressed = tick >= 72 ? c.pressed : 0;
+            CHECK(d.update(services));
+            const auto &state = d.state();
+            CHECK(state.errorNumber == (tick >= 72 ? c.row : 0));
+            CHECK(d.bootScene().data[684+12] == (tick >= 72 && c.id == 6 && c.code == 2014));
+            auto draw = d.draw(text, {});
+            const auto &lines = draw.labels;
+            CHECK(lines.size() >= 30);
+            if (tick == 7) {
+                const auto &checks = d.checks();
+                CHECK(checks[2].detail == -22 && checks[3].detail == 33 && checks[4].detail == -44 &&
+                      checks[5].detail == 55 && checks[6].detail == -7);
+                CHECK(checks[c.id].status == 3 && lines[4+4*c.id].text == "ERROR");
+                CHECK(lines[18].text == (c.id == 4 ? "iPad CARD INPUT" : "IC CARD"));
+                CHECK(lines[22].text == (c.id == 5 ? "iPad LAMP PREVIEW" : "TOWER LED"));
+            }
+            if (tick < 72 || !c.row) {
+                CHECK(lines.size() == 30 && draw.dialog.image.empty() && !decoded && !state.dialogDraws);
+            } else {
+                const auto &item = c.row < 7 ? text.device[c.row-4] : text.service[c.row-7];
+                const bool service = c.row == 7 && c.region == 3;
+                CHECK(lines.size() == 33u + (c.row >= 7) + service);
+                CHECK(draw.dialog.image == "error_line1" && draw.dialog.x == 34 && draw.dialog.y == 581 &&
+                      draw.dialog.level == 1 && draw.dialog.alpha == 255);
+                CHECK(lines[30].x == 115 && lines[30].y == 587 && lines[30].text == item.base.title[c.alternate]);
+                CHECK(lines[31].x == 115 && lines[31].y == 615 && lines[31].text == c.number);
+                CHECK(lines[32].x == 43 && lines[32].y == 642 && lines[32].text == item.base.description[c.alternate]);
+                if (c.row >= 7)
+                    CHECK(lines[33].x == 34 && lines[33].y == 769 && lines[33].text == item.footer[0][c.alternate]);
+                if (service)
+                    CHECK(lines[34].x == 34 && lines[34].y == 791 && lines[34].text == item.footer[1][c.alternate]);
+                CHECK(word(d.errors().image().data()+24) == c.row && state.dialogDraws == tick-71);
+                CHECK(decoded == (c.row == 7 ? 5u : c.row == 18 ? 4u : 3u));
+            }
+            CHECK(state.errorRoute == (tick == 73 ? c.route : Route::none));
+            CHECK(state.waitingForInput == (tick == 73 && c.route == Route::none));
+            CHECK(selection.startupTest == (tick == 73 && c.route == Route::test));
+            d.finishFrame();
+        }
+        CHECK(d.contains(2) == (c.route != Route::none));
+    }
+}
 void failures() {
     for (uint32_t i = 0; i < 39; ++i) {
         Dispatch d;
@@ -4388,7 +4512,16 @@ int main(int argc, char **argv) {
         }
         if (argc == 3 && std::string(argv[1]) == "--device") {
             const auto data = readFile(argv[2]);
-            deviceFrames(Table::read(data), OriginalBootText::read(data), true);
+            const auto table = Table::read(data);
+            const auto text = OriginalBootText::read(data);
+            deviceFrames(table, text, true);
+            const auto present = [](const auto &item) { return !item.base.sprite.empty(); };
+            if (std::all_of(text.device.begin(), text.device.end(), present) && present(text.service[0])) {
+                CHECK(text.device[0].base.title[1] == "BACKUP DATA ERROR");
+                CHECK(text.device[1].base.title[1] == "IC CARD UNIT ERROR");
+                CHECK(text.device[2].base.title[1] == "TOWER LED ERROR");
+                bootErrors(table, text);
+            }
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--batch") {
@@ -4408,6 +4541,7 @@ int main(int argc, char **argv) {
             deviceFrames(fixture(), t, false, joined);
         deviceFrames(fixture(), t, false, 0, true);
         Table bootToApp{{{0,4,Table::bootFactory},{2,4,0x10001380}}};
+        bootErrors(bootToApp, bootErrorFixture());
         deviceFrames(bootToApp, t, false, 7, false, true);
         deviceFrames(bootToApp, t, false, 7, false, false, true);
         failures();

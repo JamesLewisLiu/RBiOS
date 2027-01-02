@@ -27,10 +27,18 @@ void CabinetControls::enableNativeInput() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (active_) native_.enabled = true;
 }
+void CabinetControls::bindPanelDevices() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (active_) panelDevicesBound_ = true;
+}
+bool CabinetControls::panelActiveLocked() const {
+    return active_ && native_.enabled && native_.attached && panelDevicesBound_;
+}
 void CabinetControls::setSurfaceActive(bool available) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!active_ || !native_.enabled || native_.attached == available) return;
     native_.attached = available;
+    lampPreview_ = {};
     native_.samples = native_.held = native_.contacts = 0;
     native_.lastPressSample = native_.lastPressed = 0;
     changes_.fill(0);
@@ -42,7 +50,31 @@ void CabinetControls::setSurfaceActive(bool available) {
 }
 CabinetControls::NativeState CabinetControls::nativeState() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return native_;
+    auto state = native_;
+    state.cardInputBound = state.lampPreviewBound = panelActiveLocked();
+    return state;
+}
+void CabinetControls::previewLamp(uint32_t group, uint32_t poleMask, const LampColor &rgb) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!panelActiveLocked() || group > lampGroupCount) return;
+    auto color = rgb;
+    for (auto &channel : color)
+        channel = std::min<uint8_t>(channel, 127);
+    if (group == 0) {
+        // 1005B230 replaces one mask and color. A moving pole leaves no trail.
+        for (size_t i = 0; i < poleCount; ++i)
+            lampPreview_[i] = (poleMask & (1u << i)) ? color : LampColor{};
+    } else {
+        lampPreview_[poleCount + group - 1] = color;
+    }
+}
+void CabinetControls::clearLampPreview() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    lampPreview_ = {};
+}
+CabinetControls::LampPreview CabinetControls::lampPreview() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return lampPreview_;
 }
 CabinetControls::~CabinetControls() {
     retire();
@@ -230,6 +262,8 @@ void CabinetControls::retire() {
     std::lock_guard<std::mutex> lock(mutex_);
     active_ = neutral_ = inserted_ = changed_ = false;
     native_ = {};
+    panelDevicesBound_ = false;
+    lampPreview_ = {};
     contacts_ = {};
     desired_ = held_ = 0;
     changes_.fill(0);

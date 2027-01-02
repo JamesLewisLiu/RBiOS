@@ -54,7 +54,8 @@ struct DisplayRecorder final : OriginalDisplay {
     uint32_t firstVertices = 0, panelSheet = 0;
     std::array<FontVertex, 6> panel{};
     bool closeAtPoll = false;
-    std::atomic<bool> failFrame{false};
+    std::atomic<bool> failFrame{false}, followScenes{false};
+    unsigned postBootFrames = 0, postBootSprites = 0;
     std::vector<FontVertex> lastFrame;
     bool pollGameEvents() override {
         require(bmBound && order == "WGDPTB" && polls == frames);
@@ -63,7 +64,8 @@ struct DisplayRecorder final : OriginalDisplay {
     }
     void presentGameFrame(const BootFrame &frame) override {
         const auto &vertices = frame.glyphs;
-        require(bmBound && polls == frames + 1 && !vertices.empty() && vertices.size() % 6 == 0);
+        const bool following=followScenes.load();
+        require(bmBound && polls == frames + 1 && (following || !vertices.empty()) && vertices.size() % 6 == 0);
         require(sheets.count(OriginalFonts::textureId) == 1);
         if (failFrame)
             throw Error("Boot display failed");
@@ -73,7 +75,11 @@ struct DisplayRecorder final : OriginalDisplay {
             require(vertices.size() == lastFrame.size() &&
                     !std::memcmp(vertices.data(), lastFrame.data(),
                                  vertices.size() * sizeof(FontVertex)));
-        if (!frame.sprites.empty()) {
+        if (following) {
+            for (const auto &sprite : frame.sprites) require(sheets.count(sprite.sheet)==1);
+            ++postBootFrames;
+            postBootSprites+=unsigned(frame.sprites.size());
+        } else if (!frame.sprites.empty()) {
             require(frame.sprites.size() == 1);
             const auto &item = frame.sprites[0];
             require(frames >= 5 && sheets.count(item.sheet) == 1 &&

@@ -34,6 +34,7 @@ constexpr uint32_t sizes[] = {
 static_assert(std::size(sizes) == OriginalGameData::count, "Game data allocation table");
 constexpr size_t songCount = Tables::songs, stageStride = 1780, recordStride = 148;
 constexpr size_t aliasBase = 0x1baf84, chartBase = 0x1bbe48, ruleBase = 0x1ebe18;
+static_assert(chartBase + songCount * 4 * 52 == ruleBase);
 static_assert(ruleBase + songCount * 144 == sizes[size_t(Kind::musicInfo)]);
 // The supported ARM64 and comparison hosts are little endian. Some original
 // fields are deliberately unaligned; never alias the byte arrays as structs.
@@ -948,6 +949,68 @@ void setSongFilters(Byte *dst,uint32_t low,uint32_t high) {
             dst[next++] = uint8_t((mask>>(16*group+i))&1);
 }
 } // namespace
+
+std::array<int32_t,9> OriginalGameData::chartStatistics(const SheetCounts &c) {
+    // 100B31C0 uses sheet +120 (long ticks) and +112 (events after the
+    // last Just Reflec). Keep the low 32 bits before signed division.
+    std::array<int32_t,9> values{};
+    for (unsigned side = 0; side < 2; ++side) {
+        values[side] = c.total[side];
+        values[2+side] = c.longTicks[side];
+        const auto base = int32_t(uint32_t(c.total[side]) - uint32_t(c.longTicks[side]));
+        const auto rate = base <= 200 ? 5u : base <= 400 ? 4u : 3u; // 10292674, stride 20
+        const auto events = uint32_t(base) - uint32_t(c.afterJustReflec[side]);
+        values[4+side] = int32_t(rate * events) / 100;
+    }
+    values[6] = c.speedAverage;
+    values[7] = c.speedMinimum;
+    values[8] = c.speedMaximum;
+    return values;
+}
+
+OriginalGameData::ChartRepairResult OriginalGameData::repairCharts(
+    const Tables &tables, const ChartStats &load) {
+    if (impl_->info.initialized <= size_t(Kind::musicInfo))
+        throw Error("Chart repair requires initialized music information");
+    auto *music = impl_->bytes(Kind::musicInfo);
+    ChartRepairResult result;
+    for (unsigned i = 0; i < songCount; ++i) {
+        const auto &song = tables.catalog[i];
+        const auto *rule = music + ruleBase + 144 * (song.id < songCount ? song.id : 0);
+        const auto category = word(rule + 24);
+        if (!(category == 5 ? song.category : category)) continue;
+        for (unsigned diff = 0; diff < 4; ++diff) {
+            if (battleLevel(music,song,diff) < 0) continue;
+            ++result.eligible;
+            // A positive total replaces both sides. Otherwise either zero
+            // in the signed chart table triggers a load, even on difficulty 3.
+            if (int32_t(word(rule + 44 + 4*diff)) > 0) continue;
+            if (song.id >= songCount) {
+                result.uncovered.push_back({i,diff});
+                continue;
+            }
+            const auto *chart = music + chartBase + 52 * (4*song.id + diff);
+            if (word(chart) && word(chart + 4)) continue;
+            const auto counts = load ? load(i,diff) : std::nullopt;
+            if (!counts || counts->total[0] <= 0) {
+                result.uncovered.push_back({i,diff});
+                continue;
+            }
+            // 100B35F5 passes the catalog index in EBX and pushes difficulty.
+            // Only side zero is published to the six shared override banks.
+            const auto values = chartStatistics(*counts);
+            auto *dst = music + ruleBase + 144*i + 4*diff;
+            put(dst + 44, uint32_t(values[0]));
+            put(dst + 60, uint32_t(values[4]));
+            put(dst + 76, uint32_t(values[2]));
+            put(dst + 92, uint32_t(values[6]));
+            put(dst + 108, uint32_t(values[7]));
+            put(dst + 124, uint32_t(values[8]));
+            ++result.repaired;
+        }
+    }
+    return result;
+}
 
 const OriginalGameData::Battle &OriginalGameData::battle() const { return impl_->battle; }
 
