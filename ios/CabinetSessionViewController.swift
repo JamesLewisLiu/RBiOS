@@ -136,7 +136,7 @@ final class CabinetSessionViewController: UIViewController, UITextFieldDelegate 
         stack.addArrangedSubview(label(
             "Starting this session sends all four test cabinet IDs to this server for pcbtracker.alive. " +
             "It also sends the software model, request tag and applicable cabinet flags. " +
-            "It allows read-only EA3 message requests and automatic retries to this server."))
+            "It allows read-only retrieval of EA3 messages and automatic retries to this server."))
         stack.addArrangedSubview(label(
             "The app keeps session data and permissions only until you stop or retry. No player login or scores. " +
             "Leaving the app clears this form."))

@@ -80,8 +80,9 @@ final class ServiceEndpointTests: XCTestCase {
         XCTAssertEqual(address.text, endpoint.absoluteString)
         XCTAssertTrue(warning.text?.contains("Plain HTTP") == true)
         let explanation = controls.compactMap { ($0 as? UILabel)?.text }.joined(separator: " ")
-        for phrase in ["pcbtracker.alive", "read-only retrieval of EA3 messages", "stop or retry", "No player login or scores"] {
-            XCTAssertTrue(explanation.contains(phrase))
+        for phrase in ["pcbtracker.alive", "read-only retrieval of EA3 messages", "automatic retries",
+                       "software model, request tag", "stop or retry", "No player login or scores"] {
+            XCTAssertTrue(explanation.contains(phrase), "Missing consent disclosure for \(phrase)")
         }
         XCTAssertTrue(controls.contains { $0 is UIScrollView })
         XCTAssertEqual(fields.compactMap { $0.accessibilityLabel },
