@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <string_view>
 
 namespace rb {
 enum class ServerMode { offline, remote, embedded };
@@ -27,6 +28,8 @@ struct NetworkRequest {
     std::string endpoint;
     Bytes body;
     std::chrono::steady_clock::time_point deadline;
+    // Borrowed only for the duration of synchronous send().
+    std::string_view cabinetHeader = {};
 };
 struct NetworkResponse {
     int status = 200;

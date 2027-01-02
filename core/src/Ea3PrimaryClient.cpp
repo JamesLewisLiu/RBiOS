@@ -1,5 +1,6 @@
 #include "rb/Ea3PrimaryClient.hpp"
 #include "rb/Ea3TrackerEvents.hpp"
+#include "rb/Ea3MessageEvents.hpp"
 #include "rb/Ea3ServiceList.hpp"
 #include "rb/AvsThreadLocal.hpp"
 #include <algorithm>
@@ -93,11 +94,18 @@ class RpcWorker {
         std::lock_guard<AvsServiceMutex> lock(*mutex_);
         if (work_.get()[60]) return -2;
         if (!enabled) return -3;
-        const bool tracker = binding == Ea3Xrpc::Binding::pcbtrackerAlive;
-        const auto *method = tracker ? registry.lookup("pcbtracker","alive") :
-                                      registry.lookup("services","get");
+        unsigned index;
+        switch (binding) {
+        case Ea3Xrpc::Binding::servicesGet: index=0; break;
+        case Ea3Xrpc::Binding::pcbtrackerAlive: index=1; break;
+        case Ea3Xrpc::Binding::messageGet: index=3; break;
+        case Ea3Xrpc::Binding::facilityGet: index=4; break;
+        default: return -4;
+        }
+        if (index>=registry.moduleCount()) return -4;
+        const auto &module=registry.module(index);
+        const auto *method=registry.lookup(module.name,binding==Ea3Xrpc::Binding::pcbtrackerAlive ? "alive" : "get");
         if (!method || method->binding != binding) return -4;
-        const auto &module=registry.module(tracker ? 1 : 0);
         if (halted && !module.internal) return -5;
         if (module.name.empty()) return -6;
         // A configured transport resolves its own exact URL. Keep the
@@ -434,15 +442,30 @@ std::optional<int32_t> Ea3PrimaryClient::submitServices(Ea3Xrpc &registry,Ea3Ser
 void Ea3PrimaryClient::drainRequests() {
     impl_->rpc->drain();
 }
-std::optional<int32_t> Ea3PrimaryClient::prepareTracker(Ea3Xrpc &registry,Ea3ServiceList &services,
-                                                        bool enabled) {
+std::optional<int32_t> Ea3PrimaryClient::submitMethod(Ea3Xrpc &registry,Ea3ServiceList &services,
+                                                        Kind kind,bool enabled,Work job) {
+    Ea3Xrpc::Binding binding;
+    switch (kind) {
+    case Kind::tracker: binding=Ea3Xrpc::Binding::pcbtrackerAlive; break;
+    case Kind::message: binding=Ea3Xrpc::Binding::messageGet; break;
+    case Kind::facility: binding=Ea3Xrpc::Binding::facilityGet; break;
+    default: return -4;
+    }
     return impl_->rpc->prepare(registry,services,impl_->heap,enabled,impl_->work.get()[128]!=0,
-                               false,Ea3Xrpc::Binding::pcbtrackerAlive);
+                               false,binding,std::move(job));
+}
+std::string_view Ea3PrimaryClient::software() const {
+    return impl_->arguments.text[4];
+}
+AvsArenaSpan Ea3PrimaryClient::machineStorage(Kind kind) {
+    auto &machine=impl_->machines.at(size_t(kind));
+    return {machine.record.get(),Ea3StateMachine::layout(kind).recordBytes};
 }
 Ea3TrackerEvents Ea3PrimaryClient::trackerEvents() {
-    const auto kind = Kind::tracker;
-    auto &machine = impl_->machines.at(size_t(kind));
-    return {{impl_->work.get(),156}, {machine.record.get(),Ea3StateMachine::layout(kind).recordBytes}};
+    return {{impl_->work.get(),156},machineStorage(Kind::tracker)};
+}
+Ea3MessageEvents Ea3PrimaryClient::messageEvents() {
+    return {{impl_->work.get(),156},machineStorage(Kind::message)};
 }
 void Ea3PrimaryClient::haltServices() {
     std::lock_guard<AvsServiceMutex> guard(*impl_->core);

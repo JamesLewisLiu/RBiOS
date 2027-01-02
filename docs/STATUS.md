@@ -1,5 +1,7 @@
 # Current status
 
+[Cabinet test sessions](EA3_CABINET_SESSION.md) now have a separate per-launch authorization form and an opt-in sender for pcbtracker.alive and message.get. Ordinary Service URL use remains discovery only. Local event-loop checks reach the facility gate. Live registration and the remaining service methods are unverified.
+
 [Primary XRPC dispatch](EA3_EVENT_LOOP.md#primary-xrpc-queue-and-replies) now queues service discovery on its dedicated worker. Reply validation rejects faulted HTTP 200 envelopes. The message reader publishes complete responses to the inactive bank and retains the prior bank on a read failure.
 
 [Game XRPC](ORIGINAL_GAME_XRPC.md) now starts the standalone worker, creates seven game modules and registers 34 methods locally. The mounted boot test reaches the network error, enters TEST, previews lamp commands and returns through GAME MODE to the waiting notice. No live game operation is enabled by local registration.
@@ -8,9 +10,9 @@
 
 [Game service polling](ORIGINAL_GAME_NETWORK.md#game-service-publication) now projects the game record into scene selection before dispatch. The scene 20 log reports state changes and EA3 retries. Authenticated requests remain outstanding.
 
-[Service discovery](EA3_CONFIGURED_DISCOVERY.md) now reuses an observed direct IPv4 peer for matching service origins. The [tracker response](EA3_TRACKER_EVENTS.md) reads all four callback attributes from XML and binary properties in offline tests. Live cabinet registration remains unbound.
+[Service discovery](EA3_CONFIGURED_DISCOVERY.md) now reuses an observed direct IPv4 peer for matching service origins. The [tracker response](EA3_TRACKER_EVENTS.md) reads all four callback attributes from XML and binary properties in offline tests. No live cabinet registration has been verified.
 
-[EA3 tracker diagnostics](EA3_TRACKER_EVENTS.md) distinguish an omitted tracker, an unresolved address and a resolved endpoint without a registration sender. NETWORK CHECK refreshes the published list, reevaluates the tracker and reports the result in the log and Service URL panel. Offline instruction tests now cover initial and renewal callbacks, retry and timeout clocks, rescheduling and cancellation. The client still sends only anonymous discovery.
+[EA3 tracker diagnostics](EA3_TRACKER_EVENTS.md) distinguish an omitted tracker, an unresolved address and a resolved endpoint without a registration sender. NETWORK CHECK refreshes the published list, reevaluates the tracker and reports the result in the log and Service URL panel. Offline instruction tests now cover initial and renewal callbacks, retry and timeout clocks, rescheduling and cancellation. Default discovery still sends no cabinet data.
 
 [BOOKKEEPING](ORIGINAL_TEST_BOOKKEEPING.md) now runs under main TEST, including the five data views, submenu, confirmations, clock warning and return. Production counter access is read-only.
 

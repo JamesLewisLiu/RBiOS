@@ -7,6 +7,7 @@
 
 namespace rb {
 class Ea3TrackerEvents;
+class Ea3MessageEvents;
 class Ea3EventLoop;
 class Ea3ServiceList;
 class Ea3Xrpc;
@@ -68,7 +69,10 @@ class Ea3PrimaryClient {
     void updateGroup(uint32_t group,std::optional<Kind> owner,uint32_t mask);
     std::optional<int32_t> submitServices(Ea3Xrpc &,Ea3ServiceList &,bool enabled,Work);
     void drainRequests();
-    std::optional<int32_t> prepareTracker(Ea3Xrpc &,Ea3ServiceList &,bool enabled);
+    std::optional<int32_t> submitMethod(Ea3Xrpc &,Ea3ServiceList &,Kind,bool enabled,Work);
+    std::string_view software() const;
+    AvsArenaSpan machineStorage(Kind);
+    Ea3MessageEvents messageEvents();
     Ea3TrackerEvents trackerEvents();
     struct Impl;
     std::unique_ptr<Impl> impl_;

@@ -1,7 +1,147 @@
 import XCTest
+import UIKit
 @testable import RBiOS
 
 final class ServiceEndpointTests: XCTestCase {
+    private func contents(of view: UIView) -> [UIView] {
+        let children = (view as? UIStackView)?.arrangedSubviews ?? view.subviews
+        return [view] + children.flatMap { contents(of: $0) }
+    }
+
+    func testCabinetReviewRequiresExplicitBindingAndUnchangedDiscoverySelection() throws {
+        let suite = "RBiOS.ServiceEndpointTests.\(#function)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ServiceEndpoint(defaults: defaults)
+        let editor = ServiceViewController(store: store)
+        let controls = contents(of: editor.view)
+        let review = try XCTUnwrap(controls.first { $0.accessibilityIdentifier == "service.cabinet" } as? UIButton)
+        let url = try XCTUnwrap(controls.first { $0.accessibilityIdentifier == "service.url" } as? UITextField)
+        XCTAssertNil(editor.startCabinetSession)
+        XCTAssertTrue(review.isHidden)
+        editor.startCabinetSession = { _, _ in XCTFail("Save must only enable discovery") }
+        XCTAssertTrue(review.isHidden)
+        let address = "https://service.invalid:443/a%20b/"
+        url.text = address
+        url.sendActions(for: .editingChanged)
+        XCTAssertTrue(review.isHidden)
+        XCTAssertFalse(editor.textFieldShouldReturn(url))
+        XCTAssertEqual(store.discoveryURL?.absoluteString, address)
+
+        let saved = ServiceViewController(store: store)
+        let savedControls = contents(of: saved.view)
+        let button = try XCTUnwrap(savedControls.first { $0.accessibilityIdentifier == "service.cabinet" } as? UIButton)
+        let input = try XCTUnwrap(savedControls.first { $0.accessibilityIdentifier == "service.url" } as? UITextField)
+        XCTAssertNil(saved.startCabinetSession)
+        XCTAssertTrue(button.isHidden)
+        saved.startCabinetSession = { _, _ in XCTFail("Editing must never start a session") }
+        XCTAssertEqual(button.currentTitle, "Cabinet test session…")
+        XCTAssertFalse(button.isHidden)
+        for edit in [" " + address, address + "path", "https://service.invalid/a%20b/", ""] {
+            input.text = edit
+            input.sendActions(for: .editingChanged)
+            XCTAssertTrue(button.isHidden)
+        }
+        input.text = address
+        input.sendActions(for: .editingChanged)
+        XCTAssertFalse(button.isHidden)
+        saved.startCabinetSession = nil
+        XCTAssertTrue(button.isHidden)
+        saved.startCabinetSession = { _, _ in XCTFail("Offline mode must win") }
+        defaults.set(0, forKey: "serverMode")
+        button.sendActions(for: .touchUpInside)
+        XCTAssertTrue(button.isHidden)
+        XCTAssertNil(saved.presentedViewController)
+        XCTAssertEqual(store.url?.absoluteString, address)
+        XCTAssertNil(store.discoveryURL)
+    }
+
+    func testCabinetIdentifierGrammarRejectsInvalidBytesAndIncompleteHex() {
+        for invalid in ["", " ", "\t", "\n", "\u{0}", "\u{7f}", "/", ":", "@", "+", "%", "\u{e9}", "\u{ff21}",
+                        "................................................"] {
+            XCTAssertFalse(CabinetSessionViewController.validIdentifier(invalid, pcb: false))
+            XCTAssertFalse(CabinetSessionViewController.validIdentifier(invalid, pcb: true))
+        }
+        for invalid in ["A", "0a", "aF", "GG", "..", "__", "--", "0F0"] {
+            XCTAssertFalse(CabinetSessionViewController.validIdentifier(invalid, pcb: true))
+        }
+        XCTAssertTrue(CabinetSessionViewController.validIdentifier("._-", pcb: false))
+    }
+
+    func testCabinetReviewIsBlankSecureAndRejectsInvalidSubmissionAndReturn() throws {
+        let endpoint = try XCTUnwrap(ServiceEndpoint.parse("http://service.invalid:8080/a%20b/"))
+        let sheet = CabinetSessionViewController(destination: endpoint) { _ in XCTFail("Unexpected submission") }
+        let controls = contents(of: sheet.view)
+        let fields = controls.compactMap { $0 as? UITextField }
+        let address = try XCTUnwrap(controls.first { $0.accessibilityIdentifier == "session.destination" } as? UILabel)
+        let warning = try XCTUnwrap(controls.first { $0.accessibilityIdentifier == "session.httpWarning" } as? UILabel)
+        let consent = try XCTUnwrap(controls.first { $0.accessibilityIdentifier == "session.consent" } as? UISwitch)
+        let send = try XCTUnwrap(controls.first { $0.accessibilityIdentifier == "session.send" } as? UIButton)
+        XCTAssertEqual(address.text, endpoint.absoluteString)
+        XCTAssertTrue(warning.text?.contains("Plain HTTP") == true)
+        let explanation = controls.compactMap { ($0 as? UILabel)?.text }.joined(separator: " ")
+        for phrase in ["pcbtracker.alive", "read-only retrieval of EA3 messages", "stop or retry", "No player login or scores"] {
+            XCTAssertTrue(explanation.contains(phrase))
+        }
+        XCTAssertTrue(controls.contains { $0 is UIScrollView })
+        XCTAssertEqual(fields.compactMap { $0.accessibilityLabel },
+                       ["PCB ID", "Hardware ID", "Software ID", "Cabinet account ID"])
+        XCTAssertEqual(fields.count, 4)
+        XCTAssertFalse(consent.isOn)
+        XCTAssertFalse(send.isEnabled)
+        for field in fields {
+            XCTAssertTrue(field.isSecureTextEntry)
+            XCTAssertTrue((field.text ?? "").isEmpty)
+            XCTAssertNil(field.placeholder)
+            XCTAssertTrue((field.textContentType?.rawValue ?? "").isEmpty)
+            XCTAssertNil(field.undoManager)
+            XCTAssertFalse(field.canPerformAction(#selector(UIResponderStandardEditActions.paste(_:)), withSender: nil))
+            XCTAssertFalse(field.canPerformAction(#selector(UIResponderStandardEditActions.copy(_:)), withSender: nil))
+            consent.isOn = true
+            field.text = "!"
+            field.sendActions(for: .editingChanged)
+            XCTAssertFalse(consent.isOn)
+            XCTAssertFalse(sheet.textFieldShouldReturn(field))
+        }
+        consent.isOn = true
+        consent.sendActions(for: .valueChanged)
+        XCTAssertFalse(send.isEnabled)
+        send.sendActions(for: .touchUpInside)
+        let error = try XCTUnwrap(controls.first { $0.accessibilityIdentifier == "session.error" } as? UILabel)
+        XCTAssertFalse(error.isHidden)
+        XCTAssertFalse(error.text?.contains("!") == true)
+    }
+
+    func testCabinetReviewClearsOnInactivityBackgroundAndCancel() throws {
+        let notifications = NotificationCenter()
+        let endpoint = try XCTUnwrap(ServiceEndpoint.parse("https://service.invalid/base"))
+        let sheet = CabinetSessionViewController(destination: endpoint, notifications: notifications) { _ in
+            XCTFail("Clearing a form must never submit it")
+        }
+        let controls = contents(of: sheet.view)
+        XCTAssertFalse(controls.contains { $0.accessibilityIdentifier == "session.httpWarning" })
+        let fields = controls.compactMap { $0 as? UITextField }
+        let consent = try XCTUnwrap(controls.first { $0.accessibilityIdentifier == "session.consent" } as? UISwitch)
+        let send = try XCTUnwrap(controls.first { $0.accessibilityIdentifier == "session.send" } as? UIButton)
+        let cancel = try XCTUnwrap(controls.first { $0.accessibilityIdentifier == "session.cancel" } as? UIButton)
+        func checkReset(_ clear: () -> Void) {
+            for field in fields {
+                field.text = "!"
+                field.sendActions(for: .editingChanged)
+            }
+            consent.isOn = true
+            clear()
+            XCTAssertTrue(fields.allSatisfy { ($0.text ?? "").isEmpty })
+            XCTAssertFalse(consent.isOn)
+            XCTAssertFalse(send.isEnabled)
+        }
+        checkReset { notifications.post(name: UIApplication.willResignActiveNotification, object: nil) }
+        checkReset { notifications.post(name: UIApplication.didEnterBackgroundNotification, object: nil) }
+        checkReset { notifications.post(name: UIScene.willDeactivateNotification, object: nil) }
+        checkReset { notifications.post(name: UIScene.didEnterBackgroundNotification, object: nil) }
+        checkReset { cancel.sendActions(for: .touchUpInside) }
+    }
+
     func testDiscoveryAndCabinetParticipationHaveSeparateResults() {
         var report: [String: Any] = [
             "discoverySummary": "HTTP 200 / 22 services received.",
@@ -24,10 +164,20 @@ final class ServiceEndpointTests: XCTestCase {
         report["trackerSummary"] = "No resolved pcbtracker endpoint in the EA3 table."
         XCTAssertTrue(ServiceViewController.startupSummary(report).contains("No resolved pcbtracker"))
         report["trackerSubmissionUnavailable"] = false
-        XCTAssertFalse(ServiceViewController.startupSummary(report).contains("No pcbtracker"))
+        report["trackerSummary"] = "Cabinet registration declined."
+        let declined = ServiceViewController.startupSummary(report)
+        XCTAssertTrue(declined.contains("EA3 2003 · Cabinet registration declined."))
+        XCTAssertFalse(declined.contains("No pcbtracker request was sent"))
+        report["serviceBootCode"] = 0
+        report["trackerSummary"] = "Cabinet registration accepted."
+        let accepted = ServiceViewController.startupSummary(report)
+        XCTAssertTrue(accepted.contains("EA3 · Cabinet registration accepted."))
+        XCTAssertFalse(accepted.contains("No pcbtracker request was sent"))
+        report["trackerSummary"] = ""
         report["discoverySummary"] = "Service request failed (HTTP 503)."
         report["serviceBootCode"] = 2002
         XCTAssertTrue(ServiceViewController.startupSummary(report).contains("HTTP 503"))
+        XCTAssertTrue(ServiceViewController.startupSummary(report).contains("EA3 · status 2002"))
         XCTAssertEqual(ServiceViewController.startupSummary([:]), "")
     }
 

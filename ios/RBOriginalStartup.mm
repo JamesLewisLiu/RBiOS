@@ -1,3 +1,4 @@
+#include <cstring>
 #include "RBServiceTransport.hpp"
 #include "RBGameInterface.hpp"
 #include "RBServiceReply.hpp"
@@ -272,6 +273,11 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
     } catch (const std::exception &e) { reportError(error, e); return nil; }
 }
 - (NSDictionary<NSString *, id> *)startAtRoot:(NSURL *)root error:(NSError **)error {
+    return [self startAtRoot:root cabinetIDs:nil error:error];
+}
+- (NSDictionary<NSString *, id> *)startAtRoot:(NSURL *)root
+                                    cabinetIDs:(NSArray<NSString *> *)cabinetIDs
+                                         error:(NSError **)error {
     [self stop];
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     @synchronized (self) { _cancelled = cancel; }
@@ -319,15 +325,29 @@ rb::LauncherPlatform rb::appleLauncherPlatform() {
                     @autoreleasepool { return rb::appleGameInterface(endpoint); }
                 };
                 discovery->decodeXml = rb::decodeServiceXML;
+                if (cabinetIDs) {
+                    std::array<std::string,4> fields;
+                    if (cabinetIDs.count!=fields.size()) throw rb::Error("Incomplete cabinet session");
+                    for (size_t i=0; i<fields.size(); ++i) {
+                        NSString *value=cabinetIDs[i];
+                        if (![value isKindOfClass:NSString.class] || !value.length || value.length>47 ||
+                            !value.UTF8String || std::strlen(value.UTF8String)!=value.length)
+                            throw rb::Error("Invalid cabinet test input");
+                        fields[i]=value.UTF8String;
+                    }
+                    discovery->cabinet=rb::Ea3CabinetSession::authorize(
+                        discovery->endpoint,std::move(fields),discovery->transport);
+                    discovery->decodeCabinet=rb::decodeCabinetXML;
+                }
                 __weak RBOriginalStartup *weakSession = self;
-                discovery->onRefresh = [weakSession, cancel](const std::string &summary, const std::string &tracker) {
+                discovery->onRefresh = [weakSession, cancel](const std::string &summary, const std::string &tracker, bool unavailable) {
                     @autoreleasepool {
                         NSString *result = @(summary.c_str());
                         NSString *outcome = @(tracker.c_str());
                         dispatch_async(dispatch_get_main_queue(), ^{
                             RBOriginalStartup *session = weakSession;
                             if (!cancel->load() && session.onServiceRefresh)
-                                session.onServiceRefresh(result,outcome);
+                                session.onServiceRefresh(result,outcome,unavailable);
                         });
                     }
                 };

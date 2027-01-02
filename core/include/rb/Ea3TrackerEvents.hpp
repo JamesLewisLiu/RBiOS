@@ -15,6 +15,8 @@ class Ea3TrackerEvents {
     Ea3TrackerEvents(AvsArenaSpan primary, AvsArenaSpan tracker);
     Ea3TrackerEvents(const Ea3TrackerEvents &) = delete;
     Ea3TrackerEvents &operator=(const Ea3TrackerEvents &) = delete;
+    bool agreement() const;
+    bool eacoin() const;
     int32_t admit(int32_t submission);
     uint32_t receiveReply(const Reply &, const Property *response = nullptr);
     int32_t processReply(bool initial, uint64_t now, Ea3EventLoop::Timers &);

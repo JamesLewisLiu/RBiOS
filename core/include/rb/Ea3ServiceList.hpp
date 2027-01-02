@@ -18,6 +18,7 @@ class Ea3ServiceList {
         std::string protocol, path, options;
         uint32_t address;
         uint16_t port;
+        std::string host = {};
     };
     enum class UrlCheck { canonical, badUrl, otherHost, otherPath };
     struct Record {

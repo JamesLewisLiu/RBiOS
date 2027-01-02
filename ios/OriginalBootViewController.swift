@@ -29,6 +29,12 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         panel.lastDiscovery = discoverySummary
         if resource != nil && !running {
             panel.restart = { [weak self] in self?.retry() }
+            panel.startCabinetSession = { [weak self] approved, fields in
+                guard let self = self, let resource = self.resource, !self.running,
+                      UIApplication.shared.applicationState == .active,
+                      ServiceEndpoint().discoveryURL?.absoluteString == approved.absoluteString else { return }
+                self.begin(resource, testServer: approved, cabinetIDs: fields)
+            }
         }
         panel.popoverPresentationController?.barButtonItem = serviceButton
         present(panel, animated: true)
@@ -175,10 +181,10 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         view.addSubview(display)
         startup.display = display
         startup.onRuntimeFailure = { [weak self] message in self?.runtimeFailed(message) }
-        startup.onServiceRefresh = { [weak self] summary, tracker in
+        startup.onServiceRefresh = { [weak self] summary, tracker, unavailable in
             guard let self = self, !self.cancelling else { return }
             let report: [String: Any] = ["discoverySummary": summary, "trackerSummary": tracker,
-                                         "trackerSubmissionUnavailable": !tracker.isEmpty]
+                                         "trackerSubmissionUnavailable": unavailable]
             self.discoverySummary = ServiceViewController.startupSummary(report)
             let entry = "NETWORK CHECK\n" + self.discoverySummary
             self.logs.record(entry)
@@ -308,8 +314,8 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
               presentedViewController == nil, let url = pendingLaunch else { return }
         begin(url)
     }
-    private func begin(_ url: URL) {
-        guard !running else { return }
+    private func begin(_ url: URL, testServer: URL? = nil, cabinetIDs: [String]? = nil) {
+        guard !running, (testServer == nil) == (cabinetIDs == nil) else { return }
         pendingLaunch = nil
         cabinetPanel?.dismissPanel()
         barControls.bind(nil)
@@ -324,11 +330,15 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         if scoped { resource?.stopAccessingSecurityScopedResource() }
         resource = url; scoped = accessed
         discoverySummary = ""
-        startup.serviceURL = ServiceEndpoint().discoveryURL
+        startup.serviceURL = testServer ?? ServiceEndpoint().discoveryURL
         logs.begin(in: url)
         startup.onStartupCheckpoint = logs.checkpointHandler()
-        logs.record(startup.serviceURL == nil ? "Service discovery disabled. Offline startup." :
-                    "Saved Service URL selected. Anonymous discovery enabled.")
+        if cabinetIDs != nil {
+            logs.record("Cabinet test session confirmed for this launch. Player access disabled.")
+        } else {
+            logs.record(startup.serviceURL == nil ? "Service discovery disabled. Offline startup." :
+                        "Saved Service URL selected. Anonymous discovery enabled.")
+        }
         serviceButton.isEnabled = false
         navigationItem.leftBarButtonItem?.isEnabled = false
         retryButton.title = "Cancel"
@@ -339,7 +349,7 @@ final class OriginalBootViewController: UIViewController, UIDocumentPickerDelega
         // GCD queue alone cannot preserve the original thread-local identity.
         work.async { [self] in
             let result: Result<[String: Any], Error>
-            do { result = .success(try startup.start(at: url)) }
+            do { result = .success(try startup.start(at: url, cabinetIDs: cabinetIDs)) }
             catch { result = .failure(error) }
             let bookmark = try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
             DispatchQueue.main.async { [self] in

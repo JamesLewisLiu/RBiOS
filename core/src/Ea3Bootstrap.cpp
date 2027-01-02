@@ -379,7 +379,7 @@ Ea3EventLoop &Ea3Bootstrap::startDispatch(AvsTasks &tasks, Ea3PrimaryClient::Clo
                                             const Ea3EventLoop::BeforeRegister &before) {
     require(Phase::clients);
     const auto &options=setup_.options();
-    const Ea3EventLoop::Flags flags{options[0]!=0,options[6]!=0,options[8]!=0,options[3]};
+    const Ea3EventLoop::Flags flags{options[0]!=0,options[6]!=0,options[8]!=0,options[3],messages_.get()};
     dispatch_=std::make_unique<Ea3EventLoop>(tasks,clients_->primary(),*registry_,*services_,
                                               routes_,flags,std::move(clock),before,discovery_);
     phase_=Phase::dispatching;

@@ -741,6 +741,8 @@ struct AvsNativeRuntime::Impl {
                                 if (active.trackerSubmissionUnavailable)
                                     report.trace.push_back("EA3 pcbtracker.alive: " + report.trackerSummary +
                                                            " No cabinet registration sent.");
+                                else if (!report.trackerSummary.empty())
+                                    report.trace.push_back("EA3 cabinet session: "+report.trackerSummary);
                             }
                             if (active.boundary != Ea3EventLoop::Boundary::none) {
                                 enter(Stage::ea3ServiceRequest);

@@ -66,6 +66,9 @@ struct ServiceServer final : NetworkTransport {
     uint32_t worker = 0;
     std::function<void(const std::atomic_bool &)> hold;
     bool respond = true;
+    enum class Case { none, denied, transport, fault, rejectedMessage, ready, foreign };
+    Case cabinet = Case::none;
+    std::vector<Ea3CabinetSession::Method> operations;
     std::string trackerURL;
     std::string endpoint = "http://10.9.0.19:18083/custom/";
     uint32_t peer = 0;
@@ -86,6 +89,11 @@ struct ServiceServer final : NetworkTransport {
             auto &item = doc.root.children.front().children.emplace_back(node("item"));
             item.attributes["name"] = text("","pcbtracker").value;
             item.attributes["url"] = text("",trackerURL).value;
+        }
+        if (cabinet!=Case::none) {
+            auto &item=doc.root.children.front().children.emplace_back(node("item"));
+            item.attributes["name"]=text("","message").value;
+            item.attributes["url"]=text("","http://192.0.2.7:18083/ea3/+").value;
         }
         return {200,doc.encode(),peer};
     }
@@ -118,7 +126,8 @@ std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = fal
         discovery->transport = server;
         discovery->cancelled = std::make_shared<std::atomic_bool>(false);
         discovery->endpoint = input.url = server->endpoint;
-        discovery->onRefresh = [&](const std::string &list,const std::string &tracker) {
+        discovery->onRefresh = [&](const std::string &list,const std::string &tracker,bool unavailable) {
+            if (server->cabinet==ServiceServer::Case::none) CHECK(unavailable==!tracker.empty());
             refreshes.emplace_back(list,tracker);
             if (refreshes.size()==1) throw Error("Diagnostic sink unavailable");
         };
@@ -130,13 +139,45 @@ std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = fal
     args.words[5] = 256;
     args.words[12] = 102400;
     Ea3PrimaryClient client(r.d, r.m, r.sync.event(), r.tasks, r.heap, args, pcb, clock);
+    using Case=ServiceServer::Case;
+    using Session=Ea3CabinetSession;
+    const auto scenario=server ? server->cabinet : Case::none;
+    std::unique_ptr<Ea3MessageBuffer> inbox;
     if (server) server->worker=client.state().worker;
+    if (scenario!=Case::none) {
+        // Enter the receiver at the typed sender boundary without identifiers or sockets.
+        client.requestEacoinTracking();
+        inbox=Ea3MessageBuffer::create(r.d,r.m,r.heap);
+        server->trackerURL=scenario==Case::foreign ? "http://192.0.2.99:18083/ea3/+" :
+                                                   "http://192.0.2.7:18083/ea3/+";
+        discovery->cabinet=[&](const Session::Call &call,const std::atomic_bool &) -> NetworkResponse {
+            server->operations.push_back(call.method);
+            CHECK(AvsThreadLocal::currentDescriptor()==server->worker);
+            const bool tracker=call.method==Session::Method::tracker;
+            CHECK(!call.agree && call.ecflag==tracker);
+            CHECK(call.url==std::string("http://192.0.2.7:18083/ea3/")+Session::name(call.method));
+            PropertyDocument reply;
+            reply.root=node("response",{node(Session::name(call.method))});
+            auto &method=reply.root.children.front();
+            if (scenario==Case::transport) return {503,{}};
+            if (scenario==Case::denied) method.attributes["status"]=text("","121").value;
+            if (scenario==Case::fault) reply.root.attributes["fault"]=text("","7").value;
+            if (!tracker) {
+                auto &item=method.children.emplace_back(node("item"));
+                item.attributes["name"]=text("","notice").value;
+                item.attributes["start"]=text("","1").value;
+                if (scenario!=Case::rejectedMessage) item.attributes["end"]=text("","59").value;
+                item.attributes["data"]=text("","offline reader").value;
+            }
+            return {200,reply.encode()};
+        };
+    }
     const auto count = r.tasks.freeCount();
     const auto bytes = r.heap.usage().usedBytes;
     std::ostringstream row;
     uint32_t task = 0;
     {
-        Loop loop(r.tasks, client, x, list, Loop::routes(), {on, pcb, true, trackerOption}, clock, [&] {
+        Loop loop(r.tasks, client, x, list, Loop::routes(), {on, pcb, true, trackerOption,inbox.get()}, clock, [&] {
             if (cancel)
                 throw Error("cancelled");
         },discovery);
@@ -144,7 +185,45 @@ std::string run(Fixture &r, bool pcb, bool on, bool methods, bool resolved = fal
         task = s.task;
         CHECK(!s.failed && s.entered && s.task && r.d.lookup(s.task));
         CHECK(r.tasks.freeCount() + 1 == count && r.heap.usage().usedBytes == bytes);
-        if (server) {
+        if (scenario!=Case::none) {
+            const auto notices=client.notices();
+            const auto &tracker=notices.machines[size_t(Kind::tracker)];
+            const auto &message=notices.machines[size_t(Kind::message)];
+            CHECK(s.group==4 && s.discovered && s.boundary==Loop::Boundary::none);
+            CHECK(server->calls==1 && s.trackerAttempts==1);
+            CHECK(s.trackerSummary().find("192.0.2.")==std::string::npos);
+            if (scenario==Case::foreign) {
+                CHECK(s.trackerSubmissionUnavailable && !s.trackerSubmissions && server->operations.empty());
+                CHECK(s.trackerSummary().find("approved server")!=std::string::npos);
+            } else {
+                CHECK(!s.trackerSubmissionUnavailable && s.trackerSubmissions==1);
+                CHECK(!server->operations.empty() && server->operations.front()==Session::Method::tracker);
+                if (scenario==Case::ready || scenario==Case::rejectedMessage) {
+                    CHECK(tracker.status==3 && s.messageSubmissions==1);
+                    CHECK(server->operations.size()==2 && server->operations.back()==Session::Method::message);
+                    const auto contents=inbox->snapshot();
+                    if (scenario==Case::ready) {
+                        CHECK(message.status==3 && contents.size()==1 && contents[0].start==2);
+                        CHECK(contents[0].end==60 && contents[0].data=="offline reader");
+                        CHECK(notices.machines[size_t(Kind::facility)].status==1);
+                        CHECK(s.trackerSummary().find("facility.get not submitted")!=std::string::npos);
+                        CHECK(loop.refreshDiscovery() && loop.waitForRefresh(3000));
+                        CHECK(loop.state().trackerSummary()==s.trackerSummary());
+                        CHECK(server->calls==2 && server->operations.size()==2);
+                    } else {
+                        CHECK(message.status==1 && message.detail==910 && contents.empty());
+                    }
+                } else {
+                    CHECK(server->operations.size()==1 && tracker.status==1 && message.status==0);
+                    const unsigned expected=scenario==Case::transport ? 2503 : scenario==Case::fault ? 917 : 121;
+                    CHECK(tracker.detail==expected);
+                    server->trackerURL="http://192.0.2.99:18083/blocked/";
+                    CHECK(loop.refreshDiscovery() && loop.waitForRefresh(3000));
+                    CHECK(server->operations.size()==1 && loop.state().trackerSubmissionUnavailable);
+                    CHECK(loop.state().trackerSummary().find("approved server")!=std::string::npos);
+                }
+            }
+        } else if (server) {
             CHECK(s.boundary == Loop::Boundary::none && s.attempts == 1 && s.admission == 0);
             CHECK(server->calls == 1 && s.discovered == server->respond);
             CHECK(s.trackerSubmissionUnavailable == server->respond);
@@ -328,6 +407,15 @@ int main(int argc, char **argv) {
             server->respond = ok;
             if (!ok) server->endpoint = "https://unresolved.invalid/custom/";
             run(r,true,true,true,false,false,server,ok ? 1u : 0u);
+            r.clean();
+        }
+        using Case=ServiceServer::Case;
+        for (auto scenario : {Case::denied,Case::transport,Case::fault,Case::ready,
+                              Case::rejectedMessage,Case::foreign}) {
+            auto server=std::make_shared<ServiceServer>();
+            server->endpoint="http://192.0.2.7:18083/";
+            server->cabinet=scenario;
+            run(r,true,true,true,false,false,server);
             r.clean();
         }
         run(r, true, true, true, true);

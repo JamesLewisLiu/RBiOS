@@ -42,6 +42,9 @@ Ea3TrackerEvents::Ea3TrackerEvents(AvsArenaSpan primary,AvsArenaSpan tracker) {
     tracker_ = tracker.data;
 }
 
+bool Ea3TrackerEvents::agreement() const { return value<uint32_t>(tracker_+312)==1; }
+bool Ea3TrackerEvents::eacoin() const { return value<uint32_t>(tracker_+316)!=0; }
+
 int32_t Ea3TrackerEvents::admit(int32_t submission) {
     // 1002A990 disables the other tracker events only after actual admission.
     if (submission < 0 || phase_ != Phase::idle) return -1;

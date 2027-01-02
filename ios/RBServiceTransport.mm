@@ -11,7 +11,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 constexpr size_t responseLimit = 256 * 1024;
 
-NSURL *serviceURL(const std::string &endpoint) {
+NSURL *serviceURL(const std::string &endpoint, bool cabinet) {
     // Validate the original authority before Foundation can repair the URL.
     const auto separator = endpoint.find("://");
     if (separator == std::string::npos)
@@ -33,7 +33,7 @@ NSURL *serviceURL(const std::string &endpoint) {
     NSURLComponents *parts = [NSURLComponents componentsWithString:text];
     NSString *scheme = parts.scheme.lowercaseString;
     if (!([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) ||
-        !parts.host.length || parts.user || parts.password || parts.query || parts.fragment ||
+        !parts.host.length || parts.user || parts.password || (!cabinet && parts.query) || parts.fragment ||
         (parts.port && (parts.port.integerValue < 1 || parts.port.integerValue > 65535)))
         return nil;
 
@@ -177,13 +177,14 @@ class AppleServiceTransport final : public NetworkTransport {
     ServiceCheckpoint checkpoint_;
 
     RBServiceReceiver *post(const NetworkRequest &request, const std::atomic_bool &cancelled) {
-        NSURL *url = serviceURL(request.endpoint);
+        const bool cabinet=!request.cabinetHeader.empty();
+        NSURL *url = serviceURL(request.endpoint,cabinet);
         if (!url)
             return nil;
 
         if (checkpoint_) {
             const auto bytes = pthread_get_stacksize_np(pthread_self());
-            checkpoint_([NSString stringWithFormat:@"EA3 services.get preparing CFNetwork on a %zu KiB worker stack",
+            checkpoint_([NSString stringWithFormat:@"EA3 request preparing CFNetwork on a %zu KiB worker stack",
                          bytes / 1024]);
         }
         auto *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
@@ -203,6 +204,16 @@ class AppleServiceTransport final : public NetworkTransport {
         message.HTTPShouldHandleCookies = NO;
         message.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
         [message setValue:@"application/octet-stream" forHTTPHeaderField:@"Content-Type"];
+        if (cabinet) {
+            const auto idBytes=request.cabinetHeader;
+            if (idBytes.size()>47 || (idBytes.size()&1) ||
+                idBytes.find_first_not_of("0123456789ABCDEF")!=std::string_view::npos) return nil;
+            NSString *value=[[NSString alloc] initWithBytes:idBytes.data() length:idBytes.size()
+                                                  encoding:NSASCIIStringEncoding];
+            if (!value) return nil;
+            [message setValue:value forHTTPHeaderField:@"X-PCB-ID"];
+            [message setValue:@"none" forHTTPHeaderField:@"X-Compress"];
+        }
         message.HTTPBody = [NSData dataWithBytes:request.body.data() length:request.body.size()];
         const auto now = Clock::now();
         if (cancelled.load() || now >= request.deadline)
@@ -219,7 +230,7 @@ class AppleServiceTransport final : public NetworkTransport {
         auto *task = [session dataTaskWithRequest:message];
         if (!cancelled.load() && Clock::now() < request.deadline) {
             [task resume];
-            if (checkpoint_) checkpoint_(@"EA3 services.get task started");
+            if (checkpoint_) checkpoint_(@"EA3 request task started");
         }
         // URLSession's inactivity timeout alone cannot bound a trickling reply.
         while (!cancelled.load()) {
@@ -255,16 +266,16 @@ class AppleServiceTransport final : public NetworkTransport {
             if (checkpoint_ && !cancelled.load()) {
                 if (!receiver) {
                     checkpoint_(Clock::now() >= request.deadline
-                        ? @"EA3 services.get timed out. Check Wi-Fi and Local Network access."
+                        ? @"EA3 request timed out. Check Wi-Fi and Local Network access."
                         : @"EA3 service endpoint unavailable");
                 } else if (receiver->invalidResponse) {
-                    checkpoint_(@"EA3 services.get rejected an invalid or oversized HTTP response");
+                    checkpoint_(@"EA3 request rejected an invalid or oversized HTTP response");
                 } else if (receiver->error) {
                     // Never include the failing URL, headers or body in shared logs.
                     checkpoint_([NSString stringWithFormat:@"EA3 transport error %ld. Check the server and Local Network access.",
                                  (long)receiver->error.code]);
                 } else {
-                    checkpoint_([NSString stringWithFormat:@"EA3 services.get HTTP %d, %zu bytes received",
+                    checkpoint_([NSString stringWithFormat:@"EA3 HTTP %d, %zu bytes received",
                                  receiver->response.status, receiver->response.body.size()]);
                 }
             }

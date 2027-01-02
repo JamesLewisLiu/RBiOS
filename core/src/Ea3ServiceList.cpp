@@ -90,7 +90,7 @@ struct Table {
         }
         return Ea3ServiceList::Endpoint{std::string(strings.at(entry->protocol)),
                                         std::string(strings.at(entry->path)), std::string(opts),
-                                        entry->address, entry->port};
+                                        entry->address, entry->port, std::string(strings.at(entry->host))};
     }
 };
 // Alarm disposal can overlap a callback already copied by the dispatcher.

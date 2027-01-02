@@ -34,7 +34,7 @@ typedef NS_ENUM(NSInteger, RBCabinetKey) {
 // The callback may run on either native owner. It must not synchronously wait for UIKit.
 @property(nonatomic, copy, nullable) void (^onStartupCheckpoint)(NSString *message);
 @property(nonatomic, copy, nullable) void (^onRuntimeFailure)(NSString *message);
-@property(nonatomic, copy, nullable) void (^onServiceRefresh)(NSString *summary, NSString *tracker);
+@property(nonatomic, copy, nullable) void (^onServiceRefresh)(NSString *summary, NSString *tracker, BOOL unavailable);
 - (void)requestStop;
 - (void)stop;
 + (nullable NSData *)propertyDocumentDataFromXML:(NSData *)xml error:(NSError **)error
@@ -43,6 +43,10 @@ typedef NS_ENUM(NSInteger, RBCabinetKey) {
     NS_SWIFT_NAME(configurationImage(xml:));
 - (nullable NSDictionary<NSString *, id> *)startAtRoot:(NSURL *)root error:(NSError **)error
     NS_SWIFT_NAME(start(at:));
+- (nullable NSDictionary<NSString *, id> *)startAtRoot:(NSURL *)root
+                                            cabinetIDs:(nullable NSArray<NSString *> *)cabinetIDs
+                                                 error:(NSError **)error
+    NS_SWIFT_NAME(start(at:cabinetIDs:));
 @end
 @interface RBBridge : NSObject
 + (nullable NSArray<NSDictionary<NSString *, id> *> *)catalogAt:(NSURL *)root

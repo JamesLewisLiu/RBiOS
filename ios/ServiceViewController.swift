@@ -12,10 +12,14 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
             lines.append(available ? "Local IPv4 · available" : "Local IPv4 · unavailable")
         }
         let code = (report["serviceBootCode"] as? NSNumber)?.intValue ?? 0
-        if report["trackerSubmissionUnavailable"] as? Bool == true {
-            let label = code > 0 ? "EA3 \(code)" : "EA3"
-            let reason = (report["trackerSummary"] as? String) ?? "Cabinet registration is not implemented."
+        let label = code > 0 ? "EA3 \(code)" : "EA3"
+        let unavailable = report["trackerSubmissionUnavailable"] as? Bool
+        let tracker = report["trackerSummary"] as? String
+        if unavailable == true {
+            let reason = tracker ?? "Cabinet registration unavailable."
             lines.append(label + " · " + reason + " No pcbtracker request was sent.")
+        } else if unavailable == false, let result = tracker, !result.isEmpty {
+            lines.append(label + " · " + result)
         } else if code > 0 {
             lines.append("EA3 · status \(code)")
         }
@@ -24,6 +28,10 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
 
     private let store: ServiceEndpoint
     var restart: (() -> Void)?
+    // The IDs are ordered PCB, hardware, software, cabinet account. Save never calls this.
+    var startCabinetSession: ((URL, [String]) -> Void)? {
+        didSet { if isViewLoaded { updateCabinetButton() } }
+    }
     var lastDiscovery = "" {
         didSet {
             if isViewLoaded && !field.isEditing && !lastDiscovery.isEmpty &&
@@ -36,6 +44,8 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
     private let detail = UILabel()
     private let action = UIButton(type: .system)
     private let secondary = UIButton(type: .system)
+    private let cabinet = UIButton(type: .system)
+    private var settingsObserver: NSObjectProtocol?
 
     init(store: ServiceEndpoint = ServiceEndpoint()) {
         self.store = store
@@ -44,6 +54,9 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
         preferredContentSize = CGSize(width: 416, height: 416)
     }
     required init?(coder: NSCoder) { fatalError("Programmatic service panel") }
+    deinit {
+        if let observer = settingsObserver { NotificationCenter.default.removeObserver(observer) }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -88,11 +101,19 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
         action.addTarget(self, action: #selector(saveAddress), for: .touchUpInside)
         secondary.addTarget(self, action: #selector(clearAddress), for: .touchUpInside)
         secondary.accessibilityIdentifier = "service.secondary"
-        secondary.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        cabinet.setTitle("Cabinet test session…", for: .normal)
+        cabinet.accessibilityIdentifier = "service.cabinet"
+        cabinet.accessibilityHint = "Review the saved server and enter test cabinet IDs."
+        cabinet.addTarget(self, action: #selector(reviewCabinetSession), for: .touchUpInside)
+        for button in [secondary, cabinet] {
+            let height = button.heightAnchor.constraint(equalToConstant: 44)
+            height.priority = .defaultHigh
+            height.isActive = true
+        }
 
         let header = UIStackView(arrangedSubviews: [heading, close])
         header.spacing = 12
-        let stack = UIStackView(arrangedSubviews: [header, field, detail, UIView(), action, secondary])
+        let stack = UIStackView(arrangedSubviews: [header, field, detail, UIView(), action, cabinet, secondary])
         stack.axis = .vertical
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -112,9 +133,53 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
         if !lastDiscovery.isEmpty {
             detail.text = lastDiscovery
         }
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.updateCabinetButton()
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        updateCabinetButton()
+    }
+
+    private var cabinetDestination: URL? {
+        guard startCabinetSession != nil, let url = store.discoveryURL,
+              let text = field.text, text.utf8.elementsEqual(url.absoluteString.utf8) else { return nil }
+        return url
+    }
+
+    private func updateCabinetButton() {
+        let hidden = cabinetDestination == nil
+        if cabinet.isHidden != hidden { cabinet.isHidden = hidden }
+        let height: CGFloat = hidden ? 416 : 468
+        if preferredContentSize.height != height { preferredContentSize.height = height }
+        if hidden, let review = presentedViewController as? CabinetSessionViewController, !review.isBeingDismissed {
+            review.dismiss(animated: false)
+        }
+    }
+
+    @objc private func reviewCabinetSession() {
+        updateCabinetButton()
+        guard let url = cabinetDestination, presentedViewController == nil else { return }
+        field.resignFirstResponder()
+        let review = CabinetSessionViewController(destination: url) { [weak self] ids in
+            guard let self = self, let presenter = self.presentingViewController else { return }
+            // Dismiss both the review sheet and the URL popover before handing off.
+            presenter.dismiss(animated: false) {
+                guard UIApplication.shared.applicationState == .active,
+                      let current = self.cabinetDestination,
+                      current.absoluteString.utf8.elementsEqual(url.absoluteString.utf8) else { return }
+                self.startCabinetSession?(url, ids)
+            }
+        }
+        present(review, animated: true)
     }
 
     @objc private func validateAddress() {
+        updateCabinetButton()
         let valid = ServiceEndpoint.parse(field.text ?? "") != nil
         action.isEnabled = valid
         action.backgroundColor = valid ? .systemBlue : .systemGray
@@ -125,7 +190,7 @@ final class ServiceViewController: UIViewController, UITextFieldDelegate {
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        if action.isEnabled { saveAddress() }
+        if textField === field && action.isEnabled { saveAddress() }
         return false
     }
 

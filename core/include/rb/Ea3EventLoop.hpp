@@ -5,6 +5,7 @@
 #include <optional>
 
 namespace rb {
+class Ea3MessageBuffer;
 // Primary EA3 event owner. A local XRPC admission error is a machine input,
 // not a failed AVS boot or a successful connection.
 class Ea3EventLoop {
@@ -18,6 +19,7 @@ class Ea3EventLoop {
     struct Flags {
         bool service, events, aps;
         uint32_t trackerOption = 1;
+        Ea3MessageBuffer *messages = nullptr;
     };
     // 100297A0/10029760 use embedded nodes. The tracker has two. A newly
     // inserted deadline precedes earlier nodes with equal timestamps.
@@ -59,7 +61,9 @@ class Ea3EventLoop {
         uint32_t trackerAttempts = 0;
         std::optional<int32_t> trackerAdmission;
         bool trackerAdvertised = false;
-        std::string discoverySummary;
+        std::string discoverySummary, cabinetSummary, messageSummary;
+        bool facilityUnavailable = false;
+        uint32_t trackerSubmissions = 0, messageSubmissions = 0;
         std::string trackerSummary() const;
     };
     using BeforeRegister = std::function<void()>;

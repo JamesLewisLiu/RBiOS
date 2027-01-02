@@ -20,10 +20,10 @@ URLs, credentials and device identifiers.
 | Discovery fails | The latest request failed or the list could not be published. The new report clears the previous tracker decision. |
 | The service list omitted pcbtracker | The published list lacks this service. |
 | No resolved pcbtracker endpoint | The list advertises the name but EA3 has no usable resolved address. |
-| Endpoint resolved | The local request checks passed. The client has no cabinet registration sender. No tracker request was sent. |
+| Endpoint resolved | The local checks passed. The default discovery path sends no tracker request. A separately approved test session can authorize the next method. |
 
 These checks cannot establish tracker reachability or a valid session.
-Only the anonymous services.get operation uses the configured transport.
+By default only anonymous services.get uses the configured transport. See [test cabinet sessions](EA3_CABINET_SESSION.md) for the per-launch exception.
 No configured URL leaves the client offline.
 
 ## Native bindings
@@ -56,7 +56,7 @@ asynchronously on the main queue and ignores cancelled sessions.
 The operation receives a decoded AVS property tree. The shared envelope
 reader checks for one expected method in a response and rejects nonzero
 root or method status. A zero callback result without a valid method
-cannot advance the machine. No transport invokes this reader yet.
+cannot advance the machine. An authorized test session may deliver the response through the primary XRPC queue.
 
 The original reader requests 16 bytes per attribute from AVS ordinal 158.
 A missing value or a value longer than 15 bytes leaves the cleared word
@@ -69,8 +69,7 @@ embedded NULs are rejected before publishing any of the four words.
 The primary event loop owns a single tracker view for the lifetime of
 its task. Only an admitted operation can receive a callback. Processing
 consumes the callback. An empty record, a duplicate event and a callback
-arriving after timeout cannot create a successful transition. The production
-route currently stops at preflight and cannot enter this completion path.
+arriving after timeout cannot create a successful transition. Only the separately authorized test route may submit a tracker request.
 
 The clock at +176 uses milliseconds. A result of zero selects the signed
 lifetime at +240 in seconds. A zero lifetime selects 259,200 seconds. The

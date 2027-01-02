@@ -1,5 +1,6 @@
 #pragma once
 #include "rb/Network.hpp"
+#include "rb/Ea3CabinetSession.hpp"
 #include <functional>
 #include <utility>
 
@@ -12,7 +13,9 @@ class Ea3Discovery {
     std::shared_ptr<std::atomic_bool> cancelled;
     std::function<PropertyDocument(const Bytes &)> decodeXml;
     // Fixed diagnostic text only, delivered after the manual event sequence.
-    std::function<void(const std::string &,const std::string &)> onRefresh = {};
+    std::function<void(const std::string &,const std::string &,bool)> onRefresh = {};
+    Ea3CabinetSession::Sender cabinet = {};
+    Ea3CabinetSession::DecodeXml decodeCabinet = {};
     struct Result {
         std::vector<std::pair<std::string, std::string>> items;
         std::string summary;

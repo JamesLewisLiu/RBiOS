@@ -9,6 +9,9 @@ services.get request failed admission locally with -7 before any HTTP work.
 
 ## Configured Service URL
 
+This section describes normal discovery. The separate [cabinet test
+session](EA3_CABINET_SESSION.md) requires explicit review for one launch.
+
 - No address means offline. The suggested address is never saved by opening
   the editor. An address already saved by the Release editor is used on the
   next startup unless the user explicitly chose Offline. Saving selects
